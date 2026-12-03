@@ -11,6 +11,7 @@ interface StrategyRow {
   displayAlias?: string | null;
   displayName?: string | null;
   paramsHash?: string;
+  strategyRevision?: string;
   timeframe?: string;
   description?: string;
 }
@@ -85,13 +86,14 @@ export function BacktestStrategyManageDrawer({
         body: JSON.stringify({
           action: "rename_display",
           id,
+          expectedStrategyRevision: current?.strategyRevision,
           displayAlias: next.trim(),
           displayName: next.trim(),
         }),
       });
       const json = await res.json();
       setMessage(json.ok ? "표시 이름을 저장했습니다." : (json.error ?? "실패"));
-      if (json.ok) await refresh();
+      if (json.ok || res.status === 409) await refresh();
     } finally {
       setBusyId(null);
     }

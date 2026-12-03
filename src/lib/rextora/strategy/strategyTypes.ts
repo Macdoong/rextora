@@ -1,4 +1,5 @@
 import type { StrategyExecutionProvenance } from "./strategyExecutionProvenance";
+import type { StrategyKind } from "./definition/types";
 
 export type StrategySourceStatus =
   | "locked_file"
@@ -62,6 +63,8 @@ export type StrategyTimeframe = "1m" | "3m" | "5m" | "15m" | "1h" | "unknown";
 
 export interface StoredStrategy {
   id: string;
+  /** API-only optimistic concurrency token; never persisted and not part of strategy identity. */
+  strategyRevision?: string;
   name: string;
   /**
    * Operator-facing alias (e.g. "Z11 · 변동성 돌파 · 공격형").
@@ -76,6 +79,15 @@ export interface StoredStrategy {
     from: string | null;
     to: string | null;
     field: "displayAlias" | "displayName" | "name";
+    /** Hash-only proof binding an agent rename receipt to this persisted transition. */
+    operationFingerprint?: string;
+  }>;
+  /** Bounded proof for recovering an approved archive/restore receipt after process loss. */
+  libraryArchiveAudit?: Array<{
+    at: string;
+    archived: boolean;
+    /** Hash-only binding; raw idempotency keys are never persisted. */
+    operationFingerprint: string;
   }>;
   description: string;
   type: string;
@@ -129,9 +141,39 @@ export interface StrategyIndexFile {
     strategyHash?: string;
     locked: boolean;
     paperActive: boolean;
+    /** Candidate eligibility mirror; optional for indexes written before this field existed. */
+    liveEligible?: boolean;
     liveActive: boolean;
     file: string;
   }>;
+}
+
+/** Resolve persisted strategy identity without coercing unknown families to SAFE. */
+export function resolveStoredStrategyKind(
+  strategy: StoredStrategy & { strategyType?: unknown; definition?: unknown },
+): StrategyKind | null {
+  const storedKind = strategy.strategyType;
+  const definition = strategy.definition &&
+      typeof strategy.definition === "object" &&
+      !Array.isArray(strategy.definition)
+    ? strategy.definition as { strategyType?: unknown }
+    : null;
+  const definitionKind = definition?.strategyType;
+  const isKnownKind = (value: unknown): value is StrategyKind =>
+    value === "safe_params" || value === "condition_builder";
+
+  if (storedKind != null && !isKnownKind(storedKind)) return null;
+  if (definitionKind != null && !isKnownKind(definitionKind)) return null;
+  if (
+    isKnownKind(storedKind) && isKnownKind(definitionKind) &&
+    storedKind !== definitionKind
+  ) return null;
+
+  return isKnownKind(storedKind)
+    ? storedKind
+    : isKnownKind(definitionKind)
+      ? definitionKind
+      : "safe_params";
 }
 
 export interface SafeV44StrategyMetadata {

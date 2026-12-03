@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createSearchJob,
   createStrategySearchCandidateId,
@@ -155,6 +155,50 @@ describe("strategySearch jobStore", () => {
     expect(cancelled.finishedAt).toBeTruthy();
   });
 
+  it("bounds persisted retries for failed jobs while leaving exhausted jobs failed", () => {
+    const root = makeTempRoot();
+    const job = createSearchJob(sampleConfig(), { rootDir: root });
+    const opts = { rootDir: root };
+
+    for (let retry = 1; retry <= 3; retry += 1) {
+      markSearchJobRunning(job.id, opts);
+      markSearchJobFailed(job.id, `temporary engine failure ${retry}`, opts);
+      const resumed = resumeSearchJob(job.id, opts);
+      expect(resumed).toMatchObject({ status: "queued", failureRetryCount: retry });
+    }
+
+    markSearchJobRunning(job.id, opts);
+    markSearchJobFailed(job.id, "temporary engine failure after retry budget", opts);
+    expect(() => resumeSearchJob(job.id, opts)).toThrow(/maximum.*retry|최대.*재시도/i);
+    expect(getSearchJob(job.id, opts)).toMatchObject({
+      status: "failed",
+      failureRetryCount: 3,
+      failureMessage: "temporary engine failure after retry budget",
+    });
+  });
+
+  it("serializes concurrent retries at the remaining budget boundary", async () => {
+    const root = makeTempRoot();
+    const job = createSearchJob(sampleConfig(), { rootDir: root });
+    const opts = { rootDir: root };
+
+    for (let retry = 0; retry < 2; retry += 1) {
+      markSearchJobRunning(job.id, opts);
+      markSearchJobFailed(job.id, `temporary failure ${retry}`, opts);
+      resumeSearchJob(job.id, opts);
+    }
+    markSearchJobRunning(job.id, opts);
+    markSearchJobFailed(job.id, "last retryable failure", opts);
+
+    const outcomes = await Promise.allSettled([
+      Promise.resolve().then(() => resumeSearchJob(job.id, opts)),
+      Promise.resolve().then(() => resumeSearchJob(job.id, opts)),
+    ]);
+    expect(outcomes.filter((outcome) => outcome.status === "fulfilled")).toHaveLength(1);
+    expect(outcomes.filter((outcome) => outcome.status === "rejected")).toHaveLength(1);
+    expect(getSearchJob(job.id, opts)).toMatchObject({ status: "queued", failureRetryCount: 3 });
+  });
+
   it("rejects invalid status transitions", () => {
     const root = makeTempRoot();
     const job = createSearchJob(sampleConfig(), { rootDir: root });
@@ -206,6 +250,28 @@ describe("strategySearch jobStore", () => {
     expect(() =>
       saveSearchTrial({ ...trial, score: 99 }, opts),
     ).toThrow(/different contents/);
+  });
+
+  it("fails closed when a trial file identity disagrees with its job folder or filename", () => {
+    const root = makeTempRoot();
+    const job = createSearchJob(sampleConfig(), { rootDir: root });
+    const opts = { rootDir: root };
+    saveSearchTrial(sampleTrial(job.id, 0), opts);
+    const trialPath = path.join(root, "trials", job.id, "00000000.json");
+
+    fs.writeFileSync(trialPath, JSON.stringify({
+      ...sampleTrial(job.id, 0),
+      jobId: createStrategySearchJobId(),
+    }));
+    expect(getSearchTrial(job.id, 0, opts)).toBeNull();
+    expect(listSearchTrials(job.id, opts)).toEqual([]);
+
+    fs.writeFileSync(trialPath, JSON.stringify({
+      ...sampleTrial(job.id, 1),
+      iteration: 1,
+    }));
+    expect(getSearchTrial(job.id, 0, opts)).toBeNull();
+    expect(listSearchTrials(job.id, opts)).toEqual([]);
   });
 
   it("persists failed jobs with failure message", () => {
@@ -275,6 +341,37 @@ describe("strategySearch jobStore", () => {
 });
 
 describe("strategySearch recoverable persistence", () => {
+  it("does not lose an in-flight write when a reader recovers the old target", () => {
+    const root = makeTempRoot();
+    const opts = { rootDir: root };
+    const job = createSearchJob(sampleConfig(), opts);
+    const target = path.join(root, "jobs", `${job.id}.json`);
+    const backup = `${target}.bak`;
+    const originalRename = fs.renameSync.bind(fs);
+    let overlapped = false;
+    const renameSpy = vi.spyOn(fs, "renameSync").mockImplementation((...args) => {
+      const [from, to] = args;
+      if (!overlapped && String(from) === target && String(to) === backup) {
+        overlapped = true;
+        // Simulate another process reading after the new payload is flushed,
+        // but before the old target is moved to its backup.
+        expect(getSearchJob(job.id, opts)?.status).toBe("queued");
+      }
+      return originalRename(...args);
+    });
+
+    try {
+      expect(() => markSearchJobRunning(job.id, opts)).not.toThrow();
+    } finally {
+      renameSpy.mockRestore();
+    }
+
+    expect(overlapped).toBe(true);
+    expect(getSearchJob(job.id, opts)?.status).toBe("running");
+    expect(fs.existsSync(target)).toBe(true);
+    expect(fs.existsSync(backup)).toBe(false);
+  });
+
   it("keeps valid target authoritative and removes stale .tmp", () => {
     const root = makeTempRoot();
     const opts = { rootDir: root };

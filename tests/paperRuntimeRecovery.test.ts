@@ -8,15 +8,17 @@ import path from "node:path";
 import {
   createStrategy,
   ensureStrategyStore,
+  getStrategyById,
   setPaperActiveStrategy,
 } from "../src/lib/rextora/strategy/strategyStore";
 import { installIsolatedStrategyStore } from "./helpers/isolatedStrategyStore";
 import {
+  activatePaperSession,
   applyActivePaperSessionRealizedPnl,
-  createPaperSession,
   failPaperSession,
   getPaperSession,
   pausePaperSession,
+  preparePaperSession,
   stopPaperSession,
   type PaperSession,
 } from "../src/lib/rextora/paper/paperSessionStore";
@@ -56,6 +58,7 @@ function session(partial: Partial<PaperSession> & Pick<PaperSession, "id" | "sta
   return {
     schemaVersion: 2,
     sessionId: partial.id,
+    ownerUserId: "paper-session-owner",
     strategyHash: "hash",
     paramsHash: "params",
     sourceParamsHash: null,
@@ -100,7 +103,11 @@ function mockDeps(
     getBootMode: () => "PAPER",
     getSettings: () => paperOff,
     isRuntimeActive: () => false,
-    getStrategy: (id) => ({ id }),
+    getStrategy: (id) => ({
+      id,
+      ownerUserId: current?.ownerUserId ?? null,
+      strategyHash: current?.strategyHash ?? null,
+    }),
     listSessions: () => sessions,
     getCurrent: () => current,
     getExecutable: () => (current?.status === "active" ? current : null),
@@ -118,6 +125,93 @@ describe("evaluatePaperRuntimeRecovery (mocked)", () => {
       reason: "active",
       sessionId: "ps_run",
       strategyId: "strat_a",
+    });
+  });
+
+  it("does not restore an active Paper session when its strategy belongs to another owner", async () => {
+    const active = session({
+      id: "ps_owner_mismatch",
+      status: "active",
+      strategyId: "strat_other_owner",
+      ownerUserId: "paper-session-owner",
+    });
+    let startCalls = 0;
+    const result = await recoverPaperRuntimeAfterBoot(undefined, mockDeps(active, {
+      getStrategy: (id) => ({ id, ownerUserId: "different-strategy-owner" }),
+      startPaperRuntime: async () => {
+        startCalls += 1;
+        return { ok: true };
+      },
+    }));
+
+    expect(result).toMatchObject({
+      action: "skipped",
+      reason: "strategy_owner_mismatch",
+      sessionId: active.id,
+    });
+    expect(startCalls).toBe(0);
+  });
+
+  it("does not restore an active Paper session when the canonical strategy hash has drifted", async () => {
+    const active = session({
+      id: "ps_hash_mismatch",
+      status: "active",
+      strategyId: "strat_hash_mismatch",
+      strategyHash: "session-strategy-hash",
+    });
+    let startCalls = 0;
+    const result = await recoverPaperRuntimeAfterBoot(undefined, mockDeps(active, {
+      getStrategy: (id) => ({
+        id,
+        ownerUserId: active.ownerUserId,
+        strategyHash: "different-canonical-strategy-hash",
+      }),
+      startPaperRuntime: async () => {
+        startCalls += 1;
+        return { ok: true };
+      },
+    }));
+
+    expect(result).toMatchObject({
+      action: "skipped",
+      reason: "strategy_hash_mismatch",
+      sessionId: active.id,
+    });
+    expect(startCalls).toBe(0);
+  });
+
+  it("does not auto-restore a legacy active session with unresolved ownership", () => {
+    const active = session({
+      id: "ps_ownerless",
+      status: "active",
+      strategyId: "strat_ownerless",
+      ownerUserId: null,
+    });
+    expect(evaluatePaperRuntimeRecovery(undefined, mockDeps(active))).toMatchObject({
+      action: "skipped",
+      reason: "session_owner_unverified",
+      sessionId: active.id,
+    });
+  });
+
+  it("allows a user-owned session to restore its globally locked baseline strategy", () => {
+    const active = session({
+      id: "ps_locked_baseline",
+      status: "active",
+      strategyId: "safe_locked_strategy",
+      ownerUserId: "paper-session-owner",
+    });
+    expect(evaluatePaperRuntimeRecovery(undefined, mockDeps(active, {
+      getStrategy: (id) => ({
+        id,
+        ownerUserId: null,
+        locked: true,
+        strategyHash: active.strategyHash,
+      }),
+    }))).toMatchObject({
+      action: "resumed",
+      reason: "active",
+      sessionId: active.id,
     });
   });
 
@@ -233,11 +327,29 @@ describe("recoverPaperRuntimeAfterBoot", () => {
 
   const storeOpts = () => ({ rootDir });
 
+  function createOwnedActiveSession() {
+    const prepared = preparePaperSession(
+      { strategyId, ownerUserId: "paper-recovery-owner" },
+      storeOpts(),
+    );
+    return activatePaperSession(prepared.id, storeOpts());
+  }
+
   function recoveryDeps(extra: PaperRuntimeRecoveryDeps = {}): PaperRuntimeRecoveryDeps {
     return {
       getBootMode: () => "PAPER",
       getSettings: () => paperOff,
-      getStrategy: (id) => ({ id }),
+      getStrategy: (id) => {
+        const strategy = getStrategyById(id);
+        return strategy
+          ? {
+              id: strategy.id,
+              ownerUserId: strategy.ownerUserId,
+              locked: strategy.locked,
+              strategyHash: strategy.strategyHash,
+            }
+          : null;
+      },
       startPaperRuntime: async () => {
         startCount += 1;
         if (!hasScheduledTask(PAPER_SCAN_TASK_ID)) {
@@ -255,7 +367,12 @@ describe("recoverPaperRuntimeAfterBoot", () => {
     const iso = installIsolatedStrategyStore();
     cleanupStrategies = iso.cleanup;
     ensureStrategyStore();
-    const copy = createStrategy({ name: "paper_recovery_test", timeframe: "15m" });
+    const copy = createStrategy({
+      name: "paper_recovery_test",
+      timeframe: "15m",
+      strategyType: "safe_params",
+      ownerUserId: "paper-recovery-owner",
+    });
     strategyId = copy.id;
     setPaperActiveStrategy(strategyId);
     rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "rextora-paper-recovery-"));
@@ -283,7 +400,7 @@ describe("recoverPaperRuntimeAfterBoot", () => {
   });
 
   it("1. persisted RUNNING/active session resumes the same session", async () => {
-    const created = createPaperSession({ strategyId }, storeOpts());
+    const created = createOwnedActiveSession();
     const result = await recoverPaperRuntimeAfterBoot(storeOpts(), recoveryDeps());
     expect(result.action).toBe("resumed");
     expect(result.sessionId).toBe(created.id);
@@ -293,7 +410,7 @@ describe("recoverPaperRuntimeAfterBoot", () => {
   });
 
   it("2. PAUSED does not resume", async () => {
-    const created = createPaperSession({ strategyId }, storeOpts());
+    const created = createOwnedActiveSession();
     pausePaperSession(created.id, storeOpts());
     const result = await recoverPaperRuntimeAfterBoot(storeOpts(), recoveryDeps());
     expect(result).toMatchObject({ action: "skipped", reason: "paused" });
@@ -303,7 +420,7 @@ describe("recoverPaperRuntimeAfterBoot", () => {
   });
 
   it("3. STOPPED does not resume", async () => {
-    const created = createPaperSession({ strategyId }, storeOpts());
+    const created = createOwnedActiveSession();
     stopPaperSession(created.id, storeOpts());
     const result = await recoverPaperRuntimeAfterBoot(storeOpts(), recoveryDeps());
     expect(result).toMatchObject({ action: "skipped", reason: "stopped" });
@@ -311,7 +428,7 @@ describe("recoverPaperRuntimeAfterBoot", () => {
   });
 
   it("4. COMPLETED equivalent (stopped) does not resume", async () => {
-    const created = createPaperSession({ strategyId }, storeOpts());
+    const created = createOwnedActiveSession();
     stopPaperSession(created.id, storeOpts(), "completed");
     const result = await recoverPaperRuntimeAfterBoot(storeOpts(), recoveryDeps());
     expect(result.action).toBe("skipped");
@@ -325,7 +442,7 @@ describe("recoverPaperRuntimeAfterBoot", () => {
   });
 
   it("6. two recovery calls create one scheduler only", async () => {
-    createPaperSession({ strategyId }, storeOpts());
+    createOwnedActiveSession();
     const first = await recoverPaperRuntimeAfterBoot(storeOpts(), recoveryDeps());
     const second = await recoverPaperRuntimeAfterBoot(storeOpts(), recoveryDeps());
     expect(first.action).toBe("resumed");
@@ -335,7 +452,7 @@ describe("recoverPaperRuntimeAfterBoot", () => {
   });
 
   it("7. runtime already running is a no-op", async () => {
-    createPaperSession({ strategyId }, storeOpts());
+    createOwnedActiveSession();
     scheduleInterval(PAPER_SCAN_TASK_ID, 60_000, () => {});
     setRuntimeState({ running: true, mode: "PAPER" });
     const result = await recoverPaperRuntimeAfterBoot(storeOpts(), recoveryDeps());
@@ -345,7 +462,7 @@ describe("recoverPaperRuntimeAfterBoot", () => {
   });
 
   it("8. Live flags skip Paper start and never start Live", async () => {
-    createPaperSession({ strategyId }, storeOpts());
+    createOwnedActiveSession();
     const liveStarts: string[] = [];
     const result = await recoverPaperRuntimeAfterBoot(
       storeOpts(),
@@ -377,7 +494,7 @@ describe("recoverPaperRuntimeAfterBoot", () => {
   });
 
   it("9-11. same session, same strategy, capital/trades/PnL preserved", async () => {
-    const created = createPaperSession({ strategyId }, storeOpts());
+    const created = createOwnedActiveSession();
     const withPnl = applyActivePaperSessionRealizedPnl(123.45, storeOpts());
     expect(withPnl?.id).toBe(created.id);
     const before = getPaperSession(created.id, storeOpts())!;
@@ -395,7 +512,7 @@ describe("recoverPaperRuntimeAfterBoot", () => {
   });
 
   it("12-13. Paper effective consecutive-loss 6 and persisted shared 3 stay put", async () => {
-    createPaperSession({ strategyId }, storeOpts());
+    createOwnedActiveSession();
     const persisted = loadRiskState();
     saveRiskState({
       ...persisted,
@@ -417,7 +534,7 @@ describe("recoverPaperRuntimeAfterBoot", () => {
   });
 
   it("14. recovery failure does not throw (boot remains non-fatal)", async () => {
-    createPaperSession({ strategyId }, storeOpts());
+    createOwnedActiveSession();
     const result = await recoverPaperRuntimeAfterBoot(
       storeOpts(),
       recoveryDeps({
@@ -470,14 +587,14 @@ describe("recoverPaperRuntimeAfterBoot", () => {
   });
 
   it("disk recovery no longer safe-pauses an active session", () => {
-    const created = createPaperSession({ strategyId }, storeOpts());
+    const created = createOwnedActiveSession();
     const disk = recoverPaperSessionsAfterRestart(storeOpts());
     expect(disk.safePaused).toEqual([]);
     expect(getPaperSession(created.id, storeOpts())?.status).toBe("active");
   });
 
   it("failed sessions do not resume", async () => {
-    const created = createPaperSession({ strategyId }, storeOpts());
+    const created = createOwnedActiveSession();
     failPaperSession(created.id, "engine boom", storeOpts());
     const result = await recoverPaperRuntimeAfterBoot(storeOpts(), recoveryDeps());
     expect(result.reason).toBe("failed");

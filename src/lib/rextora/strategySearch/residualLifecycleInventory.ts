@@ -297,13 +297,19 @@ export function detectDashboardContradiction(input: {
     completionReason: input.plan?.completionReason ?? null,
     preservedResultCount: input.plan?.qualifiedHashes.length ?? 0,
   });
+  const deadlineReasonWithoutCompletedJob =
+    input.job.status !== "completed" &&
+    ["DEADLINE_REACHED", "MAX_RUNTIME"].includes(input.plan?.completionReason ?? "");
   const pending = isDashboardPendingResearch(candidate);
   const executing = isDashboardExecutingResearch(candidate);
   const attention = isDashboardAttentionResearch(candidate);
-  if (outcome.isPresentedAsCompleted && input.job.status !== "completed") {
+  if (deadlineReasonWithoutCompletedJob ||
+      (outcome.isPresentedAsCompleted && input.job.status !== "completed")) {
     return {
       contradiction: true,
-      reason: "outcome_presents_completed_but_job_not_completed",
+      reason: deadlineReasonWithoutCompletedJob
+        ? "completion_reason_without_completed_job"
+        : "outcome_presents_completed_but_job_not_completed",
     };
   }
   if (pending && outcome.id === "normal_completed") {

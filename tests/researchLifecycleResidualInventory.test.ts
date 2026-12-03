@@ -326,7 +326,7 @@ describe("P2-G1 residual Research lifecycle inventory", () => {
       executionActive: false,
     });
     expect(result.contradiction).toBe(true);
-    expect(result.reason).toBe("outcome_presents_completed_but_job_not_completed");
+    expect(result.reason).toBe("completion_reason_without_completed_job");
   });
 
   it("12. exact disk-only separation", () => {

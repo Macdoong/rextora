@@ -15,6 +15,8 @@ import {
 import { isRetiredSafeId } from "../strategy/retiredSafeBaseline";
 import { listSavedBacktests } from "../backtest/backtestStore";
 import { listPaperSessions } from "../paper/paperSessionStore";
+import type { RextoraRole } from "../auth/authTypes";
+import { canReadOwnedResource, canReadStoredStrategy } from "../auth/searchResourceAccess";
 import {
   DEMO_JOB_ID,
   isDemoBacktestRecord,
@@ -25,6 +27,7 @@ import {
 import { loadFirstRunState } from "./firstRunStateStore";
 
 export type FirstRunMode =
+  | "UNAVAILABLE"
   | "EMPTY"
   | "DEMO_AVAILABLE"
   | "DEMO_ACTIVE"
@@ -34,6 +37,8 @@ export type FirstRunMode =
 
 export interface FirstRunStatus {
   mode: FirstRunMode;
+  evidenceReadStatus: "available" | "unavailable";
+  readErrorSources: Array<"strategy_search" | "strategy_store" | "backtest_store" | "paper_store">;
   runtimeRootExists: boolean;
   hasRealSearchJobs: boolean;
   hasDemoSearchJobs: boolean;
@@ -71,13 +76,19 @@ function dirExists(p: string): boolean {
   }
 }
 
+function isDemoSearchJob(job: ReturnType<typeof listSearchJobs>[number]): boolean {
+  if (isDemoJobId(job.id)) return true;
+  const plan = getSearchPlan(job.id);
+  return isDemoSearchName(plan?.searchName ?? job.config.strategyTemplateId);
+}
+
 export function getFirstRunStatus(): FirstRunStateResult {
   return classifyFirstRunStatus();
 }
 
 export type FirstRunStateResult = FirstRunStatus;
 
-export function classifyFirstRunStatus(): FirstRunStatus {
+export function classifyFirstRunStatus(viewer?: { userId: string; role: RextoraRole } | null): FirstRunStatus {
   const state = loadFirstRunState();
   const root = rextoraDataRoot();
   const runtimeRootExists =
@@ -87,39 +98,59 @@ export function classifyFirstRunStatus(): FirstRunStatus {
     dirExists(path.join(root, "backtests"));
 
   let jobs: ReturnType<typeof listSearchJobs> = [];
+  const readErrorSources: FirstRunStatus["readErrorSources"] = [];
   try {
     jobs = listSearchJobs();
+    if (viewer?.userId) {
+      jobs = jobs.filter((job) =>
+        isDemoSearchJob(job) ||
+        canReadOwnedResource(viewer, job),
+      );
+    }
   } catch {
-    jobs = [];
+    readErrorSources.push("strategy_search");
   }
 
   let strategies: ReturnType<typeof listStrategies> = [];
   try {
     ensureStrategyStore();
     strategies = listStrategies();
+    if (viewer?.userId) {
+      strategies = strategies.filter((strategy) =>
+        isDemoStrategyRecord(strategy) ||
+        (!strategy.locked && canReadStoredStrategy(viewer, strategy)),
+      );
+    }
   } catch {
-    strategies = [];
+    readErrorSources.push("strategy_store");
   }
 
   let backtests: ReturnType<typeof listSavedBacktests> = [];
   try {
-    backtests = listSavedBacktests(100);
+    backtests = listSavedBacktests(100, { strict: true });
+    if (viewer?.userId) {
+      backtests = backtests.filter((backtest) =>
+        isDemoBacktestRecord(backtest) ||
+        canReadOwnedResource(viewer, backtest),
+      );
+    }
   } catch {
-    backtests = [];
+    readErrorSources.push("backtest_store");
   }
 
   let paperSessions: ReturnType<typeof listPaperSessions> = [];
   try {
     paperSessions = listPaperSessions();
+    if (viewer?.userId) {
+      paperSessions = paperSessions.filter((session) =>
+        canReadOwnedResource(viewer, session),
+      );
+    }
   } catch {
-    paperSessions = [];
+    readErrorSources.push("paper_store");
   }
 
-  const demoJobs = jobs.filter((j) => {
-    if (isDemoJobId(j.id)) return true;
-    const plan = getSearchPlan(j.id);
-    return isDemoSearchName(plan?.searchName ?? j.config.strategyTemplateId);
-  });
+  const demoJobs = jobs.filter(isDemoSearchJob);
   const realJobs = jobs.filter((j) => !demoJobs.some((d) => d.id === j.id));
 
   const demoStrategies = strategies.filter((s) =>
@@ -151,7 +182,9 @@ export function classifyFirstRunStatus(): FirstRunStatus {
   const demoInitialized = Boolean(state.demoInitializedAt) || hasDemo;
 
   let mode: FirstRunMode;
-  if (setupCompleted && hasReal && !hasDemo) {
+  if (readErrorSources.length > 0) {
+    mode = "UNAVAILABLE";
+  } else if (setupCompleted && hasReal && !hasDemo) {
     mode = "SETUP_COMPLETE";
   } else if (hasDemo && hasReal) {
     mode = "MIXED";
@@ -175,7 +208,9 @@ export function classifyFirstRunStatus(): FirstRunStatus {
   const demoRunId = state.demoRunId ?? demoBacktests[0]?.id ?? null;
 
   let recommendedAction: FirstRunStatus["recommendedAction"] = "none";
-  if (mode === "EMPTY" || mode === "DEMO_AVAILABLE") {
+  if (mode === "UNAVAILABLE") {
+    recommendedAction = "none";
+  } else if (mode === "EMPTY" || mode === "DEMO_AVAILABLE") {
     recommendedAction = "show_onboarding";
   } else if (mode === "DEMO_ACTIVE") {
     recommendedAction = "continue_demo";
@@ -184,7 +219,11 @@ export function classifyFirstRunStatus(): FirstRunStatus {
   }
 
   const messagesKo: string[] = [];
-  if (mode === "EMPTY" || mode === "DEMO_AVAILABLE") {
+  if (mode === "UNAVAILABLE") {
+    messagesKo.push(
+      "저장된 연구 근거 일부를 읽지 못해 현재 데이터가 비어 있는지 판단할 수 없습니다. 근거를 확인한 뒤 다시 시도하세요.",
+    );
+  } else if (mode === "EMPTY" || mode === "DEMO_AVAILABLE") {
     messagesKo.push(
       "런타임 연구 데이터가 비어 있습니다. 데모로 둘러보거나 실제 전략 탐색을 시작하세요.",
     );
@@ -202,6 +241,8 @@ export function classifyFirstRunStatus(): FirstRunStatus {
 
   return {
     mode,
+    evidenceReadStatus: readErrorSources.length > 0 ? "unavailable" : "available",
+    readErrorSources,
     runtimeRootExists,
     hasRealSearchJobs: realJobs.length > 0,
     hasDemoSearchJobs: demoJobs.length > 0,

@@ -1,7 +1,9 @@
 import { expect, test } from "@playwright/test";
+import { loginAsE2eCeo } from "./e2eAuth";
 
 const routes = [
   "/dashboard",
+  "/ai-desk",
   "/strategy-search",
   "/results",
   "/backtest",
@@ -12,7 +14,7 @@ const routes = [
 
 const lifecycleNavLabels = [
   "전략 탐색",
-  "전략",
+  "탐색 결과",
   "백테스트",
   "모의매매",
   "실전 진입",
@@ -32,6 +34,10 @@ const removedNavLabels = [
 ];
 
 test.describe("Rextora lifecycle smoke", () => {
+  test.beforeEach(async ({ page }) => {
+    await loginAsE2eCeo(page);
+  });
+
   for (const route of routes) {
     test(`renders ${route} with pre-live safety state`, async ({ page }) => {
       await page.goto(route);
@@ -39,10 +45,20 @@ test.describe("Rextora lifecycle smoke", () => {
       await expect(page.getByText("모의 거래").first()).toBeVisible();
       await expect(page.locator("body")).not.toContainText("Application error");
       await expect(page.locator("body")).not.toContainText("Unhandled Runtime Error");
+      if (route === "/ai-desk") {
+        await expect(page.getByTestId("shell-context-stage")).toHaveText("전략 탐색");
+      }
     });
   }
 
-  test("desktop sidebar uses lifecycle-first navigation with supporting destinations", async ({
+  test("AI Desk and comparison workspace use the Research lifecycle stage", async ({ page }) => {
+    await page.goto("/ai-desk");
+    await expect(page.getByTestId("shell-context-stage")).toHaveText("전략 탐색");
+    await page.goto("/strategy-search/compare");
+    await expect(page.getByTestId("shell-context-stage")).toHaveText("전략 탐색");
+  });
+
+  test("desktop sidebar gives AI Desk a distinct primary entry above lifecycle navigation", async ({
     page,
   }) => {
     await page.goto("/dashboard");
@@ -51,6 +67,15 @@ test.describe("Rextora lifecycle smoke", () => {
     await expect(page.getByTestId("shell-lifecycle-navigation")).toBeVisible();
     await expect(page.getByTestId("sidebar-supporting-nav")).toBeVisible();
 
+    const aiDeskNavigation = page.getByTestId("sidebar-ai-desk-nav");
+    await expect(aiDeskNavigation).toBeVisible();
+    await expect(aiDeskNavigation.getByText("AI Desk", { exact: true })).toBeVisible();
+    const aiDeskPrecedesLifecycle = await aiDeskNavigation.evaluate((element) => {
+      const lifecycle = document.querySelector('[data-testid="sidebar-lifecycle-nav"]');
+      return Boolean(lifecycle && (element.compareDocumentPosition(lifecycle) & Node.DOCUMENT_POSITION_FOLLOWING));
+    });
+    expect(aiDeskPrecedesLifecycle).toBe(true);
+
     for (const label of lifecycleNavLabels) {
       await expect(
         page.getByTestId("shell-lifecycle-navigation").getByText(label, {
@@ -58,6 +83,10 @@ test.describe("Rextora lifecycle smoke", () => {
         }),
       ).toBeVisible();
     }
+
+    const expertSearch = page.getByTestId("shell-lifecycle-nav-research");
+    await expect(expertSearch).toBeVisible();
+    await expect(expertSearch).toHaveAttribute("href", "/strategy-search");
 
     for (const label of supportingNavLabels) {
       await expect(
@@ -73,6 +102,48 @@ test.describe("Rextora lifecycle smoke", () => {
     for (const label of removedNavLabels) {
       await expect(page.getByTestId("main-nav").getByText(label, { exact: true })).toHaveCount(0);
     }
+  });
+
+  test("authenticated root opens the AI Desk workspace", async ({ page }) => {
+    await page.goto("/");
+    await expect(page).toHaveURL(/\/ai-desk$/);
+    await expect(page.getByRole("heading", { name: "AI Desk" })).toBeVisible();
+    await expect(page.getByRole("region", { name: "AI 연구 워크스페이스" })).toBeVisible();
+  });
+
+  test("AI Desk shows persisted mission status by default and keeps the disclosure responsive", async ({ page }) => {
+    for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844 }]) {
+      await page.setViewportSize(viewport);
+      await page.goto("/ai-desk");
+
+      const workspace = page.getByTestId("dashboard-agent-workspace");
+      const toggle = workspace.getByTestId("agent-details-toggle");
+      await expect(toggle).toHaveAttribute("aria-expanded", "true");
+      await expect(toggle).toHaveAttribute("aria-controls", /.+/);
+      await expect(workspace.getByTestId("agent-workspace-panel")).toBeVisible();
+      await expect(workspace.getByTestId("agent-workspace-mission")).toBeVisible();
+
+      await toggle.click();
+      await expect(toggle).toHaveAttribute("aria-expanded", "false");
+      await expect(workspace.getByTestId("agent-workspace-panel")).toBeHidden();
+      await toggle.click();
+      await expect(workspace.getByTestId("agent-workspace-panel")).toBeVisible();
+
+      const widths = await page.evaluate(() => ({
+        viewport: document.documentElement.clientWidth,
+        document: document.documentElement.scrollWidth,
+      }));
+      expect(widths.document).toBeLessThanOrEqual(widths.viewport);
+    }
+  });
+
+  test("mobile bottom navigation makes AI Desk the first primary destination", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/ai-desk");
+    const firstDestination = page.getByTestId("shell-bottom-nav-ai-desk");
+    await expect(firstDestination).toBeVisible();
+    await expect(firstDestination).toHaveAttribute("href", "/ai-desk");
+    await expect(page.getByTestId("shell-bottom-nav-dashboard")).toHaveCount(0);
   });
 
   test("mobile menu preserves seven primary Korean nav items", async ({ page }) => {
@@ -103,69 +174,50 @@ test.describe("Rextora lifecycle smoke", () => {
     await expect(page.getByTestId("lifecycle-dashboard")).toBeVisible({
       timeout: 15_000,
     });
-    await expect(page.getByTestId("dash-start-research")).toBeVisible();
-    await expect(page.getByTestId("dash-open-results")).toBeVisible();
+    const startResearch = page.getByTestId("operator-start-search");
+    await expect(startResearch).toBeVisible();
+    await expect(startResearch).toHaveAttribute("href", "/ai-desk");
+    await expect(startResearch).toHaveText("AI Desk에서 새 연구 시작");
+    await expect(page.getByTestId("dash-research-summary")).toHaveAttribute("href", "/ai-desk");
     await expect(page.getByTestId("dash-current-research")).toBeVisible();
     await expect(page.getByTestId("dash-live-summary")).toBeVisible();
   });
 
-  test("research form keeps expert section collapsed by default", async ({ page }) => {
+  test("research form starts with later expert controls locked", async ({ page }) => {
     await page.goto("/strategy-search");
     await expect(page.getByTestId("strategy-search-create")).toBeVisible({
       timeout: 15_000,
     });
-    await expect(page.getByTestId("ss-market-mode")).toBeVisible();
-    await expect(page.getByTestId("ss-duration")).toBeVisible();
-    await expect(page.getByTestId("ss-max-search")).toBeAttached();
-    await expect(page.getByTestId("ss-max-search")).not.toBeVisible();
-    const advancedLink = page.getByTestId("ss-advanced-settings-link");
-    await expect(advancedLink).toBeVisible();
-    await expect(advancedLink).toHaveAttribute("href", "#ss-section-engine");
-    const expert = page.locator('[data-testid="ss-section-expert"]');
-    await expect(expert).toBeAttached();
+    await expect(page.getByTestId("ss-guided-step-heading")).toHaveText("분석 기준");
+    await expect(page.getByTestId("ss-guided-nav-step-market")).toHaveAttribute("aria-current", "step");
+    await expect(page.getByTestId("ss-guided-nav-step-approach")).toBeDisabled();
     await expect(page.getByTestId("ss-min-winrate")).not.toBeVisible();
-    await expect(page.getByTestId("ss-section-engine")).toBeAttached();
     await expect(page.getByTestId("ss-pattern-order_block")).not.toBeVisible();
-    // Switch to expert so pattern matrix is visible, then prove automatic
-    // selection disables manual family toggles until auto combo is turned off.
-    await page
-      .getByTestId("ss-config-level-control")
-      .getByRole("button", { name: "전문가" })
-      .click();
-    await expect(page.getByTestId("ss-pattern-order_block")).toBeVisible();
-    await expect(page.getByTestId("ss-auto-strategy-combo")).toBeChecked();
-    await expect(page.getByTestId("ss-pattern-toggle-order_block")).toBeDisabled();
-    await expect(page.getByTestId("ss-pattern-matrix-system-managed")).toBeVisible();
-    await page.getByTestId("ss-auto-strategy-combo").uncheck();
-    await expect(page.getByTestId("ss-pattern-toggle-order_block")).toBeEnabled();
-    await expect(page.getByTestId("ss-pattern-toggle-fvg")).toBeEnabled();
-    await expect(page.getByTestId("ss-pattern-toggle-trendline")).toBeEnabled();
-    await expect(
-      page.getByTestId("ss-pattern-toggle-support_resistance"),
-    ).toBeEnabled();
   });
 
-  test("results page shows SAFE baseline and highlights", async ({ page }) => {
+  test("results page shows the decision guide and current result sections", async ({ page }) => {
     await page.goto("/results");
     await expect(page.getByTestId("results-page")).toBeVisible({
       timeout: 15_000,
     });
-    await expect(page.getByTestId("results-safe-baseline")).toBeVisible();
+    await expect(page.getByTestId("results-decision-guide")).toBeVisible();
+    await expect(page.getByTestId("results-journey")).toBeVisible();
+    await expect(page.getByTestId("results-section-nav")).toBeVisible();
+    await page.getByTestId("nav-results-section-library").click();
     await expect(page.getByTestId("results-full-ranking")).toBeVisible();
-    await expect(page.getByTestId("library-toggle")).toHaveAttribute(
-      "aria-expanded",
-      "true",
-    );
+    await expect(page.getByTestId("library-toggle")).toHaveAttribute("aria-expanded", "true");
   });
 
   test("results research history management controls are visible", async ({
     page,
   }) => {
     await page.goto("/results");
+    await page.getByTestId("nav-results-section-history").click();
     await expect(page.getByTestId("results-research-history")).toBeVisible({
       timeout: 15_000,
     });
     await page.getByTestId("history-toggle").click();
+    await page.getByTestId("history-bulk-management").locator("summary").click();
     await expect(page.getByTestId("history-bulk-actions")).toBeVisible();
     await expect(page.getByTestId("history-view-default")).toBeVisible();
     await expect(page.getByTestId("history-view-archived")).toBeVisible();

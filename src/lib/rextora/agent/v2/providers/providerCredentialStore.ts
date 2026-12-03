@@ -7,6 +7,8 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { rextoraDataRoot } from "../../../storage/runtimePaths";
+import { writeAtomicJsonFile } from "../../../storage/atomicJsonWrite";
+import { withAgentSessionWriteLock } from "../session/sessionPersistence";
 import type { AiProviderId, ProviderCredentialRecord } from "./providerTypes";
 
 function secretsDir(): string {
@@ -35,28 +37,45 @@ function ensureSecretsDir(): void {
   }
 }
 
-function resolveMasterKey(): Buffer | null {
+function hasPersistedEncryptedCredentials(): boolean {
+  const record = readRecordForWrite();
+  return Boolean(record.openai || record.gemini);
+}
+
+/** Reads never mint a replacement key; only explicit credential saves may initialize one. */
+function resolveMasterKey(createIfMissing = false): Buffer | null {
   const fromEnv = process.env.REXTORA_SECRETS_MASTER_KEY?.trim();
   if (fromEnv && fromEnv.length >= 32) {
     return crypto.createHash("sha256").update(fromEnv).digest();
   }
-  ensureSecretsDir();
-  const keyPath = masterKeyFile();
-  if (fs.existsSync(keyPath)) {
-    const raw = fs.readFileSync(keyPath, "utf8").trim();
-    if (raw.length >= 32) {
+  return withAgentSessionWriteLock("agent_provider_credentials", () => {
+    const keyPath = masterKeyFile();
+    if (fs.existsSync(keyPath)) {
+      const raw = fs.readFileSync(keyPath, "utf8").trim();
+      if (raw.length < 32) throw new Error("SECURE_STORAGE_KEY_INVALID");
       return crypto.createHash("sha256").update(raw).digest();
     }
-  }
-  // Auto-create local master key (gitignored under data/rextora/).
-  const generated = crypto.randomBytes(48).toString("base64url");
-  fs.writeFileSync(keyPath, generated, { encoding: "utf8", mode: 0o600 });
-  try {
-    fs.chmodSync(keyPath, 0o600);
-  } catch {
-    /* ignore */
-  }
-  return crypto.createHash("sha256").update(generated).digest();
+    if (!createIfMissing) return null;
+    if (hasPersistedEncryptedCredentials()) {
+      throw new Error("SECURE_STORAGE_MASTER_KEY_MISSING");
+    }
+    ensureSecretsDir();
+    // Auto-create local master key (gitignored under data/rextora/).
+    const generated = crypto.randomBytes(48).toString("base64url");
+    const fd = fs.openSync(keyPath, "wx", 0o600);
+    try {
+      fs.writeFileSync(fd, generated, "utf8");
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+    try {
+      fs.chmodSync(keyPath, 0o600);
+    } catch {
+      /* ignore */
+    }
+    return crypto.createHash("sha256").update(generated).digest();
+  }, secretsDir());
 }
 
 export function credentialFingerprint(apiKey: string): string {
@@ -72,8 +91,39 @@ function emptyRecord(): ProviderCredentialRecord {
   };
 }
 
+function isEncryptedCredentialEntry(value: unknown): boolean {
+  if (value === null) return true;
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const entry = value as Record<string, unknown>;
+  return ["ciphertext", "iv", "tag", "fingerprint"].every(
+    (field) => typeof entry[field] === "string" && (entry[field] as string).length > 0,
+  );
+}
+
+/** Mutations must not interpret unreadable persisted credential data as empty. */
+function readRecordForWrite(): ProviderCredentialRecord {
+  const file = credentialsFile();
+  if (!fs.existsSync(file)) return emptyRecord();
+  try {
+    const value = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, unknown>;
+    if (
+      !value ||
+      typeof value !== "object" ||
+      Array.isArray(value) ||
+      value.schemaVersion !== 1 ||
+      typeof value.updatedAt !== "string" ||
+      !isEncryptedCredentialEntry(value.openai) ||
+      !isEncryptedCredentialEntry(value.gemini)
+    ) {
+      throw new Error("invalid record");
+    }
+    return value as unknown as ProviderCredentialRecord;
+  } catch {
+    throw new Error("SECURE_STORAGE_CREDENTIAL_RECORD_INVALID");
+  }
+}
+
 function readRecord(): ProviderCredentialRecord {
-  ensureSecretsDir();
   const file = credentialsFile();
   if (!fs.existsSync(file)) return emptyRecord();
   try {
@@ -87,10 +137,9 @@ function writeRecord(record: ProviderCredentialRecord): void {
   ensureSecretsDir();
   const file = credentialsFile();
   const next = { ...record, updatedAt: new Date().toISOString() };
-  fs.writeFileSync(file, JSON.stringify(next, null, 2), {
-    encoding: "utf8",
-    mode: 0o600,
-  });
+  // The containing directory is private (0700); atomic replacement prevents
+  // readers from observing a truncated secret record during concurrent writes.
+  writeAtomicJsonFile(file, JSON.stringify(next, null, 2));
   try {
     fs.chmodSync(file, 0o600);
   } catch {
@@ -104,7 +153,7 @@ function encrypt(apiKey: string): {
   tag: string;
   fingerprint: string;
 } {
-  const master = resolveMasterKey();
+  const master = resolveMasterKey(true);
   if (!master) {
     throw new Error("SECURE_STORAGE_UNAVAILABLE");
   }
@@ -166,19 +215,23 @@ export function saveProviderCredential(
   if (provider === "openai" && ![...trimmed].every((c) => c.charCodeAt(0) <= 127)) {
     throw new Error("INVALID_API_KEY");
   }
-  const sealed = encrypt(trimmed);
-  const record = readRecord();
-  record[provider] = sealed;
-  writeRecord(record);
-  return { fingerprint: sealed.fingerprint };
+  return withAgentSessionWriteLock("agent_provider_credentials", () => {
+    const sealed = encrypt(trimmed);
+    const record = readRecordForWrite();
+    record[provider] = sealed;
+    writeRecord(record);
+    return { fingerprint: sealed.fingerprint };
+  }, secretsDir());
 }
 
 export function deleteProviderCredential(provider: AiProviderId): boolean {
-  const record = readRecord();
-  if (!record[provider]) return false;
-  record[provider] = null;
-  writeRecord(record);
-  return true;
+  return withAgentSessionWriteLock("agent_provider_credentials", () => {
+    const record = readRecordForWrite();
+    if (!record[provider]) return false;
+    record[provider] = null;
+    writeRecord(record);
+    return true;
+  }, secretsDir());
 }
 
 /**
@@ -210,8 +263,20 @@ export function resolveProviderApiKey(provider: AiProviderId): string | undefine
 export function describeProviderCredentialIssue(
   provider: AiProviderId,
 ): string | null {
-  if (hasStoredCredential(provider) && resolveProviderApiKey(provider)) {
-    return null;
+  let record: ProviderCredentialRecord;
+  try {
+    record = readRecordForWrite();
+  } catch {
+    return "저장된 AI 공급자 인증 정보를 읽지 못했습니다. 기존 저장 데이터는 보존되었습니다.";
+  }
+  const stored = record[provider];
+  if (stored) {
+    try {
+      if (decrypt(stored)?.trim()) return null;
+    } catch {
+      // Keep the settings read usable while reporting an actionable, sanitized issue.
+    }
+    return "저장된 AI 공급자 인증 정보를 복호화하지 못했습니다. 암호화 마스터 키를 확인하세요.";
   }
   if (provider === "openai") {
     const key = process.env.OPENAI_API_KEY?.trim();

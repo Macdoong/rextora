@@ -8,6 +8,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as backtestEngine from "../src/lib/rextora/backtest/backtestEngine";
 import * as binanceReadOnly from "../src/lib/rextora/binance/binanceReadOnlyService";
+import { getKlinesRange } from "../src/lib/rextora/binance/binanceReadOnlyService";
 import {
   BACKTEST_DATA_COVERAGE_INSUFFICIENT,
   calculateBacktestDataCoverage,
@@ -20,6 +21,7 @@ import {
 import { runConfiguredBacktest } from "../src/lib/rextora/backtest/backtestRunner";
 import {
   BINANCE_KLINES_PAGE_LIMIT,
+  HistoricalCandleLoadAbortedError,
   loadHistoricalCandles,
 } from "../src/lib/rextora/data/historicalCandleLoader";
 import {
@@ -337,6 +339,64 @@ describe("P3-A4 historical data coverage + grid", () => {
         candles: loaded.candles,
       }).sufficient,
     ).toBe(true);
+  });
+
+  it("stops paginated read-only loading when the owning job aborts", async () => {
+    const controller = new AbortController();
+    await expect(
+      loadHistoricalCandles({
+        symbol: "BTCUSDT",
+        timeframe: "15m",
+        fromOpenTime: T0,
+        toOpenTime: T0 + 10 * INTERVAL_15M,
+        signal: controller.signal,
+        fetchPage: (async () => {
+          controller.abort();
+          return {
+            ok: false,
+            configured: false,
+            serviceState: "read-only",
+            source: "Binance public market data",
+            message: "request aborted",
+          };
+        }) as never,
+      }),
+    ).rejects.toBeInstanceOf(HistoricalCandleLoadAbortedError);
+  });
+
+  it("does not retry a read-only Binance page after its owner aborts", async () => {
+    const controller = new AbortController();
+    let fetchCalls = 0;
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(
+      (async (_input, init) => {
+        fetchCalls += 1;
+        return new Promise<Response>((_resolve, reject) => {
+          const signal = init?.signal;
+          if (signal?.aborted) {
+            reject(new Error("aborted before fetch"));
+            return;
+          }
+          signal?.addEventListener("abort", () => reject(new Error("aborted")), {
+            once: true,
+          });
+          controller.abort();
+        });
+      }) as typeof fetch,
+    );
+    try {
+      const result = await getKlinesRange(
+        "BTCUSDT",
+        "15m",
+        10,
+        T0,
+        T0 + INTERVAL_15M,
+        controller.signal,
+      );
+      expect(result.ok).toBe(false);
+      expect(fetchCalls).toBe(1);
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 
   it("34. production records unchanged / 37. SAFE unchanged", () => {

@@ -4,6 +4,7 @@
  */
 
 import { getProviderKey } from "../providerConfig";
+import { buildGeminiGenerationConfig } from "../v2/providers/geminiRequestConfig";
 import type { EvidencePackage, LLMProviderAdapter, LLMResult } from "../llmTypes";
 import { buildInterpretationPrompt } from "./promptBuilder";
 
@@ -41,6 +42,17 @@ function normalizeGeminiError(status: number, body: GeminiResponse): string {
   return `Gemini 응답 오류 (${status})`;
 }
 
+function usageFromGemini(body: GeminiResponse) {
+  const usage = body.usageMetadata;
+  return usage
+    ? {
+        input: usage.promptTokenCount ?? null,
+        output: usage.candidatesTokenCount ?? null,
+        total: usage.totalTokenCount ?? null,
+      }
+    : null;
+}
+
 export class GeminiAdapter implements LLMProviderAdapter {
   readonly name = "gemini" as const;
   readonly model: string;
@@ -73,11 +85,11 @@ export class GeminiAdapter implements LLMProviderAdapter {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           contents: [{ role: "user", parts: [{ text: userMessage }] }],
-          generationConfig: {
+          generationConfig: buildGeminiGenerationConfig({
+            model: this.model,
             maxOutputTokens: MAX_OUTPUT_TOKENS,
             temperature: 0.3,
-            thinkingConfig: { thinkingBudget: 0 },
-          },
+          }),
         }),
         signal,
       });
@@ -103,15 +115,16 @@ export class GeminiAdapter implements LLMProviderAdapter {
         errorKo: normalizeGeminiError(response.status, body),
         provider: "gemini",
         retriable: response.status >= 500,
+        usage: usageFromGemini(body),
       };
     }
 
     const text = candidateText(body);
     if (!text) {
-      return { ok: false, errorKo: "Gemini 응답에 텍스트가 없습니다.", provider: "gemini", retriable: false };
+      return { ok: false, errorKo: "Gemini 응답에 텍스트가 없습니다.", provider: "gemini", retriable: false, usage: usageFromGemini(body) };
     }
 
-    const usage = body.usageMetadata;
+    const usage = usageFromGemini(body);
     return {
       ok: true,
       interpretation: {
@@ -119,12 +132,10 @@ export class GeminiAdapter implements LLMProviderAdapter {
         provider: "gemini",
         model: this.model,
         latencyMs,
-        tokens: usage
-          ? {
-              input: usage.promptTokenCount ?? 0,
-              output: usage.candidatesTokenCount ?? 0,
-              total: usage.totalTokenCount ?? 0,
-            }
+        tokens: usage?.input !== null && usage?.input !== undefined &&
+          usage.output !== null && usage.output !== undefined &&
+          usage.total !== null && usage.total !== undefined
+          ? { input: usage.input, output: usage.output, total: usage.total }
           : undefined,
       },
     };
@@ -146,11 +157,11 @@ export class GeminiAdapter implements LLMProviderAdapter {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           contents: [{ role: "user", parts: [{ text: "안녕" }] }],
-          generationConfig: {
+          generationConfig: buildGeminiGenerationConfig({
+            model: this.model,
             maxOutputTokens: 16,
             temperature: 0,
-            thinkingConfig: { thinkingBudget: 0 },
-          },
+          }),
         }),
         signal: controller.signal,
       });
@@ -164,6 +175,7 @@ export class GeminiAdapter implements LLMProviderAdapter {
         model: this.model,
         latencyMs,
         errorKo: ok ? undefined : normalizeGeminiError(response.status, body),
+        usage: usageFromGemini(body),
       };
     } catch (err) {
       clearTimeout(timer);

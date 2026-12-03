@@ -87,7 +87,7 @@ describe("runtimePaths NFT boundary", () => {
     expect(readJsonStore("runtime-boundary.json", null, { ttlMs: 0 })).toEqual({ value: 7 });
   });
 
-  it("keeps Paper risk, provider settings, and provider secret storage under the isolated root", () => {
+  it("keeps Paper and provider settings writes isolated and credential reads non-mutating", () => {
     const productionRisk = path.join(process.cwd(), "data", "rextora", "risk-state.json");
     const productionRiskBefore = fs.existsSync(productionRisk)
       ? fs.readFileSync(productionRisk)
@@ -101,7 +101,7 @@ describe("runtimePaths NFT boundary", () => {
     expect(fs.existsSync(path.join(root, "ai-provider-settings.json"))).toBe(true);
 
     expect(hasStoredCredential("openai")).toBe(false);
-    expect(fs.existsSync(path.join(root, "secrets"))).toBe(true);
+    expect(fs.existsSync(path.join(root, "secrets"))).toBe(false);
     if (productionRiskBefore) {
       expect(fs.readFileSync(productionRisk)).toEqual(productionRiskBefore);
     } else {

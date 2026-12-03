@@ -6,7 +6,10 @@
  * AGENT_V2_REASONING_EMERGENCY_DISABLE / settings.emergencyDisabled hard-stop.
  */
 
-import { isProviderRuntimeActive } from "../providers/providerRuntimeConfig";
+import {
+  isProviderRuntimeActive,
+  isProviderRuntimeEmergencyDisabled,
+} from "../providers/providerRuntimeConfig";
 
 export type ReasoningMode = "disabled" | "shadow" | "enabled";
 
@@ -26,14 +29,15 @@ function envFlag(name: string): boolean {
 }
 
 export function getReasoningConfig(): ReasoningConfig {
+  const emergencyDisabled = isProviderRuntimeEmergencyDisabled();
   const shadow = envFlag("AGENT_V2_REASONING_SHADOW");
   const forceEnabled = envFlag("AGENT_V2_REASONING_ENABLED");
   const runtimeActive = isProviderRuntimeActive();
 
   let mode: ReasoningMode = "disabled";
-  if (runtimeActive || forceEnabled) {
+  if (!emergencyDisabled && (runtimeActive || forceEnabled)) {
     mode = shadow && !forceEnabled ? "shadow" : "enabled";
-  } else if (shadow) {
+  } else if (!emergencyDisabled && shadow) {
     mode = "shadow";
   }
 

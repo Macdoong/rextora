@@ -14,7 +14,7 @@ import {
   evaluateOverfittingEvidence,
   hasRequiredRobustnessEvidence,
 } from "../src/lib/rextora/strategySearch/overfittingEvidence";
-import { evaluateHighlightEligibility } from "../src/lib/rextora/results/eligibility";
+import { evaluateHighlightEligibility, metricStatusKo } from "../src/lib/rextora/results/eligibility";
 import {
   BEGINNER_PRESET_MAP,
   createDefaultOperatorFormState,
@@ -186,6 +186,39 @@ describe("strategy search upgrade — overfitting + results", () => {
     expect(hasRequiredRobustnessEvidence({ overfitting: high })).toBe(false);
   });
 
+  it("does not treat cost stress alone as a low overfitting risk", () => {
+    const stressOnly = evaluateOverfittingEvidence({
+      stressEnabled: true,
+      stressPassed: true,
+      tradeCount: 100,
+      minTradeCount: 10,
+    });
+    expect(stressOnly.overfittingRisk).toBe("unavailable");
+    expect(stressOnly.evidence).toContain("비용 부담 검증 통과");
+    expect(stressOnly.reasons).toContain(
+      "파라미터 안정성 또는 기간 편중을 확인할 직접 증거가 부족합니다.",
+    );
+    expect(hasRequiredRobustnessEvidence({ overfitting: stressOnly })).toBe(false);
+
+    const eligibility = evaluateHighlightEligibility({
+      hasBacktest: true,
+      totalReturn: 0.25,
+      mdd: -0.08,
+      tradeCount: 100,
+      passed: true,
+      hasCostEvidence: true,
+      overfittingInput: {
+        stressEnabled: true,
+        stressPassed: true,
+        tradeCount: 100,
+        minTradeCount: 10,
+      },
+    });
+    expect(eligibility.eligible).toBe(false);
+    expect(eligibility.blockers).toContain("missing_robustness");
+    expect(eligibility.messageKo).toContain("파라미터·기간 안정성 근거를 확인하지 못했습니다");
+  });
+
   it("highest return alone does not guarantee final recommendation", () => {
     const highReturnNoRobust = evaluateHighlightEligibility({
       hasBacktest: true,
@@ -220,6 +253,38 @@ describe("strategy search upgrade — overfitting + results", () => {
       },
     });
     expect(withEvidence.eligible).toBe(true);
+  });
+
+  it("rejects fractional, negative, and unsafe trade counts as invalid evidence", () => {
+    for (const tradeCount of [5.5, -1, Number.MAX_SAFE_INTEGER + 1]) {
+      const eligibility = evaluateHighlightEligibility({
+        hasBacktest: true,
+        totalReturn: 0.12,
+        mdd: -0.08,
+        tradeCount,
+        passed: true,
+        hasCostEvidence: true,
+        strategyId: "strategy-a",
+        strategyHash: "hash-a",
+        overfittingInput: {
+          jitterEnabled: true,
+          jitterPassed: true,
+          stressEnabled: true,
+          stressPassed: true,
+          tradeCount,
+          minTradeCount: 5,
+        },
+      });
+
+      expect(eligibility.eligible).toBe(false);
+      expect(eligibility.blockers).toContain("invalid_metrics");
+      expect(metricStatusKo({
+        hasBacktest: true,
+        totalReturn: 0.12,
+        tradeCount,
+        passed: true,
+      })).toBe("계산 불가");
+    }
   });
 });
 

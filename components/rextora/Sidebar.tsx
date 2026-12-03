@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
@@ -107,6 +107,9 @@ export function Sidebar() {
   const pathname = usePathname();
   const { role } = useAuth();
   const [menuOpen, setMenuOpen] = useState(false);
+  const mobileDrawerRef = useRef<HTMLElement>(null);
+  const fullMenuTriggerRef = useRef<HTMLButtonElement>(null);
+  const previousPathnameRef = useRef(pathname);
   const sidebarNavigationItems = visibleShellNavItems(role);
   const supportingNavItems = sidebarNavigationItems.filter((item) =>
     (V3_OPERATIONS_NAV_IDS as readonly string[]).includes(item.id),
@@ -117,17 +120,53 @@ export function Sidebar() {
   const mobilePrimaryItems = V3_MOBILE_PRIMARY_NAV_IDS.map((id) =>
     sidebarNavigationItems.find((item) => item.id === id),
   ).filter((item): item is ShellNavigationItem => item != null);
+  const agentDeskItem = sidebarNavigationItems.find((item) => item.id === "ai-desk");
 
   useEffect(() => {
-    setMenuOpen(false);
-  }, [pathname]);
+    if (previousPathnameRef.current === pathname) return;
+    previousPathnameRef.current = pathname;
+    if (!menuOpen) return;
+    const closeFrame = window.requestAnimationFrame(() => {
+      setMenuOpen(false);
+      fullMenuTriggerRef.current?.focus();
+    });
+    return () => window.cancelAnimationFrame(closeFrame);
+  }, [menuOpen, pathname]);
 
   useEffect(() => {
     if (!menuOpen) return;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
+    mobileDrawerRef.current
+      ?.querySelector<HTMLElement>('a[href], button:not(:disabled), [tabindex]:not([tabindex="-1"])')
+      ?.focus();
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setMenuOpen(false);
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setMenuOpen(false);
+        window.requestAnimationFrame(() => fullMenuTriggerRef.current?.focus());
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const drawer = mobileDrawerRef.current;
+      if (!drawer) return;
+      const focusable = Array.from(drawer.querySelectorAll<HTMLElement>(
+        'a[href], button:not(:disabled), [tabindex]:not([tabindex="-1"])',
+      )).filter((element) => element.getClientRects().length > 0);
+      if (focusable.length === 0) {
+        event.preventDefault();
+        drawer.focus();
+        return;
+      }
+      const first = focusable[0]!;
+      const last = focusable[focusable.length - 1]!;
+      if (event.shiftKey && (document.activeElement === first || !drawer.contains(document.activeElement))) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && (document.activeElement === last || !drawer.contains(document.activeElement))) {
+        event.preventDefault();
+        first.focus();
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => {
@@ -175,11 +214,25 @@ export function Sidebar() {
           </p>
         </section>
 
-        <div
+        <nav
+          aria-label="주요 메뉴"
           className="rextora-sidebar-nav"
           data-testid="main-nav"
           data-navigation-group={sidebarNavigationGroups[0]?.id}
         >
+          {agentDeskItem ? (
+            <section
+              className="rextora-sidebar-agent-entry"
+              data-testid="sidebar-ai-desk-nav"
+              aria-label="AI Desk"
+            >
+              <SidebarNavLink
+                item={agentDeskItem}
+                pathname={pathname}
+                variant="desktop"
+              />
+            </section>
+          ) : null}
           <section
             className="rextora-sidebar-lifecycle"
             data-testid="sidebar-lifecycle-nav"
@@ -208,7 +261,7 @@ export function Sidebar() {
               ))}
             </div>
           </section>
-        </div>
+        </nav>
 
         <footer className="rextora-sidebar-footer v3-shell-account-wrap">
           <AuthIdentity />
@@ -218,7 +271,7 @@ export function Sidebar() {
       <div className="rextora-mobile-header v3-shell-compact-top sticky top-0 z-40 min-[1180px]:hidden">
         <div className="v3-shell-compact-top-row">
           <Link
-            href="/dashboard"
+            href="/ai-desk"
             className="v3-shell-compact-brand flex min-h-11 items-center"
           >
             <Image
@@ -247,10 +300,14 @@ export function Sidebar() {
       ) : null}
 
       <aside
+        ref={mobileDrawerRef}
         id="rextora-mobile-drawer"
         className="v3-shell-mobile-drawer"
         data-testid="mobile-nav"
         data-open={menuOpen ? "true" : "false"}
+        role="dialog"
+        aria-modal="true"
+        aria-label="전체 메뉴"
         data-navigation-group={sidebarNavigationGroups[0]?.id}
         hidden={!menuOpen}
       >
@@ -270,36 +327,61 @@ export function Sidebar() {
             <ModeBadge />
           </div>
         </section>
-        <div className="v3-shell-mobile-drawer-nav">
-          <section aria-label="전략 검증">
-            <p className="rextora-sidebar-section-label">전략 검증</p>
-            <div className="rextora-sidebar-supporting-links">
-              {strategyNavItems.map((item) => (
-                <SidebarNavLink
-                  key={item.href}
-                  item={item}
-                  pathname={pathname}
-                  variant="mobile"
-                  onNavigate={() => setMenuOpen(false)}
-                />
-              ))}
-            </div>
-          </section>
-          <section aria-label="운영">
-            <p className="rextora-sidebar-section-label">운영</p>
-            <div className="rextora-sidebar-supporting-links">
-              {supportingNavItems.map((item) => (
-                <SidebarNavLink
-                  key={item.href}
-                  item={item}
-                  pathname={pathname}
-                  variant="mobile"
-                  onNavigate={() => setMenuOpen(false)}
-                />
-              ))}
-            </div>
-          </section>
-        </div>
+        <nav aria-label="전체 메뉴">
+          {agentDeskItem ? (
+            <section
+              className="rextora-sidebar-agent-entry rextora-sidebar-agent-entry--mobile"
+              data-testid="mobile-ai-desk-nav"
+              aria-label="AI Desk"
+            >
+              <SidebarNavLink
+                item={agentDeskItem}
+                pathname={pathname}
+                variant="mobile"
+                onNavigate={() => {
+                  setMenuOpen(false);
+                  window.requestAnimationFrame(() => fullMenuTriggerRef.current?.focus());
+                }}
+              />
+            </section>
+          ) : null}
+          <div className="v3-shell-mobile-drawer-nav">
+            <section aria-label="전략 검증">
+              <p className="rextora-sidebar-section-label">전략 검증</p>
+              <div className="rextora-sidebar-supporting-links">
+                {strategyNavItems.map((item) => (
+                  <SidebarNavLink
+                    key={item.href}
+                    item={item}
+                    pathname={pathname}
+                    variant="mobile"
+                    onNavigate={() => {
+                      setMenuOpen(false);
+                      window.requestAnimationFrame(() => fullMenuTriggerRef.current?.focus());
+                    }}
+                  />
+                ))}
+              </div>
+            </section>
+            <section aria-label="운영">
+              <p className="rextora-sidebar-section-label">운영</p>
+              <div className="rextora-sidebar-supporting-links">
+                {supportingNavItems.map((item) => (
+                  <SidebarNavLink
+                    key={item.href}
+                    item={item}
+                    pathname={pathname}
+                    variant="mobile"
+                    onNavigate={() => {
+                      setMenuOpen(false);
+                      window.requestAnimationFrame(() => fullMenuTriggerRef.current?.focus());
+                    }}
+                  />
+                ))}
+              </div>
+            </section>
+          </div>
+        </nav>
         <footer className="v3-shell-mobile-drawer-footer">
           <AuthIdentity />
         </footer>
@@ -322,6 +404,7 @@ export function Sidebar() {
         ))}
         <button
           type="button"
+          ref={fullMenuTriggerRef}
           className={`v3-shell-bottom-link${menuOpen ? " is-active" : ""}`}
           data-testid="shell-full-menu-open"
           aria-label="전체 메뉴"

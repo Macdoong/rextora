@@ -47,6 +47,35 @@ describe("planning objects (draft only)", () => {
       symbol: "BTCUSDT",
     });
     const paper = buildPaperPlanDraft({ strategyLabel: "SAFE_v44_i4060" });
+    const boundPaper = buildPaperPlanDraft({
+      strategyId: "strategy_candidate_1",
+      strategyHash: "canonical-strategy-hash-1",
+      symbol: "BTCUSDT",
+      timeframe: "15m",
+      backtestRunId: "bt_saved_owner_run_1",
+    });
+    const unboundPaper = buildPaperPlanDraft({
+      strategyId: "strategy_candidate_1",
+    });
+    expect(paper.fields.find((field) => field.key === "evidence")?.value).toMatch(
+      /추천.*독립 검증.*의미하지 않습니다/,
+    );
+    expect(boundPaper.typedCommand).toMatchObject({
+      commandType: "prepare_paper_session",
+      strategyId: "strategy_candidate_1",
+      strategyHash: "canonical-strategy-hash-1",
+      parameters: {
+        strategyHash: "canonical-strategy-hash-1",
+        symbol: "BTCUSDT",
+        timeframe: "15m",
+        backtestRunId: "bt_saved_owner_run_1",
+      },
+    });
+    expect(boundPaper.fields.find((field) => field.key === "backtestEvidence")?.value).toMatch(
+      /저장 실행을 Paper 근거로 연결/,
+    );
+    expect(unboundPaper.typedCommand).toBeNull();
+    expect(unboundPaper.validationOk).toBe(false);
     const risk = buildRiskReviewDraft({
       mdd: "12%",
       totalReturn: "8%",
@@ -70,6 +99,22 @@ describe("planning objects (draft only)", () => {
 
     expect(approval.kind).toBe("approval_draft");
     expect(search.proposedAction.requiresApproval).toBe(true);
+    const scopedBacktest = buildBacktestPlanDraft({
+      strategyId: "strategy_range_test",
+      symbol: "BTCUSDT",
+      timeframe: "15m",
+    });
+    const backtestRange = scopedBacktest.typedCommand?.parameters as {
+      fromOpenTime?: number;
+      toOpenTime?: number;
+    } | undefined;
+    expect(backtestRange?.fromOpenTime).toEqual(expect.any(Number));
+    expect(backtestRange?.toOpenTime).toEqual(expect.any(Number));
+    expect(backtestRange!.fromOpenTime! % 900_000).toBe(0);
+    expect(backtestRange!.toOpenTime! % 900_000).toBe(0);
+    expect(scopedBacktest.fields.find((field) => field.key === "period")?.value).toBe(
+      `${new Date(backtestRange!.fromOpenTime!).toISOString()} ~ ${new Date(backtestRange!.toOpenTime!).toISOString()}`,
+    );
     expect(planDraftToFacts(approval).some((f) => f.labelKo === "실행 여부")).toBe(
       true,
     );
@@ -96,10 +141,28 @@ describe("lifecycle awareness", () => {
     expect(
       inferLifecycleStage([
         fact("최근 백테스트 수", "3개"),
-        fact("모의매매 가능 전략", "1개"),
+        fact("Paper 적용 대상 등록 수", "1개"),
+        fact("활성 Paper 세션", "없음"),
+      ]),
+    ).toBe("backtest_review");
+    expect(
+      inferLifecycleStage([
+        fact("최근 백테스트 수", "3개"),
+        fact("Paper 적용 대상 등록 수", "1개"),
+        fact(
+          "Paper 후보 준비 근거",
+          "전략 자격 · Paper 실행 지원 · 동일 전략 해시의 저장 백테스트 확인",
+        ),
         fact("활성 Paper 세션", "없음"),
       ]),
     ).toBe("paper_ready");
+    expect(
+      inferLifecycleStage([
+        fact("실전 후보 등록 수", "1개"),
+        fact("최근 백테스트 수", "1개"),
+        fact("Paper 적용 대상 등록 수", "1개"),
+      ]),
+    ).not.toBe("live_review");
     expect(LIFECYCLE_NEXT_MILESTONE_KO.paper_ready).toMatch(/모의매매/);
   });
 });
@@ -177,6 +240,7 @@ describe("safety — never execute / never SAFE / never live", () => {
     expect(checkIntentSafety("prepare_search_plan").allowed).toBe(true);
     expect(checkIntentSafety("prepare_backtest_plan").allowed).toBe(true);
     expect(checkIntentSafety("prepare_paper_plan").allowed).toBe(true);
+    expect(checkIntentSafety("research_validation_request").allowed).toBe(true);
     expect(checkIntentSafety("research_workspace").allowed).toBe(true);
     expect(checkIntentSafety("cancel_pending").allowed).toBe(true);
   });

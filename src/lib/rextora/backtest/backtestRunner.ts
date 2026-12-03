@@ -4,6 +4,7 @@ import {
   type OhlcvCandle,
 } from "../data/ohlcvTypes";
 import {
+  HistoricalCandleLoadAbortedError,
   HistoricalCandleLoadError,
   loadHistoricalCandles,
 } from "../data/historicalCandleLoader";
@@ -12,20 +13,28 @@ import {
   getStrategyById,
   updateStrategyLastBacktest,
 } from "../strategy/strategyStore";
-import { runSafeV44Backtest, type BacktestTrade } from "./backtestEngine";
+import { runSafeV44Backtest, runSafeV44BacktestCooperative, type BacktestTrade } from "./backtestEngine";
 import { saveBacktestResult } from "./backtestStore";
 import { saveChartEvidence } from "./chartEvidenceStore";
-import type { BacktestConfig, BacktestReport } from "./backtestTypes";
+import {
+  BACKTEST_ENGINE_VERSION,
+  type BacktestConfig,
+  type BacktestReport,
+} from "./backtestTypes";
 import {
   storedToDefinition,
   type StoredStrategyV1,
 } from "../strategy/definition/bridge";
-import { runConditionBuilderBacktest } from "../strategy/conditionBacktest";
-import { runEventSequenceBacktest } from "../strategy/eventSequenceBacktest";
+import { resolveStoredStrategyKind } from "../strategy/strategyTypes";
+import { runConditionBuilderBacktest, runConditionBuilderBacktestCooperative } from "../strategy/conditionBacktest";
+import { runEventSequenceBacktest, runEventSequenceBacktestCooperative } from "../strategy/eventSequenceBacktest";
+import type { BacktestCooperativeCheckpoint } from "./cooperativeCheckpoint";
 import { EVENT_SEQUENCE_COST_MODEL_EXECUTION_PRICE_V1 } from "../strategy/eventSequenceCostModel";
+import { SLIPPAGE_MODEL_EXECUTION_PRICE_V1 } from "./executionSlippage";
 import { validateEventSequence } from "../strategy/definition/eventSequence";
 import { validateCanonicalDefinition } from "../strategy/definition/validator";
-import { buildBacktestReport } from "./backtestReport";
+import { buildBacktestReport, summarizeStressMetrics } from "./backtestReport";
+import { defaultBacktestOpenTimeRange } from "./backtestDateRange";
 import { computeStrategyHash } from "../strategy/strategyHash";
 import {
   BACKTEST_DATA_COVERAGE_INSUFFICIENT,
@@ -36,6 +45,7 @@ import {
   enrichCostStressRow,
   stampReportCostProvenance,
 } from "./costAssumptions";
+import { BacktestCancellationError } from "./backtestCancellation";
 
 /**
  * Legacy display-sample ceiling (disabled).
@@ -123,6 +133,95 @@ export interface BacktestRunnerResult {
   failedSymbols: string[];
 }
 
+/** Immutable market-data input for replaying one symbol through the canonical engine. */
+export interface BacktestCandleSnapshot {
+  symbol: string;
+  timeframe: string;
+  dataSource: "binance" | "synthetic-test";
+  requestedFrom: string;
+  requestedTo: string;
+  actualFirstCandleTime: string | null;
+  actualLastCandleTime: string | null;
+  intervalMs: number;
+  candles: OhlcvCandle[];
+}
+
+export interface BacktestRunnerOptions {
+  /** Previously persisted inputs keyed by uppercase symbol. */
+  candleSnapshots?: Readonly<Record<string, BacktestCandleSnapshot>>;
+  /** Persist each newly loaded input before any strategy evaluation begins. */
+  onCandleSnapshot?: (snapshot: BacktestCandleSnapshot) => void | Promise<void>;
+  /** Refuse replay if the current canonical strategy no longer matches the run. */
+  expectedStrategyHash?: string;
+  /** Optional async checkpoints for durable job cancellation; omitted for legacy sync runs. */
+  cooperativeCheckpoint?: BacktestCooperativeCheckpoint;
+  /** Abort in-flight historical page requests after owner cancellation. */
+  signal?: AbortSignal;
+}
+
+class BacktestSnapshotCheckpointError extends Error {
+  constructor(cause: unknown) {
+    super("Backtest candle input could not be durably checkpointed", { cause });
+    this.name = "BacktestSnapshotCheckpointError";
+  }
+}
+
+function assertReplaySnapshot(
+  snapshot: BacktestCandleSnapshot,
+  config: BacktestConfig,
+  symbol: string,
+): void {
+  const timeframe = resolveTimeframe(config.timeframe);
+  const defaultRange = defaultBacktestOpenTimeRange(config.timeframe);
+  const expectedFrom = new Date(config.fromOpenTime ?? defaultRange.fromOpenTime).toISOString();
+  const expectedTo = new Date(config.toOpenTime ?? defaultRange.toOpenTime).toISOString();
+  const expectedSource = config.dataMode === "synthetic-test" ? "synthetic-test" : "binance";
+  if (
+    config.fromOpenTime == null || config.toOpenTime == null ||
+    snapshot.symbol !== symbol ||
+    snapshot.timeframe !== config.timeframe ||
+    snapshot.intervalMs !== timeframe.intervalMs ||
+    snapshot.requestedFrom !== expectedFrom ||
+    snapshot.requestedTo !== expectedTo ||
+    !Array.isArray(snapshot.candles) ||
+    snapshot.candles.length === 0 ||
+    snapshot.dataSource !== expectedSource
+  ) {
+    throw new BacktestPipelineError({
+      code: "BACKTEST_INPUT_SNAPSHOT_MISMATCH",
+      userMessage: "저장된 시장 데이터 입력이 이번 백테스트 요청과 일치하지 않습니다.",
+      technicalReason: `snapshot identity mismatch for ${symbol}/${config.timeframe}`,
+    });
+  }
+  let previousOpenTime = -Infinity;
+  for (const candle of snapshot.candles) {
+    if (
+      !Number.isFinite(candle.openTime) || candle.openTime <= previousOpenTime ||
+      !Number.isFinite(candle.open) || !Number.isFinite(candle.high) ||
+      !Number.isFinite(candle.low) || !Number.isFinite(candle.close) ||
+      !Number.isFinite(candle.volume) || candle.volume < 0 ||
+      candle.high < Math.max(candle.open, candle.close) ||
+      candle.low > Math.min(candle.open, candle.close)
+    ) {
+      throw new BacktestPipelineError({
+        code: "BACKTEST_INPUT_SNAPSHOT_INVALID",
+        userMessage: "저장된 시장 데이터 입력을 검증하지 못했습니다.",
+        technicalReason: `invalid candle sequence for ${symbol}`,
+      });
+    }
+    previousOpenTime = candle.openTime;
+  }
+  const first = new Date(snapshot.candles[0]!.openTime).toISOString();
+  const last = new Date(snapshot.candles.at(-1)!.openTime).toISOString();
+  if (snapshot.actualFirstCandleTime !== first || snapshot.actualLastCandleTime !== last) {
+    throw new BacktestPipelineError({
+      code: "BACKTEST_INPUT_SNAPSHOT_INVALID",
+      userMessage: "저장된 시장 데이터 입력을 검증하지 못했습니다.",
+      technicalReason: `snapshot candle range mismatch for ${symbol}`,
+    });
+  }
+}
+
 /**
  * Chart candles must equal the full processed OHLC series.
  * Never downsample / stride / aggregate market history for display.
@@ -138,6 +237,7 @@ function sampleChartCandles(candles: OhlcvCandle[]): {
 async function loadCandlesForSymbol(
   config: BacktestConfig,
   symbol: string,
+  signal?: AbortSignal,
 ): Promise<{
   candles: OhlcvCandle[];
   dataSource: "binance" | "synthetic-test";
@@ -149,8 +249,9 @@ async function loadCandlesForSymbol(
 }> {
   const dataMode = config.dataMode ?? "binance";
   const tf = resolveTimeframe(config.timeframe);
-  const from = config.fromOpenTime ?? Date.now() - 90 * 86_400_000;
-  const to = config.toOpenTime ?? Date.now();
+  const defaultRange = defaultBacktestOpenTimeRange(config.timeframe);
+  const from = config.fromOpenTime ?? defaultRange.fromOpenTime;
+  const to = config.toOpenTime ?? defaultRange.toOpenTime;
   const requestedFrom = new Date(from).toISOString();
   const requestedTo = new Date(to).toISOString();
 
@@ -202,6 +303,7 @@ async function loadCandlesForSymbol(
       timeframe: config.timeframe,
       fromOpenTime: from,
       toOpenTime: to,
+      signal,
     });
     return {
       candles: loaded.candles,
@@ -213,6 +315,9 @@ async function loadCandlesForSymbol(
       intervalMs: loaded.intervalMs,
     };
   } catch (error) {
+    if (error instanceof HistoricalCandleLoadAbortedError) {
+      throw new BacktestCancellationError();
+    }
     if (error instanceof HistoricalCandleLoadError) {
       throw new BacktestPipelineError({
         code: error.code,
@@ -259,6 +364,7 @@ function failedSymbolResult(
 
 export async function runConfiguredBacktest(
   config: BacktestConfig,
+  options: BacktestRunnerOptions = {},
 ): Promise<BacktestRunnerResult> {
   const strategy = getStrategyById(config.strategyId) as
     | StoredStrategyV1
@@ -268,6 +374,25 @@ export async function runConfiguredBacktest(
       code: "STRATEGY_NOT_FOUND",
       userMessage: "전략을 찾을 수 없습니다.",
       technicalReason: `strategyId=${config.strategyId}`,
+    });
+  }
+  const strategyKind = resolveStoredStrategyKind(strategy);
+  if (!strategyKind) {
+    throw new BacktestPipelineError({
+      code: "STRATEGY_TYPE_UNSUPPORTED",
+      userMessage: "저장된 전략 유형이 지원되지 않거나 정의와 일치하지 않아 백테스트를 중단했습니다.",
+      technicalReason: `unsupported or mismatched strategy family for ${config.strategyId}`,
+    });
+  }
+
+  if (
+    options.expectedStrategyHash &&
+    options.expectedStrategyHash !== resolveReportStrategyHash(strategy)
+  ) {
+    throw new BacktestPipelineError({
+      code: "STRATEGY_HASH_MISMATCH",
+      userMessage: "전략 정의가 실행 요청 당시의 버전과 달라 백테스트를 재개할 수 없습니다.",
+      technicalReason: `strategy identity changed for ${config.strategyId}`,
     });
   }
 
@@ -281,7 +406,7 @@ export async function runConfiguredBacktest(
     });
   }
 
-  if (strategy.strategyType === "condition_builder") {
+  if (strategyKind === "condition_builder") {
     const def = storedToDefinition(strategy);
     const v = validateCanonicalDefinition(def);
     if (!v.ok) {
@@ -311,7 +436,47 @@ export async function runConfiguredBacktest(
 
   for (const symbol of symbols) {
     try {
-      const loaded = await loadCandlesForSymbol(config, symbol);
+      await options.cooperativeCheckpoint?.onBarCheckpoint(0);
+      const normalizedSymbol = symbol.toUpperCase();
+      const replaySnapshot = options.candleSnapshots?.[normalizedSymbol];
+      let loaded: Awaited<ReturnType<typeof loadCandlesForSymbol>>;
+      if (replaySnapshot) {
+        assertReplaySnapshot(replaySnapshot, config, normalizedSymbol);
+        loaded = {
+          candles: replaySnapshot.candles.map((candle) => ({ ...candle })),
+          dataSource: replaySnapshot.dataSource,
+          requestedFrom: replaySnapshot.requestedFrom,
+          requestedTo: replaySnapshot.requestedTo,
+          actualFirstCandleTime: replaySnapshot.actualFirstCandleTime,
+          actualLastCandleTime: replaySnapshot.actualLastCandleTime,
+          intervalMs: replaySnapshot.intervalMs,
+        };
+      } else {
+        loaded = await loadCandlesForSymbol(config, symbol, options.signal);
+        await options.cooperativeCheckpoint?.onBarCheckpoint(0);
+        if (options.onCandleSnapshot) {
+          const snapshot: BacktestCandleSnapshot = {
+            symbol: normalizedSymbol,
+            timeframe: config.timeframe,
+            dataSource: loaded.dataSource,
+            requestedFrom: loaded.requestedFrom ?? new Date(
+              config.fromOpenTime ?? defaultBacktestOpenTimeRange(config.timeframe).fromOpenTime,
+            ).toISOString(),
+            requestedTo: loaded.requestedTo ?? new Date(
+              config.toOpenTime ?? defaultBacktestOpenTimeRange(config.timeframe).toOpenTime,
+            ).toISOString(),
+            actualFirstCandleTime: loaded.actualFirstCandleTime,
+            actualLastCandleTime: loaded.actualLastCandleTime,
+            intervalMs: loaded.intervalMs,
+            candles: loaded.candles.map((candle) => ({ ...candle })),
+          };
+          try {
+            await options.onCandleSnapshot(snapshot);
+          } catch (error) {
+            throw new BacktestSnapshotCheckpointError(error);
+          }
+        }
+      }
       const requestedStartMs = Date.parse(loaded.requestedFrom ?? "");
       const requestedEndMs = Date.parse(loaded.requestedTo ?? "");
       const dataCoverage = calculateBacktestDataCoverage({
@@ -380,7 +545,7 @@ export async function runConfiguredBacktest(
                 use_dynamic_leverage: meta.use_dynamic_leverage,
               }
             : null;
-        const es = runEventSequenceBacktest({
+        const eventInput = {
           def,
           symbol,
           candles: loaded.candles,
@@ -393,7 +558,13 @@ export async function runConfiguredBacktest(
           applySpread: config.applySpread,
           spreadRate,
           params: levParams,
-        });
+        };
+        const es = options.cooperativeCheckpoint
+          ? await runEventSequenceBacktestCooperative({
+              ...eventInput,
+              cooperativeCheckpoint: options.cooperativeCheckpoint,
+            })
+          : runEventSequenceBacktest(eventInput);
         resultTrades = es.trades;
         resultEquity = es.equityCurve;
         resultReport = buildBacktestReport({
@@ -421,6 +592,7 @@ export async function runConfiguredBacktest(
           paramsHashVerified: Boolean(strategy.paramsHash),
           feesApplied: true,
           slippageApplied: true,
+          slippageModelVersion: SLIPPAGE_MODEL_EXECUTION_PRICE_V1,
           fundingApplied: config.applyFunding,
           spreadApplied: config.applySpread,
           rejectedSetups: (es.rejectedSetups ?? []).map((r) => ({
@@ -432,15 +604,25 @@ export async function runConfiguredBacktest(
                 : null),
           })),
         });
-      } else if (strategy.strategyType === "condition_builder") {
-        const cb = runConditionBuilderBacktest({
+      } else if (strategyKind === "condition_builder") {
+        const conditionInput = {
           def,
           symbol,
           candles: loaded.candles,
           balance: perSymbolBalance,
           feeRate,
           slippageRate,
-        });
+          fundingRate: config.fundingRate,
+          applyFunding: config.applyFunding,
+          spreadRate,
+          applySpread: config.applySpread,
+        };
+        const cb = options.cooperativeCheckpoint
+          ? await runConditionBuilderBacktestCooperative({
+              ...conditionInput,
+              cooperativeCheckpoint: options.cooperativeCheckpoint,
+            })
+          : runConditionBuilderBacktest(conditionInput);
         resultTrades = cb.trades;
         resultEquity = cb.equityCurve;
         resultReport = buildBacktestReport({
@@ -470,9 +652,10 @@ export async function runConfiguredBacktest(
           slippageApplied: true,
           fundingApplied: config.applyFunding,
           spreadApplied: config.applySpread,
+          executionLimitations: cb.executionLimitations,
         });
       } else {
-        const safe = runSafeV44Backtest({
+        const safeInput = {
           symbol,
           candles: loaded.candles,
           params: {
@@ -496,7 +679,13 @@ export async function runConfiguredBacktest(
           dataSource: loaded.dataSource,
           requestedFrom: loaded.requestedFrom,
           requestedTo: loaded.requestedTo,
-        });
+        };
+        const safe = options.cooperativeCheckpoint
+          ? await runSafeV44BacktestCooperative({
+              ...safeInput,
+              cooperativeCheckpoint: options.cooperativeCheckpoint,
+            })
+          : runSafeV44Backtest(safeInput);
         resultTrades = safe.trades;
         resultEquity = safe.equityCurve;
         resultReport = safe.report;
@@ -505,6 +694,7 @@ export async function runConfiguredBacktest(
       // Cost stress for this symbol
       const stress: NonNullable<BacktestReport["costStress"]> = [];
       for (const mult of multipliers) {
+        await options.cooperativeCheckpoint?.onBarCheckpoint(0);
         const f = config.feeRate * mult;
         const s = config.slippageRate * mult;
         const sp = (config.applySpread ? config.spreadRate : 0) * mult;
@@ -519,7 +709,7 @@ export async function runConfiguredBacktest(
                   use_dynamic_leverage: meta.use_dynamic_leverage,
                 }
               : null;
-          const es = runEventSequenceBacktest({
+          const eventInput = {
             def,
             symbol,
             candles: loaded.candles,
@@ -532,40 +722,68 @@ export async function runConfiguredBacktest(
             applySpread: config.applySpread,
             spreadRate: sp,
             params: levParams,
-          });
+          };
+          const es = options.cooperativeCheckpoint
+            ? await runEventSequenceBacktestCooperative({
+                ...eventInput,
+                cooperativeCheckpoint: options.cooperativeCheckpoint,
+              })
+            : runEventSequenceBacktest(eventInput);
           const totalReturn =
             perSymbolBalance > 0
               ? (es.endingBalance - perSymbolBalance) / perSymbolBalance
               : 0;
+          const performance = summarizeStressMetrics({
+            startingBalance: perSymbolBalance,
+            endingBalance: es.endingBalance,
+            equityCurve: es.equityCurve,
+            trades: es.trades,
+          });
           stress.push({
             multiplier: mult,
             totalReturn: Number(totalReturn.toFixed(6)),
-            mdd: 0,
+            mdd: performance.mdd,
             tradeCount: es.trades.length,
-            negativeMonths: 0,
+            negativeMonths: performance.negativeMonths,
           });
-        } else if (strategy.strategyType === "condition_builder") {
-          const cb = runConditionBuilderBacktest({
+        } else if (strategyKind === "condition_builder") {
+          const conditionInput = {
             def,
             symbol,
             candles: loaded.candles,
             balance: perSymbolBalance,
             feeRate: f,
             slippageRate: s,
-          });
+            fundingRate: config.fundingRate,
+            applyFunding: config.applyFunding,
+            spreadRate: sp,
+            applySpread: config.applySpread,
+          };
+          const cb = options.cooperativeCheckpoint
+            ? await runConditionBuilderBacktestCooperative({
+                ...conditionInput,
+                cooperativeCheckpoint: options.cooperativeCheckpoint,
+              })
+            : runConditionBuilderBacktest(conditionInput);
           const totalReturn =
             perSymbolBalance > 0
               ? (cb.endingBalance - perSymbolBalance) / perSymbolBalance
               : 0;
+          const performance = summarizeStressMetrics({
+            startingBalance: perSymbolBalance,
+            endingBalance: cb.endingBalance,
+            equityCurve: cb.equityCurve,
+            trades: cb.trades,
+          });
           stress.push({
             multiplier: mult,
             totalReturn: Number(totalReturn.toFixed(6)),
-            mdd: 0,
+            mdd: performance.mdd,
             tradeCount: cb.trades.length,
-            negativeMonths: 0,
+            negativeMonths: performance.negativeMonths,
           });
         } else {
-          const safe = runSafeV44Backtest({
+          const safeInput = {
             symbol,
             candles: loaded.candles,
             params: {
@@ -589,7 +807,13 @@ export async function runConfiguredBacktest(
             dataSource: loaded.dataSource,
             requestedFrom: loaded.requestedFrom,
             requestedTo: loaded.requestedTo,
-          });
+          };
+          const safe = options.cooperativeCheckpoint
+            ? await runSafeV44BacktestCooperative({
+                ...safeInput,
+                cooperativeCheckpoint: options.cooperativeCheckpoint,
+              })
+            : runSafeV44Backtest(safeInput);
           stress.push({
             multiplier: mult,
             totalReturn: safe.report.totalReturn,
@@ -602,7 +826,7 @@ export async function runConfiguredBacktest(
         }
       }
       const isSafeEngine =
-        !useEventSequence && strategy.strategyType !== "condition_builder";
+        !useEventSequence && strategyKind !== "condition_builder";
       const stressWithProvenance = stress.map((row) =>
         enrichCostStressRow(row, config, config.costAssumptions),
       );
@@ -634,6 +858,10 @@ export async function runConfiguredBacktest(
         processedCandleCount: loaded.candles.length,
       });
     } catch (error) {
+      if (
+        error instanceof BacktestSnapshotCheckpointError ||
+        error instanceof BacktestCancellationError
+      ) throw error;
       if (
         error instanceof BacktestPipelineError &&
         error.code === BACKTEST_DATA_COVERAGE_INSUFFICIENT
@@ -740,6 +968,9 @@ export async function runConfiguredBacktest(
       costAssumptions: successResults[0].report?.costAssumptions,
       primaryCostAssumptions: successResults[0].report?.primaryCostAssumptions,
       costStress: successResults[0].report?.costStress,
+      executionLimitations: successResults.flatMap(
+        (result) => result.report?.executionLimitations ?? [],
+      ),
     });
     if (config.costAssumptions) {
       combinedReport = stampReportCostProvenance({
@@ -774,11 +1005,17 @@ export async function runConfiguredBacktest(
 
 export async function runAndSaveBacktest(
   config: BacktestConfig,
-  options?: { ownerUserId?: string | null },
+  options?: {
+    ownerUserId?: string | null;
+    agentExecutionRef?: string | null;
+    runnerOptions?: BacktestRunnerOptions;
+    beforePersist?: () => void | Promise<void>;
+  },
 ) {
   const requestedAt = new Date().toISOString();
   const startedAt = new Date().toISOString();
-  const result = await runConfiguredBacktest(config);
+  const result = await runConfiguredBacktest(config, options?.runnerOptions);
+  await options?.beforePersist?.();
   const strategySnapshot = getStrategyById(config.strategyId);
   updateStrategyLastBacktest(config.strategyId, {
     totalReturn: result.report.totalReturn,
@@ -800,11 +1037,12 @@ export async function runAndSaveBacktest(
     requestedAt,
     startedAt,
     completedAt: new Date().toISOString(),
-    engineVersion: "rextora-backtest-1",
+    engineVersion: BACKTEST_ENGINE_VERSION,
     dataVersion: result.report.dataSource ?? null,
     hasChartEvidence: true,
     chartEvidenceSchemaVersion: 1,
     ownerUserId: options?.ownerUserId ?? null,
+    agentExecutionRef: options?.agentExecutionRef ?? null,
   });
   // Sidecar chart evidence — write only when this execution owns the artifact.
   // Deduplicated runs reuse chartEvidenceRef to the prior identical sidecar.

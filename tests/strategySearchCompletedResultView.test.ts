@@ -218,7 +218,7 @@ describe("Strategy Search completed result view", () => {
     expect(workbench).toContain("{showLiveTop10RankChrome ? (");
   });
 
-  it("E/F: final recommendation is bestPassed; best score may be a failed candidate", () => {
+  it("E/F: Search-gate champion stays distinct from final recommendation", () => {
     const root = fs.mkdtempSync(
       path.join(os.tmpdir(), "rextora-completed-result-"),
     );
@@ -280,7 +280,8 @@ describe("Strategy Search completed result view", () => {
       );
       expect(safe?.bestCandidate?.passed).toBe(false);
       expect(safe?.bestPassedCandidate?.passed).toBe(true);
-      expect(groupRecommendationLabel(safe)).toBe("최종 추천");
+      expect(groupRecommendationLabel(safe)).toBe("탐색 게이트 통과");
+      expect(safe?.bestFinalRecommendableCandidate).toBeNull();
 
       const groups = applyGroupChampA(
         [
@@ -318,9 +319,11 @@ describe("Strategy Search completed result view", () => {
       );
 
       const card = readUi("ResearchRankingGroupCard.tsx");
-      expect(card).toContain("최종 추천");
+      expect(card).toContain("그룹 대표 후보");
+      expect(card).not.toContain("최종 추천 전략");
       expect(card).toContain("최고 점수 후보");
-      expect(card).toContain("group.bestPassedCandidate");
+      expect(card).toContain("group.bestFinalRecommendableCandidate");
+      expect(card).toContain("displayGroup.bestPassedCandidate");
       expect(card).toContain("group.bestCandidate");
       expect(card).toContain('data-recommend-flow={flow}');
       expect(card).toContain("최고 점수가 더 높아도");
@@ -367,7 +370,8 @@ describe("Strategy Search completed result view", () => {
       }),
     ).toBe("groups");
     const card = readUi("ResearchRankingGroupCard.tsx");
-    expect(card).toContain("group.bestPassedCandidate");
+    expect(card).toContain("group.bestFinalRecommendableCandidate");
+    expect(card).toContain("displayGroup.bestPassedCandidate");
     expect(card).toContain("group.bestCandidate");
     expect(card).toContain("groupRecommendationLabel");
   });

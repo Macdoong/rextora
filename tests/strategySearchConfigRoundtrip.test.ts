@@ -23,6 +23,11 @@ import {
   renameStrategySearchConfig,
   saveStrategySearchConfig,
 } from "../src/lib/rextora/strategySearch/searchConfigStore";
+import {
+  createStrategySearchJobApi,
+  getJobExecutionProfile,
+  getSearchJob,
+} from "../src/lib/rextora/strategySearch";
 
 const ROOT = process.cwd();
 const tempRoots: string[] = [];
@@ -80,6 +85,7 @@ function nonDefaultForm(): StrategySearchOperatorFormState {
   form.jitterSamples = "6";
   form.jitterMutationScale = "0.2";
   form.candidateBudgetOverride = "80";
+  form.maxExperimentsOverride = "120";
   form.maxRuntimeMinutesOverride = "90";
   form.errorWarningRate = "0.2";
   form.errorAutoPauseRate = "0.4";
@@ -136,6 +142,86 @@ describe("Strategy Search saved-configuration roundtrip and discoverability", ()
     expect(restored.selectedSpaceIds).toEqual(["order_block", "fvg"]);
     expect(restored.tradingStyle).toBe("stable");
     expect(restored.leverageMode).toBe("fixed");
+  });
+
+  it("keeps saved train and held-out windows distinct across same-config reuse and updates", () => {
+    const rootDir = tempRoot();
+    const ownerUserId = "holdout-config-owner";
+    const original = {
+      ...createDefaultOperatorFormState(),
+      searchName: "holdout-window-config",
+      periodPreset: "custom" as const,
+      availableFromDate: "2024-01-01",
+      availableToDate: "2024-01-02",
+      heldOutValidationEnabled: true,
+      heldOutFromDate: "2024-01-03",
+      heldOutToDate: "2024-01-03",
+    };
+    saveStrategySearchConfig("holdout-window-config", original, {
+      rootDir,
+      ownerUserId,
+      overwrite: false,
+    });
+
+    const loaded = loadStrategySearchConfig("holdout-window-config", {
+      rootDir,
+      ownerUserId,
+    });
+    expect(loaded?.form).toMatchObject({
+      availableFromDate: "2024-01-01",
+      availableToDate: "2024-01-02",
+      heldOutValidationEnabled: true,
+      heldOutFromDate: "2024-01-03",
+      heldOutToDate: "2024-01-03",
+    });
+    expect(loadStrategySearchConfig("holdout-window-config", {
+      rootDir,
+      ownerUserId: "different-holdout-config-owner",
+    })).toBeNull();
+
+    const createFromSaved = (form: StrategySearchOperatorFormState) => {
+      const body = operatorFormToCreateBody(form);
+      const created = createStrategySearchJobApi(body, { rootDir, ownerUserId });
+      const persisted = getSearchJob(created.id, { rootDir })!;
+      return { body, created, persisted, reservation: getJobExecutionProfile(created.id, { rootDir })?.heldOutValidationReservation };
+    };
+    const first = createFromSaved(loaded!.form);
+    expect(first.persisted.config.evaluationWindows).toEqual(first.body.evaluationWindows);
+    expect(first.persisted.config.evaluationWindows[0]?.toOpenTime).toBe(
+      Date.parse("2024-01-02T23:59:59.999Z"),
+    );
+    expect(first.reservation?.window).toMatchObject({
+      fromOpenTime: Date.parse("2024-01-03T00:00:00.000Z"),
+      toOpenTime: Date.parse("2024-01-03T23:45:00.000Z"),
+      requiredForPass: false,
+    });
+
+    // Reusing the same saved configuration yields the same independent split,
+    // while the already-created job remains immutable after config updates.
+    const sameConfigAgain = createFromSaved(loaded!.form);
+    expect(sameConfigAgain.persisted.config.evaluationWindows).toEqual(first.persisted.config.evaluationWindows);
+    expect(sameConfigAgain.reservation?.window).toEqual(first.reservation?.window);
+    const shorterTraining = { ...loaded!.form, availableToDate: "2024-01-01" };
+    saveStrategySearchConfig("holdout-window-config", shorterTraining, { rootDir, ownerUserId });
+    const changedTraining = createFromSaved(loadStrategySearchConfig("holdout-window-config", { rootDir, ownerUserId })!.form);
+    expect(changedTraining.persisted.config.evaluationWindows[0]?.toOpenTime).toBe(
+      Date.parse("2024-01-01T23:59:59.999Z"),
+    );
+    expect(changedTraining.reservation?.window).toEqual(first.reservation?.window);
+    expect(getSearchJob(first.created.id, { rootDir })?.config.evaluationWindows).toEqual(first.persisted.config.evaluationWindows);
+
+    const changedHoldoutForm = {
+      ...shorterTraining,
+      heldOutFromDate: "2024-01-04",
+      heldOutToDate: "2024-01-04",
+    };
+    saveStrategySearchConfig("holdout-window-config", changedHoldoutForm, { rootDir, ownerUserId });
+    const changedHoldout = createFromSaved(loadStrategySearchConfig("holdout-window-config", { rootDir, ownerUserId })!.form);
+    expect(changedHoldout.persisted.config.evaluationWindows).toEqual(changedTraining.persisted.config.evaluationWindows);
+    expect(changedHoldout.reservation?.window).toMatchObject({
+      fromOpenTime: Date.parse("2024-01-04T00:00:00.000Z"),
+      toOpenTime: Date.parse("2024-01-04T23:45:00.000Z"),
+    });
   });
 
   it("B: session-only and intentionally excluded fields follow the documented contract", () => {
@@ -295,6 +381,11 @@ describe("Strategy Search saved-configuration roundtrip and discoverability", ()
     expect(form.autoStrategyCombo).toBe(true);
     const body = operatorFormToCreateBody(form);
     expect(body.operatorPlan?.patternConfigLevel).toBe("automatic");
+    form.maxExperimentsOverride = "120";
+    expect(operatorFormToCreateBody(form).operatorPlan?.maxExperiments).toBe(120);
+    form.candidateBudgetOverride = "80";
+    form.maxExperimentsOverride = "1";
+    expect(operatorFormToCreateBody(form).operatorPlan?.candidateBudget).toBe(1);
     expect(body.timeframe).toBe("15m");
     expect(formDefaultsSourceUnchanged()).toBe(true);
   });

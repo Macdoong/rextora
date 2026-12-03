@@ -84,6 +84,21 @@ function bodyRangeRatio(c: OhlcvCandle): number {
   return bodySize(c) / fullRange(c);
 }
 
+function fillReachesMitigationThreshold(
+  fill: number,
+  zoneWidth: number,
+  mitigationPct: number,
+): boolean {
+  const requiredFill = zoneWidth * mitigationPct / 100;
+  const roundingTolerance = Number.EPSILON * Math.max(
+    Math.abs(fill),
+    Math.abs(requiredFill),
+    Math.abs(zoneWidth),
+    Number.MIN_VALUE,
+  ) * 32;
+  return fill + roundingTolerance >= requiredFill;
+}
+
 function upperWickPct(c: OhlcvCandle): number {
   const bodyHigh = Math.max(c.open, c.close);
   return (Math.max(0, c.high - bodyHigh) / fullRange(c)) * 100;
@@ -142,6 +157,7 @@ export function detectOrderBlocks(
   atr: number,
   side: "bullish" | "bearish",
   params: OrderBlockParams,
+  atrByBar?: readonly number[],
 ): OrderBlockDetectionResult {
   const empty: OrderBlockDetectionResult = {
     hit: false,
@@ -152,13 +168,16 @@ export function detectOrderBlocks(
     sourceBar: null,
     impulseBar: null,
   };
-  if (bar < 5) return empty;
+  if (bar < 3 || bar >= candles.length) return empty;
 
   const volLook = 20;
-  const vols = candles.slice(Math.max(0, bar - volLook), bar).map((c) => c.volume);
-  const avgVol = vols.length ? vols.reduce((a, b) => a + b, 0) / vols.length : 0;
   const institutional = params.institutionalQuality === true;
-  const atrSafe = Math.max(atr, 1e-9);
+  // Normalize each historical candidate at its own source/impulse timestamp;
+  // scalar-only callers retain their previous evaluation-bar ATR fallback.
+  const safeAtrAt = (index: number): number => {
+    const value = atrByBar?.[index];
+    return Math.max(typeof value === "number" && Number.isFinite(value) ? value : atr, 1e-9);
+  };
 
   let lastReject: OrderBlockDetectionResult | null = null;
   const startScan = Math.max(2, bar - params.maxAgeBars);
@@ -166,10 +185,11 @@ export function detectOrderBlocks(
   for (let i = bar - 1; i >= startScan; i -= 1) {
     const impulse = candles[i]!;
     const source = candles[i - 1]!;
+    const impulseAtrSafe = safeAtrAt(i);
+    const sourceAtrSafe = safeAtrAt(i - 1);
     const impulseBody = bodySize(impulse);
     const sourceBody = bodySize(source);
     const impulsePct = impulseBody / Math.max(impulse.close, 1e-9);
-    const volMult = avgVol > 0 ? impulse.volume / avgVol : null;
 
     const bullishImpulse = impulse.close > impulse.open;
     const bearishImpulse = impulse.close < impulse.open;
@@ -181,9 +201,20 @@ export function detectOrderBlocks(
       (side === "bearish" && bearishImpulse && bullishSource);
     if (!structureOk) continue;
 
+    // Volume expansion qualifies the impulse at its own timestamp. A later
+    // retest/evaluation bar must not change historical pattern eligibility
+    // or its reported volume evidence.
+    const volumeWindow = candles
+      .slice(Math.max(0, i - volLook), i)
+      .map((candle) => candle.volume);
+    const avgVol = volumeWindow.length
+      ? volumeWindow.reduce((sum, volume) => sum + volume, 0) / volumeWindow.length
+      : 0;
+    const volMult = avgVol > 0 ? impulse.volume / avgVol : null;
+
     // Legacy impulse gate (always applied as baseline).
     const impulseOk =
-      impulseBody >= params.minImpulseAtrMult * atrSafe ||
+      impulseBody >= params.minImpulseAtrMult * impulseAtrSafe ||
       impulsePct >= params.minImpulsePct / 100;
     const volOk = avgVol <= 0 || impulse.volume >= avgVol * params.minVolumeMult;
     if (!impulseOk || !volOk) {
@@ -210,7 +241,7 @@ export function detectOrderBlocks(
     const displacementMult = sourceBody > 0 ? impulseBody / sourceBody : null;
     const engulfPct = bodyEngulfPct(side, source, impulse);
     const srcBodyPct = (sourceBody / Math.max(source.close, 1e-9)) * 100;
-    const srcBodyAtr = sourceBody / atrSafe;
+    const srcBodyAtr = sourceBody / sourceAtrSafe;
     const srcBodyRange = bodyRangeRatio(source);
     const impBodyRange = bodyRangeRatio(impulse);
     const srcUpperWick = upperWickPct(source);
@@ -227,12 +258,12 @@ export function detectOrderBlocks(
       sourceUpperWickPct: srcUpperWick,
       sourceLowerWickPct: srcLowerWick,
       impulseBodyRangeRatio: impBodyRange,
-      impulseAtrMult: impulseBody / atrSafe,
+      impulseAtrMult: impulseBody / impulseAtrSafe,
       impulsePct: impulsePct * 100,
       volumeMult: volMult,
       zoneHeight,
       zoneHeightPct,
-      zoneHeightAtrMult: zoneHeight / atrSafe,
+      zoneHeightAtrMult: zoneHeight / sourceAtrSafe,
       zoneBasis,
     };
 
@@ -325,7 +356,7 @@ export function detectOrderBlocks(
 
       const minZhPct = params.minZoneHeightPct ?? 0;
       const minZhAtr = params.minZoneHeightAtrMult ?? 0;
-      if (zoneHeightPct < minZhPct || zoneHeight / atrSafe < minZhAtr) {
+      if (zoneHeightPct < minZhPct || zoneHeight / sourceAtrSafe < minZhAtr) {
         lastReject = {
           hit: false,
           zone: null,
@@ -342,7 +373,7 @@ export function detectOrderBlocks(
       }
 
       const maxZhAtr = params.maxZoneHeightAtrMult;
-      if (maxZhAtr != null && zoneHeight / atrSafe > maxZhAtr) {
+      if (maxZhAtr != null && zoneHeight / sourceAtrSafe > maxZhAtr) {
         lastReject = {
           hit: false,
           zone: null,
@@ -355,25 +386,28 @@ export function detectOrderBlocks(
         continue;
       }
 
-      if (params.requireStructureBreak) {
-        const lookback = Math.max(2, Math.trunc(params.structureBreakLookback ?? 20));
-        const broken = structureBroken(candles, i, side, lookback);
-        measuredValues.structureBreak = broken;
-        if (!broken) {
-          lastReject = {
-            hit: false,
-            zone: null,
-            rejectReason: "structure_break_failed",
-            measuredValues,
-            thresholds: {
-              requireStructureBreak: true,
-              structureBreakLookback: lookback,
-            },
-            sourceBar: i - 1,
-            impulseBar: i,
-          };
-          continue;
-        }
+    }
+
+    // An explicitly enabled structure-break condition is independent of the
+    // broader optional institutional-quality filter group.
+    if (params.requireStructureBreak) {
+      const lookback = Math.max(2, Math.trunc(params.structureBreakLookback ?? 20));
+      const broken = structureBroken(candles, i, side, lookback);
+      measuredValues.structureBreak = broken;
+      if (!broken) {
+        lastReject = {
+          hit: false,
+          zone: null,
+          rejectReason: "structure_break_failed",
+          measuredValues,
+          thresholds: {
+            requireStructureBreak: true,
+            structureBreakLookback: lookback,
+          },
+          sourceBar: i - 1,
+          impulseBar: i,
+        };
+        continue;
       }
     }
 
@@ -396,7 +430,12 @@ export function detectOrderBlocks(
     const width = Math.max(zone.high - zone.low, 1e-9);
 
     if (params.invalidateOnCloseBeyond) {
-      if (zone.side === "bullish" && c.close < zone.low) {
+      const closedBeyond = candles
+        .slice(zone.createdAt + 1, bar + 1)
+        .some((candle) => zone.side === "bullish"
+          ? candle.close < zone.low
+          : candle.close > zone.high);
+      if (closedBeyond) {
         return {
           hit: false,
           zone: { ...zone, mitigated: true },
@@ -407,17 +446,33 @@ export function detectOrderBlocks(
           impulseBar: i,
         };
       }
-      if (zone.side === "bearish" && c.close > zone.high) {
-        return {
-          hit: false,
-          zone: { ...zone, mitigated: true },
-          rejectReason: null,
-          measuredValues,
-          thresholds: {},
-          sourceBar: i - 1,
-          impulseBar: i,
-        };
-      }
+    }
+
+    // A zone that reached its configured mitigation depth on an earlier
+    // completed candle is no longer eligible for a later retest signal. Keep
+    // the current bar out of this scan: its first touch can still be the
+    // signal that consumes the zone, with the returned `mitigated` flag
+    // reflecting the current bar's penetration below.
+    const wasPreviouslyMitigated = candles
+      .slice(i + 1, bar)
+      .some((prior) => {
+        const priorOverlaps = prior.low <= zone.high && prior.high >= zone.low;
+        if (!priorOverlaps) return false;
+        const priorFill = zone.side === "bullish"
+          ? Math.max(0, zone.high - Math.min(prior.low, zone.high))
+          : Math.max(0, Math.max(prior.high, zone.low) - zone.low);
+        return fillReachesMitigationThreshold(priorFill, width, params.mitigationPct);
+      });
+    if (wasPreviouslyMitigated) {
+      return {
+        hit: false,
+        zone: { ...zone, touched: true, mitigated: true },
+        rejectReason: null,
+        measuredValues,
+        thresholds: { mitigationPct: params.mitigationPct },
+        sourceBar: i - 1,
+        impulseBar: i,
+      };
     }
 
     const overlaps = c.low <= zone.high && c.high >= zone.low;
@@ -437,7 +492,7 @@ export function detectOrderBlocks(
       zone.side === "bullish"
         ? Math.max(0, zone.high - Math.min(c.low, zone.high))
         : Math.max(0, Math.max(c.high, zone.low) - zone.low);
-    const mitigated = fill / width >= params.mitigationPct / 100;
+    const mitigated = fillReachesMitigationThreshold(fill, width, params.mitigationPct);
     const nextZone = { ...zone, touched: true, mitigated };
 
     let hit: boolean = overlaps;

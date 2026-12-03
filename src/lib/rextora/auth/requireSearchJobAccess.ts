@@ -50,6 +50,26 @@ export function requireSearchJobAccess(
   return { ok: true, user: auth.user };
 }
 
+/**
+ * DELETE may be retried after its canonical job record has been removed. Keep
+ * permission checks mandatory and authorize an absent-job retry only through
+ * the deletion service's owner-bound durable intent.
+ */
+export function requireSearchJobDeleteActor(
+  request: Request,
+  jobId: string,
+):
+  | { ok: true; user: AuthenticatedUser; jobExists: boolean }
+  | { ok: false; response: AuthGateFailure | ReturnType<typeof strategySearchError> } {
+  const auth = requirePermission(request, "research:run");
+  if (!auth.ok) return auth;
+  const job = getSearchJobForApi(jobId);
+  if (job && !canWriteStrategySearchResource(auth.user, job)) {
+    return { ok: false, response: strategySearchError(HIDDEN, 0) };
+  }
+  return { ok: true, user: auth.user, jobExists: job !== null };
+}
+
 function hiddenStrategyResponse(): NextResponse {
   return NextResponse.json(
     { ok: false, error: "전략을 찾을 수 없습니다." },

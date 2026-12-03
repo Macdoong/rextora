@@ -1,4 +1,6 @@
 import { describe, expect, it, vi, beforeEach, afterEach, beforeAll, afterAll } from "vitest";
+import fs from "node:fs";
+import path from "node:path";
 import {
   generateSyntheticCandles,
   generateSyntheticCandlesForRange,
@@ -142,9 +144,12 @@ describe("historical candle loader (mocked Binance)", () => {
 describe("backtest data pipeline", () => {
   let cleanupIsolated: (() => void) | undefined;
   let fixtureId = "";
+  let strategyRoot = "";
 
   beforeAll(async () => {
-    cleanupIsolated = installIsolatedStrategyStore().cleanup;
+    const isolated = installIsolatedStrategyStore();
+    cleanupIsolated = isolated.cleanup;
+    strategyRoot = isolated.root;
     ensureStrategyStore();
     const owner = await ensureTestUser("operator");
     fixtureId = createStrategy({
@@ -165,6 +170,48 @@ describe("backtest data pipeline", () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it("rejects an unknown stored strategy family before requesting market data", async () => {
+    const strategyPath = path.join(strategyRoot, `${fixtureId}.json`);
+    const bytesBefore = fs.readFileSync(strategyPath);
+    const stored = JSON.parse(bytesBefore.toString("utf8")) as {
+      strategyType?: string;
+    };
+    stored.strategyType = "future_strategy_family";
+    fs.writeFileSync(strategyPath, JSON.stringify(stored));
+    const marketRequest = vi.spyOn(binanceReadOnly, "getKlinesRange").mockResolvedValue({
+      ok: false,
+      configured: false,
+      serviceState: "mock",
+      source: "mock",
+      message: "must not be called for an unsupported strategy family",
+    });
+
+    try {
+      await expect(runConfiguredBacktest({
+        strategyId: fixtureId,
+        symbols: ["BTCUSDT"],
+        timeframe: "15m",
+        fromOpenTime: Date.UTC(2026, 5, 21),
+        toOpenTime: Date.UTC(2026, 5, 22),
+        balance: 10_000,
+        feeRate: 0.0004,
+        slippageRate: 0.0002,
+        fundingRate: 0,
+        applyFunding: false,
+        applySpread: false,
+        spreadRate: 0,
+        costStressMultipliers: [1],
+        costGuardK: 3,
+        dataMode: "binance",
+      })).rejects.toMatchObject({
+        code: "STRATEGY_TYPE_UNSUPPORTED",
+      });
+      expect(marketRequest).not.toHaveBeenCalled();
+    } finally {
+      fs.writeFileSync(strategyPath, bytesBefore);
+    }
   });
 
   it("1. user binance mode never silently uses synthetic candles", async () => {

@@ -3,6 +3,7 @@
  * Accepts an exact payload string so callers can preserve proven bytes.
  */
 import fs from "node:fs";
+import crypto from "node:crypto";
 import path from "node:path";
 import { assertTestStoreIsNotProduction } from "../storage/testStoreGuard";
 
@@ -16,7 +17,10 @@ export class DurableJsonWriteError extends Error {
 }
 
 function tmpPathFor(targetPath: string): string {
-  return `${targetPath}.tmp`;
+  // Readers may recover/clean the legacy fixed `.tmp` sibling while another
+  // process is writing. A per-write path prevents that recovery cleanup from
+  // deleting an in-flight payload before its rename.
+  return `${targetPath}.tmp.${process.pid}.${crypto.randomUUID()}`;
 }
 
 function bakPathFor(targetPath: string): string {
@@ -66,7 +70,7 @@ function tryFsyncDirectory(dir: string): void {
   }
 }
 
-/** Exact-payload durable write: tmp + bak + rename + fsync + parse verify. */
+/** Exact-payload durable write: unique tmp + bak + rename + fsync + parse verify. */
 export function writeDurableJsonPayload(
   targetPath: string,
   payload: string,

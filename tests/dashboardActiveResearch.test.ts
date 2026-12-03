@@ -12,6 +12,7 @@ import {
   dashboardResearchActivityTitle,
   dashboardResearchBadgeLabel,
   dashboardResearchBriefingSituation,
+  dashboardResearchLifecycleHref,
   dashboardResearchLifecycleLabel,
   researchJobHref,
   selectDashboardResearch,
@@ -49,6 +50,9 @@ describe("Dashboard lifecycle-aware Research selection (P2-B)", () => {
     expect(selected.executingResearch?.id).toBe("running-older");
     expect(selected.pendingResearch?.id).toBe("queued-newer");
     expect(selected.currentResearch?.id).toBe("running-older");
+    expect(dashboardResearchLifecycleHref(selected)).toBe(
+      "/strategy-search?jobId=running-older",
+    );
   });
 
   it("2. only queued → pending, not executing, copy is waiting", () => {
@@ -298,10 +302,14 @@ describe("Dashboard lifecycle-aware Research selection (P2-B)", () => {
     expect(dashboardResearchLifecycleLabel(stopping)).toBe("중지 요청 중");
   });
 
-  it("failed-only still falls through to new-search CTA", () => {
+  it("failed-only falls through to the AI Desk research entry", () => {
     const selected = selectDashboardResearch([job("f", "failed")]);
-    expect(buildDashboardPrimaryAction(selected).href).toBe("/strategy-search");
-    expect(buildDashboardPrimaryAction(selected).label).toBe("새 탐색 시작");
+    expect(dashboardResearchLifecycleHref(selected)).toBe("/ai-desk");
+    expect(buildDashboardPrimaryAction(selected)).toEqual({
+      href: "/ai-desk",
+      label: "AI Desk에서 새 연구 시작",
+      description: "연구 목표와 제약을 설명하고, 승인 후 실제 탐색을 시작합니다.",
+    });
   });
 });
 

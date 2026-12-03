@@ -91,7 +91,7 @@ export function AgentInput({
         className={`flex size-11 shrink-0 items-center justify-center rounded-lg text-white transition ${
           disabled
             ? "border border-slate-600 bg-slate-800 hover:bg-slate-700"
-            : "bg-violet-600 hover:bg-violet-500 disabled:cursor-not-allowed disabled:bg-slate-700 disabled:text-slate-500"
+            : "bg-violet-600 hover:bg-violet-500 disabled:cursor-not-allowed disabled:bg-slate-700 disabled:text-slate-300"
         }`}
       >
         {disabled ? (

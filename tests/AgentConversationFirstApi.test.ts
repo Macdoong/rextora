@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { POST } from "../app/api/rextora/agent/route";
 import { emptyEntityMemory } from "../src/lib/rextora/agent/conversationContext";
+import { readArgumentsForConversationTool } from "../src/lib/rextora/agent/v2/conversation/readToolArguments";
 import type { ProposedAction } from "../src/lib/rextora/agent/proposedAction";
 import type { AgentResponse } from "../src/lib/rextora/agent/types";
 import { countPrimaryTextLeaks } from "../src/lib/rextora/agent/v2/reasoning/primaryLeakDetector";
@@ -73,6 +74,29 @@ function visible(response: AgentResponse): string {
 }
 
 describe("conversation-first Agent API", () => {
+  it("passes the owner-scoped selected job into research.summary reads", () => {
+    const entities = { ...emptyEntityMemory(), jobId: "job_selected_from_context" };
+    expect(readArgumentsForConversationTool("research.summary", entities)).toEqual({
+      jobId: "job_selected_from_context",
+    });
+    expect(readArgumentsForConversationTool("research.summary", emptyEntityMemory())).toEqual({});
+  });
+
+  it("binds read-only research comparison to the selected Compare-page pair", () => {
+    const context = {
+      route: "/strategy-search/compare",
+      compareLeftJobId: "owner_left_job",
+      compareRightJobId: "owner_right_job",
+    };
+    expect(readArgumentsForConversationTool("research.compare_jobs", emptyEntityMemory(), context)).toEqual({
+      leftJobId: "owner_left_job",
+      rightJobId: "owner_right_job",
+    });
+    expect(readArgumentsForConversationTool("research.compare_jobs", emptyEntityMemory(), {
+      route: "/dashboard",
+    })).toEqual({});
+  });
+
   it(
     "answers product question despite stale Paper workflow and preserves workflow",
     async () => {

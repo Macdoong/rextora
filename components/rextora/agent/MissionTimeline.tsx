@@ -40,14 +40,9 @@ export function MissionTimeline({ timeline, compact = false }: MissionTimelinePr
     >
       <div className="flex items-center justify-between gap-2">
         <p className="text-xs font-medium text-slate-400">미션 타임라인</p>
-        <p className="text-[11px] text-slate-500">{timeline.progressPct}%</p>
-      </div>
-      <div className="h-1.5 overflow-hidden rounded-full bg-slate-800">
-        <div
-          className="h-full rounded-full bg-emerald-500/80 transition-all"
-          style={{ width: `${timeline.progressPct}%` }}
-          data-testid="agent-mission-progress"
-        />
+        <p className="text-[11px] text-slate-500" data-testid="agent-mission-stage">
+          현재 단계 · {sanitizePrimaryUserText(timeline.lifecycleLabelKo)}
+        </p>
       </div>
       <p className="text-sm text-emerald-100/90" data-testid="agent-mission-objective">
         {sanitizePrimaryUserText(timeline.currentObjectiveKo)}
@@ -73,7 +68,7 @@ export function MissionTimeline({ timeline, compact = false }: MissionTimelinePr
             {item.href ? (
               <Link
                 href={item.href}
-                className="inline-flex shrink-0 items-center gap-0.5 text-[11px] text-sky-400/90 hover:underline"
+                className="inline-flex min-h-6 min-w-6 shrink-0 items-center justify-center gap-0.5 rounded px-1 text-[11px] text-sky-400/90 hover:underline"
               >
                 열기
                 <ArrowRight className="size-3" />

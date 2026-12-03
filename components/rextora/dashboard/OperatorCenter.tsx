@@ -238,6 +238,8 @@ export function OperatorCenter() {
   const positions = (Array.isArray(data.status?.positions)
     ? data.status.positions
     : []) as DashPosition[];
+  const samplePositions = data.status?.dataProvenance?.positions === "sample";
+  const accountEquityUnavailable = data.status?.dataProvenance?.accountEquity === "unavailable";
   const tradeCount = data.status?.todayStats?.trades;
   const explicitStrategy = resolveExplicitCurrentStrategy({
     pageContextStrategyName:
@@ -256,9 +258,16 @@ export function OperatorCenter() {
     pageContext?.symbol || pageContext?.timeframe
       ? `${pageContext.symbol ?? "—"} / ${pageContext.timeframe ?? "—"}`
       : null;
-  const equity = data.status?.metrics?.accountEquity ?? data.status?.todayStats?.accountEquity;
+  const equity = accountEquityUnavailable
+    ? undefined
+    : data.status?.todayStats?.accountEquity ?? data.status?.metrics?.accountEquity;
   const realized = data.status?.todayStats?.realizedPnlUsdt ?? data.status?.metrics?.todayRealizedPnlUsdt;
-  const unrealized = data.status?.todayStats?.unrealizedPnlUsdt ?? data.status?.metrics?.todayUnrealizedPnlUsdt;
+  const unrealized = samplePositions
+    ? undefined
+    : data.status?.todayStats?.unrealizedPnlAvailable === false ||
+        data.status?.metrics?.todayUnrealizedPnlAvailable === false
+      ? undefined
+      : data.status?.todayStats?.unrealizedPnlUsdt ?? data.status?.metrics?.todayUnrealizedPnlUsdt;
   const winRate = data.status?.todayStats?.winRate ?? data.status?.metrics?.winRate;
   const pnlLabel = formatUsdt(realized);
   const currentStageId =
@@ -307,15 +316,35 @@ export function OperatorCenter() {
         status={data.status}
         roleLabel={roleLabel}
         readOnly={readOnly}
-        positionsLabel={positions.length === 0 ? "0" : `${positions.length}건`}
+        positionsLabel={samplePositions ? "예시" : positions.length === 0 ? "0" : `${positions.length}건`}
         pnlLabel={pnlLabel}
       />
+
+      {samplePositions || accountEquityUnavailable ? (
+        <aside
+          className="rounded-xl border border-amber-500/30 bg-amber-950/20 px-4 py-3 text-sm text-amber-100"
+          data-testid="operator-data-provenance"
+          aria-label="거래 데이터 출처 안내"
+        >
+          <p className="font-semibold">예시 또는 미확인 거래 데이터</p>
+          {samplePositions ? (
+            <p className="mt-1 text-amber-100/80">
+              저장된 Paper 포지션이 없어 기본 예시 포지션이 표시됩니다. 포지션·미실현 손익·포지션 수는 실제 모의매매 기록이나 연구 증거가 아닙니다.
+            </p>
+          ) : null}
+          {accountEquityUnavailable ? (
+            <p className="mt-1 text-amber-100/80">
+              확인 가능한 Paper 세션 또는 계정 잔고가 없어 계좌 자산은 실제 값으로 표시하지 않습니다.
+            </p>
+          ) : null}
+        </aside>
+      ) : null}
 
       <div className="v3-oc-kpis" data-testid="operator-trading">
         <V3Kpi
           label="계좌 자산"
           value={formatUsdt(equity)}
-          helper="전체 계정 기준"
+          helper={accountEquityUnavailable ? "확인 가능한 잔고 없음" : "전체 계정 기준"}
           visual={
             <span className="v3-oc-kpi-vis">
               <StatusDot tone={equity == null ? "idle" : "ok"} label={equity == null ? "확인 불가" : "잔고"} />
@@ -459,13 +488,13 @@ export function OperatorCenter() {
             {!hasSelectedStrategy ? (
               <div className="v3-oc-empty-strategy" data-testid="operator-no-strategy">
                 <DashboardActionLink
-                  href="/strategy-search"
+                  href="/ai-desk"
                   variant="primary"
                   size="lg"
                   className="rextora-dashboard-primary-cta"
                   data-testid="operator-start-search"
                 >
-                  새 탐색 시작
+                  AI Desk에서 새 연구 시작
                 </DashboardActionLink>
               </div>
             ) : null}
@@ -621,7 +650,7 @@ export function OperatorCenter() {
           </section>
         </V3Card>
 
-        <V3Card className="v3-oc-s5" title="현재 포지션">
+        <V3Card className="v3-oc-s5" title="현재 포지션" meta={samplePositions ? "예시 데이터" : undefined}>
           <section className="op-position" data-testid="operator-current-position" aria-label="현재 포지션">
             {positions.length === 0 ? (
               <div className="v3-oc-empty-position">
@@ -635,18 +664,18 @@ export function OperatorCenter() {
                     <div className="v3-oc-position-head">
                       <strong>{row.symbol ?? "—"}</strong>
                       <span className="v3-oc-position-side">{row.side ?? "—"}</span>
-                      <b className={Number(row.unrealizedPnl) < 0 ? "v3-oc-tone-bad" : Number(row.unrealizedPnl) > 0 ? "v3-oc-tone-ok" : undefined}>
-                        {formatUsdt(row.unrealizedPnl)}
+                      <b className={row.markFresh === false ? undefined : Number(row.unrealizedPnl) < 0 ? "v3-oc-tone-bad" : Number(row.unrealizedPnl) > 0 ? "v3-oc-tone-ok" : undefined}>
+                        {row.markFresh === false ? "가격 확인 대기" : formatUsdt(row.unrealizedPnl)}
                       </b>
                     </div>
                     <div className="v3-oc-position-facts">
-                      <span>손익률 {row.pnlPct == null ? "—" : `${row.pnlPct.toFixed(2)}%`}</span>
+                      <span>손익률 {row.markFresh === false || row.pnlPct == null ? "확인 대기" : `${row.pnlPct.toFixed(2)}%`}</span>
                       <span>레버리지 {row.leverage == null ? "—" : `${row.leverage}x`}</span>
                       <span>진입 {formatDisplayPrice(row.entryPrice)}</span>
-                      <span>현재 {formatDisplayPrice(row.currentPrice)}</span>
+                      <span>현재 {row.markFresh === false ? "확인 대기" : formatDisplayPrice(row.currentPrice)}</span>
                       <span>{row.protectionLabel ?? "보호 없음"}</span>
                     </div>
-                    <ScalarSignedBar value={row.unrealizedPnl} />
+                    {row.markFresh === false ? null : <ScalarSignedBar value={row.unrealizedPnl} />}
                   </li>
                 ))}
               </ul>
@@ -697,9 +726,11 @@ export function OperatorCenter() {
                 <div className="v3-oc-metric">
                   <span>포지션</span>
                   <b>
-                    {risk?.openPositions ?? positions.length} / {risk?.maxPositions ?? "—"}
+                    {samplePositions ? "예시" : risk?.openPositions ?? positions.length} / {risk?.maxPositions ?? "—"}
                   </b>
-                  <LimitGauge current={risk?.openPositions ?? positions.length} limit={risk?.maxPositions} tone={riskTone} />
+                  {!samplePositions ? (
+                    <LimitGauge current={risk?.openPositions ?? positions.length} limit={risk?.maxPositions} tone={riskTone} />
+                  ) : null}
                 </div>
                 <div className="v3-oc-metric">
                   <span>레버리지</span>

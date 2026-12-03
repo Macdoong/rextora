@@ -25,11 +25,16 @@ export interface ResearchEvidence {
   kind: ResearchEvidenceKind;
   sourceId: string;
   verified: true;
+  /** Persisted execution-compatibility group; absent legacy values fail closed for comparison. */
+  rankingCompatibilityGroup?: string | null;
   configuration: ResearchConfiguration | null;
   metrics: VerifiedResearchMetrics | null;
   status: string;
   rejectionReasons: string[];
-  recordedAt: string;
+  /** Persisted source timestamp when available; null means the source had none. */
+  recordedAt: string | null;
+  /** Exact candidate evidence this persisted Backtest validates. */
+  relatedEvidenceId?: string | null;
 }
 
 export interface ResearchGap {

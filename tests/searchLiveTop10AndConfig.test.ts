@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   buildAndPersistResearchTop10,
   finalizeResearchTop10,
@@ -18,8 +18,10 @@ import {
 } from "../src/lib/rextora/strategySearch/patternSupportMatrix";
 import { buildPersistedSearchSummary } from "../src/lib/rextora/strategySearch/persistedSearchSummary";
 import {
+  deleteStrategyWithSafety,
   detachResearchProvenance,
   previewStrategyDeletion,
+  StrategyProvenanceDetachAuditOutcomeError,
 } from "../src/lib/rextora/strategySearch/strategyDeletionSafety";
 import {
   createSearchJob,
@@ -34,7 +36,8 @@ import {
   createEmptySearchPlan,
   saveSearchPlan,
 } from "../src/lib/rextora/strategySearch/searchPlan";
-import { createStrategy, listStrategies } from "../src/lib/rextora/strategy/strategyStore";
+import * as strategyStore from "../src/lib/rextora/strategy/strategyStore";
+import { createStrategy, listStrategies, StrategySaveConflictError } from "../src/lib/rextora/strategy/strategyStore";
 
 import { installIsolatedStrategyStore } from "./helpers/isolatedStrategyStore";
 import { previewResearchJobDeletion } from "../src/lib/rextora/strategySearch/deletionSafety";
@@ -130,6 +133,7 @@ function card(
 }
 
 afterEach(() => {
+  vi.restoreAllMocks();
   while (cleanups.length) cleanups.pop()?.();
   while (tempRoots.length) {
     const root = tempRoots.pop();
@@ -211,17 +215,23 @@ describe("live Top-10", () => {
 });
 
 describe("pattern support matrix", () => {
-  it("enables OB/FVG/TL/SR Search; Paper/Live stay partial", () => {
+  it("enables browser-verified OB/FVG/Trendline/SR/Supply-Demand Search", () => {
     for (const id of [
       "order_block",
       "fvg",
       "trendline",
       "support_resistance",
+      "supply_demand",
     ]) {
       const p = PATTERN_SEARCH_SUPPORT.find((row) => row.id === id);
       expect(p?.searchable).toBe(true);
-      expect(p?.search).toBe("verification_required");
-      expect(p?.backtest).toBe("verification_required");
+      if (["order_block", "fvg", "trendline", "support_resistance", "supply_demand"].includes(id)) {
+        expect(p?.search).toBe("supported");
+        expect(p?.backtest).toBe("supported");
+      } else {
+        expect(p?.search).toBe("verification_required");
+        expect(p?.backtest).toBe("verification_required");
+      }
       expect(p?.paper).toBe("partial");
       expect(p?.live).toBe("partial");
       expect(isSearchableSpaceId(id)).toBe(true);
@@ -289,6 +299,137 @@ describe("strategy detach unlocks research job deletion", () => {
     expect(previewStrategyDeletion(strategy.id).classification).not.toBe(
       "absolute_protect",
     );
+  });
+
+  it("preserves a concurrent description update when detaching provenance from a stale snapshot", () => {
+    const store = tempStore();
+    const iso = installIsolatedStrategyStore();
+    cleanups.push(iso.cleanup);
+    const job = createSearchJob(sampleConfig(), store);
+    markSearchJobRunning(job.id, store);
+    requestCancelSearchJob(job.id, store);
+    markSearchJobCancelled(job.id, store);
+    const strategy = createStrategy({
+      name: "concurrent provenance detach",
+      description: `promoted · sourceResearchJobId=${job.id} · sourceTrialIteration=1`,
+    });
+    const persist = strategyStore.saveStrategy.bind(strategyStore);
+    let injected = false;
+    vi.spyOn(strategyStore, "saveStrategy").mockImplementation((id, patch, expectedRevision) => {
+      if (!injected && id === strategy.id) {
+        injected = true;
+        persist(id, { description: `${strategy.description} · concurrentDescriptionEdit=true` });
+      }
+      return persist(id, patch, expectedRevision);
+    });
+
+    expect(() => detachResearchProvenance(strategy.id)).toThrow(StrategySaveConflictError);
+    expect(injected).toBe(true);
+    const current = strategyStore.getStrategyById(strategy.id)!;
+    expect(current.description).toContain("concurrentDescriptionEdit=true");
+    expect(current.description).toContain(`sourceResearchJobId=${job.id}`);
+    expect(current.description).not.toContain("researchProvenanceDetached=true");
+  });
+
+  it("repairs a missing detach audit event on exact retry without changing strategy identity", () => {
+    const store = tempStore();
+    const previousSearchRoot = process.env.REXTORA_STRATEGY_SEARCH_DIR;
+    process.env.REXTORA_STRATEGY_SEARCH_DIR = store.rootDir;
+    cleanups.push(() => {
+      if (previousSearchRoot === undefined) delete process.env.REXTORA_STRATEGY_SEARCH_DIR;
+      else process.env.REXTORA_STRATEGY_SEARCH_DIR = previousSearchRoot;
+    });
+    const iso = installIsolatedStrategyStore();
+    cleanups.push(iso.cleanup);
+    const job = createSearchJob(sampleConfig(), store);
+    markSearchJobRunning(job.id, store);
+    requestCancelSearchJob(job.id, store);
+    markSearchJobCancelled(job.id, store);
+    const strategy = createStrategy({
+      name: "detach audit recovery target",
+      ownerUserId: "detach-audit-owner",
+      description: `promoted · sourceResearchJobId=${job.id} · sourceTrialIteration=1`,
+    });
+    const unrelated = createStrategy({
+      name: "detach audit recovery unrelated",
+      ownerUserId: "detach-audit-owner",
+    });
+    const identityBefore = {
+      id: strategy.id,
+      ownerUserId: strategy.ownerUserId,
+      strategyHash: strategy.strategyHash,
+      paramsHash: strategy.paramsHash,
+    };
+    const auditPath = path.join(store.rootDir, "deletion-audit.jsonl");
+    const realAppendFile = fs.appendFileSync.bind(fs);
+    let failFirstDetachAudit = true;
+    vi.spyOn(fs, "appendFileSync").mockImplementation(((file, ...args) => {
+      if (path.basename(String(file)) === "deletion-audit.jsonl" && failFirstDetachAudit) {
+        failFirstDetachAudit = false;
+        throw new Error("injected detach audit persistence failure");
+      }
+      return realAppendFile(file as never, ...args as never[]);
+    }) as typeof fs.appendFileSync);
+
+    expect(() => detachResearchProvenance(strategy.id)).toThrow(
+      StrategyProvenanceDetachAuditOutcomeError,
+    );
+    const committedDetach = strategyStore.getStrategyById(strategy.id)!;
+    expect(committedDetach.description).toContain("researchProvenanceDetached=true");
+    expect(fs.existsSync(auditPath)).toBe(false);
+
+    const recovered = detachResearchProvenance(strategy.id);
+    expect(recovered).toMatchObject(identityBefore);
+    expect(recovered.description).toContain(`"sourceResearchJobId":"${job.id}"`);
+    expect(strategyStore.getStrategyById(unrelated.id)).toMatchObject({
+      id: unrelated.id,
+      ownerUserId: "detach-audit-owner",
+    });
+    const events = fs.readFileSync(auditPath, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+    expect(events.filter((event) => event.action === "detach_research_provenance" && event.strategyId === strategy.id))
+      .toHaveLength(1);
+
+    detachResearchProvenance(strategy.id);
+    const repeatedEvents = fs.readFileSync(auditPath, "utf8").trim().split("\n");
+    expect(repeatedEvents).toHaveLength(1);
+    expect(strategyStore.getStrategyById(strategy.id)).toMatchObject(identityBefore);
+  });
+
+  it("does not delete a strategy when provenance-detach audit persistence is uncertain", () => {
+    const store = tempStore();
+    const previousSearchRoot = process.env.REXTORA_STRATEGY_SEARCH_DIR;
+    process.env.REXTORA_STRATEGY_SEARCH_DIR = store.rootDir;
+    cleanups.push(() => {
+      if (previousSearchRoot === undefined) delete process.env.REXTORA_STRATEGY_SEARCH_DIR;
+      else process.env.REXTORA_STRATEGY_SEARCH_DIR = previousSearchRoot;
+    });
+    const iso = installIsolatedStrategyStore();
+    cleanups.push(iso.cleanup);
+    const strategy = createStrategy({
+      name: "delete waits for detach audit target",
+      ownerUserId: "delete-detach-audit-owner",
+      description: "promoted · sourceResearchJobId=search_detach_before_delete · sourceTrialIteration=2",
+    });
+    const realAppendFile = fs.appendFileSync.bind(fs);
+    vi.spyOn(fs, "appendFileSync").mockImplementation(((file, ...args) => {
+      if (path.basename(String(file)) === "deletion-audit.jsonl") {
+        throw new Error("injected detach audit persistence failure");
+      }
+      return realAppendFile(file as never, ...args as never[]);
+    }) as typeof fs.appendFileSync);
+
+    expect(() => deleteStrategyWithSafety(strategy.id, {
+      actor: { userId: "delete-detach-audit-owner", role: "operator" },
+      idempotencyKey: "delete-detach-audit-recovery",
+    })).toThrow(
+      StrategyProvenanceDetachAuditOutcomeError,
+    );
+    const retained = strategyStore.getStrategyById(strategy.id);
+    expect(retained?.id).toBe(strategy.id);
+    expect(retained?.description).toContain("researchProvenanceDetached=true");
   });
 
   it("retired SAFE file is gone; missing identity is not a privileged strategy", () => {

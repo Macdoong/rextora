@@ -8,10 +8,16 @@
 import { createHash } from "node:crypto";
 import { isBetterScore } from "./jobStatistics";
 import {
+  compareStrategySearchRankingValues,
+  type StrategySearchRankingObjective,
+} from "./rankingObjective";
+import {
   PATTERN_SEARCH_SPACE_IDS,
   isPatternCandidateParams,
 } from "./patternSearchSpaces";
 import { SAFE_V44_SEARCH_SPACES } from "./searchSpaces";
+import { getPersistedJitterPassStatus } from "./persistedJitterGate";
+import { getPersistedCostStressPassStatus } from "./persistedCostStressGate";
 import type {
   StrategySearchBacktestCostConfig,
   StrategySearchBestCandidateReference,
@@ -152,6 +158,8 @@ export interface ResearchEvaluationPolicyIdentity {
   version: typeof RESEARCH_EVALUATION_POLICY_VERSION;
   passPolicy: ResearchEvaluationPassPolicyIdentity;
   scorePolicy: ResearchEvaluationScorePolicyIdentity;
+  /** Omitted for historical balanced-composite identity compatibility. */
+  rankingObjective?: Exclude<StrategySearchRankingObjective, "balanced_composite">;
   costStress: { scenarios: ResearchEvaluationCostStressScenarioIdentity[] };
   jitter: ResearchEvaluationJitterPolicyIdentity;
 }
@@ -362,6 +370,7 @@ export function buildResearchEvaluationPolicy(input: {
   scoreWeights: StrategySearchScoreWeights;
   costStressScenarios: readonly StrategySearchCostStressScenario[];
   jitterConfig: StrategySearchJitterConfig;
+  rankingObjective?: StrategySearchRankingObjective;
 }): ResearchEvaluationPolicyIdentity {
   const thresholds: ResearchEvaluationPassPolicyIdentity["thresholds"] = {};
   for (const key of PASS_THRESHOLD_KEYS) {
@@ -411,6 +420,9 @@ export function buildResearchEvaluationPolicy(input: {
           ? input.scoreWeights.tradeAdequacyReference
           : 20,
     },
+    ...(input.rankingObjective && input.rankingObjective !== "balanced_composite"
+      ? { rankingObjective: input.rankingObjective }
+      : {}),
     costStress: { scenarios },
     jitter,
   };
@@ -502,6 +514,7 @@ export function stampResearchEvaluation(input: {
   scoreWeights: StrategySearchScoreWeights;
   costStressScenarios: readonly StrategySearchCostStressScenario[];
   jitterConfig: StrategySearchJitterConfig;
+  rankingObjective?: StrategySearchRankingObjective;
   /**
    * Explicit engine model from the persisted job execution profile.
    * When omitted, Pattern params-shape classifies as ledger_v0 (never today's default).
@@ -543,6 +556,7 @@ export function stampResearchEvaluation(input: {
       scoreWeights: input.scoreWeights,
       costStressScenarios: input.costStressScenarios,
       jitterConfig: input.jitterConfig,
+      rankingObjective: input.rankingObjective,
     }),
   });
   return {
@@ -557,6 +571,7 @@ export function emptyBestByCompatibilityGroup(): StrategySearchGroupBestState[] 
     rankingCompatibilityGroup,
     bestCandidate: null,
     bestPassedCandidate: null,
+    bestFinalRecommendableCandidate: null,
     bestScore: null,
   }));
 }
@@ -577,29 +592,58 @@ export function cloneBestByCompatibilityGroup(
       bestPassedCandidate: found.bestPassedCandidate
         ? { ...found.bestPassedCandidate }
         : null,
+      bestFinalRecommendableCandidate: found.bestFinalRecommendableCandidate
+        ? { ...found.bestFinalRecommendableCandidate }
+        : null,
       bestScore: found.bestScore,
     };
   });
+}
+
+function isBetterCandidateReference(
+  current: StrategySearchBestCandidateReference | null,
+  candidate: StrategySearchBestCandidateReference,
+  objective: StrategySearchRankingObjective,
+): boolean {
+  if (objective === "balanced_composite") {
+    return isBetterScore(current?.score ?? null, candidate.score);
+  }
+  const objectiveOrder = compareStrategySearchRankingValues(
+    objective,
+    candidate.rankingValue,
+    current?.rankingValue,
+  );
+  if (objectiveOrder !== 0) return objectiveOrder < 0;
+  return isBetterScore(current?.score ?? null, candidate.score);
 }
 
 export function applyGroupChampA(
   groups: StrategySearchGroupBestState[],
   group: RankingCompatibilityGroup,
   ref: StrategySearchBestCandidateReference,
+  objective: StrategySearchRankingObjective = "balanced_composite",
+  finalRecommendable = false,
 ): StrategySearchGroupBestState[] {
   if (group === GROUP_UNKNOWN_LEGACY) return cloneBestByCompatibilityGroup(groups);
   return cloneBestByCompatibilityGroup(groups).map((row) => {
     if (row.rankingCompatibilityGroup !== group) return row;
     const next = { ...row };
-    if (isBetterScore(row.bestCandidate?.score ?? null, ref.score)) {
+    if (isBetterCandidateReference(row.bestCandidate, ref, objective)) {
       next.bestCandidate = { ...ref };
       next.bestScore = ref.score;
     }
     if (
       ref.passed &&
-      isBetterScore(row.bestPassedCandidate?.score ?? null, ref.score)
+      isBetterCandidateReference(row.bestPassedCandidate, ref, objective)
     ) {
       next.bestPassedCandidate = { ...ref, passed: true };
+    }
+    if (
+      ref.passed &&
+      finalRecommendable &&
+      isBetterCandidateReference(row.bestFinalRecommendableCandidate ?? null, ref, objective)
+    ) {
+      next.bestFinalRecommendableCandidate = { ...ref, passed: true };
     }
     return next;
   });
@@ -624,6 +668,7 @@ export function classifyPersistedTrial(
 export function reconstructGroupBestFromReferenced(input: {
   bestCandidate: StrategySearchBestCandidateReference | null;
   bestPassedCandidate: StrategySearchBestCandidateReference | null;
+  rankingObjective?: StrategySearchRankingObjective;
   resolveTrial: (
     ref: StrategySearchBestCandidateReference,
   ) => StrategySearchTrial | null | undefined;
@@ -646,8 +691,9 @@ export function reconstructGroupBestFromReferenced(input: {
       iteration: ref.iteration,
       paramsHash: ref.paramsHash,
       score: ref.score,
+      rankingValue: ref.rankingValue ?? trial?.rankingValue ?? null,
       passed: asPassed || ref.passed,
-    });
+    }, input.rankingObjective ?? "balanced_composite");
   };
   seed(input.bestCandidate, false);
   seed(input.bestPassedCandidate, true);
@@ -656,9 +702,20 @@ export function reconstructGroupBestFromReferenced(input: {
 
 export function reconstructGroupBestFromTrials(
   trials: StrategySearchTrial[],
+  rankingObjective: StrategySearchRankingObjective = "balanced_composite",
+  options: {
+    jitterRequired?: boolean;
+    expectedCostStressScenarios?: readonly StrategySearchCostStressScenario[];
+  } = {},
 ): StrategySearchGroupBestState[] {
   let groups = emptyBestByCompatibilityGroup();
   const sorted = [...trials].sort((a, b) => a.iteration - b.iteration);
+  const expectedCostStressScenarios = Object.prototype.hasOwnProperty.call(
+    options,
+    "expectedCostStressScenarios",
+  )
+    ? options.expectedCostStressScenarios ?? []
+    : undefined;
   for (const trial of sorted) {
     const classified = classifyPersistedTrial(trial);
     if (!classified.rankingEligible) continue;
@@ -667,10 +724,40 @@ export function reconstructGroupBestFromTrials(
       iteration: trial.iteration,
       paramsHash: trial.paramsHash,
       score: trial.score,
+      ...(trial.rankingValue !== undefined ? { rankingValue: trial.rankingValue } : {}),
       passed: trial.passed,
-    });
+    }, rankingObjective, isVerifiedFinalPassTrial(
+      trial,
+      options.jitterRequired ?? true,
+      expectedCostStressScenarios,
+    ));
   }
   return groups;
+}
+
+/**
+ * `trial.passed` is the configured Search gate (required cost-stress rows).
+ * A frozen review champion needs the stricter persisted robustness proof used
+ * by the Results/read-model and held-out validation boundaries.
+ */
+export function isVerifiedFinalPassTrial(
+  trial: Pick<
+    StrategySearchTrial,
+    "passed" | "costStressResults" | "jitterResults" | "paramsHash" | "score"
+  >,
+  jitterRequired: boolean,
+  expectedCostStressScenarios?: readonly StrategySearchCostStressScenario[],
+): boolean {
+  const stressRows = trial.costStressResults ?? [];
+  const stressPassed = expectedCostStressScenarios
+    ? getPersistedCostStressPassStatus({
+        rows: stressRows,
+        expectedScenarios: expectedCostStressScenarios,
+      }) === true
+    : stressRows.length > 0 && stressRows.every((row) => row.passed === true);
+  return trial.passed === true &&
+    stressPassed &&
+    (!jitterRequired || getPersistedJitterPassStatus(trial) === true);
 }
 
 export function groupForSearchSpaceId(

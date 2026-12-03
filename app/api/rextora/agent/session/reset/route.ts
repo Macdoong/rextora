@@ -5,12 +5,17 @@
 
 import { NextResponse } from "next/server";
 import { resetAgentSession } from "@/src/lib/rextora/agent/v2/session/sessionStore";
-import { sanitizeSessionId } from "@/src/lib/rextora/agent/v2/session/sessionPersistence";
-import { denyUnlessPermitted } from "@/src/lib/rextora/auth/requireUser";
+import { resolveOwnedAgentSessionId } from "@/src/lib/rextora/agent/v2/session/sessionPersistence";
+import {
+  denyUnlessPermitted,
+  requireAuthenticatedUser,
+} from "@/src/lib/rextora/auth/requireUser";
 
 export async function POST(req: Request) {
   const denied = await denyUnlessPermitted(req, "agent:operate");
   if (denied) return denied;
+  const auth = requireAuthenticatedUser(req);
+  if (!auth.ok) return auth.response;
   try {
     const body = (await req.json()) as { sessionId?: string };
     if (!body?.sessionId) {
@@ -19,7 +24,7 @@ export async function POST(req: Request) {
         { status: 400 },
       );
     }
-    const id = sanitizeSessionId(body.sessionId);
+    const id = resolveOwnedAgentSessionId(body.sessionId, auth.user.userId);
     const session = resetAgentSession(id);
     return NextResponse.json({ ok: true, session });
   } catch (err) {

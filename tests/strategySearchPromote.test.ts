@@ -18,11 +18,14 @@ import {
   type StrategySearchConfig,
 } from "../src/lib/rextora/strategySearch";
 import { promoteSearchCandidateToStrategy } from "../src/lib/rextora/strategySearch/promoteFromSearch";
+import { registerTrialForBacktest } from "../src/lib/rextora/strategySearch/researchResultsSummary";
 import { saveJobExecutionProfile } from "../src/lib/rextora/strategySearch/jobExecutionProfile";
 import { RETIRED_SAFE_PARAMS_HASH } from "../src/lib/rextora/strategy/retiredSafeBaseline";
+import { installIsolatedStrategyStore } from "./helpers/isolatedStrategyStore";
 
 
 const tempRoots: string[] = [];
+const strategyStoreCleanups: Array<() => void> = [];
 const SAFE_CANDIDATES = [
   path.join(process.cwd(), "data", "strategies", "SAFE_v44_i4060.json"),
   path.join(
@@ -49,6 +52,7 @@ function makeTempRoot(): string {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  while (strategyStoreCleanups.length) strategyStoreCleanups.pop()?.();
   for (const root of tempRoots.splice(0)) {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -199,6 +203,72 @@ function mockEval(): (
 }
 
 describe("strategySearch promote + search space exhausted", () => {
+  it.each(["1m", "3m"] as const)("preserves the source %s timeframe when promoting a safe-parameter candidate", (timeframe) => {
+    const isolated = installIsolatedStrategyStore();
+    strategyStoreCleanups.push(isolated.cleanup);
+    const params = { ...CONTEXT_FALLBACK_PARAMS, ema_fast: 11 };
+    const paramsHash = computeParamsHash(params);
+    const root = makeTempRoot();
+    const store = { rootDir: root };
+    const job = createSearchJob(sampleConfig({ maxIterations: 1, timeframe }), store);
+    saveJobExecutionProfile(
+      job.id,
+      {
+        version: 1,
+        balance: 10_000,
+        baseCostConfig: evalFixtures().baseCostConfig,
+        passPolicy: evalFixtures().passPolicy,
+        scoreWeights: evalFixtures().scoreWeights,
+        costStressScenarios: [],
+        jitterConfig: evalFixtures().jitterConfig,
+        dataRef: {
+          availableFrom: 1_700_000_000_000,
+          availableTo: 1_700_100_000_000,
+          source: "preloaded",
+        },
+      },
+      store,
+    );
+    saveSearchTrial({
+      jobId: job.id,
+      iteration: 0,
+      candidateId: `candidate-${timeframe}`,
+      params,
+      paramsHash,
+      generatorType: "random",
+      parentCandidateIds: [],
+      score: 1.5,
+      passed: true,
+      failureReasons: [],
+      windowResults: [{
+        windowId: "w1",
+        symbol: "BTCUSDT",
+        totalReturn: 0.12,
+        mdd: -0.04,
+        trades: 15,
+        winRate: 0.6,
+        profitFactor: 1.5,
+      }],
+      costStressResults: [],
+      jitterResults: [],
+      durationMs: 5,
+      createdAt: new Date().toISOString(),
+    }, store);
+
+    const registration = registerTrialForBacktest(job.id, 0, store);
+    const promoted = registration.result;
+
+    expect(promoted.timeframe).toBe(timeframe);
+    expect(new URL(registration.backtestHref, "http://localhost").searchParams.get("timeframe")).toBe(timeframe);
+    const saved = strategyStore.getStrategyById(promoted.strategyId);
+    expect(saved).toMatchObject({
+      strategyType: "safe_params",
+      timeframe,
+      sourceParamsHash: paramsHash,
+    });
+    expect(saved?.description).toContain(`· BTCUSDT · ${timeframe} ·`);
+  });
+
   it("promotes Final PASS into Strategy Management without resurrecting SAFE", () => {
     expect(fs.existsSync(safePath())).toBe(false);
 

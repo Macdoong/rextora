@@ -16,6 +16,9 @@ import type { LevelLine, TradeMarker } from "@/src/lib/rextora/charts/types";
 import { CHART_THEME } from "@/src/lib/rextora/charts/theme";
 import { requireAuthenticatedUser } from "@/src/lib/rextora/auth/requireUser";
 import { canReadStoredStrategy } from "@/src/lib/rextora/auth/searchResourceAccess";
+import { isCandleFinalized } from "@/src/lib/rextora/data/candleTime";
+import { isSupportedTimeframe, resolveTimeframe } from "@/src/lib/rextora/data/timeframes";
+import { buildConditionTimeframeSeries } from "@/src/lib/rextora/strategy/conditions/multiTimeframe";
 
 /** Preview strategy signals + structure overlays for Unified Chart Engine. */
 export async function GET(request: Request) {
@@ -27,6 +30,12 @@ export async function GET(request: Request) {
   const symbol = (url.searchParams.get("symbol") ?? "BTCUSDT").toUpperCase();
   const interval = url.searchParams.get("interval") ?? "15m";
   if (!id) return NextResponse.json({ ok: false, error: "전략 고유번호가 필요합니다." }, { status: 400 });
+  if (!isSupportedTimeframe(interval)) {
+    return NextResponse.json(
+      { ok: false, error: "지원하는 차트 시간봉을 선택해 주세요." },
+      { status: 400 },
+    );
+  }
 
   const strategy = getStrategyById(id);
   if (!strategy || !canReadStoredStrategy(auth.user, strategy)) {
@@ -35,14 +44,37 @@ export async function GET(request: Request) {
 
   const def = storedToDefinition(strategy);
   const validation = validateCanonicalDefinition(def);
+  if (interval !== def.timeframe) {
+    return NextResponse.json(
+      { ok: false, error: "미리보기 시간봉이 저장된 전략 시간봉과 일치하지 않습니다." },
+      { status: 400 },
+    );
+  }
 
-  const { candles, source, error } = await loadOhlcvCandles(symbol, { interval, limit: 180, allowSynthetic: true });
+  const { candles: loadedCandles, source, error } = await loadOhlcvCandles(symbol, {
+    interval,
+    limit: 180,
+    allowSynthetic: false,
+  });
+  const intervalMs = resolveTimeframe(interval).intervalMs;
+  const nowMs = Date.now();
+  const candles =
+    source === "binance"
+      ? loadedCandles.filter((candle) =>
+          isCandleFinalized(candle, nowMs, intervalMs),
+        )
+      : [];
   if (!candles.length) {
     return NextResponse.json({
       ok: true,
       data: {
         empty: true,
-        emptyLabel: "캔들 데이터가 없습니다. 네트워크 또는 심볼을 확인하세요.",
+        emptyLabel:
+          source === "binance"
+            ? "완료된 캔들을 아직 확인할 수 없습니다. 진행 중인 캔들은 조건 작성에 사용하지 않습니다."
+            : "실제 Binance 시장 데이터를 불러오지 못했습니다. 미리보기에서 모의 캔들로 대체하지 않습니다.",
+        source,
+        error: error ?? null,
         validation,
         candles: [],
         markers: [],
@@ -63,7 +95,14 @@ export async function GET(request: Request) {
   const bar = candles.length - 1;
 
   if (strategy.strategyType === "condition_builder") {
-    const sig = evaluateBuilderSignal(def, { candles, bar });
+    const sig = evaluateBuilderSignal(def, {
+      candles,
+      bar,
+      timeframe: interval,
+      baseTimeframe: interval,
+      baseBarIndex: bar,
+      conditionTimeframeSeries: buildConditionTimeframeSeries(candles, interval),
+    });
     if (sig === "LONG") markers.push({ time: candles[bar].openTime, price: candles[bar].close, kind: "entry_long", label: "매수" });
     if (sig === "SHORT") markers.push({ time: candles[bar].openTime, price: candles[bar].close, kind: "entry_short", label: "매도" });
   } else {

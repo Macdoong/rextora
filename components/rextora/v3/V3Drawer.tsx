@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, type ReactNode } from "react";
+import { containModalTabFocus } from "@/src/lib/rextora/accessibility/modalFocus";
 
 function cx(...parts: Array<string | false | null | undefined>) {
   return parts.filter(Boolean).join(" ");
@@ -27,7 +28,10 @@ export function V3Drawer({
   const panelRef = useRef<HTMLElement | null>(null);
   const lastFocus = useRef<HTMLElement | null>(null);
   const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
 
   useEffect(() => {
     if (!open) return;
@@ -37,11 +41,12 @@ export function V3Drawer({
     panelRef.current?.focus();
 
     const onKey = (event: KeyboardEvent) => {
+      containModalTabFocus(event, panelRef.current);
       if (event.key === "Escape") onCloseRef.current();
     };
-    document.addEventListener("keydown", onKey);
+    document.addEventListener("keydown", onKey, true);
     return () => {
-      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("keydown", onKey, true);
       lastFocus.current?.focus?.();
     };
   }, [open]);

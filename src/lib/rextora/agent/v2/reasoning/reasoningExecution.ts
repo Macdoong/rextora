@@ -2,10 +2,13 @@
  * Execute approved reasoning tool plans via Tool Registry only.
  */
 
+import crypto from "node:crypto";
+
 import { executeTool } from "../tools/toolExecutor";
 import { createToolContext } from "../tools/toolContext";
 import type { ToolPlanItem } from "./reasoningTypes";
-import type { ToolResult } from "../tools/toolResult";
+import type { RextoraRole } from "../../../auth/authTypes";
+import { failResult, type ToolResult } from "../tools/toolResult";
 import { buildExecutionSummaryFromPlan } from "./conversationalProse";
 import { mapInternalErrorToOperatorKo } from "./userVisibleSanitizer";
 import { recordToolResultLifecycle } from "../lifecycle";
@@ -46,13 +49,50 @@ function resolveArgRefs(
   return out;
 }
 
+export function approvalStepIdempotencyKey(
+  input: { sessionId: string | null; approvalId: string | null },
+  step: Pick<ToolPlanItem, "stepId" | "toolId" | "requiresApproval">,
+): string | null {
+  if (
+    !step.requiresApproval ||
+    !input.approvalId
+  ) {
+    return null;
+  }
+  const scope = [
+    input.sessionId ?? "sessionless",
+    input.approvalId,
+    step.stepId,
+    step.toolId,
+  ].join("\u0000");
+  return crypto.createHash("sha256").update(scope).digest("hex");
+}
+
+function bindApprovalStepIdempotencyKey(
+  args: Record<string, unknown>,
+  key: string | null,
+): Record<string, unknown> {
+  if (!key || !Object.prototype.hasOwnProperty.call(args, "idempotencyKey")) return args;
+  return { ...args, idempotencyKey: key };
+}
+
 export async function executeApprovedToolPlan(input: {
   plan: ToolPlanItem[];
   sessionId: string | null;
   approvalId: string | null;
+  userId: string;
+  userRole: RextoraRole;
+  onStepCompleted?: (step: {
+    stepId: string;
+    toolId: string;
+    result: ToolResult;
+  }) => void | Promise<void>;
 }): Promise<ToolPlanExecutionResult> {
   const sorted = [...input.plan].sort(
     (a, b) => a.executionOrder - b.executionOrder,
+  );
+  const cancellationMustBeTerminalBeforeReplacement = sorted.some(
+    (step) => step.toolId === "search.create" || step.toolId === "search.start",
   );
   const outputs = new Map<string, ToolResult>();
   const steps: ToolPlanExecutionResult["steps"] = [];
@@ -68,32 +108,93 @@ export async function executeApprovedToolPlan(input: {
       return !r?.ok;
     });
     if (unresolvedDeps.length > 0 && step.dependsOn.length > 0) {
-      const fail = await executeTool({
-        toolId: step.toolId,
-        input: step.arguments,
-        context: createToolContext({
-          sessionId: input.sessionId,
+      const fail = failResult(
+        step.toolId,
+        "validation_error",
+        "DEPENDENCY_FAILED",
+        `Unsuccessful prerequisite step(s): ${unresolvedDeps.join(", ")}`,
+        {
+          durationMs: 0,
           approved: true,
-          approvalId: input.approvalId,
-        }),
-      });
+          requiresApproval: step.requiresApproval,
+          category: "dependency",
+          executionMode: step.requiresApproval ? "write" : "read",
+          sessionId: input.sessionId,
+          audited: false,
+        },
+      );
+      outputs.set(step.stepId, fail);
       steps.push({ stepId: step.stepId, toolId: step.toolId, result: fail });
+      await input.onStepCompleted?.({
+        stepId: step.stepId,
+        toolId: step.toolId,
+        result: fail,
+      });
+      recordToolResultLifecycle({
+        sessionId: input.sessionId,
+        stepId: step.stepId,
+        toolId: step.toolId,
+        result: fail,
+      });
       if (step.onFailure === "abort") break;
       continue;
     }
 
-    const resolvedArgs = resolveArgRefs(step.arguments, outputs);
-    const result = await executeTool({
+    const stepIdempotencyKey = approvalStepIdempotencyKey(input, step);
+    const resolvedArgs = bindApprovalStepIdempotencyKey(
+      resolveArgRefs(step.arguments, outputs),
+      stepIdempotencyKey,
+    );
+    const executeStep = () => executeTool({
       toolId: step.toolId,
       input: resolvedArgs,
       context: createToolContext({
         sessionId: input.sessionId,
+        userId: input.userId,
+        userRole: input.userRole,
         approved: true,
         approvalId: input.approvalId,
+        toolIdempotencyKey: stepIdempotencyKey,
       }),
     });
+    let result = await executeStep();
+    // Cancel-and-replace plans must not create/start a replacement merely
+    // because the old worker accepted a cooperative cancellation request.
+    // Cancellation is a terminal prerequisite only after the API confirms it.
+    if (
+      result.ok &&
+      step.toolId === "search.cancel" &&
+      cancellationMustBeTerminalBeforeReplacement
+    ) {
+      const cancellation = result.data as Record<string, unknown> | null;
+      if (cancellation?.status !== "cancelled") {
+        result = {
+          ...result,
+          ok: false,
+          status: "validation_error",
+          errorCode: "CANCELLATION_PENDING",
+          errorMessage:
+            "The cancellation request was accepted, but the running search has not reached a terminal cancelled state. The replacement plan was stopped.",
+        };
+      }
+    }
+    // A retry is permitted only for a read. Write handlers may have committed
+    // a side effect before returning an uncertain failure; their durable
+    // idempotency receipt is the recovery boundary, not an automatic re-run.
+    if (
+      !result.ok &&
+      step.onFailure === "retry_once" &&
+      result.meta.executionMode === "read"
+    ) {
+      result = await executeStep();
+    }
     outputs.set(step.stepId, result);
     steps.push({ stepId: step.stepId, toolId: step.toolId, result });
+    await input.onStepCompleted?.({
+      stepId: step.stepId,
+      toolId: step.toolId,
+      result,
+    });
     recordToolResultLifecycle({
       sessionId: input.sessionId,
       stepId: step.stepId,
@@ -108,7 +209,14 @@ export async function executeApprovedToolPlan(input: {
       if (typeof d.sessionId === "string") sessionId = d.sessionId;
     }
 
-    if (!result.ok && step.onFailure === "abort") break;
+    // retry_once means one read retry, then stop. For writes it means stop
+    // after the first failure rather than risking duplicate side effects.
+    if (
+      !result.ok &&
+      (step.onFailure === "abort" || step.onFailure === "retry_once")
+    ) {
+      break;
+    }
   }
 
   const expectedWriteSteps = input.plan.filter(

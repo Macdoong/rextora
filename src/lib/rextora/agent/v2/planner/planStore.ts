@@ -1,13 +1,54 @@
 import fs from "node:fs";
 import path from "node:path";
 import { rextoraDataRoot } from "@/src/lib/rextora/storage/runtimePaths";
-import { sanitizeSessionId } from "../session/sessionPersistence";
+import { recoverAtomicJsonFile, writeAtomicJsonFile } from "@/src/lib/rextora/storage/atomicJsonWrite";
+import { sanitizeSessionId, withAgentSessionWriteLock } from "../session/sessionPersistence";
 import type { PlanV2 } from "./planTypes";
 import { diffPlans } from "./planService";
 
 interface PlanLedger {
   sessionId: string;
   plans: PlanV2[];
+}
+
+const PLAN_STATUSES = new Set<PlanV2["status"]>([
+  "draft",
+  "awaiting_approval",
+  "approved",
+  "superseded",
+  "cancelled",
+]);
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function isPlanForSession(value: unknown, sessionId: string): value is PlanV2 {
+  if (!isRecord(value) || !Array.isArray(value.steps)) return false;
+  const validSteps = value.steps.every((step) =>
+    isRecord(step) &&
+    typeof step.stepId === "string" &&
+    typeof step.toolId === "string" &&
+    isRecord(step.arguments) &&
+    Array.isArray(step.dependsOn) &&
+    step.dependsOn.every((dependency) => typeof dependency === "string") &&
+    typeof step.requiresApproval === "boolean",
+  );
+  return value.schemaVersion === 2 &&
+    value.sessionId === sessionId &&
+    typeof value.planId === "string" && value.planId.length > 0 &&
+    Number.isSafeInteger(value.revision) && Number(value.revision) > 0 &&
+    typeof value.status === "string" && PLAN_STATUSES.has(value.status as PlanV2["status"]) &&
+    typeof value.goal === "string" &&
+    isRecord(value.parameters) &&
+    isRecord(value.display) &&
+    validSteps &&
+    typeof value.meaningfulHash === "string" && value.meaningfulHash.length > 0 &&
+    (value.approvalId === null || typeof value.approvalId === "string") &&
+    (value.supersedesPlanId === null || typeof value.supersedesPlanId === "string") &&
+    (value.supersededByPlanId === null || typeof value.supersededByPlanId === "string") &&
+    typeof value.createdAt === "string" && Number.isFinite(Date.parse(value.createdAt)) &&
+    typeof value.updatedAt === "string" && Number.isFinite(Date.parse(value.updatedAt));
 }
 
 function filePath(sessionId: string): string {
@@ -18,24 +59,44 @@ function filePath(sessionId: string): string {
 }
 
 export function readPlanLedger(sessionId: string): PlanLedger {
+  const file = filePath(sessionId);
+  let serialized: string;
   try {
-    const parsed = JSON.parse(fs.readFileSync(filePath(sessionId), "utf8")) as PlanLedger;
-    if (parsed.sessionId === sessionId && Array.isArray(parsed.plans)) return parsed;
-  } catch {
-    // Empty ledger on first use.
+    serialized = fs.readFileSync(file, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return { sessionId, plans: [] };
+    }
+    throw new Error("AGENT_PLAN_LEDGER_UNREADABLE", { cause: error });
   }
-  return { sessionId, plans: [] };
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(serialized);
+  } catch (error) {
+    throw new Error("AGENT_PLAN_LEDGER_CORRUPT", { cause: error });
+  }
+  if (
+    !isRecord(parsed) ||
+    parsed.sessionId !== sessionId ||
+    !Array.isArray(parsed.plans) ||
+    !parsed.plans.every((plan) => isPlanForSession(plan, sessionId))
+  ) {
+    throw new Error("AGENT_PLAN_LEDGER_CORRUPT");
+  }
+  return parsed as unknown as PlanLedger;
 }
 
 export function savePlanV2(plan: PlanV2): void {
-  const ledger = readPlanLedger(plan.sessionId);
-  const plans = ledger.plans.filter((item) => item.planId !== plan.planId);
-  plans.push(plan);
   const file = filePath(plan.sessionId);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify({ sessionId: plan.sessionId, plans }, null, 2), "utf8");
-  fs.renameSync(tmp, file);
+  const root = path.dirname(file);
+  return withAgentSessionWriteLock(plan.sessionId, () => {
+    recoverAtomicJsonFile(file);
+    const ledger = readPlanLedger(plan.sessionId);
+    const plans = ledger.plans.filter((item) => item.planId !== plan.planId);
+    plans.push(plan);
+    writeAtomicJsonFile(file, JSON.stringify({ sessionId: plan.sessionId, plans }, null, 2));
+  }, root);
 }
 
 export function findPlanV2(sessionId: string, planId: string): PlanV2 | null {

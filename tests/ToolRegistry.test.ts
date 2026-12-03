@@ -27,6 +27,7 @@ describe("ToolRegistry", () => {
       "backtest.detail",
       "paper.status",
       "paper.session",
+      "paper.follow_up_proposal",
       "workspace.current",
       "workspace.get",
       "lifecycle.current",
@@ -34,6 +35,8 @@ describe("ToolRegistry", () => {
       "settings.current",
       "settings.get",
       "research.summary",
+      "research.compare_jobs",
+      "research.compare_candidates",
       "search.create",
       "search.start",
       "search.pause",
@@ -72,6 +75,13 @@ describe("ToolRegistry", () => {
     expect(reads).toContain("settings.current");
     expect(writes).toContain("backtest.run");
     expect(reads.some((id) => writes.includes(id))).toBe(false);
+  });
+
+  it("requires explicit approval for every registered write tool", () => {
+    const tools = listTools();
+    const writes = tools.filter((tool) => tool.executionMode === "write");
+    expect(writes.length).toBeGreaterThan(0);
+    expect(writes.every((tool) => tool.requiresApproval)).toBe(true);
   });
 
   it("never registers Live / Exchange / SAFE tools", () => {

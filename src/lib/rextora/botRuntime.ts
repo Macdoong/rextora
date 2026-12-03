@@ -29,7 +29,9 @@ import {
   stopPaperBot
 } from "./paperExecutionEngine";
 import { runSafePaperScanLoop } from "./execution/safePaperLoop";
+import { projectPaperScanOutcome } from "./execution/paperScanOutcome";
 import { getPaperActiveStrategy } from "./strategy/strategyStore";
+import { resolvePaperExecutionStrategy } from "./execution/paperStrategyResolver";
 import { markRiskAlertStateNormal, sendRiskAlertIfNeeded } from "./telegramAssistant";
 import { logSystemEvent } from "./learningLogger";
 import {
@@ -46,6 +48,8 @@ import {
   setRuntimeState
 } from "./runtimeState";
 import { isEmergencyActive } from "./emergencyControls";
+import { getExecutablePaperSession } from "./paper/paperSessionStore";
+import { reserveLiveStartMutation } from "./live/liveStartMutationGuard";
 import type { EngineResult, TradingMode } from "./types";
 
 export { PAPER_SCAN_TASK_ID };
@@ -54,6 +58,7 @@ const HEARTBEAT_TASK_ID = "rextora-heartbeat";
 
 let scanLock = false;
 let liveEntryInProgress = false;
+let paperRuntimeEpoch = 0;
 
 async function runSafeLiveEntries(_maxEntries = 1): Promise<number> {
   return 0;
@@ -64,12 +69,36 @@ async function runExecutionScanLoop(mode: TradingMode): Promise<void> {
   if (!state.running || state.emergencyStopped || scanLock || state.scanInProgress || state.mode !== mode) return;
   if (mode === "LIVE" && (isEmergencyActive() || liveEntryInProgress)) return;
 
+  const scanPaperEpoch = paperRuntimeEpoch;
+  const scanPaperSessionId = mode === "PAPER"
+    ? getExecutablePaperSession()?.id ?? null
+    : null;
+  const isPaperExecutionCurrent = () => {
+    if (mode !== "PAPER" || !scanPaperSessionId) return false;
+    const current = getRuntimeState();
+    if (
+      paperRuntimeEpoch !== scanPaperEpoch ||
+      !current.running ||
+      current.emergencyStopped ||
+      current.mode !== "PAPER"
+    ) return false;
+    try {
+      return getExecutablePaperSession()?.id === scanPaperSessionId;
+    } catch {
+      return false;
+    }
+  };
+  if (mode === "PAPER" && !isPaperExecutionCurrent()) return;
+
   scanLock = true;
   markScanStarted();
   const started = Date.now();
 
   try {
     await refreshMarketData({ force: true });
+    // A Paper session can be stopped while market data is loading. Do not let
+    // an obsolete scan fall back to a registry-selected strategy afterward.
+    if (mode === "PAPER" && !isPaperExecutionCurrent()) return;
     invalidateCandidateCache();
     const paperStrategy = getPaperActiveStrategy();
     const strategyMeta = paperStrategy
@@ -93,7 +122,11 @@ async function runExecutionScanLoop(mode: TradingMode): Promise<void> {
           );
           const current = getCurrentPaperSession();
           if (current?.status === "active") {
-            haltPaperSessionForRisk(current.id, "리스크 한도 위반");
+            const halted = haltPaperSessionForRisk(current.id, "리스크 한도 위반");
+            const { recordPersistedPaperRiskHalt } = await import(
+              "./paper/paperOperatorActivityRecovery"
+            );
+            recordPersistedPaperRiskHalt(halted);
           }
         } catch {
           // Session halt is best-effort after executor stop; never resume.
@@ -103,21 +136,43 @@ async function runExecutionScanLoop(mode: TradingMode): Promise<void> {
       markRiskAlertStateNormal();
       void resolveRiskStateFromStatus(risk);
 
-      const scan = await runSafePaperScanLoop({ maxSymbols: 40, maxNewEntries: 2 });
-      appendAuditLog({
-        type: "candidate_selected",
-        actor: "botRuntime",
-        message: `SAFE paper scan: ${scan.scanned} symbols, ${scan.entries} entries`,
-        mode: "PAPER",
-        correlationId: `safe-paper-${Date.now()}`,
-        details: {
-          scanned: scan.scanned,
-          entries: scan.entries,
-          strategy: strategyMeta.name,
-          paramsHash: strategyMeta.paramsHash,
-          sourceStatus: strategyMeta.sourceStatus
-        }
+      const scan = await runSafePaperScanLoop({
+        maxSymbols: 40,
+        maxNewEntries: 2,
+        isExecutionCurrent: isPaperExecutionCurrent,
       });
+      if (scanPaperSessionId && !scan.blocked && isPaperExecutionCurrent()) {
+        try {
+          const { synchronizePaperMonitoringAlert } = await import(
+            "./paper/paperMonitoringAlertRuntime"
+          );
+          synchronizePaperMonitoringAlert(scanPaperSessionId);
+        } catch {
+          // Monitoring history is advisory and must never change Paper execution.
+          logSystemEvent({
+            eventType: "오류",
+            message: "모의매매 검토 신호 기록을 저장하지 못했습니다.",
+            mode: "PAPER",
+          });
+        }
+      }
+      const previousRuntime = getRuntimeState();
+      const scanOutcome = projectPaperScanOutcome({
+        scan,
+        sessionId: scanPaperSessionId,
+        strategy: strategyMeta,
+        runtimeState: previousRuntime.state,
+        runtimePaperScanBlock: previousRuntime.paperScanBlock,
+      });
+      if (scanOutcome.runtimeState) setRuntimeState(scanOutcome.runtimeState);
+      if (scanOutcome.audit) {
+        appendAuditLog({
+          ...scanOutcome.audit,
+          actor: "botRuntime",
+          mode: "PAPER",
+          correlationId: `${scanOutcome.audit.type === "candidate_block" ? "paper-scan-block" : "safe-paper"}-${Date.now()}`,
+        });
+      }
     } else {
       const report = await runBinanceDiagnostics().catch(() => null);
       if (report) cacheDiagnosticsReport(report);
@@ -208,6 +263,17 @@ function startHeartbeat(): void {
 }
 
 export async function startBotRuntime(options?: { resetPaperRiskState?: boolean }): Promise<EngineResult> {
+  const runtimeEpochAtStart = paperRuntimeEpoch;
+  const currentRuntime = getRuntimeState();
+  if (currentRuntime.running && currentRuntime.mode === "LIVE") {
+    return {
+      ok: false,
+      mode: "PAPER",
+      serviceState: "paper",
+      message: "실전 실행기가 활성화되어 있어 Paper 실행기를 시작하지 않았습니다.",
+      blockedReasons: ["PAPER_RUNTIME_LIVE_CONFLICT"],
+    };
+  }
   clearEmergencyStop();
   try {
     const { recoverOrphanSearchJobs } = await import(
@@ -220,9 +286,11 @@ export async function startBotRuntime(options?: { resetPaperRiskState?: boolean 
 
   // Executor must not create an independent Paper session. An active session
   // is required — approveAndStartPaperSession creates it before calling here.
+  let paperSessionId: string | null = null;
   try {
     const { getExecutablePaperSession } = await import("./paper/paperSessionStore");
-    if (!getExecutablePaperSession()) {
+    const executableSession = getExecutablePaperSession();
+    if (!executableSession) {
       return {
         ok: false,
         mode: "PAPER",
@@ -230,6 +298,21 @@ export async function startBotRuntime(options?: { resetPaperRiskState?: boolean 
           "활성 Paper 세션이 없습니다. Paper 화면에서 승인 후 시작하세요.",
         serviceState: "paper",
         blockedReasons: ["NO_EXECUTABLE_PAPER_SESSION"],
+      };
+    }
+    paperSessionId = executableSession.id;
+    const { reconcilePaperAccountState } = await import(
+      "./paper/paperAccountReconcile"
+    );
+    const account = reconcilePaperAccountState();
+    if (!account.applied) {
+      return {
+        ok: false,
+        mode: "PAPER",
+        message:
+          "활성 Paper 세션의 계정 잔액을 확인할 수 없어 시작을 차단했습니다.",
+        serviceState: "paper",
+        blockedReasons: ["PAPER_SESSION_ACCOUNT_UNAVAILABLE"],
       };
     }
   } catch {
@@ -243,14 +326,68 @@ export async function startBotRuntime(options?: { resetPaperRiskState?: boolean 
     };
   }
 
+  let paperStrategy;
+  try {
+    // The persisted active session is the execution authority. Resolve its
+    // canonical strategy before starting the engine; registry fallbacks and
+    // UI-selected strategies must not replace the session's identity.
+    paperStrategy = resolvePaperExecutionStrategy().strategy;
+  } catch (error) {
+    return {
+      ok: false,
+      mode: "PAPER",
+      message: error instanceof Error ? error.message : "Paper 전략을 확인할 수 없습니다.",
+      serviceState: "paper",
+      blockedReasons: ["PAPER_STRATEGY_UNAVAILABLE"],
+    };
+  }
+
   if (options?.resetPaperRiskState) {
     resetPaperRiskStateForNewSession();
     markRiskAlertStateNormal();
   }
 
-  const result = await startPaperBot();
+  const result = await startPaperBot(paperStrategy);
   if (!result.ok) return result;
 
+  // A pause/stop can complete while the Paper engine is asynchronously
+  // starting. Never publish a running runtime for the session that was
+  // invalidated during that wait; undo the late engine start before returning.
+  let stillAuthorizedSessionId: string | null = null;
+  try {
+    stillAuthorizedSessionId = getExecutablePaperSession()?.id ?? null;
+  } catch {
+    // Storage uncertainty is not permission to keep an executor running.
+  }
+  if (
+    paperRuntimeEpoch !== runtimeEpochAtStart ||
+    !paperSessionId ||
+    stillAuthorizedSessionId !== paperSessionId
+  ) {
+    let cleanupResult: Awaited<ReturnType<typeof stopPaperBot>> | null = null;
+    let cleanupFailed = false;
+    try {
+      cleanupResult = await stopPaperBot();
+      cleanupFailed = !cleanupResult.ok;
+    } catch {
+      // The fail-closed result below still prevents runtime/scheduler startup.
+      cleanupFailed = true;
+    }
+    return {
+      ok: false,
+      mode: "PAPER",
+      serviceState: "paper",
+      message: cleanupFailed
+        ? "Paper 세션이 시작 도중 변경되어 실행기를 차단했으며, 실행기 정리에도 실패했습니다. 상태를 확인하세요."
+        : "Paper 세션이 시작 도중 일시 중지되거나 종료되어 실행기를 차단했습니다.",
+      blockedReasons: [
+        "PAPER_SESSION_CHANGED_DURING_START",
+        ...(cleanupFailed ? ["PAPER_EXECUTOR_CLEANUP_FAILED"] : []),
+      ],
+    };
+  }
+
+  paperRuntimeEpoch += 1;
   const config = getConfig();
   setRuntimeState({ running: true, mode: "PAPER", state: "감시 중", scanInProgress: false });
   scheduleInterval(SCAN_TASK_ID, config.market.scanIntervalMs, () => void runPaperScanLoop());
@@ -266,88 +403,113 @@ export async function startLiveBotRuntime(): Promise<EngineResult> {
   if (!preflight.ok) {
     return preflight;
   }
-  const liveTarget = resolveLiveExecutionTarget();
-  if (!liveTarget.ok || liveExecutionDispatchRoute(liveTarget) === "blocked") {
+  const releaseLiveStartMutation = reserveLiveStartMutation();
+  if (!releaseLiveStartMutation) {
     return {
       ok: false,
       mode: "LIVE",
       serviceState: "live-blocked",
-      message: liveTarget.ok
-        ? "이 전략은 실전 실행 경로가 없습니다."
-        : liveTarget.message,
-      blockedReasons: [liveTarget.ok ? "UNSUPPORTED_LIVE_EXECUTION_KIND" : liveTarget.code],
+      message: "다른 실전 시작 확인 작업이 진행 중입니다.",
+      blockedReasons: ["LIVE_START_CHECK_IN_PROGRESS"],
     };
   }
 
-  const report = await runBinanceDiagnostics().catch(() => null);
-  if (report) cacheDiagnosticsReport(report);
-  if (report) {
-    await initializeServerTpSlManagerReadiness({ exchangeInfoValidated: true }).catch(() => undefined);
-  }
+  try {
+    const liveTarget = resolveLiveExecutionTarget();
+    if (!liveTarget.ok || liveExecutionDispatchRoute(liveTarget) === "blocked") {
+      return {
+        ok: false,
+        mode: "LIVE",
+        serviceState: "live-blocked",
+        message: liveTarget.ok
+          ? "이 전략은 실전 실행 경로가 없습니다."
+          : liveTarget.message,
+        blockedReasons: [liveTarget.ok ? "UNSUPPORTED_LIVE_EXECUTION_KIND" : liveTarget.code],
+      };
+    }
 
-  const gate = evaluateLiveSafetyGate({
-    mode: "LIVE",
-    operatorLiveStartRequested: true,
-    diagnostics: report ?? undefined,
-    readinessOnly: true
-  });
+    const report = await runBinanceDiagnostics().catch(() => null);
+    if (report) cacheDiagnosticsReport(report);
+    if (report) {
+      await initializeServerTpSlManagerReadiness({ exchangeInfoValidated: true }).catch(() => undefined);
+    }
 
-  if (!gate.passed) {
-    logSystemEvent({
-      eventType: "실전 거래 차단",
-      message: gate.blockedReasons[0] ?? "실전 거래 시작 조건을 통과하지 못했습니다.",
-      mode: "LIVE"
+    const gate = evaluateLiveSafetyGate({
+      mode: "LIVE",
+      operatorLiveStartRequested: true,
+      diagnostics: report ?? undefined,
+      readinessOnly: true
     });
-    return {
-      ok: false,
+
+    if (!gate.passed) {
+      logSystemEvent({
+        eventType: "실전 거래 차단",
+        message: gate.blockedReasons[0] ?? "실전 거래 시작 조건을 통과하지 못했습니다.",
+        mode: "LIVE"
+      });
+      return {
+        ok: false,
+        mode: "LIVE",
+        serviceState: "live-blocked",
+        message: gate.blockedReasons[0] ?? "LIVE start blocked",
+        blockedReasons: gate.blockedReasons
+      };
+    }
+
+    clearEmergencyStop();
+    cancelAllScheduledTasks();
+    scanLock = false;
+    liveEntryInProgress = false;
+
+    const settings = getRextoraSettings();
+    setRuntimeState({ running: true, mode: "LIVE", state: "감시 중", scanInProgress: false });
+    scheduleInterval(SCAN_TASK_ID, settings.market.scanIntervalMs, () => void runLiveScanLoop());
+    startHeartbeat();
+    void runLiveScanLoop();
+
+    appendAuditLog({
+      type: "live_execution_attempt",
+      actor: "botRuntime",
+      message: "LIVE bot started by operator",
       mode: "LIVE",
-      serviceState: "live-blocked",
-      message: gate.blockedReasons[0] ?? "LIVE start blocked",
-      blockedReasons: gate.blockedReasons
+      correlationId: `live-start-${Date.now()}`
+    });
+    logSystemEvent({ eventType: "자동매매 시작", message: "실전 자동매매가 시작되었습니다.", mode: "LIVE" });
+    await notifyBotStarted("LIVE");
+
+    return {
+      ok: true,
+      mode: "LIVE",
+      serviceState: "live-ready",
+      message: "실전 거래 감시가 시작되었습니다. SAFE 수학 시그널만 실행됩니다."
     };
+  } finally {
+    releaseLiveStartMutation();
   }
-
-  clearEmergencyStop();
-  cancelAllScheduledTasks();
-  scanLock = false;
-  liveEntryInProgress = false;
-
-  const settings = getRextoraSettings();
-  setRuntimeState({ running: true, mode: "LIVE", state: "감시 중", scanInProgress: false });
-  scheduleInterval(SCAN_TASK_ID, settings.market.scanIntervalMs, () => void runLiveScanLoop());
-  startHeartbeat();
-  void runLiveScanLoop();
-
-  appendAuditLog({
-    type: "live_execution_attempt",
-    actor: "botRuntime",
-    message: "LIVE bot started by operator",
-    mode: "LIVE",
-    correlationId: `live-start-${Date.now()}`
-  });
-  logSystemEvent({ eventType: "자동매매 시작", message: "실전 자동매매가 시작되었습니다.", mode: "LIVE" });
-  await notifyBotStarted("LIVE");
-
-  return {
-    ok: true,
-    mode: "LIVE",
-    serviceState: "live-ready",
-    message: "실전 거래 감시가 시작되었습니다. SAFE 수학 시그널만 실행됩니다."
-  };
 }
 
 export async function stopBotRuntime(): Promise<EngineResult> {
   cancelAllScheduledTasks();
-  scanLock = false;
-  liveEntryInProgress = false;
-
   const mode = getRuntimeState().mode;
+  if (mode === "LIVE") {
+    scanLock = false;
+    liveEntryInProgress = false;
+  }
+  const stoppedPaperEpoch = mode === "PAPER" ? ++paperRuntimeEpoch : null;
+  if (mode === "PAPER") {
+    // Invalidate scans immediately, before the async stop path can yield.
+    // Keep an in-flight scan lock until its cancellation checks release it.
+    if (!getRuntimeState().scanInProgress) scanLock = false;
+    setRuntimeState({ running: false, state: "대기", scanInProgress: false });
+  }
   const result =
     mode === "LIVE"
       ? { ok: true, mode: "LIVE" as const, serviceState: "live-ready" as const, message: "LIVE bot stopped" }
       : await stopPaperBot();
 
-  setRuntimeState({ running: false, state: "대기", scanInProgress: false });
+  if (mode !== "PAPER" || paperRuntimeEpoch === stoppedPaperEpoch) {
+    setRuntimeState({ running: false, state: "대기", scanInProgress: false });
+  }
   logSystemEvent({
     eventType: "자동매매 중지",
     message: mode === "LIVE" ? "실전 자동매매가 중지되었습니다." : "모의 자동매매가 중지되었습니다.",
@@ -355,6 +517,20 @@ export async function stopBotRuntime(): Promise<EngineResult> {
   });
   await notifyBotStopped();
   return result;
+}
+
+/** Paper-only stop adapter. It must never route through the Live stop branch. */
+export async function stopPaperBotRuntime(): Promise<EngineResult> {
+  if (getRuntimeState().mode === "LIVE") {
+    return {
+      ok: false,
+      mode: "PAPER",
+      serviceState: "paper",
+      message: "실전 실행기가 활성화되어 있어 Paper 중지 요청을 적용하지 않았습니다.",
+      blockedReasons: ["PAPER_RUNTIME_LIVE_CONFLICT"],
+    };
+  }
+  return stopBotRuntime();
 }
 
 export async function restartBotRuntime(): Promise<EngineResult> {
@@ -365,8 +541,13 @@ export async function restartBotRuntime(): Promise<EngineResult> {
 
 export async function emergencyStopRuntime(reason = "긴급 중지"): Promise<EngineResult> {
   cancelAllScheduledTasks();
-  scanLock = false;
-  liveEntryInProgress = false;
+  const mode = getRuntimeState().mode;
+  if (mode === "LIVE") {
+    scanLock = false;
+    liveEntryInProgress = false;
+  } else if (!getRuntimeState().scanInProgress) {
+    scanLock = false;
+  }
   markEmergencyStop(reason);
   logSystemEvent({
     eventType: "긴급 중지",
@@ -374,11 +555,11 @@ export async function emergencyStopRuntime(reason = "긴급 중지"): Promise<En
     mode: getRuntimeState().mode === "LIVE" ? "LIVE" : "PAPER"
   });
 
-  const mode = getRuntimeState().mode;
   if (mode === "LIVE") {
     return { ok: true, mode: "LIVE", serviceState: "live-blocked", message: `${reason}. LIVE 신규 진입이 차단되었습니다.` };
   }
 
+  paperRuntimeEpoch += 1;
   const result = await emergencyStopPaper();
   return { ...result, message: `${reason}. ${result.message}` };
 }

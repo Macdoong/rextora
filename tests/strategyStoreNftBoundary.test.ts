@@ -69,10 +69,18 @@ describe("strategyStore NFT runtime boundary", () => {
     ensureStrategyStore();
     const source = createStrategy({ name: "Runtime Source" });
     const created = copyStrategy(source.id, "Malformed Runtime Strategy");
-    fs.writeFileSync(path.join(isolated.root, `${created.id}.json`), "{", "utf8");
+    const indexPath = path.join(isolated.root, "index.json");
+    const indexBefore = fs.readFileSync(indexPath, "utf8");
+    const strategyPath = path.join(isolated.root, `${created.id}.json`);
+    const malformedRecord = "{";
+    fs.writeFileSync(strategyPath, malformedRecord, "utf8");
 
-    expect(listStrategies().some((s) => s.id === created.id)).toBe(false);
-    expect(listStrategies().some((s) => s.id === RETIRED_SAFE_STRATEGY_ID)).toBe(false);
+    expect(() => listStrategies()).toThrow(
+      "전략 저장 파일을 읽을 수 없어 전체 목록을 안전하게 제공할 수 없습니다.",
+    );
+    expect(fs.readFileSync(indexPath, "utf8")).toBe(indexBefore);
+    expect(fs.readFileSync(strategyPath, "utf8")).toBe(malformedRecord);
+    expect(fs.existsSync(path.join(isolated.root, `${RETIRED_SAFE_STRATEGY_ID}.json`))).toBe(false);
     expect(fs.existsSync(canonicalSafeSourcePath())).toBe(false);
   });
 });

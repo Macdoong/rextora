@@ -123,13 +123,13 @@ describe("P3-A7.3 ranking groups UI/API migration", () => {
 
   it("4. SAFE bestPassed gets recommendation", () => {
     const safe = GROUP_AWARE.rankingGroups[0]!;
-    expect(groupRecommendationLabel(safe)).toBe("최종 추천");
+    expect(groupRecommendationLabel(safe)).toBe("탐색 게이트 통과");
     expect(isCanonicalGroupRecommendation(safe, "safe_pass")).toBe(true);
   });
 
   it("5. Pattern bestPassed gets recommendation", () => {
     const pattern = GROUP_AWARE.rankingGroups[1]!;
-    expect(groupRecommendationLabel(pattern)).toBe("최종 추천");
+    expect(groupRecommendationLabel(pattern)).toBe("탐색 게이트 통과");
     expect(canonicalRecommendHash(pattern)).toBe("pat_pass");
   });
 
@@ -146,8 +146,8 @@ describe("P3-A7.3 ranking groups UI/API migration", () => {
     expect(GROUP_AWARE.rankingGroups[1]!.bestPassedCandidate!.score).toBeGreaterThan(
       GROUP_AWARE.rankingGroups[0]!.bestPassedCandidate!.score!,
     );
-    expect(formatGroupAwareStatus(GROUP_AWARE)).toContain("SAFE 전략 추천");
-    expect(formatGroupAwareStatus(GROUP_AWARE)).toContain("패턴 전략 · 기존 비용 모델 추천");
+    expect(formatGroupAwareStatus(GROUP_AWARE)).toContain("SAFE 전략 탐색 게이트 통과");
+    expect(formatGroupAwareStatus(GROUP_AWARE)).toContain("패턴 전략 · 기존 비용 모델 탐색 게이트 통과");
     expect(formatGroupAwareStatus(GROUP_AWARE)).not.toContain("글로벌");
   });
 
@@ -159,8 +159,8 @@ describe("P3-A7.3 ranking groups UI/API migration", () => {
         group({ id: GROUP_PATTERN, passedHash: "pat_lo", passedScore: 0.1 }),
       ],
     };
-    expect(formatGroupAwareStatus(flipped)).toContain("SAFE 전략 추천");
-    expect(formatGroupAwareStatus(flipped)).toContain("패턴 전략 · 기존 비용 모델 추천");
+    expect(formatGroupAwareStatus(flipped)).toContain("SAFE 전략 탐색 게이트 통과");
+    expect(formatGroupAwareStatus(flipped)).toContain("패턴 전략 · 기존 비용 모델 탐색 게이트 통과");
   });
 
   it("9. populated rankingGroups + null global scalar is valid", () => {
@@ -208,8 +208,14 @@ describe("P3-A7.3 ranking groups UI/API migration", () => {
 
   it("13. ResultsSummary composite winner does not override CHAMP-A", () => {
     expect(
+      read("components/rextora/strategySearch/ResearchRankingGroupCard.tsx"),
+    ).toContain("isCanonicalGroupRecommendation");
+    expect(
+      read("components/rextora/strategySearch/ResearchRankingGroups.tsx"),
+    ).toContain("bestPassedCandidate");
+    expect(
       read("components/rextora/results/CurrentResearchResultsPanel.tsx"),
-    ).toContain("ResearchRankingGroups");
+    ).not.toContain("<ResearchRankingGroups");
     expect(
       read("components/rextora/results/CurrentResearchResultsPanel.tsx"),
     ).not.toMatch(/card=\{summary\.topRecommend\}/);
@@ -499,7 +505,7 @@ describe("P3-A7.3.1 live Top10 group scope", () => {
     );
     expect(live).toContain("groupAware ? null : (");
     expect(live).toContain('data-testid="ss-live-top10"');
-    expect(results).toContain("hasAuthoritativeRankingGroups(summary) ? null : (");
+    expect(results).toContain("hasAuthoritativeRankingGroups(summaryForRender) ? null : (");
     expect(results).toContain('data-testid="results-top10-table"');
     expect(completion).toContain("hasAuthoritativeRankingGroups(job) ? (");
     expect(completion).toContain('data-testid="ss-completion-final-top3"');
@@ -507,7 +513,7 @@ describe("P3-A7.3.1 live Top10 group scope", () => {
       live.indexOf('data-testid="ss-live-top10"'),
     );
     expect(
-      results.indexOf("hasAuthoritativeRankingGroups(summary) ? null : ("),
+      results.indexOf("hasAuthoritativeRankingGroups(summaryForRender) ? null : ("),
     ).toBeLessThan(results.indexOf('data-testid="results-top10-table"'));
   });
 
@@ -626,7 +632,7 @@ describe("P3-A7.3.1 live Top10 group scope", () => {
       false,
     );
     expect(isCanonicalGroupRecommendation(safe, "safe_champ_b")).toBe(true);
-    expect(groupRecommendationLabel(safe)).toBe("최종 추천");
+    expect(groupRecommendationLabel(safe)).toBe("탐색 게이트 통과");
   });
 
   it("10. Top10 #1 does not override Pattern CHAMP-A", () => {
@@ -948,9 +954,12 @@ describe("P3-A7.3.2 results highlight + rank history group scope", () => {
     const results = read(
       "components/rextora/results/CurrentResearchResultsPanel.tsx",
     );
-    expect(results).toContain("groupAware && groupHighlights");
     expect(results).toContain("if (groupAware) return [];");
-    expect(results).toContain("results-group-highlights");
+    expect(results).not.toContain("results-group-highlights");
+    expect(results).not.toContain("results-section-final-recommendation");
+    expect(read("src/lib/rextora/researchRankingReadModel.ts")).toContain(
+      "export function groupDecisionHighlights",
+    );
   });
 
   it("2. SAFE highest-return uses SAFE candidates only", () => {
@@ -1049,8 +1058,11 @@ describe("P3-A7.3.2 results highlight + rank history group scope", () => {
     const results = read(
       "components/rextora/results/CurrentResearchResultsPanel.tsx",
     );
-    expect(results).toContain("highestReturnLabel");
+    expect(results).not.toContain("highestReturnLabel");
     expect(results).not.toContain("전체 최고 수익");
+    expect(read("src/lib/rextora/researchRankingReadModel.ts")).toContain(
+      "highestReturnLabel",
+    );
   });
 
   it("9. no overall highest-stability label", () => {
@@ -1084,7 +1096,7 @@ describe("P3-A7.3.2 results highlight + rank history group scope", () => {
     expect(isCanonicalGroupRecommendation(A732_GROUPS[0], "safe_stable_b")).toBe(
       false,
     );
-    expect(groupRecommendationLabel(A732_GROUPS[0])).toBe("최종 추천");
+    expect(groupRecommendationLabel(A732_GROUPS[0])).toBe("탐색 게이트 통과");
   });
 
   it("12. UNKNOWN excluded from highlights", () => {
@@ -1110,7 +1122,9 @@ describe("P3-A7.3.2 results highlight + rank history group scope", () => {
       "components/rextora/results/CurrentResearchResultsPanel.tsx",
     );
     expect(results).toContain("rank-history-group-unavailable");
-    expect(results).toContain("GROUP_RANK_HISTORY_UNAVAILABLE");
+    expect(results).toContain("현재 그룹 기준의 이전 순위 기록은 아직 제공되지 않습니다.");
+    expect(results).toContain("groupScopedRankHistory({ snapshots: [] })");
+    expect(results).not.toContain("참고 · 순위 변동");
     expect(groupScopedRankHistory({ snapshots: [] }).available).toBe(false);
   });
 
@@ -1270,7 +1284,8 @@ describe("P3-A7.3.2 results highlight + rank history group scope", () => {
       "components/rextora/results/CurrentResearchResultsPanel.tsx",
     );
     expect(results).toContain("기존 평가 형식 · TOP 10 순위 변동");
-    expect(results).toContain("기존 평가 형식 · ${titles.join");
+    expect(results).not.toContain("기존 평가 형식 · ${titles.join");
+    expect(results).not.toContain("백테스트 추천 전략");
   });
 
   it("23. Top10 formula unchanged", () => {
@@ -1317,7 +1332,7 @@ describe("P3-A7.3.2 results highlight + rank history group scope", () => {
       "components/rextora/results/CurrentResearchResultsPanel.tsx",
     );
     expect(results).toContain("grid-cols-1");
-    expect(results).toContain("results-group-highlights");
+    expect(results).not.toContain("results-group-highlights");
   });
 
   it("30. 1024px contract", () => {
@@ -1357,7 +1372,8 @@ describe("P3-A7.3.2 results highlight + rank history group scope", () => {
   it("ranking-group cards keep CHAMP-A semantics on a light surface class", () => {
     const card = read("components/rextora/strategySearch/ResearchRankingGroupCard.tsx");
     expect(card).toContain("ss-ranking-group-card");
-    expect(card).toContain("group.bestPassedCandidate");
+    expect(card).toContain("group.bestFinalRecommendableCandidate");
+    expect(card).toContain("displayGroup.bestPassedCandidate");
     expect(card).toContain("group.bestCandidate");
     expect(card).toContain("groupRecommendationLabel");
     expect(card).toContain("isCanonicalGroupRecommendation");
@@ -1372,18 +1388,30 @@ describe("P3-A7.3.2 results highlight + rank history group scope", () => {
       /\.v3-strategy-search \.ss-ranking-group-card \{[^}]*bg-slate-950/,
     );
     expect(groupRecommendationLabel(group({ id: GROUP_SAFE }))).toBe(
-      "최종 추천 없음",
+      "통과 후보 없음",
     );
     expect(
       groupRecommendationLabel(
         group({ id: GROUP_SAFE, passedHash: "safe_pass", passedScore: 0.55 }),
       ),
-    ).toBe("최종 추천");
+    ).toBe("탐색 게이트 통과");
+    expect(
+      groupRecommendationLabel({
+        ...group({ id: GROUP_SAFE, passedHash: "safe_pass", passedScore: 0.55 }),
+        bestFinalRecommendableCandidate: {
+          iteration: 4,
+          paramsHash: "strict_final",
+          score: 0.5,
+          passed: true,
+        },
+      }),
+    ).toBe("최종 적격 후보");
   });
 
   it("B: ranking group card renders actual bestPassed, best, and passed state", () => {
     const card = read("components/rextora/strategySearch/ResearchRankingGroupCard.tsx");
-    expect(card).toContain("group.bestPassedCandidate");
+    expect(card).toContain("group.bestFinalRecommendableCandidate");
+    expect(card).toContain("displayGroup.bestPassedCandidate");
     expect(card).toContain("group.bestCandidate");
     expect(card).toContain("champ.passed");
     expect(card).toContain("best.passed");
@@ -1424,7 +1452,7 @@ describe("P3-A7.3.2 results highlight + rank history group scope", () => {
       }),
     ).toBe("none");
     const card = read("components/rextora/strategySearch/ResearchRankingGroupCard.tsx");
-    expect(card).toContain("추천 없음");
+    expect(card).toContain("통과 후보 없음");
   });
 
   it("F: no candidate uses visual empty state", () => {
@@ -1446,7 +1474,7 @@ describe("P3-A7.3.2 results highlight + rank history group scope", () => {
     expect(card).not.toContain("최종 추천은 통과한 후보 중 최고입니다");
     expect(groups).toContain("ss-ranking-champ-rule");
     expect(groups).toContain("각 전략군은 독립적으로 평가되며");
-    expect(groups).toContain("자격을 통과한 후보 중");
+    expect(groups).toContain("탐색 내부 기준을 통과한 대표 후보를");
   });
 
   it("H: summary counts derive from real rankingGroups", () => {
@@ -1456,8 +1484,8 @@ describe("P3-A7.3.2 results highlight + rank history group scope", () => {
     ];
     expect(rankingGroupSummaryCounts(groups)).toEqual({
       groupCount: 2,
-      recommendableCount: 1,
-      noneCount: 1,
+      gatePassedCount: 1,
+      gateNotPassedCount: 1,
     });
     const ui = read("components/rextora/strategySearch/ResearchRankingGroups.tsx");
     expect(ui).toContain("rankingGroupSummaryCounts(groups)");

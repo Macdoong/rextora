@@ -61,6 +61,9 @@ export function buildUnifiedTradeResult(input: {
   exitReason: string;
   mode: "PAPER" | "LIVE";
   openedAt?: string;
+  paperSessionId?: string;
+  stopLossPrice?: number;
+  takeProfitPrice?: number;
   timestamp?: string;
   fundingRate?: number;
   feeRate?: number;
@@ -113,7 +116,10 @@ export function buildUnifiedTradeResult(input: {
     exitReason: input.exitReason,
     timestamp,
     mode: input.mode,
-    openedAt: input.openedAt
+    openedAt: input.openedAt,
+    paperSessionId: input.paperSessionId,
+    stopLossPrice: input.stopLossPrice,
+    takeProfitPrice: input.takeProfitPrice
   };
 }
 

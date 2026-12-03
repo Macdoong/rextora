@@ -155,10 +155,11 @@ export const DEPLOYMENT_SCENARIOS: DeploymentScenario[] = [
   },
   {
     id: 5,
-    name: "Global default provider/model",
+    name: "Saved provider/model preferences",
     run: async ({ request, page }) => {
       const s = await fetchSettings(request);
-      expect(s.body.openai?.selectedModel).toMatch(/gpt-5-mini/);
+      // Existing saved per-provider choices are preserved rather than migrated.
+      expect(String(s.body.openai?.selectedModel ?? "").trim().length).toBeGreaterThan(0);
       expect(String(s.body.gemini?.selectedModel ?? "")).toMatch(/gemini.*flash/i);
       await openAiProviderTab(page);
       await expect(page.getByTestId("ai-provider-model-openai")).toBeVisible();

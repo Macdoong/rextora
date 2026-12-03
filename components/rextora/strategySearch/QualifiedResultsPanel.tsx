@@ -393,11 +393,11 @@ function DetailDrawer(props: {
                 </span>
                 {item.strategyId ? (
                   <Link
-                    href={`/strategies?id=${encodeURIComponent(item.strategyId)}`}
+                    href={`/backtest?strategyId=${encodeURIComponent(item.strategyId)}`}
                     className="inline-flex text-sm font-medium text-emerald-300 hover:text-emerald-200"
-                    data-testid={`ss-view-strategy-${item.key}`}
+                    data-testid={`ss-backtest-strategy-${item.key}`}
                   >
-                    전략 열기
+                    백테스트 준비
                   </Link>
                 ) : (
                   <Link
@@ -528,11 +528,11 @@ function StrategyCard(props: {
         {isRegistered ? (
           item.strategyId ? (
             <Link
-              href={`/strategies?id=${encodeURIComponent(item.strategyId)}`}
+              href={`/backtest?strategyId=${encodeURIComponent(item.strategyId)}`}
               className="inline-flex h-8 items-center rounded-lg border border-emerald-600/40 px-3 text-xs text-emerald-100 hover:bg-emerald-900/20"
-              data-testid={`ss-view-strategy-${item.key}`}
+              data-testid={`ss-backtest-strategy-${item.key}`}
             >
-              전략 열기
+              백테스트 준비
             </Link>
           ) : (
             <Link

@@ -21,6 +21,7 @@ import { CompareTargetPair } from "./compare/CompareTargetPicker";
 import { CompareTimelineVisual } from "./compare/CompareTimelineVisual";
 import { selectActiveCompareSection } from "./compare/activeSection";
 import { formatCompareFamilyDisplay } from "./compareVisual";
+import { isDemoJobId, isDemoSearchName } from "@/src/lib/rextora/firstRun/demoIdentity";
 import {
   INCOMPARABLE_JOB_COPY,
   NEED_TWO_JOBS_COPY,
@@ -117,16 +118,16 @@ function GroupBlock(props: { group: SearchJobCompareGroup }) {
           <CompareRow
             row={{
               id: `${group.groupId}-recommended`,
-              label: "최종 추천 후보",
-              left: group.leftRecommended.present
-                ? `${group.leftRecommended.scoreLabel}${group.leftRecommended.passed ? "" : " · 미통과"}`
+              label: "탐색 내 최종 적격 후보",
+              left: group.leftFinalEligible.present
+                ? `${group.leftFinalEligible.scoreLabel}${group.leftFinalEligible.passed ? "" : " · 최종 조건 미통과"}`
                 : "—",
-              right: group.rightRecommended.present
-                ? `${group.rightRecommended.scoreLabel}${group.rightRecommended.passed ? "" : " · 미통과"}`
+              right: group.rightFinalEligible.present
+                ? `${group.rightFinalEligible.scoreLabel}${group.rightFinalEligible.passed ? "" : " · 최종 조건 미통과"}`
                 : "—",
               tone: comparePairTone(
-                group.leftRecommended.scoreLabel,
-                group.rightRecommended.scoreLabel,
+                group.leftFinalEligible.scoreLabel,
+                group.rightFinalEligible.scoreLabel,
               ),
             }}
           />
@@ -134,8 +135,8 @@ function GroupBlock(props: { group: SearchJobCompareGroup }) {
             row={{
               id: `${group.groupId}-raw`,
               label: "최고 점수 후보",
-              left: rawBestLabel(group.leftRawBest, group.leftRecommended.passed),
-              right: rawBestLabel(group.rightRawBest, group.rightRecommended.passed),
+              left: rawBestLabel(group.leftRawBest),
+              right: rawBestLabel(group.rightRawBest),
               tone: comparePairTone(
                 group.leftRawBest.scoreLabel,
                 group.rightRawBest.scoreLabel,
@@ -171,12 +172,10 @@ function openRawCompareDetails() {
 
 function rawBestLabel(
   candidate: SearchJobCompareGroup["leftRawBest"],
-  recommendedPassed: boolean,
 ): string {
   if (!candidate.present) return "—";
   if (!candidate.passed) return `${candidate.scoreLabel} · 미통과`;
-  if (recommendedPassed) return candidate.scoreLabel;
-  return `${candidate.scoreLabel} · 추천 아님`;
+  return candidate.scoreLabel;
 }
 
 function selectedFunnelSummary(
@@ -189,12 +188,18 @@ function selectedFunnelSummary(
   const value = (id: string) => model.funnel.find((item) => item.id === id)?.[side] ?? "—";
   return {
     evaluatedCount: value("funnel-evaluated"),
-    conditionPassedCount: value("funnel-qualified"),
+    conditionPassedCount: value("funnel-passed"),
     conditionPassRate: value("funnel-pass-rate"),
     finalEligibleCount: value("funnel-final"),
     finalEligibleRate: value("funnel-final-rate"),
   };
 }
+
+type CompareLoadState = {
+  pairKey: string;
+  model: SearchJobCompareModel | null;
+  error: string | null;
+};
 
 export function SearchJobCompareView() {
   const searchParams = useSearchParams();
@@ -205,18 +210,40 @@ export function SearchJobCompareView() {
   const [jobs, setJobs] = useState<StrategySearchJobSummary[]>([]);
   const [listError, setListError] = useState<string | null>(null);
   const [listLoading, setListLoading] = useState(true);
-  const [model, setModel] = useState<SearchJobCompareModel | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [loadingCompare, setLoadingCompare] = useState(false);
+  const [comparisonState, setComparisonState] = useState<CompareLoadState | null>(null);
   const [activeSection, setActiveSection] = useState<string>(COMPARE_NAV[0].id);
-  const [diffPanel, setDiffPanel] = useState<DiffWorkspace | null>(null);
+  const [diffPanelState, setDiffPanelState] = useState<{
+    pairKey: string | null;
+    panel: DiffWorkspace | null;
+  }>({ pairKey: null, panel: null });
   const anchorNavigationRef = useRef(false);
 
-  useEffect(() => {
-    setDiffPanel(null);
-  }, [leftId, rightId]);
+  const comparisonKey =
+    leftId && rightId && leftId !== rightId
+      ? JSON.stringify([leftId, rightId])
+      : null;
+  const hasCurrentComparison =
+    comparisonKey !== null && comparisonState?.pairKey === comparisonKey;
+  const model =
+    comparisonKey !== null && comparisonState?.pairKey === comparisonKey
+      ? comparisonState.model
+      : null;
+  const loadError =
+    comparisonKey !== null && comparisonState?.pairKey === comparisonKey
+    ? comparisonState.error
+    : leftId && rightId && leftId === rightId
+      ? SAME_JOB_COMPARE_COPY
+      : null;
+  const loadingCompare = comparisonKey !== null && !hasCurrentComparison;
+  const diffPanel =
+    diffPanelState.pairKey === comparisonKey ? diffPanelState.panel : null;
 
   const comparable = useMemo(() => comparableSearchJobs(jobs), [jobs]);
+  const selectedDemoJob = jobs.find(
+    (job) =>
+      (job.id === leftId || job.id === rightId) &&
+      (isDemoJobId(job.id) || isDemoSearchName(job.searchName)),
+  );
   const selectionError = searchJobCompareEligibilityError(leftId, rightId);
 
   const setSelection = useCallback(
@@ -234,7 +261,6 @@ export function SearchJobCompareView() {
 
   useEffect(() => {
     const controller = new AbortController();
-    setListLoading(true);
     void listStrategySearchJobs({ limit: 100, signal: controller.signal })
       .then((rows) => {
         setJobs(rows);
@@ -251,14 +277,9 @@ export function SearchJobCompareView() {
   }, []);
 
   useEffect(() => {
-    if (!leftId || !rightId || leftId === rightId) {
-      setModel(null);
-      setLoadError(leftId && rightId && leftId === rightId ? SAME_JOB_COMPARE_COPY : null);
-      return;
-    }
+    if (!comparisonKey || !leftId || !rightId || leftId === rightId) return;
+    const pairKey = comparisonKey;
     const controller = new AbortController();
-    setLoadingCompare(true);
-    setLoadError(null);
     void Promise.all([
       getStrategySearchJob(leftId),
       getStrategySearchJob(rightId),
@@ -279,22 +300,17 @@ export function SearchJobCompareView() {
           rightSummary,
         });
         if (!built.ok) {
-          setModel(null);
-          setLoadError(built.error);
+          setComparisonState({ pairKey, model: null, error: built.error });
           return;
         }
-        setModel(built.model);
+        setComparisonState({ pairKey, model: built.model, error: null });
       })
       .catch((err: unknown) => {
         if (controller.signal.aborted) return;
-        setModel(null);
-        setLoadError(customerError(err));
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoadingCompare(false);
+        setComparisonState({ pairKey, model: null, error: customerError(err) });
       });
     return () => controller.abort();
-  }, [leftId, rightId]);
+  }, [comparisonKey, leftId, rightId]);
 
   useEffect(() => {
     if (!model) return;
@@ -382,6 +398,16 @@ export function SearchJobCompareView() {
         <p className="ss-compare-error" role="alert">
           {listError}
         </p>
+      ) : null}
+
+      {selectedDemoJob ? (
+        <aside
+          className="rounded-lg border border-amber-400/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-100"
+          role="note"
+          data-testid="ss-compare-demo-banner"
+        >
+          데모 데이터입니다. 표시된 수치는 화면 흐름을 위한 예시이며 실제 연구 결과나 시장 성과가 아닙니다. 실제 주문은 발생하지 않았습니다.
+        </aside>
       ) : null}
 
       {!listLoading &&
@@ -478,7 +504,15 @@ export function SearchJobCompareView() {
               familyLeft={model.settings.find((row) => row.id === "setting-활성 전략 패밀리")?.left ?? ""}
               familyRight={model.settings.find((row) => row.id === "setting-활성 전략 패밀리")?.right ?? ""}
               panel={diffPanel}
-              onToggle={(next) => setDiffPanel((current) => (current === next ? null : next))}
+              onToggle={(next) =>
+                setDiffPanelState((current) => ({
+                  pairKey: comparisonKey,
+                  panel:
+                    current.pairKey === comparisonKey && current.panel === next
+                      ? null
+                      : next,
+                }))
+              }
               onOpenRaw={() => {
                 anchorNavigationRef.current = true;
                 setActiveSection("ss-compare-details");

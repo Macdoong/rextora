@@ -60,6 +60,13 @@ function jobFixture(): StrategySearchJobDetail {
           passed: true,
           score: 0.68,
         },
+        bestFinalRecommendableCandidate: {
+          candidateId: "c1",
+          iteration: 1,
+          paramsHash: "h1",
+          passed: true,
+          score: 0.68,
+        },
         bestCandidate: null,
         topCandidates: [
           { iteration: 1, paramsHash: "h1", score: 0.68, passed: true },

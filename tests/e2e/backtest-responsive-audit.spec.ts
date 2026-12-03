@@ -147,23 +147,141 @@ test("Backtest missing-identity state is responsive and reduced-motion safe", as
 
 test("saved Backtest result keeps primary evidence visible across target viewports", async ({ page }) => {
   test.setTimeout(120_000);
-  const runId = "bt_mv4u7ta9_9f18b1";
-  const strategyId = "custom_mv4r6wbj";
-  const sourceRoot = process.cwd();
-  const run = JSON.parse(
-    fs.readFileSync(path.join(sourceRoot, "data/rextora/backtests", `${runId}.json`), "utf8"),
-  ) as { id: string; strategyId: string; report: { totalReturn?: number; mdd?: number }; [key: string]: unknown };
-  const strategy = JSON.parse(
-    fs.readFileSync(path.join(sourceRoot, "data/rextora/strategies", `${strategyId}.json`), "utf8"),
-  ) as { id: string; [key: string]: unknown };
-  const chart = JSON.parse(
-    fs.readFileSync(path.join(sourceRoot, "data/rextora/backtests", `${runId}.chart.json`), "utf8"),
-  ) as {
-    candles: unknown[];
-    equityCurve: number[];
-    drawdownCurve: number[];
-    chartSamplingApplied: boolean;
-    processedCandleCount: number;
+  // Pure UI fixture: intentionally synthetic and clearly named so this test
+  // never reads, copies, or presents a developer's persisted research record.
+  const runId = "bt_ui_fixture_not_research";
+  const strategyId = "strategy_ui_fixture_not_research";
+  const startTime = Date.parse("2024-01-01T00:00:00.000Z");
+  const fixtureIntervalMs = 2 * 24 * 60 * 60_000;
+  const chartCandles = Array.from({ length: 40 }, (_, index) => {
+    const open = 42_000 + index * 12;
+    const close = open + (index % 3 === 0 ? -18 : 25);
+    return {
+      openTime: startTime + index * fixtureIntervalMs,
+      closeTime: startTime + (index + 1) * fixtureIntervalMs - 1,
+      open,
+      high: Math.max(open, close) + 35,
+      low: Math.min(open, close) - 30,
+      close,
+      volume: 100 + index,
+    };
+  });
+  const run = {
+    id: runId,
+    strategyId,
+    createdAt: "2024-01-01T10:00:00.000Z",
+    status: "completed" as const,
+    config: {
+      strategyId,
+      symbols: ["BTCUSDT"],
+      timeframe: "15m",
+      fromOpenTime: startTime,
+      toOpenTime: startTime + 39 * fixtureIntervalMs,
+      balance: 10_000,
+      feeRate: 0.0004,
+      slippageRate: 0.0002,
+      fundingRate: 0,
+      applyFunding: false,
+      applySpread: false,
+      spreadRate: 0,
+      costStressMultipliers: [1],
+      costGuardK: 1,
+      dataMode: "synthetic-test" as const,
+    },
+    report: {
+      strategyName: "[UI 테스트 픽스처 · 실제 연구 아님]",
+      strategyHash: "ui-fixture-only",
+      strategyId,
+      sourceStatus: "fixture",
+      symbol: "BTCUSDT",
+      symbols: ["BTCUSDT"],
+      timeframe: "15m",
+      fromDate: "2024-01-01",
+      toDate: "2024-03-19",
+      requestedFrom: "2024-01-01T00:00:00.000Z",
+      requestedTo: "2024-03-19T00:00:00.000Z",
+      actualFirstCandleTime: "2024-01-01T00:00:00.000Z",
+      actualLastCandleTime: "2024-03-19T00:00:00.000Z",
+      candleCount: chartCandles.length,
+      processedCandleCount: chartCandles.length,
+      dataSource: "synthetic-test" as const,
+      totalReturn: 0.5626,
+      mdd: -0.1528,
+      tradeCount: 31,
+      winRate: 0.5,
+      averageTrade: 0.2813,
+      profitFactor: 2.24,
+      maxConsecutiveLosses: 1,
+      feeImpact: 0,
+      feeTotal: 0,
+      slippageTotal: 0,
+      fundingTotal: 0,
+      spreadTotal: 0,
+      costs: {
+        fees: 0,
+        slippage: 0,
+        funding: 0,
+        spread: 0,
+        totalTradingCost: 0,
+        grossPnLBeforeCosts: 5_626,
+        netPnLAfterCosts: 5_626,
+      },
+      monthlyReturns: [],
+      negativeMonths: 0,
+      startingBalance: 10_000,
+      endingBalance: 15_626,
+      validation: {
+        paramsHashVerified: true,
+        feesApplied: true,
+        slippageApplied: true,
+        fundingApplied: false,
+        spreadApplied: false,
+        noRealOrders: true as const,
+      },
+    },
+    trades: Array.from({ length: 31 }, (_, index) => {
+      const entryBar = index === 0 ? 5 : index + 1;
+      const exitBar = index === 0 ? 10 : entryBar + 2;
+      const side = "LONG" as const;
+      const profitable = index % 2 === 0;
+      const entryPrice = index === 0 ? 42_100 : chartCandles[entryBar]!.close;
+      const exitPrice = index === 0
+        ? 42_400
+        : entryPrice * (profitable ? 1.007 : 0.993);
+      return {
+        id: `T${String(index + 1).padStart(4, "0")}`,
+        symbol: "BTCUSDT",
+        side,
+        signalType: "fixture_entry",
+        entryBar,
+        exitBar,
+        entryPrice,
+        exitPrice,
+        stopLoss: side === "LONG" ? entryPrice * 0.985 : entryPrice * 1.015,
+        takeProfit: side === "LONG" ? entryPrice * 1.02 : entryPrice * 0.98,
+        leverage: 1,
+        pnlPct: profitable ? 0.007 : -0.007,
+        feePct: 0,
+        exitReason: profitable ? "take_profit" as const : "stop_loss" as const,
+        entryTime: chartCandles[entryBar]!.openTime,
+        exitTime: chartCandles[exitBar]!.openTime,
+        holdBars: exitBar - entryBar,
+      };
+    }),
+  };
+  const strategy = {
+    id: strategyId,
+    name: "[UI 테스트 픽스처 · 실제 연구 아님]",
+    symbols: ["BTCUSDT"],
+    timeframe: "15m",
+    params: {},
+  };
+  const chart = {
+    candles: chartCandles,
+    equityCurve: chartCandles.map((_, index) => 10_000 + index * 100),
+    drawdownCurve: chartCandles.map((_, index) => (index === 20 ? -0.1528 : 0)),
+    chartSamplingApplied: false,
+    processedCandleCount: chartCandles.length,
   };
   await loginAsE2eCeo(page);
 
@@ -249,6 +367,7 @@ test("saved Backtest result keeps primary evidence visible across target viewpor
   ];
   for (const viewport of viewports) {
     await page.setViewportSize(viewport);
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
     const measurement = await page.evaluate(() => {
       const box = (selector: string) => {
         const element = document.querySelector(selector);
@@ -288,6 +407,11 @@ test("saved Backtest result keeps primary evidence visible across target viewpor
     );
     expect(measurement.kpis, `${viewport.width}px KPI grid exists`).not.toBeNull();
     if (viewport.width <= 1366) {
+      console.log(`Primary KPI first-viewport bounds ${viewport.width}x${viewport.height}: ${JSON.stringify({
+        height: measurement.height,
+        primaryKpis: measurement.primaryKpis,
+        primaryKpiBounds: measurement.primaryKpiBounds,
+      })}`);
       expect(measurement.primaryKpis.every((item) => item.top >= 0 && item.bottom <= measurement.height),
         `${viewport.width}px primary return/risk cards are in the first viewport`).toBe(true);
     }
@@ -666,6 +790,16 @@ test("saved Backtest result keeps primary evidence visible across target viewpor
   await keyboardTimelineTrade.press("Enter");
   await expect(page.getByTestId("chart-trade-link-status")).toContainText(keyboardTimelineTradeId!);
   expect(new URL(page.url()).searchParams.get("tradeId")).toBe(keyboardTimelineTradeId);
+
+  // An evidence link may carry only the owner-scoped run identity. It must
+  // resolve independently of stale or absent Backtest-page selection state.
+  await page.evaluate(() => {
+    sessionStorage.removeItem("rextora.backtest.viewState");
+    localStorage.removeItem("rextora.lastBacktestStrategyId");
+  });
+  await page.goto(`/backtest?runId=${encodeURIComponent(runId)}`);
+  await expect(page.getByTestId("backtest-kpi-grid")).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByTestId("backtest-run-select")).toHaveValue(runId);
 
   await page.goto(`/backtest?strategyId=${strategyId}&symbol=BTCUSDT&timeframe=15m&runId=${runId}&expert=1`);
   await expect(page.getByTestId("expert-guard-blocked")).toBeVisible();

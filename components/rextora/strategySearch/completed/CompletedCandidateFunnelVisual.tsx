@@ -94,7 +94,7 @@ export function CompletedCandidateFunnelVisual(props: {
           <span className="ss-completed-funnel-visual__value">
             {formatCount(qualified)}
           </span>
-          <span className="ss-completed-funnel-visual__label">최종 적격</span>
+          <span className="ss-completed-funnel-visual__label">탐색 적격</span>
           <div className="ss-completed-funnel-visual__shape" />
         </div>
       </div>

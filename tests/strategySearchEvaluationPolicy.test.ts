@@ -10,6 +10,10 @@ import {
   type StrategySearchWindowEvaluation,
   type StrategySearchWindowMetrics,
 } from "../src/lib/rextora/strategySearch";
+import {
+  formatCustomerFailureReasonKo,
+  mapCustomerFailureReasonCodes,
+} from "../src/lib/rextora/strategySearch/activityTelemetry";
 
 function metrics(
   overrides?: Partial<StrategySearchWindowMetrics>,
@@ -142,6 +146,86 @@ describe("strategySearch evaluationPolicy", () => {
     expect(result.requiredWindowCount).toBe(2);
     expect(result.passedRequiredWindowCount).toBe(2);
     expect(result.failedRequiredWindowCount).toBe(0);
+  });
+
+  it("enforces minWinRate on each required evaluation window", () => {
+    const below = evaluateCandidatePass({
+      evaluation: evaluation([windowEval({ metrics: metrics({ winRate: 0.59 }) })]),
+      policy: policy({ minWinRate: 0.6 }),
+    });
+    const atThreshold = evaluateCandidatePass({
+      evaluation: evaluation([windowEval({ metrics: metrics({ winRate: 0.6 }) })]),
+      policy: policy({ minWinRate: 0.6 }),
+    });
+
+    expect(below.passed).toBe(false);
+    expect(below.issues).toContainEqual(expect.objectContaining({
+      code: "MIN_WIN_RATE",
+      metric: "winRate",
+      actual: 0.59,
+      expected: 0.6,
+    }));
+    expect(atThreshold.passed).toBe(true);
+    expect(atThreshold.issues).toEqual([]);
+  });
+
+  it("maps every authoritative pass-gate failure to a customer-safe reason", () => {
+    const result = evaluateCandidatePass({
+      evaluation: evaluation([windowEval({
+        metrics: metrics({
+          totalReturn: 0.1,
+          endingBalance: 11_000,
+          mdd: -0.1,
+          trades: 10,
+          winRate: 0.55,
+          profitFactor: 1.1,
+          negativeMonths: 3,
+          monthlyReturns: [
+            { month: "2024-01", returnPct: 0.04, trades: 5, mdd: -0.05, fees: 0 },
+            { month: "2024-02", returnPct: 0.06, trades: 5, mdd: -0.05, fees: 0 },
+          ],
+        }),
+      })]),
+      policy: policy({
+        minTotalReturn: 0.2,
+        maxMdd: -0.05,
+        minTradeCount: 20,
+        minWinRate: 0.6,
+        minProfitFactor: 1.5,
+        minEndingBalance: 12_000,
+        maxNegativeMonths: 2,
+        minMonthlyReturn: 0.1,
+        maxMonthlyReturnDispersion: 0.001,
+      }),
+    });
+    const reasonCodes = mapCustomerFailureReasonCodes(result.issues);
+
+    expect(result.passed).toBe(false);
+    expect(new Set(reasonCodes)).toEqual(new Set([
+      "MIN_TOTAL_RETURN",
+      "MIN_TRADE_COUNT",
+      "MIN_WIN_RATE",
+      "MIN_PROFIT_FACTOR",
+      "MIN_ENDING_BALANCE",
+      "MAX_NEGATIVE_MONTHS",
+      "MAX_MDD",
+      "MIN_MONTHLY_RETURN",
+      "MAX_MONTHLY_RETURN_DISPERSION",
+    ]));
+    expect(reasonCodes.every((code) => formatCustomerFailureReasonKo(code).length > 0)).toBe(true);
+    expect(result.issues).toContainEqual(expect.objectContaining({
+      code: "MIN_WIN_RATE",
+      metric: "winRate",
+      actual: 0.55,
+      expected: 0.6,
+    }));
+    expect(result.issues).toContainEqual(expect.objectContaining({
+      code: "MAX_MDD",
+      metric: "mdd",
+      actual: -0.1,
+      expected: -0.05,
+    }));
+    expect(reasonCodes).not.toContain("INTERNAL_STACK");
   });
 
   it("fails when one required window fails", () => {

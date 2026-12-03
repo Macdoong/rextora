@@ -18,11 +18,25 @@ import {
   normalizePatternCombinationSpec,
   type PatternCombinationSpec,
 } from "./patternCombination";
+import { MAX_RESEARCH_EXPERIMENTS } from "../researchExecutionBudget";
+import type { PaperResearchBasisSnapshot } from "./paperResearchBasis";
+import type { BacktestResearchBasisSnapshot } from "./backtestResearchBasis";
+import type { StrategyResearchBasisSnapshot } from "./strategyResearchBasis";
 
 export const STRATEGY_SEARCH_PLAN_VERSION = 1 as const;
 
+/** Store only an explicit, bounded user objective; omit credential-like text. */
+export function normalizeResearchObjectiveKo(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const objective = value.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
+  if (!objective || objective.length > 1000) return null;
+  if (/(?:api[_ -]?key|client[_ -]?secret|password|access[_ -]?token|refresh[_ -]?token)\s*[:=]\s*\S+/i.test(objective)) return null;
+  if (/\bbearer\s+[A-Za-z0-9._~+/-]{12,}/i.test(objective)) return null;
+  return objective;
+}
+
 /** Hard ceiling on unique evaluations even in deadline (maxRuntimeMs) mode. */
-export const SAFETY_BUDGET_CEILING = 50_000;
+export const SAFETY_BUDGET_CEILING = MAX_RESEARCH_EXPERIMENTS;
 
 /** Operator-facing / API completion reasons (additive). */
 export type StrategySearchCompletionReason =
@@ -38,6 +52,8 @@ export type StrategySearchCompletionReason =
   | "PAUSED"
   | "CONFIGURATION_INVALID"
   | "DATA_UNAVAILABLE"
+  | "INPUT_DATA_CHANGED"
+  | "INPUT_DATA_UNVERIFIED"
   | "RECOVERY_FAILED"
   | "RESOURCE_SAFETY_LIMIT"
   | "USER_STOPPED"
@@ -72,9 +88,142 @@ export interface StrategySearchPromotionRecord {
   updatedAt: string;
 }
 
+/** Additive, non-executable hypothesis context attached to a Search plan. */
+export interface StrategySearchResearchHypothesis {
+  titleKo: string;
+  hypothesisKo: string;
+  rationaleKo: string;
+  testablePredictionKo: string;
+  falsificationCriteriaKo: string;
+  assumptionsKo: string[];
+  /** Optional when no selected Search family faithfully operationalizes the idea. */
+  patternSpaceId?: string;
+  /** Server-authored generation provenance; absent on legacy/unknown records. */
+  origin?: "provider_model" | "local_fallback";
+  status: "untested";
+}
+
+export interface SearchObjectiveSettingProvenance {
+  version: 2;
+  objectiveHash: string;
+  effectiveSettingsHash: string;
+  status: "partial";
+  explicitRequirements: Array<{
+    key: string;
+    labelKo: string;
+    requestedValueKo: string;
+    appliedValueKo: string | null;
+    status: "applied" | "not_applied";
+  }>;
+  knownDefaults: Array<{
+    key: string;
+    labelKo: string;
+    valueKo: string;
+    reasonKo: string;
+    status: "verified_default";
+  }>;
+  unresolvedRequirements: string[];
+  /** Source assertions captured in the approved AI plan; absent for manual/legacy creates. */
+  settingSourceSnapshot?: SearchSettingSourceSnapshot[];
+  /** Recomputed against effective persisted settings before customer projection. */
+  settingSources?: VerifiedSearchSettingSource[];
+  /** Other settings may be configured manually or by legacy paths; source is not persisted. */
+  otherSettingsSource: "not_recorded";
+}
+
+export interface SearchSettingSourceSnapshot {
+  key: string;
+  value: string;
+  reasonKo: string;
+  source: "automatic" | "evidence" | "schema" | "context";
+  /** Canonical IDs for settings such as Search pattern families. */
+  identifiers?: string[];
+}
+
+export interface VerifiedSearchSettingSource {
+  key: string;
+  valueKo: string;
+  reasonKo: string;
+  origin: "user_requirement" | "verified_default" | "inherited_context" | "planner_assumption" | "supporting_evidence" | "unknown";
+  status: "applied" | "mismatch" | "unverifiable";
+}
+
+export function normalizeSearchResearchHypotheses(
+  raw: unknown,
+  allowedSpaceIds: readonly string[],
+): StrategySearchResearchHypothesis[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0 || raw.length > 3) return undefined;
+  const allowed = new Set(allowedSpaceIds);
+  const seenSpaceIds = new Set<string>();
+  const output: StrategySearchResearchHypothesis[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return undefined;
+    const value = item as Record<string, unknown>;
+    const patternSpaceId = value.patternSpaceId === undefined
+      ? undefined
+      : typeof value.patternSpaceId === "string"
+        ? value.patternSpaceId.trim()
+        : "";
+    if (
+      patternSpaceId !== undefined &&
+      (!patternSpaceId || !allowed.has(patternSpaceId) || seenSpaceIds.has(patternSpaceId))
+    ) return undefined;
+    if (patternSpaceId) seenSpaceIds.add(patternSpaceId);
+    if (value.origin !== undefined && value.origin !== "provider_model" && value.origin !== "local_fallback") {
+      return undefined;
+    }
+    const bounded = (field: unknown, maxLength: number): string | null => {
+      const normalized = normalizeResearchObjectiveKo(field);
+      return normalized && normalized.length <= maxLength ? normalized : null;
+    };
+    const titleKo = bounded(value.titleKo, 100);
+    const hypothesisKo = bounded(value.hypothesisKo, 500);
+    const rationaleKo = bounded(value.rationaleKo, 400);
+    const testablePredictionKo = bounded(value.testablePredictionKo, 400);
+    const falsificationCriteriaKo = bounded(value.falsificationCriteriaKo, 400);
+    if (!titleKo || !hypothesisKo || !rationaleKo || !testablePredictionKo || !falsificationCriteriaKo) {
+      return undefined;
+    }
+    const rawAssumptions = Array.isArray(value.assumptionsKo) ? value.assumptionsKo : [];
+    if (rawAssumptions.length > 3) return undefined;
+    const assumptionsKo: string[] = [];
+    for (const assumption of rawAssumptions) {
+      const normalized = bounded(assumption, 240);
+      if (!normalized) return undefined;
+      assumptionsKo.push(normalized);
+    }
+    output.push({
+      titleKo,
+      hypothesisKo,
+      rationaleKo,
+      testablePredictionKo,
+      falsificationCriteriaKo,
+      assumptionsKo,
+      ...(patternSpaceId ? { patternSpaceId } : {}),
+      ...(value.origin ? { origin: value.origin } : {}),
+      status: "untested",
+    });
+  }
+  return output;
+}
+
 export interface StrategySearchPlan {
   version: typeof STRATEGY_SEARCH_PLAN_VERSION;
   searchName: string;
+  /** Explicit owner-provided research objective; absent on manual/legacy plans. */
+  researchObjectiveKo?: string | null;
+  /** Additive, objective-bound source record; absent on historical plans. */
+  settingProvenance?: SearchObjectiveSettingProvenance | null;
+  /** Server-authored setting origins carried by the approved AI Search command. */
+  settingSourceSnapshot?: SearchSettingSourceSnapshot[];
+  /** Owner-verified Paper source context for an explicitly linked follow-up. */
+  paperResearchBasis?: PaperResearchBasisSnapshot | null;
+  /** Owner-verified immutable Backtest evidence for an explicitly linked follow-up. */
+  backtestResearchBasis?: BacktestResearchBasisSnapshot | null;
+  /** Owner-verified canonical strategy identity for a strategy-sourced follow-up. */
+  strategyResearchBasis?: StrategyResearchBasisSnapshot | null;
+  /** Optional AI proposals, linked only to validated Search families and never marked tested. */
+  researchHypotheses?: StrategySearchResearchHypothesis[];
   depthProfile: SearchDepthProfileId;
   qualificationProfile: QualificationProfileId;
   qualifiedTarget: number;
@@ -85,6 +234,8 @@ export interface StrategySearchPlan {
    */
   stopWhenQualifiedTarget: boolean;
   candidateBudget: number;
+  /** Hard total evaluated-candidate cap; absent on legacy plans uses the system ceiling. */
+  maxExperiments?: number | null;
   /**
    * Operator-configured soft budget at job creation (before deadline replenish).
    * Distinct from runtime `candidateBudget` which may grow via replenishDeadlineBudget.
@@ -221,10 +372,17 @@ function writeJsonAtomic(targetPath: string, value: unknown): void {
 
 export function createEmptySearchPlan(input: {
   searchName: string;
+  researchObjectiveKo?: string | null;
+  settingSourceSnapshot?: SearchSettingSourceSnapshot[];
+  researchHypotheses?: unknown;
+  paperResearchBasis?: PaperResearchBasisSnapshot | null;
+  backtestResearchBasis?: BacktestResearchBasisSnapshot | null;
+  strategyResearchBasis?: StrategyResearchBasisSnapshot | null;
   depthProfile: SearchDepthProfileId;
   qualificationProfile: QualificationProfileId;
   qualifiedTarget: number;
   candidateBudget: number;
+  maxExperiments?: number | null;
   stageBatchSize: number;
   maxRuntimeMs: number | null;
   spaces: Array<{ id: string; labelKo: string }>;
@@ -264,15 +422,38 @@ export function createEmptySearchPlan(input: {
   const combinationSpec = normalizePatternCombinationSpec(
     input.patternCombinationSpec,
   );
+  const maxExperiments =
+    Number.isInteger(input.maxExperiments) && (input.maxExperiments ?? 0) > 0
+      ? Math.min(Math.trunc(input.maxExperiments!), SAFETY_BUDGET_CEILING)
+      : SAFETY_BUDGET_CEILING;
+  const initialCandidateBudget = Math.min(
+    Math.max(1, Math.trunc(input.candidateBudget)),
+    maxExperiments,
+  );
+  const researchHypotheses = normalizeSearchResearchHypotheses(
+    input.researchHypotheses,
+    input.spaces.map((space) => space.id),
+  );
   return {
     version: STRATEGY_SEARCH_PLAN_VERSION,
     searchName: input.searchName,
+    ...(normalizeResearchObjectiveKo(input.researchObjectiveKo)
+      ? { researchObjectiveKo: normalizeResearchObjectiveKo(input.researchObjectiveKo) }
+      : {}),
+    ...(input.settingSourceSnapshot?.length
+      ? { settingSourceSnapshot: input.settingSourceSnapshot.map((item) => ({ ...item })) }
+      : {}),
+    ...(researchHypotheses ? { researchHypotheses } : {}),
+    ...(input.paperResearchBasis ? { paperResearchBasis: input.paperResearchBasis } : {}),
+    ...(input.backtestResearchBasis ? { backtestResearchBasis: input.backtestResearchBasis } : {}),
+    ...(input.strategyResearchBasis ? { strategyResearchBasis: input.strategyResearchBasis } : {}),
     depthProfile: input.depthProfile,
     qualificationProfile: input.qualificationProfile,
     qualifiedTarget: Math.max(1, Math.trunc(input.qualifiedTarget)),
     stopWhenQualifiedTarget: input.stopWhenQualifiedTarget === true,
-    candidateBudget: Math.max(1, Math.trunc(input.candidateBudget)),
-    initialCandidateBudget: Math.max(1, Math.trunc(input.candidateBudget)),
+    candidateBudget: initialCandidateBudget,
+    maxExperiments,
+    initialCandidateBudget,
     stageBatchSize: Math.max(1, Math.trunc(input.stageBatchSize)),
     maxRuntimeMs: input.maxRuntimeMs,
     symbolSelection: input.symbolSelection ?? null,
@@ -345,8 +526,13 @@ export function createEmptySearchPlan(input: {
 
 function normalizePlanSnapshot(plan: StrategySearchPlan): StrategySearchPlan {
   const cloned = JSON.parse(JSON.stringify(plan)) as StrategySearchPlan;
+  const researchHypotheses = normalizeSearchResearchHypotheses(
+    cloned.researchHypotheses,
+    cloned.spaces.map((space) => space.id),
+  );
   return {
     ...cloned,
+    ...(researchHypotheses ? { researchHypotheses } : {}),
     spaces: cloned.spaces.map((space) => ({ ...space })),
     globalSeenHashes: [...cloned.globalSeenHashes],
     qualifiedHashes: [...cloned.qualifiedHashes],
@@ -380,14 +566,40 @@ export function saveSearchPlan(
   options?: StrategySearchStoreOptions,
 ): StrategySearchPlan {
   const root = resolveRoot(options);
+  const target = planPath(root, jobId);
   if (plan.version !== STRATEGY_SEARCH_PLAN_VERSION) {
     throw new StrategySearchPersistenceError(
       "CORRUPTED",
       `unsupported strategy-search plan version: ${String((plan as { version?: unknown }).version)}`,
+      target,
     );
   }
+  if (fs.existsSync(target)) {
+    let existing: unknown;
+    try {
+      existing = JSON.parse(fs.readFileSync(target, "utf8"));
+    } catch {
+      throw new StrategySearchPersistenceError(
+        "CORRUPTED",
+        "refusing to overwrite an unreadable strategy-search plan",
+        target,
+      );
+    }
+    if (
+      !existing || typeof existing !== "object" || Array.isArray(existing) ||
+      (existing as { version?: unknown }).version !== STRATEGY_SEARCH_PLAN_VERSION
+    ) {
+      throw new StrategySearchPersistenceError(
+        "CORRUPTED",
+        `refusing to overwrite unsupported strategy-search plan version: ${String(
+          existing && typeof existing === "object" ? (existing as { version?: unknown }).version : undefined,
+        )}`,
+        target,
+      );
+    }
+  }
   const snapshot = normalizePlanSnapshot(plan);
-  writeJsonAtomic(planPath(root, jobId), snapshot);
+  writeJsonAtomic(target, snapshot);
   return normalizePlanSnapshot(snapshot);
 }
 
@@ -584,7 +796,14 @@ export function markPlanInterruptionResumed(
 export function replenishDeadlineBudget(
   plan: StrategySearchPlan,
 ): StrategySearchPlan | null {
-  if (plan.uniqueEvaluatedCount >= SAFETY_BUDGET_CEILING) {
+  const maxExperiments =
+    Number.isInteger(plan.maxExperiments) && (plan.maxExperiments ?? 0) > 0
+      ? Math.min(plan.maxExperiments!, SAFETY_BUDGET_CEILING)
+      : SAFETY_BUDGET_CEILING;
+  if (
+    plan.uniqueEvaluatedCount >= maxExperiments ||
+    plan.candidateBudget >= maxExperiments
+  ) {
     return null;
   }
   const remainingFamilies = Math.max(
@@ -595,7 +814,7 @@ export function replenishDeadlineBudget(
     plan.stageBatchSize,
     plan.stageBatchSize * remainingFamilies,
   );
-  const room = Math.max(0, SAFETY_BUDGET_CEILING - plan.candidateBudget);
+  const room = Math.max(0, maxExperiments - plan.candidateBudget);
   const add = Math.min(chunk, room);
   if (add <= 0) return null;
 
@@ -755,4 +974,41 @@ export function mergeSeenHashes(
     uniqueEvaluatedCount: set.size,
     candidateBudgetUsed: set.size,
   };
+}
+
+/**
+ * Reconcile a plan's experiment budget with durable runner/trial evidence
+ * before resuming an interrupted batch. A process may exit after a trial and
+ * checkpoint are persisted but before the orchestrator syncs the plan sidecar.
+ */
+export function reconcileSearchPlanBudgetFromPersistedEvidence(
+  plan: StrategySearchPlan,
+  input: {
+    checkpointSeenHashes?: readonly string[];
+    persistedTrials?: readonly {
+      paramsHash?: string | null;
+      searchSpaceId?: string | null;
+    }[];
+  },
+): StrategySearchPlan {
+  const trials = input.persistedTrials ?? [];
+  let reconciled = mergeSeenHashes(plan, [
+    ...(input.checkpointSeenHashes ?? []),
+    ...trials.flatMap((trial) => trial.paramsHash ? [trial.paramsHash] : []),
+  ]);
+
+  const currentSpaceId = reconciled.spaces[reconciled.currentSpaceIndex]?.id;
+  if (!currentSpaceId) return reconciled;
+
+  const currentFamilyHashes = new Set(
+    trials.flatMap((trial) =>
+      trial.searchSpaceId === currentSpaceId && trial.paramsHash
+        ? [trial.paramsHash]
+        : [],
+    ),
+  );
+  if (currentFamilyHashes.size > 0) {
+    reconciled = updateCurrentFamilySpent(reconciled, currentFamilyHashes.size);
+  }
+  return reconciled;
 }

@@ -93,10 +93,11 @@ describe("P3-A8.3.4 Paper runtime continuity + Pattern warmup diagnosis", () => 
     const life = readSource("src/lib/rextora/paper/paperEventSequenceLifecycle.ts");
     expect(init.file).toBe("src/lib/rextora/accountStateStore.ts");
     expect(life).toContain("getAccountState().balanceUsdt");
-    expect(life).toContain("applyPaperRealizedPnl(settlement.netPnlUsdt)");
+    expect(life).toContain("applySafePaperSessionCloseAccounting");
+    expect(life).toContain("reconcileEventSequencePaperAccountState");
     expect(init.applyPaperRealizedPnlMutatesMemory).toBe(true);
     findings.PAPER_ACCOUNT_BALANCE_AUTHORITY =
-      "accountStateStore.getAccountState().balanceUsdt mutated only by applyPaperRealizedPnl";
+      "durable owning Paper session close ledger; in-memory account balance is reconstructed from virtualBalance + realizedPnl";
   });
 
   it("2. account persistence behavior identified", () => {

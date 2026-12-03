@@ -140,4 +140,33 @@ describe("Agent V2 server-authoritative long-term memory", () => {
       justification: "비용 조건을 변경해 재검증",
     }).allowed).toBe(true);
   });
+
+  it("fails closed when a process-loss partial line could hide a failed-configuration record", () => {
+    appendVerifiedMemory(record({
+      kind: "failure_reason",
+      statementKo: "검증된 실패 설정입니다.",
+      evidenceRefs: [{ type: "job", id: "search_failed" }],
+      metadata: { configurationHash: "config_failed" },
+    }));
+    const memoryFile = path.join(root, `${sessionId}.jsonl`);
+    fs.appendFileSync(memoryFile, "{ interrupted JSON line", "utf8");
+    const persistedBytes = fs.readFileSync(memoryFile, "utf8");
+
+    expect(() => evaluateFailedConfigurationReuse({
+      sessionId,
+      configurationHash: "config_failed",
+    })).toThrow("memory_store_corrupt");
+    expect(() => appendVerifiedMemory(record({ statementKo: "추가 메모리" }))).toThrow("memory_store_corrupt");
+    expect(fs.readFileSync(memoryFile, "utf8")).toBe(persistedBytes);
+  });
+
+  it("fails closed when a persisted memory record belongs to a different session", () => {
+    appendVerifiedMemory(record());
+    const memoryFile = path.join(root, `${sessionId}.jsonl`);
+    const stored = JSON.parse(fs.readFileSync(memoryFile, "utf8")) as Record<string, unknown>;
+    fs.writeFileSync(memoryFile, `${JSON.stringify({ ...stored, sessionId: "agent_other_session" })}\n`, "utf8");
+
+    expect(() => readMemoryRecords(sessionId)).toThrow("memory_store_corrupt");
+    expect(fs.readFileSync(memoryFile, "utf8")).toContain("agent_other_session");
+  });
 });

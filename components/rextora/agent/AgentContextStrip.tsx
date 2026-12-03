@@ -42,6 +42,8 @@ interface AgentContextStripProps {
  */
 export function AgentContextStrip({ pageLabelKo }: AgentContextStripProps) {
   const [memory, setMemory] = useState<ConversationEntityMemory | null>(null);
+  const [backtestProposalPending, setBacktestProposalPending] = useState(false);
+  const [backtestProposalError, setBacktestProposalError] = useState<string | null>(null);
   const pageContext = useOperatorPageContext();
   const paperPageContext =
     pageContext?.source === "paper" ? pageContext : null;
@@ -136,6 +138,89 @@ export function AgentContextStrip({ pageLabelKo }: AgentContextStripProps) {
       ? LIFECYCLE_LABEL_KO[stage as PipelineLifecycleStage]
       : null;
 
+  const requestBacktestFollowUp = async (intent: "review" | "plan") => {
+    if (!backtestPageContext?.runId || backtestProposalPending) return;
+    setBacktestProposalPending(true);
+    setBacktestProposalError(null);
+    try {
+      const response = await fetch("/api/rextora/strategy-search/follow-up", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          source: "backtest",
+          backtestRunId: backtestPageContext.runId,
+          strategyId: backtestPageContext.strategyId,
+        }),
+      });
+      const payload = await response.json() as {
+        ok?: boolean;
+        error?: string;
+        data?: {
+          suggestedCreateJobBody?: {
+            symbols?: unknown;
+            timeframe?: unknown;
+            dataRef?: unknown;
+            operatorPlan?: unknown;
+            researchBasis?: { source?: unknown; backtestRunId?: unknown };
+          };
+        };
+      };
+      const proposal = payload.data?.suggestedCreateJobBody;
+      if (
+        !response.ok || !payload.ok || !proposal ||
+        proposal.researchBasis?.source !== "backtest" ||
+        proposal.researchBasis.backtestRunId !== backtestPageContext.runId ||
+        !Array.isArray(proposal.symbols) ||
+        typeof proposal.timeframe !== "string" || !proposal.operatorPlan
+      ) {
+        throw new Error(payload.error || "저장된 백테스트 근거로 후속 탐색안을 확인할 수 없습니다.");
+      }
+      const operatorPlan = proposal.operatorPlan as Record<string, unknown>;
+      const dataRef = proposal.dataRef && typeof proposal.dataRef === "object"
+        ? proposal.dataRef as Record<string, unknown>
+        : {};
+      const formatUtc = (value: unknown) =>
+        typeof value === "number" && Number.isFinite(value)
+          ? new Date(value).toISOString()
+          : null;
+      const reviewDraft = {
+        backtestRunId: backtestPageContext.runId,
+        symbols: proposal.symbols,
+        timeframe: proposal.timeframe,
+        analysisPeriodUtc: {
+          from: formatUtc(dataRef.availableFrom),
+          to: formatUtc(dataRef.availableTo),
+        },
+        researchPlan: {
+          searchName: typeof operatorPlan.searchName === "string" ? operatorPlan.searchName : null,
+          depthProfile: typeof operatorPlan.depthProfile === "string" ? operatorPlan.depthProfile : null,
+          qualificationProfile: typeof operatorPlan.qualificationProfile === "string" ? operatorPlan.qualificationProfile : null,
+          candidateBudget: typeof operatorPlan.candidateBudget === "number" ? operatorPlan.candidateBudget : null,
+          maxRuntimeMs: typeof operatorPlan.maxRuntimeMs === "number" ? operatorPlan.maxRuntimeMs : null,
+        },
+      };
+      requestOpenAssistant({
+        query: intent === "plan"
+          ? "선택한 저장 백테스트를 근거로 후속 탐색 계획을 준비해줘. 심볼, 기간, 예산, 비용 가정을 검토 가능한 승인안으로 보여줘. 승인 전에는 탐색을 생성하거나 시작하지 마."
+          : "방금 저장한 백테스트의 근거와 결과를 설명해줘. 함께 받은 검색안의 심볼·기간·예산 가정도 짚어줘. " + JSON.stringify(reviewDraft),
+        context: {
+          route: "/backtest",
+          strategyId: backtestPageContext.strategyId,
+          runId: backtestPageContext.runId,
+          symbol: backtestPageContext.symbol,
+          timeframe: backtestPageContext.timeframe,
+        },
+      });
+    } catch (error) {
+      setBacktestProposalError(
+        error instanceof Error ? error.message : "후속 탐색안을 확인할 수 없습니다.",
+      );
+    } finally {
+      setBacktestProposalPending(false);
+    }
+  };
+
   return (
     <div
       className="mb-4 flex flex-col gap-2 rounded-xl border border-emerald-500/20 bg-emerald-950/15 px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between"
@@ -152,7 +237,7 @@ export function AgentContextStrip({ pageLabelKo }: AgentContextStripProps) {
             AI 직원 · {pageLabelKo}
             {stageLabel ? ` · ${stageLabel}` : ""}
           </p>
-          <p className="mt-0.5 flex items-start gap-1.5 text-sm text-emerald-100/90">
+          <p className="mt-0.5 flex items-start gap-1.5 text-sm">
             <Pin className="mt-0.5 size-3.5 shrink-0 text-emerald-400" />
             <span className="leading-snug">
               {paperObjective || backtestObjective || liveGateObjective
@@ -161,25 +246,63 @@ export function AgentContextStrip({ pageLabelKo }: AgentContextStripProps) {
             </span>
           </p>
           {pending && !paperPageContext && !backtestPageContext && !liveGatePageContext ? (
-            <p className="mt-1 text-xs text-amber-200/90">
+            <p className="mt-1 text-xs">
               승인 대기: {sanitizePrimaryUserText(pending)} · 엔진 자동 실행 없음
             </p>
           ) : null}
         </div>
       </div>
+      <div className="flex shrink-0 flex-wrap items-center gap-2">
       <button
         type="button"
-        onClick={() =>
+        onClick={() => {
+          if (paperPageContext?.paperSessionId) {
+            requestOpenAssistant({
+              query:
+                "이 모의매매 세션의 실제 기록을 검토해서 후속 탐색안을 제안해줘. 탐색을 생성하거나 시작하지 마.",
+              context: { paperSessionId: paperPageContext.paperSessionId },
+            });
+            return;
+          }
+          if (backtestPageContext?.runId) {
+            void requestBacktestFollowUp("review");
+            return;
+          }
           requestOpenAssistant({
             resume: Boolean(memory?.pendingProposedAction || memory?.pinnedObjectiveKo),
-          })
-        }
+          });
+        }}
         className="inline-flex min-h-10 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-emerald-500/35 px-3 py-1.5 text-sm font-semibold text-emerald-100 transition hover:bg-emerald-900/40"
         data-testid="agent-context-strip-open"
+        disabled={backtestProposalPending}
+        aria-busy={backtestProposalPending}
       >
         <MessageSquare className="size-3.5" />
-        이어서 대화
+        {backtestProposalPending
+          ? "근거 확인 중…"
+          : paperPageContext?.paperSessionId || backtestPageContext?.runId
+            ? backtestPageContext?.runId ? "백테스트 분석" : "후속 탐색 제안 받기"
+            : "이어서 대화"}
       </button>
+      {backtestPageContext?.runId ? (
+        <button
+          type="button"
+          onClick={() => void requestBacktestFollowUp("plan")}
+          className="inline-flex min-h-10 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-sky-400/45 bg-sky-500/10 px-3 py-1.5 text-sm font-semibold text-sky-100 transition hover:bg-sky-500/20"
+          data-testid="agent-context-strip-backtest-plan"
+          disabled={backtestProposalPending}
+          aria-busy={backtestProposalPending}
+        >
+          <MessageSquare className="size-3.5" />
+          {backtestProposalPending ? "근거 확인 중…" : "후속 탐색 계획"}
+        </button>
+      ) : null}
+      </div>
+      {backtestProposalError ? (
+        <p role="alert" className="text-xs text-rose-200" data-testid="agent-context-strip-backtest-error">
+          {sanitizePrimaryUserText(backtestProposalError)}
+        </p>
+      ) : null}
     </div>
   );
 }

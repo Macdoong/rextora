@@ -6,8 +6,9 @@
     "dev": "next dev",
     "build": "node --max-old-space-size=8192 node_modules/next/dist/bin/next build --webpack",
     "start": "next start",
+    "start:backtest-worker": "node scripts/start-backtest-worker.mjs",
     "lint": "eslint . --max-warnings=0",
-    "test": "vitest run",
+    "test": "vitest run --maxWorkers=1 --no-file-parallelism",
     "verify:rextora": "node scripts/verify-rextora.mjs",
     "perf:audit": "node scripts/perf-audit.mjs",
     "test:e2e": "playwright test",
@@ -17,6 +18,7 @@
   "dependencies": {
     "@rextora/runtime-paths": "file:packages/rextora-runtime-paths/rextora-runtime-paths-1.0.0.tgz",
     "@rextora/strategy-runtime-io": "file:packages/rextora-strategy-runtime-io/rextora-strategy-runtime-io-1.0.0.tgz",
+    "lightweight-charts": "^5.0.9",
     "lucide-react": "^1.25.0",
     "next": "latest",
     "react": "latest",

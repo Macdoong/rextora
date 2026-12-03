@@ -37,7 +37,10 @@ describe("preparePaperFromResults (Results apply_paper contract)", () => {
     const iso = installIsolatedStrategyStore();
     cleanupStrategies = iso.cleanup;
     ensureStrategyStore();
-    const copy = copyStrategy(createStrategy({ name: "Paper Apply Source" }).id, "paper_apply_test");
+    const copy = copyStrategy(
+      createStrategy({ name: "Paper Apply Source", strategyType: "safe_params" }).id,
+      "paper_apply_test",
+    );
     strategyId = copy.id;
     rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "rextora-paper-apply-"));
   });
@@ -53,7 +56,6 @@ describe("preparePaperFromResults (Results apply_paper contract)", () => {
         strategyId,
         backtestRunId: "bt_run_123",
         symbol: "BTCUSDT",
-        sourceResearchJobId: "search_job_1",
       },
       opts(),
     );
@@ -61,7 +63,7 @@ describe("preparePaperFromResults (Results apply_paper contract)", () => {
     expect(result.session.status).toBe("pending_approval");
     expect(result.session.strategyId).toBe(strategyId);
     expect(result.session.backtestRunId).toBe("bt_run_123");
-    expect(result.session.sourceResearchJobId).toBe("search_job_1");
+    expect(result.session.sourceResearchJobId).toBeNull();
     expect(result.session.exchangeCalled).toBe(false);
     expect(result.strategy.paperActive).toBe(true);
     expect(result.paperApprovalDeepLink).toContain(
@@ -86,7 +88,7 @@ describe("restartPaperBotGuarded (legacy bot restart gate)", () => {
     const iso = installIsolatedStrategyStore();
     cleanupStrategies = iso.cleanup;
     ensureStrategyStore();
-    const source = createStrategy({ name: "Restart Gate Source" });
+    const source = createStrategy({ name: "Restart Gate Source", strategyType: "safe_params" });
     strategyId = copyStrategy(source.id, "restart_gate_a").id;
     otherStrategyId = copyStrategy(source.id, "restart_gate_b").id;
     rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "rextora-paper-restart-"));

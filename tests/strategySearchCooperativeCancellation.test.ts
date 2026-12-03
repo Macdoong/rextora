@@ -16,6 +16,7 @@ import { CONTEXT_FALLBACK_PARAMS } from "../src/lib/rextora/strategy/safeV44Para
 import { computeParamsHash } from "../src/lib/rextora/strategy/strategyHash";
 import * as adapter from "../src/lib/rextora/strategySearch/backtestAdapter";
 import { requestCancelWithFinalization } from "../src/lib/rextora/strategySearch/cancellationLifecycle";
+import { listJobDataEvidenceAttempts } from "../src/lib/rextora/strategySearch/jobDataEvidence";
 import {
   StrategySearchEvaluationCancelledError,
   StrategySearchEvaluationPausedError,
@@ -43,6 +44,7 @@ import {
 } from "../src/lib/rextora/strategySearch";
 import {
   createStrategySearchJobApi,
+  pauseStrategySearchJobApi,
   setStrategySearchApiStoreOptionsForTests,
 } from "../src/lib/rextora/strategySearch/jobApiService";
 import {
@@ -699,6 +701,84 @@ describe("strategy search cooperative cancellation control", () => {
     expect(getSearchJob(created.id, store)?.status).toBe("cancelled");
   });
 
+  it("aborts read-only candle loading after cancellation and preserves partial evidence", async () => {
+    const store = tempStore();
+    setStrategySearchApiStoreOptionsForTests(store);
+    let loadSignal: AbortSignal | undefined;
+    let loadStarted = false;
+    let evaluationCalls = 0;
+    setDefaultSearchJobExecutionDepsForTests({
+      storeOptions: store,
+      loadCandles: async (_job, _profile, signal) => {
+        loadSignal = signal;
+        loadStarted = true;
+        await new Promise<never>((_resolve, reject) => {
+          signal?.addEventListener("abort", () => reject(new Error("read aborted")), {
+            once: true,
+          });
+        });
+        return {};
+      },
+      evaluate: async () => {
+        evaluationCalls += 1;
+        throw new Error("evaluation must not run after cancellation");
+      },
+    });
+
+    const created = createStrategySearchJobApi(apiCreateBody());
+    startSearchJobExecution(created.id, { storeOptions: store });
+    await vi.waitFor(() => expect(loadStarted).toBe(true));
+    expect(loadSignal?.aborted).toBe(false);
+
+    const cancellation = requestCancelWithFinalization(created.id, store);
+    expect(cancellation.finalized).toBe(false);
+    await waitForSearchJobExecution(created.id);
+
+    expect(loadSignal?.aborted).toBe(true);
+    expect(getSearchJob(created.id, store)?.status).toBe("cancelled");
+    expect(listJobDataEvidenceAttempts(created.id, store)).toMatchObject([
+      { status: "partial" },
+    ]);
+    expect(evaluationCalls).toBe(0);
+    expect(listSearchTrials(created.id, store)).toHaveLength(0);
+  });
+
+  it("pauses read-only candle loading without misclassifying the job as cancelled", async () => {
+    const store = tempStore();
+    setStrategySearchApiStoreOptionsForTests(store);
+    let loadSignal: AbortSignal | undefined;
+    let loadStarted = false;
+    setDefaultSearchJobExecutionDepsForTests({
+      storeOptions: store,
+      loadCandles: async (_job, _profile, signal) => {
+        loadSignal = signal;
+        loadStarted = true;
+        await new Promise<never>((_resolve, reject) => {
+          signal?.addEventListener("abort", () => reject(new Error("read paused")), {
+            once: true,
+          });
+        });
+        return {};
+      },
+      evaluate: async () => {
+        throw new Error("evaluation must not run before resume");
+      },
+    });
+
+    const created = createStrategySearchJobApi(apiCreateBody());
+    startSearchJobExecution(created.id, { storeOptions: store });
+    await vi.waitFor(() => expect(loadStarted).toBe(true));
+    pauseStrategySearchJobApi(created.id, { storeOptions: store });
+    await waitForSearchJobExecution(created.id);
+
+    expect(loadSignal?.aborted).toBe(true);
+    expect(getSearchJob(created.id, store)?.status).toBe("paused");
+    expect(listJobDataEvidenceAttempts(created.id, store)).toMatchObject([
+      { status: "partial" },
+    ]);
+    expect(listSearchTrials(created.id, store)).toHaveLength(0);
+  });
+
   it("J: shouldCancel=false leaves evaluation output identical to the omitted-callback path", async () => {
     installEngineStub();
     const w1 = windowPlan("w1");
@@ -896,6 +976,48 @@ describe("strategy search cooperative cancellation control", () => {
     const elapsed = Date.now() - t0;
     expect(observedDuringRun).toBe(true);
     expect(elapsed).toBeLessThan(60_000);
+  });
+
+  it("aborts historical data loading promptly and persists a cancelled partial attempt", async () => {
+    const store = tempStore();
+    setStrategySearchApiStoreOptionsForTests(store);
+    let loadSignal: AbortSignal | undefined;
+    let loadStarted = false;
+    let evaluationCalls = 0;
+    setDefaultSearchJobExecutionDepsForTests({
+      storeOptions: store,
+      loadCandles: async (_job, _profile, signal) => {
+        loadSignal = signal;
+        loadStarted = true;
+        await new Promise<never>((_resolve, reject) => {
+          signal?.addEventListener("abort", () => reject(new Error("read aborted")), {
+            once: true,
+          });
+        });
+        return {};
+      },
+      evaluate: async () => {
+        evaluationCalls += 1;
+        throw new Error("evaluation must not run after cancellation");
+      },
+    });
+
+    const created = createStrategySearchJobApi(apiCreateBody());
+    startSearchJobExecution(created.id, { storeOptions: store });
+    await vi.waitFor(() => expect(loadStarted).toBe(true));
+    expect(loadSignal?.aborted).toBe(false);
+
+    const cancellation = requestCancelWithFinalization(created.id, store);
+    expect(cancellation.finalized).toBe(false);
+    await waitForSearchJobExecution(created.id);
+
+    expect(loadSignal?.aborted).toBe(true);
+    expect(getSearchJob(created.id, store)?.status).toBe("cancelled");
+    expect(listJobDataEvidenceAttempts(created.id, store)).toMatchObject([
+      { status: "partial" },
+    ]);
+    expect(evaluationCalls).toBe(0);
+    expect(listSearchTrials(created.id, store)).toHaveLength(0);
   });
 
   it("K: repeated cancel requests do not persist the aborted candidate twice", async () => {

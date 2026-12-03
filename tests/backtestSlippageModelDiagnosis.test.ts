@@ -266,6 +266,8 @@ describe("P3-A5.1 slippage execution model diagnosis", () => {
 
   it("33. condition path captured", () => {
     expect(getEngineParity().conditionBuilder).toContain("LEDGER_ONLY");
+    expect(getEngineParity().conditionBuilder).toContain("including end-of-series");
+    expect(getEngineParity().conditionBuilder).toContain("slippageRate*2");
   });
 
   it("34. Research pattern path captured", () => {

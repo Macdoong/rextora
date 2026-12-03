@@ -299,7 +299,7 @@ describe("P3-A8.3 Paper Event-Sequence cost-model alignment", () => {
       /executionKind === "event_sequence"[\s\S]*evaluateCostGuard/,
     );
     expect(source("src/lib/rextora/execution/safePaperLoop.ts")).toMatch(
-      /executionKind === "event_sequence"\s*\?\s*\{\s*passed:\s*true,\s*reason:\s*""\s*\}/,
+      /executionKind === "event_sequence"\s*\|\|\s*executionKind === "condition_builder"\s*\?\s*\{\s*passed:\s*true,\s*reason:\s*""\s*\}/,
     );
     expect(source("src/lib/rextora/strategy/eventSequenceCostModel.ts")).not.toContain(
       "evaluateCostGuard",

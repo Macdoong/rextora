@@ -30,7 +30,7 @@ import {
 } from "../../src/lib/rextora/strategy/eventSequenceCostModel";
 import { mergeSafeParams } from "../../src/lib/rextora/strategy/safeV44Params";
 import { recordPaperEntryFromSafe } from "../../src/lib/rextora/tradeLifecycle";
-import type { MarketCoin, Position } from "../../src/lib/rextora/types";
+import type { Position } from "../../src/lib/rextora/types";
 import { buildPatternSearchDefinition } from "../../src/lib/rextora/strategySearch/patternEventSequence";
 import { ORDER_BLOCK_BASE_PARAMS } from "../../src/lib/rextora/strategySearch/patternSearchSpaces";
 import { getAccountState } from "../../src/lib/rextora/accountStateStore";
@@ -88,22 +88,6 @@ export function buildObLongCandles(): OhlcvCandle[] {
   out.push(candle(29, 100.05, 101.5, 99.8, 101.2));
   out.push(candle(30, 101.2, 112, 100.5, 110));
   return out;
-}
-
-function mockCoin(symbol: string, price: number): MarketCoin {
-  return {
-    symbol,
-    price,
-    change24hPct: 0,
-    volumeChangePct: 0,
-    volatility: 0,
-    spread: 0,
-    fundingFee: 0,
-    quoteVolume: 0,
-    state: "정상",
-    aiScore: 0,
-    serviceState: "mock",
-  };
 }
 
 export function isolatePaperRuntime(): { root: string; cleanup: () => void } {
@@ -228,9 +212,9 @@ export async function replayPaperClosedTrade(kind: ReplayKind) {
     let spyPrice = risk.entryPrice;
     if (kind === "tp") spyPrice = risk.takeProfitPrice;
     if (kind === "sl") spyPrice = risk.stopLossPrice;
-    const spy = vi.spyOn(marketDataStore, "getStoredMarketCoins").mockReturnValue([
-      mockCoin("BTCUSDT", spyPrice),
-    ]);
+    const spy = vi.spyOn(marketDataStore, "getFreshMarketPrices").mockReturnValue(
+      new Map([["BTCUSDT", spyPrice]]),
+    );
     try {
       let lastManage = { checked: 0, closed: 0 };
       const loops = kind === "max_hold" ? 2 : 1;

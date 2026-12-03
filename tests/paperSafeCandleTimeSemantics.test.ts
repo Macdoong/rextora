@@ -7,7 +7,9 @@ import fs from "node:fs";
 import path from "node:path";
 import type { OhlcvCandle } from "../src/lib/rextora/data/ohlcvTypes";
 import type { SafeV44Params } from "../src/lib/rextora/strategy/strategyTypes";
-import { createStrategy } from "../src/lib/rextora/strategy/strategyStore";
+import { createStrategy, saveStrategy } from "../src/lib/rextora/strategy/strategyStore";
+import { defaultDefinition } from "../src/lib/rextora/strategy/definition/validator";
+import type { ConditionNode } from "../src/lib/rextora/strategy/definition/types";
 import { sha256File } from "./helpers/paperRuntimeContinuityAndWarmupForensics";
 
 const INTERVAL = 15 * 60_000;
@@ -101,9 +103,15 @@ import {
 import { loadUnifiedTradeResults } from "../src/lib/rextora/metrics/tradeResultStore";
 import { getOpenPositions } from "../src/lib/rextora/positionManager";
 import { managePaperPositions as managePaperPositionsActual } from "../src/lib/rextora/paperExecutionEngine";
+import * as marketDataStore from "../src/lib/rextora/marketDataStore";
 import { PAPER_MAX_CONSECUTIVE_LOSSES } from "../src/lib/rextora/riskStateStore";
 import { getConfig } from "../src/lib/rextora/config";
 import { CONTEXT_FALLBACK_PARAMS } from "../src/lib/rextora/strategy/safeV44Params";
+import {
+  calculateConditionBuilderRisk,
+  conditionBuilderAtrAt,
+} from "../src/lib/rextora/strategy/conditionBuilderRisk";
+import { runConditionBuilderBacktest } from "../src/lib/rextora/strategy/conditionBacktest";
 import {
   isolateA834,
   prepareIsolatedActiveSession,
@@ -126,6 +134,25 @@ function isolate() {
   const iso = isolateA834();
   cleanups.push(iso.cleanup);
   return iso;
+}
+
+/** Model an already-active pre-gate session without crossing today's start gate. */
+function persistLegacyActiveSession(sessionId: string) {
+  const root = process.env.REXTORA_PAPER_SESSIONS_DIR;
+  if (!root) throw new Error("expected isolated Paper session directory");
+  const file = path.join(root, `${sessionId}.json`);
+  const indexFile = path.join(root, "index.json");
+  const session = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, unknown>;
+  session.status = "active";
+  session.startedAt = "2026-09-07T12:00:00.000Z";
+  fs.writeFileSync(file, JSON.stringify(session, null, 2), "utf8");
+  const index = JSON.parse(fs.readFileSync(indexFile, "utf8")) as {
+    sessions: Array<Record<string, unknown>>;
+  };
+  index.sessions = index.sessions.map((row) =>
+    row.id === sessionId ? { ...row, status: "active" } : row,
+  );
+  fs.writeFileSync(indexFile, JSON.stringify(index, null, 2), "utf8");
 }
 
 function candle(openTime: number, close = 100, volume = 1000): OhlcvCandle {
@@ -208,6 +235,369 @@ function armPassingScan(candles: OhlcvCandle[]) {
     requiredRewardPct: 0,
   });
 }
+
+describe("CONDITION BUILDER FINALIZED CANDLE", () => {
+  it("fails closed instead of SAFE-managing a condition-builder position without its canonical strategy", async () => {
+    isolate();
+    const opened = recordPaperEntryFromSafe({
+      symbol: "BTCUSDT",
+      side: "LONG",
+      signalType: "CONDITION_BUILDER",
+      entryReason: "isolated missing-definition fixture",
+      score: 1,
+      entryPrice: 100,
+      stopLoss: 95,
+      takeProfit: 110,
+      leverage: 1,
+      quantity: 0.01,
+      margin: 1,
+      strategyName: "missing condition-builder definition",
+      paramsHash: "fixture",
+      paperStrategyExecutionKind: "condition_builder",
+      entrySignalCandleOpenTime: OPEN_N,
+      entrySignalIntervalMs: INTERVAL,
+      maxHoldBars: 1,
+    });
+
+    const managed = await managePaperPositionsActual({
+      nowMs: OPEN_N + INTERVAL * 3,
+      latestFinalizedBySymbol: { BTCUSDT: OPEN_N + INTERVAL },
+    });
+
+    expect(managed).toMatchObject({ checked: 1, closed: 0 });
+    expect(getOpenPositions()).toContainEqual(opened.position);
+  });
+
+  it("manages condition-builder Paper exits with the shared completed-candle policy", async () => {
+    isolate();
+    const definition = defaultDefinition({
+      strategyId: "demo_strategy_condition_builder_paper_exit_fixture",
+      strategyName: "condition builder Paper exit fixture",
+      strategyType: "condition_builder",
+      symbols: ["BTCUSDT"],
+      timeframe: "15m",
+    });
+    definition.entryConditions.long.children = [
+      {
+        id: "fixture-bullish-candle",
+        type: "candle_body_ratio",
+        category: "visual_pattern",
+        comparison: "between",
+        value: [0, 1],
+        parameters: { offset_bars: 0, direction: "bullish" },
+      },
+    ];
+    definition.risk.stopLossAtrMult = 1.5;
+    definition.risk.takeProfitAtrMult = 3;
+    definition.risk.maxHoldBars = 8;
+    definition.risk.useTrailing = false;
+    const created = createStrategy({
+      id: definition.strategyId,
+      name: definition.strategyName,
+      timeframe: "15m",
+      symbols: ["BTCUSDT"],
+      strategyType: "condition_builder",
+      definition,
+    });
+    saveStrategy(created.id, { definition });
+    const candles = Array.from({ length: 32 }, (_, index) => ({
+      ...candle(index * INTERVAL, 101),
+      open: 100,
+      high: 102,
+      low: 99,
+      close: 101,
+    }));
+    candles[31] = {
+      ...candles[31]!,
+      high: 112,
+      low: 95,
+      close: 101,
+    };
+    const backtest = runConditionBuilderBacktest({
+      def: definition,
+      symbol: "BTCUSDT",
+      candles,
+      balance: 1_000,
+      feeRate: 0,
+      slippageRate: 0,
+    });
+    const backtestTrade = backtest.trades[0];
+    expect(backtestTrade).toMatchObject({
+      exitReason: "stop_loss",
+      exitPrice: 96.5,
+    });
+    if (!backtestTrade) throw new Error("expected isolated Backtest trade");
+    const paperCandles = candles.map((item, index) => ({
+      ...item,
+      openTime: OPEN_N + index * INTERVAL,
+      closeTime: OPEN_N + (index + 1) * INTERVAL - 1,
+    }));
+    const entryOpenTime = paperCandles[30]!.openTime;
+    const bothLevelsTouched = paperCandles[31]!;
+    const prepared = preparePaperSession({
+      strategyId: created.id,
+      symbol: "BTCUSDT",
+      requireApproval: false,
+      virtualBalance: 1_000,
+    });
+    persistLegacyActiveSession(prepared.id);
+    const risk = calculateConditionBuilderRisk({
+      def: definition,
+      entryPrice: backtestTrade.entryPrice,
+      atr: conditionBuilderAtrAt(candles.slice(0, 31), 30),
+      side: "LONG",
+      balance: 1_000,
+    });
+    const opened = recordPaperEntryFromSafe({
+      symbol: "BTCUSDT",
+      side: "LONG",
+      signalType: "CONDITION_BUILDER",
+      entryReason: "isolated fixture",
+      score: 1,
+      entryPrice: risk.entryPrice,
+      stopLoss: risk.stopLossPrice,
+      takeProfit: risk.takeProfitPrice,
+      leverage: risk.leverage,
+      quantity: risk.quantity,
+      margin: risk.marginAmount,
+      strategyName: definition.strategyName,
+      paramsHash: created.paramsHash,
+      paperSessionId: prepared.id,
+      paperStrategyId: created.id,
+      paperStrategyExecutionKind: "condition_builder",
+      entrySignalCandleOpenTime: entryOpenTime,
+      entrySignalIntervalMs: INTERVAL,
+    });
+    expect(opened.position.initialStopLoss).toBe(risk.stopLossPrice);
+    expect(opened.position.bestFavorablePrice).toBe(risk.entryPrice);
+    expect(opened.position.entryPrice).toBe(backtestTrade.entryPrice);
+    expect(opened.position.stopLoss).toBe(backtestTrade.stopLoss);
+    expect(opened.position.takeProfit).toBe(backtestTrade.takeProfit);
+    loadOhlcvMock.mockResolvedValue({
+      candles: paperCandles,
+      source: "binance",
+    });
+    const managed = await runSafePaperScanLoop({
+      nowMs: bothLevelsTouched.openTime + INTERVAL + 1_000,
+      maxSymbols: 1,
+      maxNewEntries: 1,
+    });
+
+    expect(managed.entries).toBe(0);
+    expect(managed.signals[0]?.observeCode).toBe("COST_BLOCKED");
+    expect(getOpenPositions().some((position) => position.id === opened.position.id)).toBe(false);
+    const closed = loadUnifiedTradeResults().find(
+      (trade) => trade.strategyId === definition.strategyName,
+    );
+    expect(closed).toMatchObject({
+      entryPrice: backtestTrade.entryPrice,
+      exitPrice: backtestTrade.exitPrice,
+      exitReason: "손절",
+      mode: "PAPER",
+    });
+  });
+
+  it("persists Paper entry risk from the canonical definition and ATR(14)", async () => {
+    isolate();
+    const definition = defaultDefinition({
+      strategyId: "demo_strategy_condition_builder_paper_risk_fixture",
+      strategyName: "condition builder Paper risk fixture",
+      strategyType: "condition_builder",
+      symbols: ["BTCUSDT"],
+      timeframe: "15m",
+    });
+    definition.entryConditions.long.children = [
+      {
+        id: "bullish-candle",
+        type: "candle_body_ratio",
+        category: "visual_pattern",
+        comparison: "between",
+        value: [0, 1],
+        parameters: { offset_bars: 0, direction: "bullish" },
+      },
+    ];
+    definition.risk.stopLossAtrMult = 0.5;
+    definition.risk.takeProfitAtrMult = 1.5;
+    definition.risk.maxHoldBars = 3;
+    definition.risk.timeExitBars = 2;
+    definition.risk.useTrailing = true;
+    definition.risk.trailAtrMult = 1.25;
+    definition.positionSizing.baseBalancePct = 0.15;
+    definition.positionSizing.useVolTarget = false;
+    const created = createStrategy({
+      id: definition.strategyId,
+      name: definition.strategyName,
+      timeframe: "15m",
+      symbols: ["BTCUSDT"],
+      strategyType: "condition_builder",
+      definition,
+    });
+    saveStrategy(created.id, { definition });
+    const prepared = preparePaperSession({
+      strategyId: created.id,
+      symbol: "BTCUSDT",
+      requireApproval: false,
+      virtualBalance: 0.5,
+    });
+    expect(() => activatePaperSession(prepared.id)).toThrow(
+      expect.objectContaining({ code: "STRATEGY_EXECUTION_UNSUPPORTED" }),
+    );
+
+    const candles = rollingWindow(OPEN_N, 255);
+    candles[candles.length - 1] = {
+      ...candles.at(-1)!,
+      open: 100,
+      high: 100.7,
+      low: 99.9,
+      close: 100.5,
+    };
+    const atr = conditionBuilderAtrAt(candles, candles.length - 1);
+    const entry = candles.at(-1)!.close;
+    const risk = calculateConditionBuilderRisk({
+      def: definition,
+      entryPrice: entry,
+      atr,
+      side: "LONG",
+      balance: 0.5,
+    });
+    expect(risk.entryPrice).toBe(entry);
+    expect(risk.stopLossPrice).toBeCloseTo(entry - atr * definition.risk.stopLossAtrMult);
+    expect(risk.takeProfitPrice).toBeCloseTo(entry + atr * definition.risk.takeProfitAtrMult);
+    expect(risk.marginAmount).toBeCloseTo(0.5 * definition.positionSizing.baseBalancePct);
+    expect(risk.quantity).toBeCloseTo(risk.marginAmount / entry, 7);
+    expect(risk.quantity).toBeLessThan(0.001);
+    expect(risk.leverage).toBe(1);
+    expect(risk.maxHoldBars).toBe(definition.risk.timeExitBars);
+    expect(risk.trailingStopDistance).toBeCloseTo(atr * definition.risk.trailAtrMult);
+    expect(getOpenPositions()).toEqual([]);
+  });
+
+  it.each([
+    {
+      name: "drawn zone",
+      condition: {
+        id: "drawn-zone",
+        type: "drawn_price_zone",
+        category: "visual_pattern",
+        enabled: true,
+        parameters: {
+          anchor_offset_bars: 1,
+          low_close_ratio: 1.049,
+          high_close_ratio: 1.051,
+          side: "long",
+          trigger: "touch",
+          invalidate_on_close_beyond: false,
+          first_touch_only: false,
+        },
+        comparison: "true",
+        value: true,
+        validationStatus: "ok",
+        description: "drawn zone fixture",
+      },
+    },
+    {
+      name: "drawn horizontal level",
+      condition: {
+        id: "drawn-level",
+        type: "drawn_price_level",
+        category: "visual_pattern",
+        enabled: true,
+        parameters: {
+          anchor_offset_bars: 1,
+          level_close_ratio: 1.049,
+          trigger: "touch",
+        },
+        comparison: "true",
+        value: true,
+        validationStatus: "ok",
+        description: "drawn level fixture",
+      },
+    },
+    {
+      name: "drawn trendline",
+      condition: {
+        id: "drawn-trendline",
+        type: "drawn_price_trendline",
+        category: "visual_pattern",
+        enabled: true,
+        parameters: {
+          start_offset_bars: 2,
+          end_offset_bars: 1,
+          start_close_ratio: 0.997,
+          end_close_ratio: 0.997,
+          side: "support",
+          tolerance_pct: 0.11,
+          trigger: "touch",
+        },
+        comparison: "true",
+        value: true,
+        validationStatus: "ok",
+        description: "drawn trendline fixture",
+      },
+    },
+  ] satisfies Array<{ name: string; condition: ConditionNode }>) (
+    "does not evaluate or re-evaluate a $name against a forming bar",
+    async ({ condition }) => {
+    isolate();
+    const definition = defaultDefinition({
+      strategyId: "demo_strategy_condition_builder_finalized_fixture",
+      strategyName: "condition builder finalized fixture",
+      strategyType: "condition_builder",
+      symbols: ["BTCUSDT"],
+      timeframe: "15m",
+    });
+    definition.entryConditions.long.children = [condition];
+    const created = createStrategy({
+      id: "demo_strategy_condition_builder_finalized_fixture",
+      name: "condition builder finalized fixture",
+      timeframe: "15m",
+      symbols: ["BTCUSDT"],
+      strategyType: "condition_builder",
+      definition,
+    });
+    saveStrategy(created.id, { definition });
+    const prepared = preparePaperSession({
+      strategyId: created.id,
+      symbol: "BTCUSDT",
+      requireApproval: false,
+      virtualBalance: 10_000,
+    });
+    persistLegacyActiveSession(prepared.id);
+
+    const candles = Array.from({ length: 255 }, (_, index) =>
+      candle(OPEN_FORMING - (254 - index) * INTERVAL, 100),
+    );
+    candles[candles.length - 1] = {
+      ...candles.at(-1)!,
+      open: 100,
+      high: 106,
+      low: 99.8,
+      close: 100,
+    };
+    loadOhlcvMock.mockResolvedValue({ candles, source: "binance" });
+    costGuardMock.mockReturnValue({ passed: true, reason: "" });
+    const nowMs = OPEN_FORMING + 30_000;
+
+    const first = await runSafePaperScanLoop({ nowMs, maxSymbols: 1, maxNewEntries: 0 });
+    expect(first.entries).toBe(0);
+    expect(first.signals[0]?.signal.passed).toBe(false);
+    expect(first.signals[0]?.observeCode).toBe("NORMAL_REJECTION");
+
+    const duplicate = await runSafePaperScanLoop({ nowMs: nowMs + 30_000, maxSymbols: 1, maxNewEntries: 0 });
+    expect(duplicate.entries).toBe(0);
+    expect(duplicate.signals[0]?.observeCode).toBe("SAME_FINALIZED_CANDLE");
+
+    const finalized = await runSafePaperScanLoop({
+      nowMs: OPEN_FORMING + INTERVAL + 1_000,
+      maxSymbols: 1,
+      maxNewEntries: 0,
+    });
+    expect(finalized.entries).toBe(0);
+    expect(finalized.signals[0]?.signal.passed).toBe(true);
+    expect(finalized.signals[0]?.observeCode).toBe("POSITION_LIMIT");
+    },
+  );
+});
 
 describe("FINALIZED CANDLE", () => {
   it("1-2: forming 15m candle is not evaluated; finalized candle is", async () => {
@@ -452,6 +842,10 @@ describe("COOLDOWN", () => {
 describe("MAX HOLD", () => {
   it("15-20: barsHeld follows finalized 15m bars, not 15s scans", async () => {
     isolate();
+    const freshMarketPrice = vi
+      .spyOn(marketDataStore, "getFreshMarketPrices")
+      .mockReturnValue(new Map([["BTCUSDT", 100]]));
+    cleanups.push(() => freshMarketPrice.mockRestore());
     const opened = recordPaperEntryFromSafe({
       symbol: "BTCUSDT",
       side: "LONG",

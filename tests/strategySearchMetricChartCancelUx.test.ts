@@ -78,9 +78,14 @@ describe("Strategy Search metric chart + cancel copy UX", () => {
     const workbench = read(
       "components/rextora/strategySearch/StrategySearchWorkbench.tsx",
     );
-    expect(workbench).toContain("isSearchCancellationPending(detail.status)");
-    expect(workbench).toContain('data.status === "cancelled"');
-    expect(workbench).toContain('prev.message === "중지 요청 중"');
+    expect(workbench).toContain("function clearCompletedCancellationFeedback(status: string)");
+    expect(workbench).toContain('"cancelled", "completed", "failed", "paused"');
+    expect(workbench).toContain("clearCompletedCancellationFeedback(data.status)");
+    expect(workbench).toContain("clearCompletedCancellationFeedback(next.status)");
+    expect(workbench).toContain('previous.message === "중지 요청 중"');
+    expect(workbench).toContain(
+      'previous.message === "안전하게 탐색을 종료하고 있습니다."',
+    );
   });
 
   it("I–L: metric chart modes follow real observation counts", () => {

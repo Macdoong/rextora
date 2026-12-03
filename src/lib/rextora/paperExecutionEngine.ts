@@ -7,22 +7,39 @@ import {
   closeEventSequencePaperPosition,
   EVENT_SEQUENCE_PAPER_EMERGENCY_CLOSE,
   EVENT_SEQUENCE_PAPER_MANUAL_CLOSE,
+  isEventSequencePaperPosition,
   isEventSequencePaperOwned,
 } from "./paper/paperEventSequenceLifecycle";
 import { recordPaperEntry, recordPaperExit } from "./tradeLifecycle";
 import { getTopCandidates } from "./aiRanker";
-import { getStoredMarketCoins } from "./marketDataStore";
+import { getFreshMarketPrices, getStoredMarketCoins } from "./marketDataStore";
 import { computeUnrealizedMetrics } from "./metrics/tradeResult";
 import type { BotStatus, EngineResult, OrderRecord, Position, Strategy, AiCandidate } from "./types";
+import type { StoredStrategyV1 } from "./strategy/definition/bridge";
 import { loadOhlcvCandles } from "./data/candleLoader";
 import {
   elapsedFinalizedBars,
   latestFinalizedCandle,
 } from "./data/candleTime";
 import { resolveTimeframe } from "./data/timeframes";
+import type { OhlcvCandle } from "./data/ohlcvTypes";
+import { getStrategyById } from "./strategy/strategyStore";
+import { storedToDefinition } from "./strategy/definition/bridge";
+import { resolveConditionBuilderCandleExit } from "./strategy/conditionBuilderExit";
 
 export interface ManagePaperPositionsOptions {
   nowMs?: number;
+  isExecutionCurrent?: () => boolean;
+  /** Restrict execution to positions owned by this persisted Paper session. */
+  paperSessionId?: string;
+  conditionBuilderCandlesBySymbol?: Record<
+    string,
+    {
+      candles: OhlcvCandle[];
+      intervalMs: number;
+      source: "binance" | "synthetic";
+    }
+  >;
   latestFinalizedBySymbol?: Record<
     string,
     { openTime: number; intervalMs: number }
@@ -93,9 +110,12 @@ function resolveMarketPrice(symbol: string, fallback = 100): number {
   return coin?.price && coin.price > 0 ? coin.price : fallback;
 }
 
+function resolveFreshPaperMarketPrice(symbol: string): number | null {
+  return getFreshMarketPrices().get(symbol) ?? null;
+}
+
 let botStatus: BotStatus = { ...botStatusSeed };
 let orders: OrderRecord[] = getPaperOrderHistory();
-let positions: Position[] = getOpenPositions();
 
 export function getPaperBotStatus(): BotStatus {
   return botStatus;
@@ -105,13 +125,13 @@ export function getPaperOrders(): OrderRecord[] {
   return orders.length ? orders : getPaperOrderHistory();
 }
 
-export function getPaperPosition(): Position {
+export function getPaperPosition(): Position | null {
   const open = getOpenPositions();
   if (open.length > 0) return open[0];
-  return { ...positions[0], side: "Flat", quantity: 0, unrealizedPnl: 0, serviceState: "paper" };
+  return null;
 }
 
-export async function startPaperBot(strategy?: Strategy): Promise<EngineResult> {
+export async function startPaperBot(strategy?: Strategy | StoredStrategyV1): Promise<EngineResult> {
   if (!strategy) {
     return { ok: false, mode: "PAPER", serviceState: "paper", message: NO_PAPER_STRATEGY };
   }
@@ -128,7 +148,7 @@ export async function stopPaperBot(): Promise<EngineResult> {
   return { ok: true, mode: "PAPER", serviceState: "paper", message: "PAPER 모의 감시가 중지되었습니다." };
 }
 
-export async function restartPaperBot(strategy?: Strategy): Promise<EngineResult> {
+export async function restartPaperBot(strategy?: Strategy | StoredStrategyV1): Promise<EngineResult> {
   await stopPaperBot();
   return startPaperBot(strategy);
 }
@@ -148,10 +168,16 @@ export async function executePaperEntry(symbolOrCandidate?: string | AiCandidate
 }
 
 export async function executePaperExit(symbol?: string): Promise<EngineResult> {
-  const target = symbol ?? getPaperPosition().symbol;
+  const target = symbol ?? getPaperPosition()?.symbol;
+  if (!target) {
+    return { ok: false, mode: "PAPER", serviceState: "paper", message: "청산할 PAPER 포지션이 없습니다." };
+  }
   const exitPrice = resolveMarketPrice(target, 101);
   const owned = getOpenPositions().find((p) => p.symbol === target);
-  if (owned && isEventSequencePaperOwned(owned)) {
+  if (owned && isEventSequencePaperPosition(owned)) {
+    if (!isEventSequencePaperOwned(owned)) {
+      return { ok: false, mode: "PAPER", serviceState: "paper", message: "PAPER 청산 복구가 진행 중입니다." };
+    }
     const trade = closeEventSequencePaperPosition({
       position: owned,
       rawExitPrice: exitPrice,
@@ -175,14 +201,150 @@ export async function executePaperExit(symbol?: string): Promise<EngineResult> {
 export async function managePaperPositions(
   options?: ManagePaperPositionsOptions,
 ): Promise<{ checked: number; closed: number }> {
-  const open = getOpenPositions();
+  const sessionScopedPositions = options?.paperSessionId
+    ? getOpenPositions().filter(
+        (position) => position.paperSessionId === options.paperSessionId,
+      )
+    : getOpenPositions();
+  const open = sessionScopedPositions;
   let closed = 0;
   const nowMs = options?.nowMs ?? Date.now();
 
   for (const position of open) {
+    if (options?.isExecutionCurrent && !options.isExecutionCurrent()) {
+      return { checked: open.length, closed };
+    }
+    if (isEventSequencePaperPosition(position)) continue;
     if (isEventSequencePaperOwned(position)) continue;
-    const price = resolveMarketPrice(position.symbol, position.currentPrice);
-    if (!Number.isFinite(price) || price <= 0) continue;
+    const conditionBuilderStrategy = position.paperStrategyId
+      ? getStrategyById(position.paperStrategyId)
+      : null;
+    const conditionBuilderPosition =
+      position.paperStrategyExecutionKind === "condition_builder" ||
+      conditionBuilderStrategy?.strategyType === "condition_builder";
+    if (conditionBuilderPosition) {
+      // A condition-builder position must never fall through to the legacy SAFE
+      // ticker-price manager. If its canonical definition is unavailable, fail
+      // closed and leave the position untouched for explicit recovery.
+      if (
+        !conditionBuilderStrategy ||
+        conditionBuilderStrategy.strategyType !== "condition_builder" ||
+        !conditionBuilderStrategy.definition
+      ) {
+        continue;
+      }
+      const market = options?.conditionBuilderCandlesBySymbol?.[position.symbol];
+      if (!market || market.source !== "binance" || market.intervalMs <= 0) {
+        continue;
+      }
+      const finalized = latestFinalizedCandle(
+        market.candles,
+        nowMs,
+        market.intervalMs,
+      );
+      const entryOpen = position.entrySignalCandleOpenTime;
+      const lastManaged =
+        position.lastManagedFinalizedCandleOpenTime ?? entryOpen;
+      if (
+        !finalized ||
+        typeof entryOpen !== "number" ||
+        typeof lastManaged !== "number" ||
+        !Number.isFinite(entryOpen) ||
+        !Number.isFinite(lastManaged)
+      ) {
+        continue;
+      }
+
+      const def = storedToDefinition(conditionBuilderStrategy);
+      let stopLoss = position.stopLoss;
+      let bestFavorablePrice =
+        position.bestFavorablePrice ?? position.entryPrice;
+      let barsHeld = position.barsHeld ?? 0;
+      let currentPrice = position.currentPrice;
+      let lastProcessed = lastManaged;
+      let realizedExit: { price: number; reason: string } | null = null;
+      const firstNew = market.candles.findIndex(
+        (candle) => candle.openTime > lastManaged,
+      );
+      if (firstNew < 0 || firstNew > finalized.index) continue;
+
+      for (let index = firstNew; index <= finalized.index; index += 1) {
+        const candle = market.candles[index];
+        if (candle.openTime !== lastProcessed + market.intervalMs) break;
+        const holdBars = elapsedFinalizedBars(
+          entryOpen,
+          candle.openTime,
+          market.intervalMs,
+        );
+        const decision = resolveConditionBuilderCandleExit({
+          def,
+          position: {
+            side: position.side === "Long" ? "LONG" : "SHORT",
+            initialStopLoss: position.initialStopLoss ?? position.stopLoss,
+            stopLoss,
+            takeProfit: position.takeProfit,
+            trailingDistance: position.trailingDistance ?? 0,
+            bestFavorablePrice,
+          },
+          candlesThroughBar: market.candles.slice(0, index + 1),
+          barIndex: index,
+          holdBars,
+        });
+        stopLoss = decision.stopLoss;
+        bestFavorablePrice = decision.bestFavorablePrice;
+        barsHeld = holdBars;
+        currentPrice = decision.exitPrice ?? candle.close;
+        lastProcessed = candle.openTime;
+        if (decision.exitPrice != null && decision.exitReason) {
+          realizedExit = {
+            price: decision.exitPrice,
+            reason:
+              decision.exitReason === "take_profit"
+                ? "익절"
+                : decision.exitReason === "trailing_stop"
+                  ? "트레일링 손절"
+                  : decision.exitReason === "stop_loss"
+                    ? "손절"
+                    : decision.exitReason === "max_hold"
+                      ? "최대 보유 청산"
+                      : "조건 청산",
+          };
+          break;
+        }
+      }
+
+      if (lastProcessed > lastManaged) {
+        const unrealizedPnl = computeUnrealizedMetrics(
+          position.side === "Long" ? "LONG" : "SHORT",
+          position.entryPrice,
+          currentPrice,
+          position.quantity,
+        ).unrealizedPnl;
+        upsertPosition({
+          ...position,
+          currentPrice,
+          unrealizedPnl,
+          stopLoss,
+          bestFavorablePrice,
+          barsHeld,
+          lastManagedFinalizedCandleOpenTime: lastProcessed,
+        });
+      }
+      if (realizedExit) {
+        recordPaperExit(
+          position.symbol,
+          realizedExit.price,
+          realizedExit.reason,
+        );
+        closed += 1;
+      }
+      continue;
+    }
+
+    // Never persist PnL, trigger exits, or advance a Paper mark from mock or
+    // stale market data. The runtime surfaces the unavailable-market blocker.
+    const price = resolveFreshPaperMarketPrice(position.symbol);
+    if (price == null) continue;
 
     const isLong = position.side === "Long";
     const side = isLong ? "LONG" : "SHORT";
@@ -200,6 +362,9 @@ export async function managePaperPositions(
         position.entrySignalIntervalMs,
         nowMs,
       );
+      if (options?.isExecutionCurrent && !options.isExecutionCurrent()) {
+        return { checked: open.length, closed };
+      }
     }
     const held = resolveSafePaperBarsHeld(position, latest);
     const barsHeld = held.barsHeld;

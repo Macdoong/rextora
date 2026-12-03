@@ -10,6 +10,7 @@ import {
   createInitialRunnerPayload,
   createSearchJob,
   createSeededRandom,
+  customerFailureReasonCodesForEvaluation,
   familyHandoffActivityEvents,
   formatActivityEventLineKo,
   formatCustomerFailureReasonKo,
@@ -120,6 +121,10 @@ function mockEval(input: {
   passed: boolean;
   score: number;
   issues?: Array<{ code: string }>;
+  basePassed?: boolean;
+  costStressPassed?: boolean;
+  jitterEnabled?: boolean;
+  jitterPassed?: boolean;
 }): (
   evalInput: EvaluateCompleteCandidateInput,
 ) => Promise<StrategySearchCompleteCandidateEvaluation> {
@@ -176,10 +181,10 @@ function mockEval(input: {
         durationMs: 1,
       },
       basePass: {
-        passed: input.passed,
+        passed: input.basePassed ?? input.passed,
         requiredWindowCount: 1,
-        passedRequiredWindowCount: input.passed ? 1 : 0,
-        failedRequiredWindowCount: input.passed ? 0 : 1,
+        passedRequiredWindowCount: (input.basePassed ?? input.passed) ? 1 : 0,
+        failedRequiredWindowCount: (input.basePassed ?? input.passed) ? 0 : 1,
         issues: (input.issues ?? []).map((issue) => ({
           code: issue.code,
           symbol: "BTCUSDT",
@@ -212,10 +217,10 @@ function mockEval(input: {
         requiredWindowCount: 1,
       },
       costStressResults: [],
-      costStressPassed: true,
+      costStressPassed: input.costStressPassed ?? true,
       jitterResult: {
-        enabled: false,
-        jitterPassed: true,
+        enabled: input.jitterEnabled ?? false,
+        jitterPassed: input.jitterPassed ?? true,
         sampleCount: 0,
         passedSampleCount: 0,
         failedSampleCount: 0,
@@ -325,6 +330,77 @@ describe("strategy search live telemetry", () => {
     expect(passedEvents.some((e) => e.type === "campaign_qualified")).toBe(false);
   });
 
+  it("persists safe customer reasons when robustness gates fail without base-pass issues", async () => {
+    const root = makeTempRoot();
+    const opts = { rootDir: root };
+    const job = createSearchJob(sampleConfig({ maxIterations: 1 }), opts);
+    await runSearchJob({
+      jobId: job.id,
+      storeOptions: opts,
+      ...evalFixtures(),
+      evaluate: mockEval({
+        passed: false,
+        basePassed: true,
+        costStressPassed: true,
+        jitterEnabled: true,
+        jitterPassed: false,
+        score: 1,
+      }),
+    });
+
+    const trial = getSearchTrial(job.id, 0, opts);
+    expect(trial?.passed).toBe(false);
+    expect(trial?.customerFailureReasonCodes).toEqual([
+      "PARAMETER_JITTER_NOT_PASSED",
+    ]);
+    const rejected = getSearchJob(job.id, opts)?.checkpoint.recentActivityEvents
+      .find((event) => event.type === "candidate_rejected");
+    expect(rejected?.type).toBe("candidate_rejected");
+    if (rejected?.type === "candidate_rejected") {
+      expect(rejected.reasonCodes).toEqual(["PARAMETER_JITTER_NOT_PASSED"]);
+      expect(formatActivityEventLineKo(rejected)).toBe("파라미터 민감도 기준 미통과");
+    }
+  });
+
+  it("reports incomplete evaluation separately from a measured gate rejection", async () => {
+    const root = makeTempRoot();
+    const opts = { rootDir: root };
+    const job = createSearchJob(sampleConfig({ maxIterations: 1 }), opts);
+    await runSearchJob({
+      jobId: job.id,
+      storeOptions: opts,
+      ...evalFixtures(),
+      evaluate: async () => {
+        throw Object.assign(new Error("private evaluator stack"), {
+          code: "EVALUATION_ERROR",
+        });
+      },
+    });
+
+    const events = getSearchJob(job.id, opts)?.checkpoint.recentActivityEvents ?? [];
+    expect(events.map((event) => event.type)).toContain("candidate_evaluation_incomplete");
+    expect(events.some((event) => event.type === "candidate_evaluated")).toBe(false);
+    expect(events.some((event) => event.type === "candidate_rejected")).toBe(false);
+    const incomplete = events.find((event) => event.type === "candidate_evaluation_incomplete");
+    expect(incomplete?.type).toBe("candidate_evaluation_incomplete");
+    if (incomplete?.type === "candidate_evaluation_incomplete") {
+      expect(formatActivityEventLineKo(incomplete)).toBe("후보 전략 1번째 전체 평가 미완료");
+      expect(JSON.stringify(incomplete)).not.toContain("EVALUATION_ERROR");
+      expect(JSON.stringify(incomplete)).not.toContain("private evaluator stack");
+    }
+    expect(sanitizeCustomerActivityEvent({
+      type: "candidate_evaluation_incomplete",
+      at: "2024-01-01T00:00:00.000Z",
+      evaluatedCount: 1,
+      candidateId: "private-id",
+      error: "private evaluator stack",
+    })).toEqual({
+      type: "candidate_evaluation_incomplete",
+      at: "2024-01-01T00:00:00.000Z",
+      evaluatedCount: 1,
+    });
+  });
+
   it("F: campaign qualified is distinct from gate pass", () => {
     const events = appendSearchActivityEvent(
       [
@@ -345,7 +421,7 @@ describe("strategy search live telemetry", () => {
       "campaign_qualified",
     ]);
     expect(formatActivityEventLineKo(events[0]!)).toBe("평가 통과 후보 추가");
-    expect(formatActivityEventLineKo(events[1]!)).toBe("최종 적격 후보 2개");
+    expect(formatActivityEventLineKo(events[1]!)).toBe("탐색 적격 후보 2개");
   });
 
   it("H: unsupported/internal reason codes are not exposed", () => {
@@ -371,6 +447,22 @@ describe("strategy search live telemetry", () => {
       evaluatedCount: 3,
       reasonCodes: ["MAX_MDD"],
     });
+
+    expect(customerFailureReasonCodesForEvaluation({
+      baseIssues: [{ code: "MAX_MDD" }, { code: "PRIVATE_ENGINE_CODE" }],
+      requiredCostStressFailed: true,
+      jitterEnabled: true,
+      jitterPassed: false,
+    })).toEqual([
+      "MAX_MDD",
+      "COST_STRESS_NOT_PASSED",
+      "PARAMETER_JITTER_NOT_PASSED",
+    ]);
+    expect(customerFailureReasonCodesForEvaluation({
+      requiredCostStressFailed: false,
+      jitterEnabled: true,
+      jitterPassed: true,
+    })).toEqual([]);
   });
 
   it("J/K: family start/complete events are built at real handoff labels", () => {

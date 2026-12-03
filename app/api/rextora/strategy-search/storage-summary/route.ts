@@ -16,7 +16,7 @@ export async function GET(request: Request) {
 
   const start = Date.now();
   try {
-    const data = buildStorageSummary();
+    const data = await buildStorageSummary();
     return strategySearchJson(data, Date.now() - start);
   } catch (err) {
     return strategySearchError(err, Date.now() - start);

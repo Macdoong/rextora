@@ -39,7 +39,13 @@ export interface LLMInterpretation {
 /** Result union — provider adapters return this. */
 export type LLMResult =
   | { ok: true; interpretation: LLMInterpretation }
-  | { ok: false; errorKo: string; provider: string; retriable: boolean };
+  | {
+      ok: false;
+      errorKo: string;
+      provider: string;
+      retriable: boolean;
+      usage?: { input: number | null; output: number | null; total: number | null } | null;
+    };
 
 /** Provider adapter interface. */
 export interface LLMProviderAdapter {
@@ -53,6 +59,7 @@ export interface LLMProviderAdapter {
     model: string;
     latencyMs: number;
     errorKo?: string;
+    usage?: { input: number | null; output: number | null; total: number | null } | null;
   }>;
 }
 

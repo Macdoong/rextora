@@ -40,7 +40,11 @@ test.describe("Settings AI provider browser matrix", () => {
         }
         return "";
       });
-      if (gpt5Value) await modelSelect.selectOption(gpt5Value);
+      if (gpt5Value) {
+        await modelSelect.selectOption(gpt5Value);
+        await expect(page.getByTestId("ai-provider-model-lifecycle-warning"))
+          .toContainText("2026년 12월 11일");
+      }
       await page.getByTestId("ai-provider-save-openai").click();
       await expect(page.getByText(/저장되었습니다/)).toBeVisible({
         timeout: 90_000,

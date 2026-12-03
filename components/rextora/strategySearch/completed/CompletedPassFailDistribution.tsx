@@ -17,10 +17,7 @@ export function CompletedPassFailDistribution(props: {
 
   const [ringPct, setRingPct] = useState(animate ? 0 : passRate);
   useEffect(() => {
-    if (!animate) {
-      setRingPct(passRate);
-      return;
-    }
+    if (!animate) return;
     const start = performance.now();
     const duration = 620;
     let frame = 0;
@@ -37,9 +34,10 @@ export function CompletedPassFailDistribution(props: {
   const failedDisplay = useCountUpDisplay(failed, { enabled: animate, durationMs: 600 });
 
   const circumference = 2 * Math.PI * 42;
+  const visibleRingPct = animate ? ringPct : passRate;
   const dash = useMemo(
-    () => (ringPct / 100) * circumference,
-    [ringPct, circumference],
+    () => (visibleRingPct / 100) * circumference,
+    [visibleRingPct, circumference],
   );
 
   return (

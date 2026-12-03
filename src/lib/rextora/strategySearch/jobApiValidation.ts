@@ -6,6 +6,10 @@
 import { validateCostStressScenarios } from "./costStress";
 import { validatePassPolicy, validateScoreWeights } from "./evaluationPolicy";
 import { validateJitterConfig } from "./jitterEvaluator";
+import {
+  isStrategySearchRankingObjective,
+  type StrategySearchRankingObjective,
+} from "./rankingObjective";
 import { validateSearchParameterRanges } from "./paramSpace";
 import type {
   StrategySearchBacktestCostConfig,
@@ -28,13 +32,27 @@ import type {
   QualificationProfileId,
   SearchDepthProfileId,
 } from "./operatorProfiles";
+import { SEARCH_DEPTH_PROFILES } from "./operatorProfiles";
 import { ALL_SEARCH_SPACES } from "./searchSpaces";
+import {
+  MAX_RESEARCH_RUNTIME_MS,
+  MIN_RESEARCH_RUNTIME_MS,
+  MAX_SEARCH_EVALUATION_WINDOWS,
+} from "../researchExecutionBudget";
+import {
+  inspectSearchEvaluationWorkload,
+  searchEvaluationWorkloadErrorKo,
+} from "./searchEvaluationBudget";
+import { SAFETY_BUDGET_CEILING } from "./searchPlan";
 import {
   normalizePatternCombinationSpec,
   type PatternCombinationSpec,
 } from "./patternCombination";
 import { resolveResearchEffectiveEnd } from "../data/researchPeriodEnd";
-import { isSupportedTimeframe, resolveTimeframe } from "../data/timeframes";
+import { expectedBarCount, isSupportedTimeframe, resolveTimeframe } from "../data/timeframes";
+
+/** Bound opt-in holdout requests before historical data is loaded/persisted. */
+export const MAX_HELD_OUT_VALIDATION_CANDLES = 100_000;
 
 export interface ValidatedOperatorPlanInput {
   depthProfile: SearchDepthProfileId;
@@ -43,6 +61,7 @@ export interface ValidatedOperatorPlanInput {
   /** Default false — continue past first PASS until runtime/budget. */
   stopWhenQualifiedTarget: boolean;
   candidateBudget: number;
+  maxExperiments: number;
   stageBatchSize: number;
   maxRuntimeMs: number | null;
   minScore: number | null;
@@ -160,6 +179,15 @@ function parseCostConfig(
   ) {
     return null;
   }
+  for (const [name, value] of [
+    ["feeRate", feeRate],
+    ["slippageRate", slippageRate],
+    ["spreadRate", spreadRate],
+  ] as const) {
+    if (value < 0) {
+      details.push(`baseCostConfig.${name} must be >= 0`);
+    }
+  }
   if (typeof raw.applyFunding !== "boolean") {
     details.push("baseCostConfig.applyFunding must be a boolean");
     return null;
@@ -185,6 +213,10 @@ function parseCostConfig(
 function parseWindows(raw: unknown, details: string[]): StrategySearchWindow[] | null {
   if (!Array.isArray(raw) || raw.length === 0) {
     details.push("evaluationWindows must be a non-empty array");
+    return null;
+  }
+  if (raw.length > MAX_SEARCH_EVALUATION_WINDOWS) {
+    details.push(`evaluationWindows must contain no more than ${MAX_SEARCH_EVALUATION_WINDOWS} windows`);
     return null;
   }
   const windows: StrategySearchWindow[] = [];
@@ -278,6 +310,8 @@ export interface ValidatedCreateSearchJob {
   config: StrategySearchConfig;
   execution: StrategySearchExecutionProfile;
   operatorPlan: ValidatedOperatorPlanInput | null;
+  heldOutValidationWindow: { fromOpenTime: number; toOpenTime: number } | null;
+  heldOutValidationWindows: Array<{ fromOpenTime: number; toOpenTime: number }> | null;
 }
 
 /**
@@ -299,6 +333,14 @@ export function validateCreateSearchJobBody(
     if (DENY_KEYS.has(key)) {
       details.push(`field "${key}" is not allowed`);
     }
+  }
+  const rankingObjective: StrategySearchRankingObjective = body.rankingObjective === undefined
+    ? "balanced_composite"
+    : isStrategySearchRankingObjective(body.rankingObjective)
+      ? body.rankingObjective
+      : "balanced_composite";
+  if (body.rankingObjective !== undefined && !isStrategySearchRankingObjective(body.rankingObjective)) {
+    details.push("rankingObjective is not supported");
   }
 
   if (
@@ -342,10 +384,11 @@ export function validateCreateSearchJobBody(
 
   if (
     body.generatorType !== "random" &&
-    body.generatorType !== "local" &&
-    body.generatorType !== "genetic"
+    body.generatorType !== "local"
   ) {
-    details.push('generatorType must be "random", "local", or "genetic"');
+    details.push(
+      'generatorType must be "random" or "local"; "genetic" generation is not implemented.',
+    );
   }
 
   let maxIterations: number | null = null;
@@ -381,6 +424,61 @@ export function validateCreateSearchJobBody(
   }
   const baseCostConfig = parseCostConfig(body.baseCostConfig, details);
   const dataRef = parseDataRef(body.dataRef, details);
+  let heldOutValidationWindow: { fromOpenTime: number; toOpenTime: number } | null = null;
+  let heldOutValidationWindows: Array<{ fromOpenTime: number; toOpenTime: number }> | null = null;
+  if (body.heldOutValidationWindow !== undefined && body.heldOutValidationWindows !== undefined) {
+    details.push("provide heldOutValidationWindow or heldOutValidationWindows, not both");
+  } else if (body.heldOutValidationWindows !== undefined) {
+    if (!Array.isArray(body.heldOutValidationWindows) || body.heldOutValidationWindows.length < 2 || body.heldOutValidationWindows.length > 4) {
+      details.push("heldOutValidationWindows must contain 2 to 4 windows");
+    } else {
+      heldOutValidationWindows = body.heldOutValidationWindows.flatMap((raw, index) => {
+        if (!isObject(raw)) {
+          details.push(`heldOutValidationWindows[${index}] must be an object`);
+          return [];
+        }
+        const fromOpenTime = requireFiniteNumber(
+          raw.fromOpenTime,
+          `heldOutValidationWindows[${index}].fromOpenTime`,
+          details,
+        );
+        const toOpenTime = requireFiniteNumber(
+          raw.toOpenTime,
+          `heldOutValidationWindows[${index}].toOpenTime`,
+          details,
+        );
+        if (fromOpenTime == null || toOpenTime == null) return [];
+        if (fromOpenTime >= toOpenTime) {
+          details.push(`heldOutValidationWindows[${index}] must have a non-empty range`);
+          return [];
+        }
+        return [{ fromOpenTime, toOpenTime }];
+      });
+      heldOutValidationWindow = heldOutValidationWindows[0] ?? null;
+    }
+  } else if (body.heldOutValidationWindow !== undefined) {
+    if (!isObject(body.heldOutValidationWindow)) {
+      details.push("heldOutValidationWindow must be an object when provided");
+    } else {
+      const fromOpenTime = requireFiniteNumber(
+        body.heldOutValidationWindow.fromOpenTime,
+        "heldOutValidationWindow.fromOpenTime",
+        details,
+      );
+      const toOpenTime = requireFiniteNumber(
+        body.heldOutValidationWindow.toOpenTime,
+        "heldOutValidationWindow.toOpenTime",
+        details,
+      );
+      if (fromOpenTime != null && toOpenTime != null) {
+        if (fromOpenTime >= toOpenTime) {
+          details.push("heldOutValidationWindow must have a non-empty range");
+        } else {
+          heldOutValidationWindow = { fromOpenTime, toOpenTime };
+        }
+      }
+    }
+  }
 
   if (!isObject(body.passPolicy)) {
     details.push("passPolicy must be an object");
@@ -468,6 +566,89 @@ export function validateCreateSearchJobBody(
       intervalMs,
     }).effectiveEndMs,
   };
+  const workload = inspectSearchEvaluationWorkload({
+    symbols: body.symbols as string[],
+    timeframe: timeframeId,
+    windows: evaluationWindows!,
+  });
+  if (!workload.ok) {
+    throw new StrategySearchApiValidationError(
+      "INVALID_REQUEST",
+      "requested strategy-search workload exceeds safe data limits",
+      [searchEvaluationWorkloadErrorKo(workload)],
+    );
+  }
+
+  const requestedHoldoutWindows = heldOutValidationWindows ??
+    (heldOutValidationWindow ? [heldOutValidationWindow] : null);
+  if (requestedHoldoutWindows) {
+    const holdoutErrors: string[] = [];
+    const multiWindowRequest = body.heldOutValidationWindows !== undefined;
+    if (!isSupportedTimeframe(timeframeId)) {
+      holdoutErrors.push("held-out validation windows require a supported timeframe");
+    }
+    const effectiveWindows = requestedHoldoutWindows.map((window) => {
+      const resolvedEnd = resolveResearchEffectiveEnd({
+        requestedEndMs: window.toOpenTime,
+        nowMs,
+        intervalMs,
+      });
+      // The shared resolver returns a finalized candle CLOSE boundary. Held-out
+      // ranges are persisted as inclusive candle OPEN timestamps, so translate
+      // only a current-period close boundary back to the last finalized open.
+      // Explicit historical endpoints keep the caller's exact grid value and
+      // remain subject to the strict alignment check below.
+      return {
+        fromOpenTime: window.fromOpenTime,
+        toOpenTime: resolvedEnd.currentPeriod
+          ? Math.floor(resolvedEnd.effectiveEndMs / intervalMs) * intervalMs
+          : resolvedEnd.effectiveEndMs,
+      };
+    });
+    let totalCandles = 0;
+    let previousTo = Number.NEGATIVE_INFINITY;
+    for (const [index, window] of effectiveWindows.entries()) {
+      const holdoutFrom = window.fromOpenTime;
+      const holdoutTo = window.toOpenTime;
+      if (holdoutFrom % intervalMs !== 0 || holdoutTo % intervalMs !== 0) {
+        holdoutErrors.push(`held-out validation window ${index + 1} must align to the timeframe open-time grid`);
+      }
+      if (
+        holdoutFrom < resolvedDataRef.availableFrom ||
+        holdoutTo > resolvedDataRef.availableTo ||
+        holdoutFrom >= holdoutTo
+      ) {
+        holdoutErrors.push(`held-out validation window ${index + 1} must be within dataRef and have an effective non-empty range`);
+      }
+      if (evaluationWindows!.some((searchWindow) => searchWindow.toOpenTime >= holdoutFrom)) {
+        holdoutErrors.push(`held-out validation window ${index + 1} must be strictly after every search evaluation window`);
+      }
+      if (holdoutFrom <= previousTo) {
+        holdoutErrors.push("held-out validation windows must be ordered and non-overlapping");
+      }
+      previousTo = holdoutTo;
+      if (isSupportedTimeframe(timeframeId)) {
+        totalCandles += expectedBarCount(holdoutFrom, holdoutTo, intervalMs) *
+          (Array.isArray(body.symbols) ? body.symbols.length : 0);
+      }
+    }
+    if (totalCandles > MAX_HELD_OUT_VALIDATION_CANDLES) {
+      holdoutErrors.push(multiWindowRequest
+        ? `held-out validation windows exceed the ${MAX_HELD_OUT_VALIDATION_CANDLES} total-candle safety limit`
+        : `heldOutValidationWindow exceeds the ${MAX_HELD_OUT_VALIDATION_CANDLES} total-candle safety limit`);
+    }
+    if (holdoutErrors.length) {
+      throw new StrategySearchApiValidationError(
+        "INVALID_REQUEST",
+        multiWindowRequest
+          ? "held-out validation windows are not independent of search windows"
+          : "held-out validation window is not independent of search windows",
+        holdoutErrors,
+      );
+    }
+    heldOutValidationWindows = effectiveWindows;
+    heldOutValidationWindow = effectiveWindows[0] ?? null;
+  }
 
   const config: StrategySearchConfig = {
     searchVersion: String(body.searchVersion),
@@ -512,11 +693,17 @@ export function validateCreateSearchJobBody(
     },
     dataRef: resolvedDataRef,
     eventSequenceCostModel: NEW_JOB_EVENT_SEQUENCE_COST_MODEL,
+    ...(rankingObjective !== "balanced_composite" ? { rankingObjective } : {}),
   };
 
   let operatorPlan: ValidatedOperatorPlanInput | null = null;
   if (isObject(body.operatorPlan)) {
     const op = body.operatorPlan;
+    if (op.maxCostUsd != null) {
+      details.push(
+        "operatorPlan.maxCostUsd is unsupported because Search compute cost is not priced and a per-job monetary cap cannot be enforced",
+      );
+    }
     const depth = op.depthProfile;
     const qual = op.qualificationProfile;
     const depthOk =
@@ -549,16 +736,53 @@ export function validateCreateSearchJobBody(
     if (budget != null && (!Number.isInteger(budget) || budget < 1)) {
       details.push("operatorPlan.candidateBudget must be a positive integer");
     }
+    let maxExperiments = SAFETY_BUDGET_CEILING;
+    if (op.maxExperiments != null && op.maxExperiments !== "") {
+      const parsedMax = requireFiniteNumber(
+        op.maxExperiments,
+        "operatorPlan.maxExperiments",
+        details,
+      );
+      if (
+        parsedMax != null &&
+        (!Number.isInteger(parsedMax) || parsedMax < 1 || parsedMax > SAFETY_BUDGET_CEILING)
+      ) {
+        details.push(`operatorPlan.maxExperiments must be an integer 1–${SAFETY_BUDGET_CEILING}`);
+      } else if (parsedMax != null) {
+        maxExperiments = parsedMax;
+      }
+    }
+    if (budget != null && budget > maxExperiments) {
+      details.push("operatorPlan.candidateBudget cannot exceed maxExperiments");
+    }
     if (stageBatch != null && (!Number.isInteger(stageBatch) || stageBatch < 1)) {
       details.push("operatorPlan.stageBatchSize must be a positive integer");
     }
-    let maxRuntimeMs: number | null = null;
+    // Every newly validated operator Search must have a finite runtime cap.
+    // Clients that omit the field (or send null) inherit the selected depth's
+    // canonical profile instead of creating an unbounded campaign.
+    const runtimeProfile = depth === "fast"
+      ? SEARCH_DEPTH_PROFILES.fast
+      : depth === "deep"
+        ? SEARCH_DEPTH_PROFILES.deep
+        : SEARCH_DEPTH_PROFILES.standard;
+    let maxRuntimeMs: number | null = runtimeProfile.maxRuntimeMs;
     if (op.maxRuntimeMs != null) {
       maxRuntimeMs = requireFiniteNumber(
         op.maxRuntimeMs,
         "operatorPlan.maxRuntimeMs",
         details,
       );
+      if (
+        maxRuntimeMs != null &&
+        (!Number.isSafeInteger(maxRuntimeMs) ||
+          maxRuntimeMs < MIN_RESEARCH_RUNTIME_MS ||
+          maxRuntimeMs > MAX_RESEARCH_RUNTIME_MS)
+      ) {
+        details.push(
+          `operatorPlan.maxRuntimeMs must be an integer ${MIN_RESEARCH_RUNTIME_MS}–${MAX_RESEARCH_RUNTIME_MS}`,
+        );
+      }
     }
     let minScore: number | null = null;
     if (op.minScore != null && op.minScore !== "") {
@@ -866,6 +1090,7 @@ export function validateCreateSearchJobBody(
         qualifiedTarget: qt,
         stopWhenQualifiedTarget: op.stopWhenQualifiedTarget === true,
         candidateBudget: budget,
+        maxExperiments,
         stageBatchSize: stageBatch,
         maxRuntimeMs,
         minScore,
@@ -943,5 +1168,11 @@ export function validateCreateSearchJobBody(
     );
   }
 
-  return { config, execution, operatorPlan };
+  return {
+    config,
+    execution,
+    operatorPlan,
+    heldOutValidationWindow,
+    heldOutValidationWindows,
+  };
 }

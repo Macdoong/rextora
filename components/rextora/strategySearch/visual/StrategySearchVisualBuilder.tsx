@@ -1,6 +1,7 @@
 "use client";
 
 import type { StrategySearchOperatorFormState } from "../formDefaults";
+import { useState } from "react";
 import {
   GUIDED_STEP1_FIELD_DEFAULTS,
   HISTORICAL_PERIOD_PRESETS,
@@ -89,6 +90,7 @@ export function StrategySearchVisualBuilder({
   automatic,
   disabled,
   symbolError,
+  symbolsError,
   timeframeError,
   periodError,
   progress,
@@ -97,6 +99,7 @@ export function StrategySearchVisualBuilder({
   onSelectAutomatic,
   onSelectDirect,
   onSymbol,
+  onSymbols,
   onTimeframe,
   onPeriod,
   onTradingStyle,
@@ -109,6 +112,7 @@ export function StrategySearchVisualBuilder({
   automatic: boolean;
   disabled?: boolean;
   symbolError?: string;
+  symbolsError?: string;
   timeframeError?: string;
   periodError?: string;
   progress?: SearchScopeProgress | null;
@@ -117,6 +121,7 @@ export function StrategySearchVisualBuilder({
   onSelectAutomatic: () => void;
   onSelectDirect: () => void;
   onSymbol: (symbol: string) => void;
+  onSymbols: (symbols: string[]) => void;
   onTimeframe: (timeframe: string) => void;
   onPeriod: (preset: HistoricalPeriodPresetId) => void;
   onTradingStyle: (style: TradingStyleId) => void;
@@ -130,6 +135,10 @@ export function StrategySearchVisualBuilder({
   const showControls = resolved.workspaceControls;
   const showMap = resolved.scopeMap;
   const panels = resolved;
+  const selectedSymbols = typeof form.symbols === "string"
+    ? form.symbols.split(/[\s,]+/).map((symbol) => symbol.trim().toUpperCase()).filter(Boolean)
+    : [form.symbol.trim().toUpperCase()].filter(Boolean);
+  const [marketScopeOpen, setMarketScopeOpen] = useState(selectedSymbols.length > 1);
   return (
     <div
       className="ss-visual-builder"
@@ -183,6 +192,51 @@ export function StrategySearchVisualBuilder({
             </span>
           ) : null}
         </label>
+
+        <details
+          className="ss-market-scope"
+          data-testid="ss-market-scope"
+          open={marketScopeOpen}
+          onToggle={(event) => setMarketScopeOpen(event.currentTarget.open)}
+        >
+          <summary className="cursor-pointer select-none text-sm font-medium text-slate-200">
+            여러 시장 함께 조사
+            {selectedSymbols.length > 1
+              ? ` · ${selectedSymbols.join(", ")} (${selectedSymbols.length}개)`
+              : ""}
+          </summary>
+          <fieldset className="mt-3 space-y-2">
+            <legend className="text-xs font-medium text-slate-300">조사 대상 시장</legend>
+            <p className="text-xs text-slate-400">
+              시장별 결과를 따로 저장합니다. 서로 다른 시장의 성과를 하나로 합산하거나 단일 추천으로 만들지 않습니다.
+            </p>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+              {OPERATOR_SUPPORTED_SYMBOLS.map((market) => {
+                const checked = selectedSymbols.includes(market);
+                return (
+                  <label key={market} className="flex min-h-9 items-center gap-2 rounded-md border border-slate-700 px-2 text-xs text-slate-200">
+                    <input
+                      type="checkbox"
+                      value={market}
+                      checked={checked}
+                      disabled={disabled || (checked && selectedSymbols.length === 1)}
+                      onChange={(event) => {
+                        const next = event.target.checked
+                          ? [...selectedSymbols, market]
+                          : selectedSymbols.filter((symbol) => symbol !== market);
+                        onSymbols(next);
+                      }}
+                      aria-label={`${market} 조사 ${checked ? "포함" : "추가"}`}
+                      data-testid={`ss-market-option-${market}`}
+                    />
+                    {market}
+                  </label>
+                );
+              })}
+            </div>
+            {symbolsError ? <span className="block text-xs text-red-300" role="alert">{symbolsError}</span> : null}
+          </fieldset>
+        </details>
 
         <label className="block" htmlFor="ss-timeframe">
           <span className="ss-field-label mb-1 block ss-field-label-row">
@@ -249,6 +303,9 @@ export function StrategySearchVisualBuilder({
             </option>
             <option value="long">
               {HISTORICAL_PERIOD_PRESETS.long.labelKo}
+            </option>
+            <option value="extended">
+              {HISTORICAL_PERIOD_PRESETS.extended.labelKo}
             </option>
             <option value="custom">직접 지정</option>
           </select>

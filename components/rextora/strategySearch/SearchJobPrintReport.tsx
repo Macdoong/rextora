@@ -104,7 +104,7 @@ function ReportBody(props: { model: SearchJobExportModel }) {
         <ol className="ss-print-funnel">
           {model.funnel
             .filter((row) =>
-              ["평가 후보", "통과 후보", "최종 적격", "저장 후보", "등록 전략"].includes(
+              ["평가 후보", "검증 통과 후보", "탐색 적격 후보", "최종 적격", "저장 후보", "등록 전략"].includes(
                 row.label,
               ),
             )
@@ -118,7 +118,7 @@ function ReportBody(props: { model: SearchJobExportModel }) {
         <dl className="ss-print-kv">
           {model.funnel
             .filter((row) =>
-              ["통과율", "최종 적격률", "소요 시간"].includes(row.label),
+              ["검증 통과율", "탐색 적격률", "최종 적격률", "소요 시간"].includes(row.label),
             )
             .map((row) => (
               <div key={row.label}>
@@ -196,29 +196,33 @@ function ReportBody(props: { model: SearchJobExportModel }) {
 export function SearchJobPrintReport() {
   const searchParams = useSearchParams();
   const jobId = searchParams.get("jobId");
-  const [model, setModel] = useState<SearchJobExportModel | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loaded, setLoaded] = useState<{
+    jobId: string;
+    model: SearchJobExportModel;
+  } | null>(null);
+  const [loadError, setLoadError] = useState<{
+    jobId: string;
+    message: string;
+  } | null>(null);
+  const model = jobId && loaded?.jobId === jobId ? loaded.model : null;
+  const error = jobId
+    ? loadError?.jobId === jobId
+      ? loadError.message
+      : null
+    : EXPORT_READ_FAILURE_COPY;
+  const loading = Boolean(jobId) && !model && !error;
 
   useEffect(() => {
-    if (!jobId) {
-      setLoading(false);
-      setError(EXPORT_READ_FAILURE_COPY);
-      return;
-    }
+    if (!jobId) return;
     const controller = new AbortController();
-    setLoading(true);
     void loadSearchJobExportModel(jobId, controller.signal).then((loaded) => {
       if (controller.signal.aborted) return;
       if (!loaded.ok) {
-        setModel(null);
-        setError(loaded.error);
-        setLoading(false);
+        setLoadError({ jobId, message: loaded.error });
         return;
       }
-      setModel(loaded.model);
-      setError(null);
-      setLoading(false);
+      setLoaded({ jobId, model: loaded.model });
+      setLoadError(null);
       document.title = buildExportFilename(
         loaded.model.searchName,
         loaded.model.finishedDate,
@@ -242,7 +246,12 @@ export function SearchJobPrintReport() {
             try {
               window.print();
             } catch {
-              setError("보고서를 인쇄하지 못했습니다.");
+              if (jobId) {
+                setLoadError({
+                  jobId,
+                  message: "보고서를 인쇄하지 못했습니다.",
+                });
+              }
             }
           }}
         >

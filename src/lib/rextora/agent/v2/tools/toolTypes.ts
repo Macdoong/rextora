@@ -22,6 +22,7 @@ export type ToolCapability =
   | "status"
   | "detail"
   | "create"
+  | "reserve"
   | "start"
   | "pause"
   | "cancel"
@@ -36,6 +37,7 @@ export type ToolCapability =
   | "restore"
   | "delete"
   | "summary"
+  | "validate"
   | "current"
   | "recall"
   | "export"
@@ -47,6 +49,8 @@ export interface ToolJsonSchema {
   properties?: Record<string, ToolJsonSchema>;
   required?: string[];
   items?: ToolJsonSchema;
+  minItems?: number;
+  maxItems?: number;
   description?: string;
   additionalProperties?: boolean;
   enum?: Array<string | number | boolean>;
@@ -66,6 +70,14 @@ export interface ToolDefinition<TInput = Record<string, unknown>, TOutput = unkn
   /** Optional intent hints for future reasoning lookup. */
   intents?: string[];
   handler: (input: TInput, ctx: import("./toolContext").ToolContext) => Promise<TOutput>;
+  /**
+   * Read-only recovery for an existing durable in-flight write claim. Returning
+   * null keeps the result unknown; this callback must never repeat the write.
+   */
+  recoverInFlight?: (
+    input: TInput,
+    ctx: import("./toolContext").ToolContext,
+  ) => Promise<TOutput | null>;
 }
 
 export type AnyToolDefinition = ToolDefinition<Record<string, unknown>, unknown>;

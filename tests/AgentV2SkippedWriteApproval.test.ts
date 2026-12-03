@@ -76,6 +76,8 @@ describe("skipped write steps cannot fake approval success", () => {
       ],
       sessionId: "s1",
       approvalId: "pa_1",
+      userId: "agent-owner",
+      userRole: "operator",
     });
     expect(result.ok).toBe(false);
     expect(result.steps).toEqual([]);

@@ -75,8 +75,12 @@
 }
 
 .v3 [data-testid="agent-context-strip"] p,
-.v3-oc-page [data-testid="agent-context-strip"] p {
-  color: var(--v3-text-secondary);
+.v3-oc-page [data-testid="agent-context-strip"] p,
+.v3 [data-testid="agent-context-strip"] p[class*="text-emerald-"],
+.v3 [data-testid="agent-context-strip"] p[class*="text-amber-"],
+.v3-oc-page [data-testid="agent-context-strip"] p[class*="text-emerald-"],
+.v3-oc-page [data-testid="agent-context-strip"] p[class*="text-amber-"] {
+  color: var(--v3-text-primary) !important;
 }
 
 .v3 [data-testid="agent-context-strip"] .text-emerald-400,
@@ -87,7 +91,7 @@
 
 .v3 [data-testid="agent-context-strip"] button,
 .v3-oc-page [data-testid="agent-context-strip"] button {
-  color: var(--v3-ai);
+  color: var(--v3-ai) !important;
   background: #fff;
   border-color: var(--v3-border);
 }
@@ -96,6 +100,149 @@
 .v3-oc-page [data-testid="agent-context-strip"] .bg-emerald-600\/15 {
   background: var(--v3-ai-soft);
   color: var(--v3-ai);
+}
+
+/*
+ * Customer body copy stays on the primary text token.
+ * Semantic color is for marks, badges, borders, and metric figures.
+ * Do not paint an entire sentence in pastel or status color.
+ */
+.v3-results p[class*="text-emerald-"],
+.v3-results p[class*="text-amber-"],
+.v3-results p[class*="text-sky-"],
+.v3-results li[class*="text-emerald-"],
+.v3-results li[class*="text-amber-"],
+.v3-results li[class*="text-sky-"],
+.v3-results .v3-res-evidence-list li,
+.v3-results .v3-res-analysis-body,
+.v3-results .v3-res-analysis-body li,
+.v3-results .v3-res-decision-block li,
+.v3-results .v3-res-detail-section li {
+  color: var(--v3-text-primary) !important;
+}
+
+.v3-results .v3-res-evidence-list[data-tone="success"] .v3-res-evidence-mark {
+  color: var(--v3-success) !important;
+}
+
+.v3-results .v3-res-evidence-list[data-tone="caution"] .v3-res-evidence-mark {
+  color: var(--v3-warning) !important;
+}
+
+/*
+ * Shared body-copy pattern. The sentence stays on the primary token.
+ * Success, warning, and info color stay on the icon.
+ * Existing screens keep their markup; new copy can use this structure.
+ */
+.v3-status-copy {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  color: var(--v3-text-primary);
+}
+
+.v3-status-copy__icon {
+  flex: 0 0 auto;
+  margin-top: 2px;
+}
+
+.v3-status-copy__icon--success { color: var(--v3-success); }
+.v3-status-copy__icon--warning { color: var(--v3-warning); }
+.v3-status-copy__icon--info { color: var(--v3-brand); }
+
+/*
+ * Confirmed light-surface sentences. Paragraphs and unmapped pale utilities only.
+ * Excludes badges, compact status labels, metric figures, links-as-controls,
+ * charts, and the dark Live hero.
+ */
+.v3-strategy-search :is(p, li, h3, h4)[class*="text-emerald-"]:not(.ss-rank-status):not(.ss-rank-pill),
+.v3-strategy-search :is(p, li, h3, h4)[class*="text-amber-"]:not(.ss-rank-pill),
+.v3-strategy-search :is(p, li, h3, h4)[class*="text-sky-"]:not(.ss-rank-pill),
+.v3-strategy-search [class~="text-sky-50"],
+.v3-strategy-search [class~="text-amber-50"],
+.v3-strategy-search [class*="text-amber-100/"],
+.v3-strategy-search [class*="text-amber-200/"],
+.v3-strategy-search [class*="text-emerald-100/"],
+.v3-strategy-search [class*="text-emerald-200/"],
+.v3-strategy-search [class*="text-emerald-300"]:not(a):not(button):not(.rextora-badge):not(.ss-rank-pill),
+.v3-strategy-search .ss-next-step-card__block,
+.v3-backtest :is(p, li)[class*="text-emerald-"],
+.v3-backtest :is(p, li)[class*="text-amber-"],
+.v3-backtest :is(p, li)[class*="text-sky-"],
+.v3-backtest :is(p, li)[class*="text-green-"],
+.v3-backtest [data-testid="backtest-demo-banner"],
+.v3-backtest [data-testid="decision-cost-warning"],
+.v3-backtest [data-testid="summary-cost-warning"],
+.v3-backtest [data-testid="backtest-safe-fallback-note"],
+.v3-paper :is(p, li)[class*="text-emerald-"],
+.v3-paper :is(p, li)[class*="text-amber-"],
+.v3-paper :is(p, li)[class*="text-sky-"],
+.v3-paper :is(p, li)[class*="text-orange-"],
+.v3-paper .v3-pp-banner,
+.v3-paper .v3-pp-banner p,
+.v3-paper .v3-pp-soft,
+.v3-live :is(p, li)[class*="text-emerald-"],
+.v3-live :is(p, li)[class*="text-amber-"],
+.v3-live :is(p, li)[class*="text-orange-"],
+.v3-live :is(p, li)[class*="text-green-"] {
+  color: var(--v3-text-primary) !important;
+}
+
+.v3-strategy-search .ss-next-step-card__block {
+  box-shadow: inset 3px 0 0 var(--v3-warning);
+}
+
+.v3-strategy-search a[class*="text-emerald-300"] {
+  color: var(--v3-brand) !important;
+}
+
+/*
+ * Light Settings sentences. Exact pale utilities are remapped to status
+ * color later in settings.css; paragraphs must stay on the primary token.
+ * Compact status (.v3-st-ok / .v3-st-error / .v3-st-dirty), metric figures,
+ * and destructive buttons keep their own color.
+ */
+.v3-settings :is(p, li)[class*="text-emerald-"],
+.v3-settings :is(p, li)[class*="text-amber-"],
+.v3-settings :is(p, li)[class*="text-sky-"],
+.v3-settings :is(p, li)[class*="text-rose-"],
+.v3-settings :is(p, li)[class*="text-red-"],
+.v3-settings :is(p, li)[class*="text-green-"],
+.v3-settings :is(p, li)[class*="text-orange-"],
+.v3-settings :is(p, li)[class*="text-yellow-"],
+.v3.v3-backtest [data-testid="expert-guard-blocked"],
+.v3.v3-settings [data-testid="expert-guard-blocked"],
+.v3 [data-testid="expert-guard-blocked"] :is(p, li) {
+  color: var(--v3-text-primary) !important;
+}
+
+/*
+ * The agent drawer stays on the dark --bg, but the light shell remaps
+ * text tokens on dashboard-main. Restore the dark-surface text tokens
+ * inside the drawer only so chrome and explanations stay light-on-dark.
+ * Pale Tailwind accents inside this panel are intentional on that surface.
+ */
+.v3-shell .rextora-agent-drawer,
+.v3-shell .rextora-agent-panel {
+  --text: #f1f5fb;
+  --text-primary: #f1f5fb;
+  --text-secondary: #c5d0e0;
+  --text-muted: #b4c0d2;
+  --text-disabled: #8494aa;
+  --muted: #b4c0d2;
+  --text-positive: #34d399;
+  --text-negative: #f87171;
+  --text-warning: #fbbf24;
+}
+
+/* Keep report links and timestamps readable on the dark Agent drawer even
+ * when a light-surface route (such as Strategy Search) is open behind it. */
+.rextora-agent-drawer .rextora-agent-report-link {
+  color: #bae6fd !important;
+}
+
+.rextora-agent-drawer .rextora-agent-timestamp {
+  color: #94a3b8 !important;
 }
 
 /* Destructive actions must not inherit the brand CTA remap. */
@@ -108,19 +255,4 @@
   background: var(--v3-danger-soft) !important;
   color: var(--v3-danger) !important;
   border-color: #f3c4c4 !important;
-}
-
-.v3-backtest :is(p, li)[class*="text-emerald-"],
-.v3-backtest :is(p, li)[class*="text-amber-"],
-.v3-backtest :is(p, li)[class*="text-sky-"],
-.v3-backtest :is(p, li)[class*="text-green-"],
-.v3-backtest [data-testid="backtest-demo-banner"],
-.v3-backtest [data-testid="decision-cost-warning"],
-.v3-backtest [data-testid="summary-cost-warning"],
-.v3-backtest [data-testid="backtest-safe-fallback-note"] {
-  color: var(--v3-text-primary) !important;
-}
-
-.v3.v3-backtest [data-testid="expert-guard-blocked"] {
-  color: var(--v3-text-primary) !important;
 }

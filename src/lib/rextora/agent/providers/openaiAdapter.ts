@@ -20,7 +20,7 @@ interface OpenAIChatResponse {
     message?: { content?: string };
     finish_reason?: string;
   }>;
-  usage?: { prompt_tokens: number; completion_tokens: number; total_tokens: number };
+  usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
   error?: { message?: string; type?: string };
 }
 
@@ -30,6 +30,16 @@ function normalizeOpenAIError(status: number, body: OpenAIChatResponse): string 
   if (status === 503 || status === 529) return "OpenAI 서비스가 일시적으로 사용 불가합니다.";
   if (body.error?.message) return `OpenAI 오류: 요청을 처리할 수 없습니다.`;
   return `OpenAI 응답 오류 (${status})`;
+}
+
+function usageFromOpenAi(body: OpenAIChatResponse) {
+  return body.usage
+    ? {
+        input: body.usage.prompt_tokens ?? null,
+        output: body.usage.completion_tokens ?? null,
+        total: body.usage.total_tokens ?? null,
+      }
+    : null;
 }
 
 export class OpenAIAdapter implements LLMProviderAdapter {
@@ -87,12 +97,13 @@ export class OpenAIAdapter implements LLMProviderAdapter {
         errorKo: normalizeOpenAIError(response.status, body),
         provider: "openai",
         retriable: response.status >= 500,
+        usage: usageFromOpenAi(body),
       };
     }
 
     const text = body.choices?.[0]?.message?.content?.trim();
     if (!text) {
-      return { ok: false, errorKo: "OpenAI 응답에 텍스트가 없습니다.", provider: "openai", retriable: false };
+      return { ok: false, errorKo: "OpenAI 응답에 텍스트가 없습니다.", provider: "openai", retriable: false, usage: usageFromOpenAi(body) };
     }
 
     return {
@@ -102,13 +113,14 @@ export class OpenAIAdapter implements LLMProviderAdapter {
         provider: "openai",
         model: this.model,
         latencyMs,
-        tokens: body.usage
-          ? {
-              input: body.usage.prompt_tokens,
-              output: body.usage.completion_tokens,
-              total: body.usage.total_tokens,
-            }
-          : undefined,
+        tokens: (() => {
+          const usage = usageFromOpenAi(body);
+          return usage?.input !== null && usage?.input !== undefined &&
+            usage.output !== null && usage.output !== undefined &&
+            usage.total !== null && usage.total !== undefined
+            ? { input: usage.input, output: usage.output, total: usage.total }
+            : undefined;
+        })(),
       },
     };
   }
@@ -147,6 +159,7 @@ export class OpenAIAdapter implements LLMProviderAdapter {
         model: this.model,
         latencyMs,
         errorKo: ok ? undefined : normalizeOpenAIError(response.status, body),
+        usage: usageFromOpenAi(body),
       };
     } catch (err) {
       clearTimeout(timer);

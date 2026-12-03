@@ -83,5 +83,8 @@ export interface SessionProviderSelection {
   model: string | null;
 }
 
-export const OPENAI_RECOMMENDED_MODEL = "gpt-5-mini";
-export const GEMINI_FALLBACK_STABLE = "gemini-2.5-flash";
+export {
+  GEMINI_FALLBACK_STABLE,
+  OPENAI_DEPRECATED_MODEL_SHUTDOWN_DATE,
+  OPENAI_RECOMMENDED_MODEL,
+} from "../../agentModelDefaults";

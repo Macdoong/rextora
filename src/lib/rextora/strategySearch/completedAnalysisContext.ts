@@ -8,13 +8,22 @@ import type { StrategySearchPlan } from "./searchPlan";
 import { getJobExecutionProfile } from "./jobExecutionProfile";
 import { getQualificationProfile, getSearchDepthProfile } from "./operatorProfiles";
 import type { StrategySearchStoreOptions } from "./jobStore";
+import { terminationReasonLabelKo } from "./terminationReason";
 
 export type CompletedAnalysisContextApi = {
   symbol: string;
+  symbols: string[];
   timeframe: string;
   evaluationWindowLabel: string | null;
   evaluationStartUtc: string | null;
   evaluationEndUtc: string | null;
+  evaluationWindows: Array<{
+    id: string;
+    label: string;
+    startUtc: string | null;
+    endUtc: string | null;
+    requiredForPass: boolean;
+  }>;
   searchApproachKo: string | null;
   completionReason: string | null;
   completionReasonLabelKo: string | null;
@@ -27,37 +36,6 @@ export type CompletedAnalysisContextApi = {
   };
   jitterEnabled: boolean | null;
 };
-
-function completionReasonLabelKo(
-  reason: string | null | undefined,
-): string | null {
-  if (reason == null || reason === "") return null;
-  switch (reason) {
-    case "QUALIFIED_TARGET_REACHED":
-      return "합격 목표 달성";
-    case "MAX_CANDIDATE_BUDGET":
-    case "MAX_ITERATIONS":
-      return "탐색 반복 한도 도달";
-    case "DEADLINE_REACHED":
-    case "MAX_RUNTIME":
-      return "탐색 시간 종료";
-    case "HARD_SAFETY_LIMIT":
-    case "RESOURCE_SAFETY_LIMIT":
-      return "자원 안전 한도 도달";
-    case "SEARCH_SPACE_EXHAUSTED":
-      return "탐색 범위 소진";
-    case "USER_CANCELLED":
-    case "USER_STOPPED":
-      return "사용자가 중지함";
-    case "FATAL_ERROR":
-    case "ENGINE_ERROR":
-      return "오류로 종료";
-    case "PAUSED":
-      return "일시정지";
-    default:
-      return reason;
-  }
-}
 
 function buildSearchApproachKo(
   job: StrategySearchJob,
@@ -84,11 +62,10 @@ function buildSearchApproachKo(
   return parts.join(" · ");
 }
 
-function primaryRequiredWindow(job: StrategySearchJob) {
-  const windows = job.config.evaluationWindows ?? [];
-  return (
-    windows.find((w) => w.requiredForPass === true) ?? windows[0] ?? null
-  );
+function epochMsToIso(value: number): string | null {
+  if (!Number.isFinite(value)) return null;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date.toISOString();
 }
 
 function readPassThresholds(
@@ -125,24 +102,38 @@ export function buildCompletedAnalysisContextApi(
   store?: StrategySearchStoreOptions,
 ): CompletedAnalysisContextApi | null {
   if (job.status !== "completed") return null;
-  const window = primaryRequiredWindow(job);
-  const startMs = window?.fromOpenTime;
-  const endMs = window?.toOpenTime;
+  const singleWindow = job.config.evaluationWindows.length === 1
+    ? job.config.evaluationWindows[0]
+    : null;
+  const evaluationWindows = job.config.evaluationWindows.map((candidate) => ({
+    id: candidate.id,
+    label: candidate.label,
+    startUtc: epochMsToIso(candidate.fromOpenTime),
+    endUtc: epochMsToIso(candidate.toOpenTime),
+    requiredForPass: candidate.requiredForPass !== false,
+  }));
+  const startMs = singleWindow?.fromOpenTime;
+  const endMs = singleWindow?.toOpenTime;
   return {
-    symbol: job.config.symbols[0] ?? "—",
+    symbol:
+      job.config.symbols.length > 1
+        ? "여러 시장"
+        : job.config.symbols[0] ?? "—",
+    symbols: [...job.config.symbols],
     timeframe: job.config.timeframe,
-    evaluationWindowLabel: window?.label ?? null,
+    evaluationWindowLabel: singleWindow?.label ?? null,
     evaluationStartUtc:
       startMs != null && Number.isFinite(startMs)
-        ? new Date(startMs).toISOString()
+        ? epochMsToIso(startMs)
         : null,
+    evaluationWindows,
     evaluationEndUtc:
       endMs != null && Number.isFinite(endMs)
-        ? new Date(endMs).toISOString()
+        ? epochMsToIso(endMs)
         : null,
     searchApproachKo: buildSearchApproachKo(job, plan),
     completionReason: plan?.completionReason ?? null,
-    completionReasonLabelKo: completionReasonLabelKo(
+    completionReasonLabelKo: terminationReasonLabelKo(
       plan?.completionReason ?? null,
     ),
     passThresholds: readPassThresholds(job, plan, store),

@@ -31,6 +31,12 @@ export interface RouteLifecycleResolution {
 /** Ordered most-specific-first for deterministic pathname resolution. */
 export const ROUTE_LIFECYCLE_DEFINITIONS: readonly RouteLifecycleDefinition[] = [
   {
+    href: "/ai-desk",
+    pattern: "/ai-desk",
+    stage: "RESEARCH",
+    match: (pathname) => pathname === "/ai-desk" || pathname.startsWith("/ai-desk/"),
+  },
+  {
     href: "/strategy-search/advanced",
     pattern: "/strategy-search/advanced",
     stage: "RESEARCH",
@@ -40,7 +46,7 @@ export const ROUTE_LIFECYCLE_DEFINITIONS: readonly RouteLifecycleDefinition[] = 
     href: "/strategy-search",
     pattern: "/strategy-search",
     stage: "RESEARCH",
-    match: (pathname) => pathname === "/strategy-search",
+    match: (pathname) => pathname === "/strategy-search" || pathname.startsWith("/strategy-search/"),
   },
   {
     href: "/dashboard",

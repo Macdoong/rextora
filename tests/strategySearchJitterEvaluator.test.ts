@@ -8,6 +8,7 @@ import { computeParamsHash } from "../src/lib/rextora/strategy/strategyHash";
 import * as costStress from "../src/lib/rextora/strategySearch/costStress";
 import {
   StrategySearchJitterError,
+  calculateObjectiveDropRatio,
   calculateScoreDropRatio,
   createSeededRandom,
   evaluateCandidateAcrossWindows,
@@ -389,6 +390,61 @@ describe("strategySearch jitterEvaluator", () => {
       preloadedCandlesByKey: { "BTCUSDT|full": candles() },
     });
     expect(fail.jitterPassed).toBe(false);
+  });
+
+  it("gates explicit ranking objectives on objective-relative jitter evidence", async () => {
+    expect(calculateObjectiveDropRatio("maximize_total_return", 0.2, 0.1)).toBe(0.5);
+    expect(calculateObjectiveDropRatio("minimize_max_drawdown", 0.2, 0.3)).toBeCloseTo(0.5);
+    expect(calculateObjectiveDropRatio("maximize_win_rate", 0, 0.1)).toBe(0);
+    expect(calculateObjectiveDropRatio("maximize_win_rate", 0.1, 0)).toBe(1);
+
+    const parent = parentCandidate();
+    const { evaluation, baseScore } = await baseBundle(parent);
+    const result = await evaluateCandidateJitter({
+      parentCandidate: parent,
+      baseEvaluation: evaluation,
+      baseScore,
+      symbols: ["BTCUSDT"],
+      timeframe: "15m",
+      windows: [windowPlan()],
+      balance: 10_000,
+      baseCostConfig: cost(),
+      passPolicy: loosePolicy(),
+      scoreWeights: weights(),
+      rankingObjective: "maximize_total_return",
+      config: jitterConfig({ sampleCount: 3, maximumScoreDropRatio: 100 }),
+      preloadedCandlesByKey: { "BTCUSDT|full": candles() },
+    });
+
+    expect(result.rankingObjective).toBe("maximize_total_return");
+    expect(result.samples.every((sample) =>
+      typeof sample.objectiveValue === "number" &&
+      typeof sample.objectiveDropRatio === "number"
+    )).toBe(true);
+    expect(result.maximumObservedObjectiveDropRatio).toBe(
+      Math.max(...result.samples.map((sample) => sample.objectiveDropRatio!)),
+    );
+    expect(result.jitterPassed).toBe(true);
+
+    const missingEvidence = structuredClone(evaluation);
+    missingEvidence.windows[0].metrics.totalReturn = Number.NaN;
+    const failClosed = await evaluateCandidateJitter({
+      parentCandidate: parent,
+      baseEvaluation: missingEvidence,
+      baseScore,
+      symbols: ["BTCUSDT"],
+      timeframe: "15m",
+      windows: [windowPlan()],
+      balance: 10_000,
+      baseCostConfig: cost(),
+      passPolicy: loosePolicy(),
+      scoreWeights: weights(),
+      rankingObjective: "maximize_total_return",
+      config: jitterConfig({ sampleCount: 2, maximumScoreDropRatio: 100 }),
+      preloadedCandlesByKey: { "BTCUSDT|full": candles() },
+    });
+    expect(failClosed.maximumObservedObjectiveDropRatio).toBeNull();
+    expect(failClosed.jitterPassed).toBe(false);
   });
 
   it("does not nest cost stress, uses candidate cost_guard_k, keeps SAFE intact", async () => {

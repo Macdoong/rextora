@@ -323,6 +323,19 @@
   min-height: 44px;
 }
 
+/* Warning actions sit on V3 light surfaces; keep their white labels legible. */
+.v3-live button[data-testid="live-gate-dry-run"],
+.v3-live button[data-testid="live-stop"] {
+  background: var(--v3-warning) !important;
+  border-color: var(--v3-warning) !important;
+  color: var(--v3-text-on-brand) !important;
+}
+
+.v3-live button[data-testid="live-gate-dry-run"]:hover:not(:disabled),
+.v3-live button[data-testid="live-stop"]:hover:not(:disabled) {
+  background: var(--v3-warning) !important;
+}
+
 .v3-live button[data-testid="live-start"]:disabled,
 .v3-live .v3-lv-start:disabled {
   background: #e8edf2 !important;

@@ -129,7 +129,7 @@ describe("Strategy Search full customer UX", () => {
     );
     expect(completion).toContain("ss-group-rec-contract");
     expect(completion).toContain("통과 후보는 자격 기준을 통과한 전략입니다");
-    expect(completion).toContain("그룹별 최종 추천은 각 전략군 안에서");
+    expect(completion).toContain("이 그룹 대표는 탐색 내부의 추천·비용 필터 결과이며");
     expect(completion).toContain("counts?.stageFinalRecommendable");
   });
 
@@ -215,6 +215,6 @@ describe("Strategy Search advanced final polish", () => {
     );
     expect(results).not.toMatch(/원본 trial|trial 파일|유지 trial|합격 trial/);
     expect(current).not.toContain("탐색 trial");
-    expect(current).toContain("후보 번호");
+    expect(current).not.toContain("후보 번호");
   });
 });

@@ -1,5 +1,6 @@
 import type { StrategySearchCreateJobBody } from "./types";
 import { PATTERN_PARAMETER_CATALOG } from "@/src/lib/rextora/patternParameterCatalog";
+import { MAX_RESEARCH_RUNTIME_MS, MIN_RESEARCH_RUNTIME_MS } from "@/src/lib/rextora/researchExecutionBudget";
 import {
   HISTORICAL_PERIOD_PRESETS,
   OPERATOR_SUPPORTED_SYMBOLS,
@@ -15,7 +16,10 @@ import {
   resolveDepthProfileId,
   resolveMaxRuntimeMs,
   resolveQualifiedTarget,
+  resolveStopWhenQualifiedTarget,
   resolveSymbol,
+  lastOpenTimeForDate,
+  buildSearchEvaluationWindows,
   type StrategySearchOperatorFormState,
 } from "./formDefaults";
 import { resolvePatternSelectionMode } from "@/src/lib/rextora/patternSelectionMode";
@@ -26,6 +30,9 @@ import {
   tradingStyleCustomerLabel,
 } from "./customerDisplay";
 import { formatDecimalRateAsPercentHint } from "./guided/formatDecimalRateHint";
+import { expectedBarCount, resolveTimeframe } from "@/src/lib/rextora/data/timeframes";
+
+const MAX_HELD_OUT_VALIDATION_CANDLES = 100_000;
 
 export interface FormFieldError {
   field: string;
@@ -101,10 +108,14 @@ export function validateStrategySearchForm(
   if (typeof form.symbols === "string") {
     const parts = form.symbols
       .split(/[\s,]+/)
-      .map((s) => s.trim())
+      .map((s) => s.trim().toUpperCase())
       .filter(Boolean);
     if (parts.length === 0) {
       errors.push({ field: "symbols", message: "마켓(심볼)을 입력하세요." });
+    } else if (parts.some((symbol) => !SYMBOL_SET.has(symbol))) {
+      errors.push({ field: "symbols", message: "지원하지 않는 마켓이 포함되어 있습니다." });
+    } else if (new Set(parts).size !== parts.length) {
+      errors.push({ field: "symbols", message: "같은 마켓을 중복 선택할 수 없습니다." });
     }
   } else {
     const symbol = resolveSymbol(form);
@@ -133,6 +144,112 @@ export function validateStrategySearchForm(
       field: "dataRef",
       message: "데이터 시작일이 종료일보다 늦을 수 없습니다.",
     });
+  }
+
+  if (form.heldOutValidationEnabled || form.walkForwardEnabled) {
+    const periods = [
+      { fromDate: form.heldOutFromDate, toDate: form.heldOutToDate, label: "독립 검증" },
+      ...(form.walkForwardEnabled || form.heldOutSecondPeriodEnabled
+        ? [{ fromDate: form.heldOutSecondFromDate, toDate: form.heldOutSecondToDate, label: "두 번째 독립 검증" }]
+        : []),
+    ];
+    let previousEnd = availableTo;
+    let totalCandles = 0;
+    const today = new Date().toISOString().slice(0, 10);
+    const intervalMs = TIMEFRAME_SET.has(form.timeframe.trim())
+      ? resolveTimeframe(form.timeframe.trim()).intervalMs
+      : null;
+    for (const [index, period] of periods.entries()) {
+      const periodStart = Date.parse(`${period.fromDate}T00:00:00.000Z`);
+      const periodEnd = Date.parse(`${period.toDate}T23:59:59.999Z`);
+      if (!Number.isFinite(periodStart) || !Number.isFinite(periodEnd)) {
+        errors.push({
+          field: "heldOutValidationWindow",
+          message: `${period.label} 기간의 시작일과 종료일을 입력하세요.`,
+        });
+        continue;
+      }
+      if (periodStart > periodEnd) {
+        errors.push({
+          field: "heldOutValidationWindow",
+          message: `${period.label} 시작일은 종료일보다 늦을 수 없습니다.`,
+        });
+        continue;
+      }
+      if (periodStart <= previousEnd) {
+        errors.push({
+          field: "heldOutValidationWindow",
+          message: index === 0
+            ? "독립 검증은 탐색 종료일 다음 날부터 시작해야 합니다."
+            : "두 번째 검증 구간은 첫 번째 구간 종료일 다음부터 시작해야 합니다.",
+        });
+      }
+      if (period.toDate > today) {
+        errors.push({
+          field: "heldOutValidationWindow",
+          message: "독립 검증 종료일은 오늘 이후로 설정할 수 없습니다.",
+        });
+      }
+      if (form.walkForwardEnabled && period.toDate >= today) {
+        errors.push({
+          field: "heldOutValidationWindow",
+          message: "워크포워드 검증은 확정된 과거 구간만 사용할 수 있습니다.",
+        });
+      }
+      if (intervalMs != null) totalCandles += expectedBarCount(periodStart, periodEnd, intervalMs);
+      previousEnd = periodEnd;
+    }
+    if (totalCandles > MAX_HELD_OUT_VALIDATION_CANDLES) {
+      errors.push({
+        field: "heldOutValidationWindow",
+        message: "독립 검증 기간 합계는 최대 100,000개 캔들까지 예약할 수 있습니다.",
+      });
+    }
+    if (form.walkForwardEnabled) {
+      if (form.availableToDate >= today) {
+        errors.push({
+          field: "heldOutValidationWindow",
+          message: "워크포워드는 탐색과 검증 기간이 모두 확정된 과거 구간이어야 합니다.",
+        });
+      }
+      const interval = intervalMs ?? resolveTimeframe("15m").intervalMs;
+      for (const period of periods) {
+        const from = Date.parse(`${period.fromDate}T00:00:00.000Z`);
+        const to = lastOpenTimeForDate(period.toDate, interval);
+        if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || from > to) {
+          errors.push({
+            field: "heldOutValidationWindow",
+            message: `${period.label}에 유효한 캔들 구간이 없습니다. 기간을 다시 선택하세요.`,
+          });
+        }
+      }
+      const walkForwardPlan = operatorFormToCreateBody(form).operatorPlan;
+      if ((walkForwardPlan?.candidateBudget ?? 0) > 25_000) {
+        errors.push({
+          field: "candidateBudget",
+          message: "2개 워크포워드 구간의 실험 한도는 구간당 최대 25,000회입니다.",
+        });
+      }
+      if ((walkForwardPlan?.maxRuntimeMs ?? 0) > 6 * 60 * 60 * 1_000) {
+        errors.push({
+          field: "maxRuntime",
+          message: "워크포워드 구간별 최대 실행 시간은 6시간입니다.",
+        });
+      }
+      const thresholds = operatorFormToCreateBody(form).passPolicy.thresholds;
+      if (!Number.isSafeInteger(thresholds.minTradeCount) || (thresholds.minTradeCount ?? 0) <= 0) {
+        errors.push({
+          field: "minTradeCount",
+          message: "워크포워드는 구간별 최소 거래 수 기준이 필요합니다.",
+        });
+      }
+      if (!Number.isFinite(thresholds.maxMdd) || (thresholds.maxMdd ?? 0) >= 0) {
+        errors.push({
+          field: "maxMdd",
+          message: "워크포워드는 0%보다 엄격한 최대 낙폭 한도가 필요합니다.",
+        });
+      }
+    }
   }
 
   if (form.qualifiedTargetPreset === "custom") {
@@ -173,12 +290,28 @@ export function validateStrategySearchForm(
     }
   }
 
+  if (form.maxExperimentsOverride.trim() !== "") {
+    const maxExperiments = Number(form.maxExperimentsOverride);
+    if (!Number.isInteger(maxExperiments) || maxExperiments < 1 || maxExperiments > 50_000) {
+      errors.push({
+        field: "maxExperiments",
+        message: "최대 실험 수는 1~50,000 사이의 정수여야 합니다.",
+      });
+    }
+  }
+
   if (form.maxRuntimeMinutesOverride.trim() !== "") {
     const n = Number(form.maxRuntimeMinutesOverride);
-    if (!isFiniteNumber(n) || n <= 0) {
+    const runtimeMs = n * 60_000;
+    if (
+      !isFiniteNumber(n) ||
+      !Number.isSafeInteger(runtimeMs) ||
+      runtimeMs < MIN_RESEARCH_RUNTIME_MS ||
+      runtimeMs > MAX_RESEARCH_RUNTIME_MS
+    ) {
       errors.push({
         field: "maxRuntime",
-        message: "최대 실행 시간(분)은 0보다 커야 합니다.",
+        message: "최대 실행 시간(분)은 1초 이상 24시간 이하로 설정해 주세요.",
       });
     }
   }
@@ -322,6 +455,40 @@ export function validateStrategySearchForm(
       autoStrategyCombo: form.autoStrategyCombo,
     }),
   );
+
+  const requestedCscvPartitions = form.cscvPartitionCount ?? "off";
+  if (requestedCscvPartitions !== "off") {
+    const mode = resolvePatternSelectionMode({
+      patternConfigLevel: form.patternConfigLevel,
+      autoStrategyCombo: form.autoStrategyCombo,
+    });
+    if (mode !== "manual" || form.selectedSpaceIds.length !== 1) {
+      errors.push({
+        field: "cscvPartitionCount",
+        message: "CSCV 검증은 수동으로 선택한 단일 전략 탐색 공간에서만 사용할 수 있습니다.",
+      });
+    }
+    if (resolveStopWhenQualifiedTarget(form)) {
+      errors.push({
+        field: "cscvPartitionCount",
+        message: "CSCV 검증에는 결과 기준 조기 종료를 끄고 고정 예산 탐색을 선택해야 합니다.",
+      });
+    }
+    try {
+      const intervalMs = resolveTimeframe(form.timeframe).intervalMs;
+      buildSearchEvaluationWindows({
+        fromOpenTime: Date.parse(`${form.availableFromDate}T00:00:00.000Z`),
+        toOpenTime: lastOpenTimeForDate(form.availableToDate, intervalMs),
+        intervalMs,
+        partitionCount: Number(requestedCscvPartitions),
+      });
+    } catch (error) {
+      errors.push({
+        field: "cscvPartitionCount",
+        message: error instanceof Error ? error.message : "CSCV 구간 설정을 확인할 수 없습니다.",
+      });
+    }
+  }
 
   const combinationFamilies = form.patternCombinationFamilies.filter(
     isPatternFamilyId,

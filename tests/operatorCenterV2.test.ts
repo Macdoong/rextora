@@ -44,7 +44,7 @@ describe("operator center v2 and shell motion/icons", () => {
     expect(center).toContain("오늘 승률");
     expect(center).toContain("모의매매 상태");
     expect(center).toContain("OPERATOR_EMPTY.strategy");
-    expect(center).toContain("새 탐색 시작");
+    expect(center).toContain("AI Desk에서 새 연구 시작");
     expect(center).not.toContain("OPERATOR_LABEL.technicalDetail");
     expect(center).not.toContain("paramsHash");
     expect(center).not.toContain("SAFE_v44_i4060");
@@ -370,23 +370,23 @@ describe("operator center v2 and shell motion/icons", () => {
     expect(center).toContain('data-testid="operator-start-search"');
     expect(center).toContain('className="rextora-dashboard-primary-cta"');
     expect(center).toContain('variant="primary"');
-    expect(center).toContain('href="/strategy-search"');
+    expect(center).toContain('href="/ai-desk"');
     const primary = read("components/rextora/dashboard/DashboardPrimaryAction.tsx");
     expect(primary).toContain('className="rextora-dashboard-primary-cta"');
     expect(primary).toContain('variant="primary"');
   });
 
-  it("suppresses duplicate idle new-search primary and keeps live blockers", () => {
+  it("suppresses duplicate idle AI Desk research primary and keeps live blockers", () => {
     expect(
       shouldShowOperatorPrimaryAction({
         hasSelectedStrategy: false,
-        primaryAction: { href: "/strategy-search", label: "새 탐색 시작" },
+        primaryAction: { href: "/ai-desk", label: "AI Desk에서 새 연구 시작" },
       }),
     ).toBe(false);
     expect(
       shouldShowOperatorPrimaryAction({
         hasSelectedStrategy: true,
-        primaryAction: { href: "/strategy-search", label: "새 탐색 시작" },
+        primaryAction: { href: "/ai-desk", label: "AI Desk에서 새 연구 시작" },
       }),
     ).toBe(true);
     expect(

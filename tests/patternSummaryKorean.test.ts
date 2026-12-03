@@ -58,7 +58,7 @@ describe("Pattern Summary Korean redesign", () => {
     expect(flat).not.toContain("entry_zone");
   });
 
-  it("Pattern Summary card uses Korean title in BacktestAnalysisView", () => {
+  it("pattern evidence card uses customer-facing Korean title in BacktestAnalysisView", () => {
     const src = fs.readFileSync(
       path.join(
         process.cwd(),
@@ -66,7 +66,7 @@ describe("Pattern Summary Korean redesign", () => {
       ),
       "utf8",
     );
-    expect(src).toContain('title="패턴 요약"');
+    expect(src).toContain('title="패턴 근거"');
     expect(src).toContain("buildPatternSummaryGroups");
     expect(src).toContain("개발자 정보");
   });

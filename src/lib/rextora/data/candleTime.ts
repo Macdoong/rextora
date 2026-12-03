@@ -12,10 +12,15 @@ export function candleCloseTime(
   candle: CandleTimeIdentity,
   intervalMs: number,
 ): number {
+  const canonicalCloseTime = candle.openTime + intervalMs - 1;
   if (typeof candle.closeTime === "number" && Number.isFinite(candle.closeTime)) {
-    return candle.closeTime;
+    // Provider metadata may delay finalization, but must not declare a bar
+    // complete before its canonical openTime + timeframe boundary.
+    return Number.isFinite(canonicalCloseTime)
+      ? Math.max(candle.closeTime, canonicalCloseTime)
+      : candle.closeTime;
   }
-  return candle.openTime + intervalMs - 1;
+  return canonicalCloseTime;
 }
 
 /** Exchange closeTime vs nowMs, exclusive at equality. */

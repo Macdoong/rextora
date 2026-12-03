@@ -1,8 +1,11 @@
 import { rankCandidates } from "./aiRanker";
 import { getAccountState } from "./accountStateStore";
 import { getCurrentPaperSession } from "./paper/paperSessionStore";
-import { getMarketDataSnapshot } from "./marketDataStore";
+import { paperOperatorConditionBuilderSettlementNotice } from "./paper/paperOperatorPresentation";
+import { loadPaperPositionsSnapshot } from "./storage/tradeStore";
+import { getFreshMarketPrices, getMarketDataSnapshot } from "./marketDataStore";
 import { getAllPaperPositions, getOpenPositions } from "./positionManager";
+import { projectPaperPositionMark } from "./paper/paperPositionMark";
 import { evaluateLiveSafetyGate } from "./liveSafetyGate";
 import {
   getServerTpSlReadiness,
@@ -31,7 +34,11 @@ import {
 } from "./displayLabels";
 import { filterUserFacingRecords } from "./dataFilters";
 import { getLastSafeSignals } from "./execution/safePaperLoop";
-import { getLiveActiveStrategy, getPaperActiveStrategy } from "./strategy/strategyStore";
+import {
+  getLiveActiveStrategy,
+  getPaperActiveStrategy,
+  getStrategyById,
+} from "./strategy/strategyStore";
 import { isRetiredSafeId } from "./strategy/retiredSafeBaseline";
 import {
   getLatestAiTradeReportSummary,
@@ -73,6 +80,8 @@ export interface DashboardPositionRow {
   stopLoss: number;
   takeProfit: number;
   unrealizedPnl: number;
+  /** False when the persisted Paper mark cannot be refreshed from a real, fresh market quote. */
+  markFresh?: boolean;
   pnlPct: number;
   leverage: number;
   margin: number;
@@ -84,6 +93,7 @@ export interface DashboardPositionRow {
   paperSessionId?: string;
   paperStrategyId?: string;
   paperLifecycleModel?: string;
+  paperSettlementNotice?: string;
   maxHoldBars?: number;
   barsHeld?: number;
   lastProcessedFinalizedCandle?: {
@@ -139,6 +149,7 @@ export interface DashboardTodayStats {
   winRate: number;
   realizedPnlUsdt?: number;
   unrealizedPnlUsdt?: number;
+  unrealizedPnlAvailable?: boolean;
   feeUsdt?: number;
   fundingUsdt?: number;
   slippageUsdt?: number;
@@ -163,6 +174,10 @@ export interface DashboardExecutionLogRow {
 }
 
 export interface TradingDashboardStatus {
+  dataProvenance: {
+    accountEquity: "paper_session" | "exchange" | "unavailable";
+    positions: "persisted_paper" | "sample" | "exchange" | "unavailable";
+  };
   modeLabel: "모의 거래" | "실전 거래";
   botStatusLabel: "대기 중" | "실행 중" | "중지됨" | "오류";
   canStartPaper: boolean;
@@ -330,7 +345,19 @@ function formatHoldTime(openedAt?: string): string {
   return `${Math.floor(hours / 24)}일 ${hours % 24}시간`;
 }
 
-function mapPaperPosition(position: Position): DashboardPositionRow {
+function mapPaperPosition(
+  position: Position,
+  freshMarketPrices: ReadonlyMap<string, number>,
+  currentSession?: { id: string; executionKind?: string | null } | null,
+): DashboardPositionRow {
+  const mark = projectPaperPositionMark({
+    side: position.side === "Short" ? "Short" : "Long",
+    entryPrice: position.entryPrice,
+    storedCurrentPrice: position.currentPrice,
+    storedUnrealizedPnl: position.unrealizedPnl,
+    quantity: position.quantity,
+    freshPrice: freshMarketPrices.get(position.symbol) ?? null,
+  });
   return {
     symbol: position.symbol,
     side:
@@ -341,14 +368,15 @@ function mapPaperPosition(position: Position): DashboardPositionRow {
           : position.side,
     quantity: position.quantity,
     entryPrice: position.entryPrice,
-    currentPrice: position.currentPrice,
+    currentPrice: mark.currentPrice,
     stopLoss: position.stopLoss,
     takeProfit: position.takeProfit,
-    unrealizedPnl: position.unrealizedPnl,
+    unrealizedPnl: mark.unrealizedPnl,
+    markFresh: mark.markFresh,
     pnlPct: computePositionPnlPct(
       position.side,
       position.entryPrice,
-      position.currentPrice,
+      mark.currentPrice,
     ),
     leverage: position.leverage,
     margin: position.margin,
@@ -366,6 +394,14 @@ function mapPaperPosition(position: Position): DashboardPositionRow {
     paperSessionId: position.paperSessionId,
     paperStrategyId: position.paperStrategyId,
     paperLifecycleModel: position.paperLifecycleModel,
+    paperSettlementNotice: paperOperatorConditionBuilderSettlementNotice({
+      executionKind:
+        position.paperStrategyExecutionKind ??
+        (currentSession && position.paperSessionId === currentSession.id
+          ? currentSession.executionKind
+          : undefined),
+      costSnapshot: position.conditionBuilderCostSnapshot,
+    }) ?? undefined,
     maxHoldBars: position.maxHoldBars,
     barsHeld: position.barsHeld,
     lastProcessedFinalizedCandle:
@@ -477,6 +513,7 @@ function buildTodayStats(): DashboardTodayStats {
     winRate: m.winRate,
     realizedPnlUsdt: m.todayRealizedPnlUsdt,
     unrealizedPnlUsdt: m.todayUnrealizedPnlUsdt,
+    unrealizedPnlAvailable: m.todayUnrealizedPnlAvailable,
     feeUsdt: m.todayFeeUsdt,
     fundingUsdt: m.todayFundingUsdt,
     slippageUsdt: m.todaySlippageUsdt,
@@ -533,6 +570,21 @@ export function buildTradingDashboardStatus(
 ): TradingDashboardStatus {
   const settings = getRextoraSettings();
   const runtime = getRuntimeState();
+  const accountState = getAccountState();
+  const currentPaperSession = getCurrentPaperSession();
+  const currentPaperStrategy = currentPaperSession
+    ? getStrategyById(currentPaperSession.strategyId)
+    : null;
+  const paperPositionContext = currentPaperSession
+    ? {
+        id: currentPaperSession.id,
+        executionKind:
+          currentPaperStrategy?.strategyType === "condition_builder"
+            ? "condition_builder"
+            : undefined,
+      }
+    : null;
+  const paperPositionsSnapshot = loadPaperPositionsSnapshot();
   const liveAllowed =
     settings.trading.allowLiveTrading || settings.trading.liveTradingEnabled;
   const modeLabel = runtime.mode === "LIVE" ? "실전 거래" : "모의 거래";
@@ -570,6 +622,7 @@ export function buildTradingDashboardStatus(
   });
 
   const marketSnapshot = getMarketDataSnapshot();
+  const freshMarketPrices = getFreshMarketPrices();
   const tpSlState = getServerTpSlState();
   const queueBase = summarizeExecutionQueue(getLastExecutionQueueResult());
   const executing = countExecutingFromQueue();
@@ -580,7 +633,7 @@ export function buildTradingDashboardStatus(
     .map((p) => mapLivePosition(p, tpSlState));
   const paperPositions = getOpenPositions()
     .filter((p) => p.quantity > 0 && p.side !== "Flat")
-    .map(mapPaperPosition);
+    .map((position) => mapPaperPosition(position, freshMarketPrices, paperPositionContext));
   const positions =
     runtime.mode === "LIVE"
       ? livePositions
@@ -693,9 +746,25 @@ export function buildTradingDashboardStatus(
         ? "오류"
         : "정상";
 
-  const state = getAccountState();
-
   return {
+    dataProvenance: {
+      accountEquity: currentPaperSession
+        ? "paper_session"
+        : accountState.mode !== "LIVE" || accountState.source === "mock"
+          ? "unavailable"
+          : "exchange",
+      positions: runtime.mode === "LIVE"
+        ? accountState.source === "mock"
+          ? "unavailable"
+          : "exchange"
+        : paperPositions.length > 0
+          ? "persisted_paper"
+          : livePositions.length > 0 && accountState.source !== "mock"
+            ? "exchange"
+            : paperPositionsSnapshot.available
+              ? "persisted_paper"
+              : "sample",
+    },
     modeLabel,
     botStatusLabel: mapBotStatus(runtime),
     canStartPaper: !runtime.running || runtime.mode !== "PAPER",
@@ -708,7 +777,7 @@ export function buildTradingDashboardStatus(
     candidateLabel: executionTop ? executionTop.runtimeStatusLabel : "제외",
     safetyLabel,
     todayStats: buildTodayStats(),
-    initialSeed: state.initialSeedUsdt ?? "확인 불가",
+    initialSeed: accountState.initialSeedUsdt ?? "확인 불가",
     opportunities,
     recentTrades: buildRecentTrades(40),
     activeStrategy: strategyMeta,
@@ -726,7 +795,9 @@ export function buildTradingDashboardStatus(
     topCandidates,
     selectedCandidate: executionTop,
     positions,
-    paperPositions: getAllPaperPositions().map(mapPaperPosition),
+    paperPositions: getAllPaperPositions().map((position) =>
+      mapPaperPosition(position, freshMarketPrices, paperPositionContext),
+    ),
     position: positions[0] ?? null,
 
     queueSummary: {

@@ -2,8 +2,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as backtestEngine from "../src/lib/rextora/backtest/backtestEngine";
+import * as historicalCandleLoader from "../src/lib/rextora/data/historicalCandleLoader";
 import { generateSyntheticCandles } from "../src/lib/rextora/data/ohlcvTypes";
 import { CONTEXT_FALLBACK_PARAMS } from "../src/lib/rextora/strategy/safeV44Params";
+import { hashCandleInput } from "../src/lib/rextora/strategySearch/jobDataEvidence";
+import { StrategySearchEvaluationCancelledError } from "../src/lib/rextora/strategySearch/evaluationCancellation";
 import { computeParamsHash } from "../src/lib/rextora/strategy/strategyHash";
 import * as strategyStore from "../src/lib/rextora/strategy/strategyStore";
 import {
@@ -99,6 +102,52 @@ afterEach(() => {
 });
 
 describe("strategySearch backtestAdapter", () => {
+  it("preserves cooperative cancellation from the canonical Backtest loop", async () => {
+    let controlCalls = 0;
+
+    await expect(evaluateCandidateAcrossWindows({
+      candidate: makeCandidate(),
+      symbols: ["BTCUSDT"],
+      timeframe: "15m",
+      windows: [makeWindow()],
+      balance: 10_000,
+      costConfig: makeCost(),
+      preloadedCandlesByKey: { "BTCUSDT|w1": makeCandles() },
+      evaluationControl: () => {
+        controlCalls += 1;
+        return controlCalls === 1 ? "continue" : "cancel";
+      },
+    })).rejects.toBeInstanceOf(StrategySearchEvaluationCancelledError);
+
+    expect(controlCalls).toBeGreaterThan(1);
+  });
+
+  it("fails closed when a supplied candle snapshot omits a requested window instead of loading different data", async () => {
+    const historicalLoad = vi.spyOn(historicalCandleLoader, "loadHistoricalCandles");
+
+    const incompleteSnapshots = [
+      {},
+      { "BTCUSDT|w1": undefined },
+    ] as Array<Record<string, ReturnType<typeof makeCandles>[number][]>>;
+    for (const preloadedCandlesByKey of incompleteSnapshots) {
+      await expect(
+        evaluateCandidateAcrossWindows({
+          candidate: makeCandidate(),
+          symbols: ["BTCUSDT"],
+          timeframe: "15m",
+          windows: [makeWindow()],
+          balance: 10_000,
+          costConfig: makeCost(),
+          preloadedCandlesByKey,
+        }),
+      ).rejects.toMatchObject({
+        code: "PRELOADED_CANDLE_SET_INCOMPLETE",
+      });
+    }
+
+    expect(historicalLoad).not.toHaveBeenCalled();
+  });
+
   it("uses the real runSafeV44Backtest path and does not import legacy engines", () => {
     expect(ADAPTER_SRC).toContain(
       'from "../backtest/backtestEngine"',
@@ -304,6 +353,107 @@ describe("strategySearch backtestAdapter", () => {
     expect(result.windows[0].lastProcessedOpenTime).not.toBe(
       result.windows[1].lastProcessedOpenTime,
     );
+  });
+
+  it("captures regime and monthly-concentration evidence from canonical Backtest output when requested", async () => {
+    const candidate = makeCandidate();
+    const candles = makeCandles();
+    const result = await evaluateCandidateAcrossWindows({
+      candidate,
+      symbols: ["BTCUSDT"],
+      timeframe: "15m",
+      windows: [makeWindow()],
+      balance: 10_000,
+      costConfig: makeCost(),
+      preloadedCandlesByKey: { "BTCUSDT|w1": candles },
+      captureMarketRegimeEvidence: true,
+    });
+    const evidence = result.windows[0]?.marketRegimeEvidence;
+
+    expect(evidence).toMatchObject({
+      candidateId: candidate.candidateId,
+      paramsHash: candidate.paramsHash,
+      symbol: "BTCUSDT",
+      timeframe: "15m",
+      windowId: "w1",
+      requestedFrom: WINDOW_FROM,
+      requestedTo: WINDOW_TO,
+      version: "entry_market_regime_v2",
+      engineCostModel: "safe_execution_price_v1",
+    });
+    expect(evidence?.candleSha256).toMatch(/^[a-f0-9]{64}$/);
+    expect(evidence?.tradeCount).toBe(
+      evidence!.classifiedTradeCount + evidence!.unclassifiedTradeCount,
+    );
+    expect(result.windows[0]?.riskConcentrationEvidence).toMatchObject({
+      source: "canonical_backtest_monthly_returns_netPnlUsdt",
+      candidateId: candidate.candidateId,
+      paramsHash: candidate.paramsHash,
+      symbol: "BTCUSDT",
+      windowId: "w1",
+      status: "insufficient_evidence",
+    });
+    expect(result.windows[0]?.riskConcentrationEvidence?.candleSha256).toBe(evidence?.candleSha256);
+  });
+
+  it("keeps prior-day regime context outside canonical Backtest candles and PnL", async () => {
+    const candidate = makeCandidate();
+    const candles = makeCandles();
+    const contextCandles = Array.from({ length: 31 }, (_, index) => {
+      const openTime = WINDOW_FROM - (31 - index) * 24 * 60 * 60 * 1000;
+      const close = 100 + index;
+      return {
+        openTime,
+        closeTime: openTime + 24 * 60 * 60 * 1000 - 1,
+        open: close,
+        high: close * 1.01,
+        low: close * 0.99,
+        close,
+        volume: 100,
+      };
+    });
+    const contextEvidence = {
+      status: "captured" as const,
+      source: "preloaded_fixture" as const,
+      timeframe: "1h" as const,
+      requestedFromUtc: new Date(WINDOW_FROM - 31 * 24 * 60 * 60 * 1000).toISOString(),
+      requestedToUtc: new Date(WINDOW_FROM - 24 * 60 * 60 * 1000).toISOString(),
+      actualFirstCandleUtc: new Date(contextCandles[0]!.openTime).toISOString(),
+      actualLastCandleUtc: new Date(contextCandles.at(-1)!.openTime).toISOString(),
+      candleCount: contextCandles.length,
+      candleSha256: hashCandleInput(contextCandles),
+    };
+
+    const withoutContext = await evaluateCandidateAcrossWindows({
+      candidate,
+      symbols: ["BTCUSDT"],
+      timeframe: "15m",
+      windows: [makeWindow()],
+      balance: 10_000,
+      costConfig: makeCost(),
+      preloadedCandlesByKey: { "BTCUSDT|w1": candles },
+      captureMarketRegimeEvidence: true,
+    });
+    const withContext = await evaluateCandidateAcrossWindows({
+      candidate,
+      symbols: ["BTCUSDT"],
+      timeframe: "15m",
+      windows: [makeWindow()],
+      balance: 10_000,
+      costConfig: makeCost(),
+      preloadedCandlesByKey: { "BTCUSDT|w1": candles },
+      preloadedRegimeContextCandlesByKey: { "BTCUSDT|w1": contextCandles },
+      regimeContextEvidenceByKey: { "BTCUSDT|w1": contextEvidence },
+      captureMarketRegimeEvidence: true,
+    });
+
+    expect(withContext.windows[0]?.metrics).toEqual(withoutContext.windows[0]?.metrics);
+    expect(withContext.windows[0]?.firstProcessedOpenTime).toBe(candles[0]?.openTime);
+    expect(withContext.windows[0]?.processedCandleCount).toBe(candles.length);
+    expect(withContext.windows[0]?.marketRegimeEvidence?.candleSha256)
+      .toBe(withoutContext.windows[0]?.marketRegimeEvidence?.candleSha256);
+    expect(withContext.windows[0]?.marketRegimeEvidence?.regimeContextEvidence)
+      .toEqual(contextEvidence);
   });
 
   it("rejects empty candles", async () => {

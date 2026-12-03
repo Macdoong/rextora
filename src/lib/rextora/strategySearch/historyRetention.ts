@@ -20,8 +20,10 @@ import {
 } from "./jobStore";
 import { isTerminalJobStatus } from "./jobState";
 import { getSearchPlan } from "./searchPlan";
-import { isProvenanceDetached } from "./researchProvenance";
-import { parseSourceResearchJobId } from "./researchResultsSummary";
+import {
+  isProvenanceDetached,
+  strategyReferencesResearchJob,
+} from "./researchProvenance";
 import type { StrategySearchJob, StrategySearchJobStatus } from "./types";
 
 /**
@@ -163,18 +165,11 @@ export function descriptionReferencesSearchJob(
   );
 }
 
-function isReferencedByLegacyDescription(jobId: string): boolean {
+function isReferencedByLegacyDescription(job: StrategySearchJob): boolean {
   try {
-    for (const strategy of listStrategies()) {
-      const desc =
-        strategy &&
-        typeof (strategy as { description?: unknown }).description === "string"
-          ? (strategy as { description: string }).description
-          : "";
-      if (isProvenanceDetached(desc)) continue;
-      if (descriptionReferencesSearchJob(desc, jobId)) return true;
-      if (parseSourceResearchJobId(desc) === jobId) return true;
-    }
+    return listStrategies().some((strategy) =>
+      strategyReferencesResearchJob(strategy, job),
+    );
   } catch {
     // Strategy store unavailable — do not treat as referenced.
   }
@@ -191,16 +186,19 @@ function hasIncompletePromotion(
 }
 
 function hasStructuredStrategyProvenance(
-  jobId: string,
+  job: StrategySearchJob,
   options?: StrategySearchStoreOptions,
 ): boolean {
-  const plan = getSearchPlan(jobId, options);
+  const plan = getSearchPlan(job.id, options);
   if (!plan) return false;
   return plan.promotions.some((p) => {
     if (p.status !== "promoted" && p.status !== "duplicate") return false;
     if (!strategyStillExists(p.strategyId)) return false;
     try {
       const s = getStrategyById(p.strategyId!);
+      if (!s || (s.ownerUserId?.trim() || null) !== (job.ownerUserId?.trim() || null)) {
+        return false;
+      }
       if (s && isProvenanceDetached(s.description)) return false;
     } catch {
       /* keep structured block if we can't read */
@@ -210,12 +208,12 @@ function hasStructuredStrategyProvenance(
 }
 
 function hasLiveStrategyProvenance(
-  jobId: string,
+  job: StrategySearchJob,
   options?: StrategySearchStoreOptions,
 ): boolean {
   // Structured provenance first; legacy description only as fallback.
-  if (hasStructuredStrategyProvenance(jobId, options)) return true;
-  return isReferencedByLegacyDescription(jobId);
+  if (hasStructuredStrategyProvenance(job, options)) return true;
+  return isReferencedByLegacyDescription(job);
 }
 
 export type ManualDeleteBlockReason =
@@ -319,7 +317,7 @@ export function classifyJobForRetention(
     return { eligible: false, jobId, reason: "active_status", job: normalized };
   }
 
-  if (isSearchJobExecutionActive(jobId)) {
+  if (isSearchJobExecutionActive(jobId, options)) {
     return {
       eligible: false,
       jobId,
@@ -346,7 +344,7 @@ export function classifyJobForRetention(
     };
   }
 
-  if (hasLiveStrategyProvenance(jobId, options)) {
+  if (hasLiveStrategyProvenance(job, options)) {
     return {
       eligible: false,
       jobId,

@@ -7,7 +7,7 @@ import {
   installIsolatedStrategyStore,
   canonicalSafeSourcePath,
 } from "./helpers/isolatedStrategyStore";
-import { createSearchJob, saveSearchTrial } from "../src/lib/rextora/strategySearch/jobStore";
+import { createSearchJob, markSearchJobFailed, markSearchJobRunning, saveSearchTrial } from "../src/lib/rextora/strategySearch/jobStore";
 import {
   createEmptySearchPlan,
   saveSearchPlan,
@@ -19,12 +19,13 @@ import {
   validateResearchResultsIntegrity,
 } from "../src/lib/rextora/strategySearch/researchResultsSummary";
 import { promoteSearchCandidateToStrategy } from "../src/lib/rextora/strategySearch/promoteFromSearch";
-import { listStrategies } from "../src/lib/rextora/strategy/strategyStore";
+import { createStrategy, listStrategies } from "../src/lib/rextora/strategy/strategyStore";
 
 import { StrategySearchApiError } from "../src/lib/rextora/strategySearch/jobApiService";
 import { saveJobExecutionProfile } from "../src/lib/rextora/strategySearch/jobExecutionProfile";
 import type { StrategySearchTrial } from "../src/lib/rextora/strategySearch/types";
 import { RETIRED_SAFE_PARAMS_HASH, RETIRED_SAFE_STRATEGY_ID } from "../src/lib/rextora/strategy/retiredSafeBaseline";
+import { makePersistedJitterIdentity } from "./helpers/persistedJitterIdentity";
 
 
 const tempRoots: string[] = [];
@@ -101,16 +102,29 @@ function makeTrial(
   };
 }
 
-function seedJobWithTrials() {
+function seedJobWithTrials(options?: {
+  ownerUserId?: string;
+  canonicalFirstCandidateHash?: boolean;
+  symbols?: string[];
+  verifiedJitter?: boolean;
+  jitterEnabled?: boolean;
+}) {
   const store = makeRoot();
   const isolated = installIsolatedStrategyStore();
   cleanups.push(isolated.cleanup);
+  const foreignStrategy = options?.canonicalFirstCandidateHash
+    ? createStrategy({
+        ownerUserId: "strategy-owner-b",
+        name: "Other user's same-parameter strategy",
+        params: baseParams(12),
+      })
+    : null;
 
   const job = createSearchJob(
     {
       searchVersion: "1",
       strategyTemplateId: "rrc",
-      symbols: ["BTCUSDT"],
+      symbols: options?.symbols ?? ["BTCUSDT"],
       timeframe: "15m",
       dataVersion: "v1",
       seed: 7,
@@ -148,8 +162,8 @@ function seedJobWithTrials() {
         consistencyWeight: 0.1,
       },
       costStressScenarios: [],
-      jitterConfig: {
-        enabled: true,
+      jitter: {
+        enabled: options?.jitterEnabled ?? true,
         sampleCount: 1,
         mutationScale: 0.1,
         seed: 1,
@@ -163,7 +177,7 @@ function seedJobWithTrials() {
         availableTo: 1,
       },
     },
-    store,
+    { ...store, ownerUserId: options?.ownerUserId },
   );
   saveJobExecutionProfile(
     job.id,
@@ -190,7 +204,7 @@ function seedJobWithTrials() {
       },
       costStressScenarios: [],
       jitterConfig: {
-        enabled: true,
+        enabled: options?.jitterEnabled ?? true,
         sampleCount: 1,
         mutationScale: 0.1,
         seed: 1,
@@ -220,11 +234,12 @@ function seedJobWithTrials() {
   });
   plan.uniqueEvaluatedCount = 5;
   plan.qualifiedHashes = [
-    "hash_hi_ret",
+    options?.canonicalFirstCandidateHash
+      ? foreignStrategy!.paramsHash
+      : "hash_hi_ret",
     "hash_stable",
     "hash_near_a",
     "hash_near_b",
-    "hash_fail_rob",
   ];
   saveSearchPlan(job.id, plan, store);
 
@@ -232,7 +247,9 @@ function seedJobWithTrials() {
   saveSearchTrial(
     makeTrial(job.id, 1, {
       passed: true,
-      paramsHash: "hash_hi_ret",
+      paramsHash: options?.canonicalFirstCandidateHash
+        ? foreignStrategy!.paramsHash
+        : "hash_hi_ret",
       params: baseParams(12),
       totalReturn: 0.5,
       mdd: 0.12,
@@ -242,16 +259,28 @@ function seedJobWithTrials() {
     store,
   );
   // Stable + robust → recommendable
+  const stableTrial = makeTrial(job.id, 2, {
+    passed: true,
+    paramsHash: "hash_stable",
+    params: baseParams(20),
+    totalReturn: 0.18,
+    mdd: 0.04,
+    score: 0.7,
+    withRobustness: true,
+  });
   saveSearchTrial(
-    makeTrial(job.id, 2, {
-      passed: true,
-      paramsHash: "hash_stable",
-      params: baseParams(20),
-      totalReturn: 0.18,
-      mdd: 0.04,
-      score: 0.7,
-      withRobustness: true,
-    }),
+    options?.verifiedJitter
+      ? {
+          ...stableTrial,
+          jitterResults: [{ sampleIndex: 0, paramsHash: "jitter-stable-sample", passed: true, score: stableTrial.score ?? 0.7 }],
+          ...makePersistedJitterIdentity({
+            paramsHash: stableTrial.paramsHash,
+            sampleCount: 1,
+            minimumPassRate: 1,
+            maximumScoreDropRatio: 0.35,
+          }),
+        }
+      : stableTrial,
     store,
   );
   // Near-duplicates (same family, close params/returns)
@@ -305,20 +334,260 @@ function seedJobWithTrials() {
     store,
   );
 
-  return { job, store, isolated };
+  return { job, store, isolated, foreignStrategy, plan };
 }
 
 describe("Research → Results completion", () => {
+  it("carries a failed Search's safe termination reason into the customer outcome", () => {
+    const { job, store } = seedJobWithTrials();
+    markSearchJobRunning(job.id, store);
+    markSearchJobFailed(job.id, "candle data unavailable during evaluation", store);
+
+    const summary = buildResearchResultsSummary(job.id, store);
+    expect(summary.outcome).toMatchObject({
+      id: "partial_results",
+      titleKo: "부분 결과",
+      isPresentedAsCompleted: false,
+    });
+    expect(summary.outcome.detailKo).toContain("시장 데이터 없음");
+    expect(summary.outcome.detailKo).not.toContain("candle data unavailable");
+  });
+
+  it("preserves the full configured market set in the result summary and candidate cards", () => {
+    const { job, store } = seedJobWithTrials({ symbols: ["BTCUSDT", "ETHUSDT"] });
+    const summary = buildResearchResultsSummary(job.id, store);
+
+    expect(summary.symbols).toEqual(["BTCUSDT", "ETHUSDT"]);
+    expect(summary.symbol).toBe("BTCUSDT");
+    expect(summary.top10).toEqual([]);
+    expect(summary.rankingGroups?.every((group) => group.recommendedParamsHash == null)).toBe(true);
+    expect(summary.representatives[0]?.symbols).toEqual(["BTCUSDT", "ETHUSDT"]);
+    expect(summary.representatives[0]?.symbol).toBe("BTCUSDT");
+  });
+
+  it("keeps multi-market metrics separate and disables single-number recommendation policy", () => {
+    const { job, store, plan } = seedJobWithTrials({ symbols: ["BTCUSDT", "ETHUSDT"] });
+    const trial = makeTrial(job.id, 99, {
+      passed: true,
+      paramsHash: "hash_multi_market_evidence",
+      params: baseParams(29),
+      totalReturn: 0.91,
+      mdd: 0.02,
+      score: 0.99,
+    });
+    trial.windowResults = [
+      {
+        symbol: "BTCUSDT",
+        windowId: "train-2024",
+        windowLabel: "2024 training",
+        requestedFrom: 1_704_067_200_000,
+        requestedTo: 1_735_689_600_000,
+        requiredForPass: true,
+        totalReturn: 0.91,
+        mdd: 0.02,
+        trades: 21,
+        profitFactor: 1.8,
+        winRate: 0.61,
+      },
+      {
+        symbol: "ETHUSDT",
+        windowId: "train-2024",
+        windowLabel: "2024 training",
+        requestedFrom: 1_704_067_200_000,
+        requestedTo: 1_735_689_600_000,
+        requiredForPass: true,
+        totalReturn: -0.12,
+        mdd: 0.27,
+        trades: 17,
+        profitFactor: 0.8,
+        winRate: 0.42,
+      },
+    ];
+    plan.qualifiedHashes = [...plan.qualifiedHashes, trial.paramsHash];
+    plan.uniqueEvaluatedCount += 1;
+    saveSearchPlan(job.id, plan, store);
+    saveSearchTrial(trial, store);
+
+    const summary = buildResearchResultsSummary(job.id, store);
+    const card = summary.representatives.find(
+      (candidate) => candidate.paramsHash === trial.paramsHash,
+    );
+    expect(card?.marketResults).toEqual([
+      {
+        symbol: "BTCUSDT",
+        windowId: "train-2024",
+        windowLabel: "2024 training",
+        requestedFrom: 1_704_067_200_000,
+        requestedTo: 1_735_689_600_000,
+        requiredForPass: true,
+        totalReturn: 0.91,
+        mdd: 0.02,
+        trades: 21,
+        profitFactor: 1.8,
+        winRate: 0.61,
+      },
+      {
+        symbol: "ETHUSDT",
+        windowId: "train-2024",
+        windowLabel: "2024 training",
+        requestedFrom: 1_704_067_200_000,
+        requestedTo: 1_735_689_600_000,
+        requiredForPass: true,
+        totalReturn: -0.12,
+        mdd: 0.27,
+        trades: 17,
+        profitFactor: 0.8,
+        winRate: 0.42,
+      },
+    ]);
+    expect(card).toMatchObject({
+      netReturn: null,
+      maxDrawdown: null,
+      tradeCount: null,
+      profitFactor: null,
+      winRate: null,
+      score: null,
+      recommendable: false,
+      finalRecommendable: false,
+      eligibilityStatus: "시장별 결과 검토 필요",
+    });
+    expect(summary.topProfit).toBeNull();
+    expect(summary.topStable).toBeNull();
+    expect(summary.topRecommend).toBeNull();
+    expect(summary.backtestRecommendations).toEqual([]);
+    expect(summary.top10).toEqual([]);
+    expect(summary.counts.recommendationEligibleStrategies).toBe(0);
+    expect(summary.counts.stageFinalRecommendable).toBe(0);
+    const strategiesBeforePromotion = listStrategies().map((strategy) => strategy.id);
+    expect(() =>
+      promoteSearchCandidateToStrategy({
+        jobId: job.id,
+        iteration: trial.iteration,
+        storeOptions: store,
+      }),
+    ).toThrow(/단일 시장을 선택해 다시 검증/);
+    expect(listStrategies().map((strategy) => strategy.id)).toEqual(
+      strategiesBeforePromotion,
+    );
+  });
+
   it("1-2. successful job exposes qualified trials and counts match", () => {
     const { job, store } = seedJobWithTrials();
     const summary = buildResearchResultsSummary(job.id, store);
     expect(summary.counts.evaluatedStrategies).toBe(5);
-    expect(summary.counts.qualifiedStrategies).toBe(5);
-    // unique by hash: hi_ret, stable, near_a, near_b (fail excluded; dup hash collapsed)
+    expect(summary.counts.qualifiedStrategies).toBe(4);
+    // Unique by hash: hi_ret, stable, near_a, near_b (the failed trial is excluded; duplicate hash collapses).
     expect(summary.counts.uniqueQualifiedStrategies).toBe(4);
     const integrity = validateResearchResultsIntegrity(summary);
     expect(integrity.ok).toBe(true);
   });
+
+  it("does not expose a persisted pass record absent from the authoritative qualification manifest", () => {
+    const { job, store } = seedJobWithTrials({ jitterEnabled: false });
+    const orphan = makeTrial(job.id, 99, {
+      passed: true,
+      paramsHash: "hash_unreconciled_partial",
+      params: baseParams(36),
+      totalReturn: 0.4,
+      mdd: 0.08,
+      score: 0.9,
+    });
+    orphan.windowResults = [];
+    saveSearchTrial(orphan, store);
+
+    const summary = buildResearchResultsSummary(job.id, store);
+    const orphanCard = summary.representatives.find(
+      (candidate) => candidate.paramsHash === orphan.paramsHash,
+    );
+
+    expect(orphanCard).toBeUndefined();
+    expect(summary.counts.qualifiedStrategies).toBe(4);
+    expect(summary.counts.uniqueQualifiedStrategies).toBe(4);
+    expect(validateResearchResultsIntegrity(summary).ok).toBe(true);
+  });
+
+  it("recovers a complete persisted pass into the Results projection when plan reconciliation was interrupted", () => {
+    const { job, store } = seedJobWithTrials({ jitterEnabled: false });
+    const persistedPass = makeTrial(job.id, 99, {
+      passed: true,
+      paramsHash: "hash_reconciliation_interrupted",
+      params: baseParams(38),
+      totalReturn: 0.4,
+      mdd: -0.08,
+      trades: 40,
+      score: 0.9,
+    });
+    persistedPass.windowResults = [{
+      symbol: "BTCUSDT",
+      windowId: "w1",
+      windowLabel: "recent",
+      requestedFrom: 1_700_000_000_000,
+      requestedTo: 1_700_100_000_000,
+      requiredForPass: true,
+      totalReturn: 0.4,
+      mdd: -0.08,
+      trades: 40,
+      winRate: 0.55,
+      profitFactor: 1.4,
+    }];
+    saveSearchTrial(persistedPass, store);
+
+    const summary = buildResearchResultsSummary(job.id, store);
+    const recovered = summary.representatives.find(
+      (candidate) => candidate.paramsHash === persistedPass.paramsHash,
+    );
+
+    expect(recovered).toMatchObject({
+      netReturn: 0.4,
+      maxDrawdown: -0.08,
+      tradeCount: 40,
+    });
+    expect(recovered?.recommendable).toBe(false);
+    expect(summary.counts.evaluatedStrategies).toBe(6);
+    expect(summary.counts.qualifiedStrategies).toBe(5);
+    expect(summary.counts.uniqueQualifiedStrategies).toBe(5);
+    expect(validateResearchResultsIntegrity(summary).ok).toBe(true);
+  });
+
+  it.each([5.5, Number.MAX_SAFE_INTEGER + 1])(
+    "does not recover or recommend a persisted pass with invalid trade count %s",
+    (trades) => {
+      const { job, store } = seedJobWithTrials({ jitterEnabled: false });
+      const persistedPass = makeTrial(job.id, 99, {
+        passed: true,
+        paramsHash: `hash_invalid_trade_count_${String(trades)}`,
+        params: baseParams(38),
+        totalReturn: 0.4,
+        mdd: -0.08,
+        trades,
+        score: 0.9,
+      });
+      persistedPass.windowResults = [{
+        symbol: "BTCUSDT",
+        windowId: "w1",
+        windowLabel: "recent",
+        requestedFrom: 1_700_000_000_000,
+        requestedTo: 1_700_100_000_000,
+        requiredForPass: true,
+        totalReturn: 0.4,
+        mdd: -0.08,
+        trades,
+        winRate: 0.55,
+        profitFactor: 1.4,
+      }];
+      saveSearchTrial(persistedPass, store);
+
+      const summary = buildResearchResultsSummary(job.id, store);
+      const invalidCard = summary.representatives.find(
+        (candidate) => candidate.paramsHash === persistedPass.paramsHash,
+      );
+
+      expect(invalidCard).toBeUndefined();
+      expect(summary.counts.qualifiedStrategies).toBe(4);
+      expect(summary.counts.uniqueQualifiedStrategies).toBe(4);
+      expect(validateResearchResultsIntegrity(summary).ok).toBe(true);
+    },
+  );
 
   it("3-4. exact duplicates removed; near-duplicates clustered", () => {
     const { job, store } = seedJobWithTrials();
@@ -335,7 +604,7 @@ describe("Research → Results completion", () => {
   });
 
   it("5-7. promotion creates new identity; SAFE never overwritten; incomplete blocked", () => {
-    const { job, store } = seedJobWithTrials();
+    const { job, store } = seedJobWithTrials({ jitterEnabled: false });
     const safeBefore = hashFile(canonicalSafeSourcePath());
     const promoted = promoteSearchCandidateToStrategy({
       jobId: job.id,
@@ -362,7 +631,7 @@ describe("Research → Results completion", () => {
   });
 
   it("8-9. current Research filter uses sourceResearchJobId; promoted matches registry", () => {
-    const { job, store } = seedJobWithTrials();
+    const { job, store } = seedJobWithTrials({ jitterEnabled: false });
     promoteSearchCandidateToStrategy({
       jobId: job.id,
       iteration: 2,
@@ -402,7 +671,7 @@ describe("Research → Results completion", () => {
   });
 
   it("14-15. Results→Backtest identity fields preserved; period remains external", () => {
-    const { job, store } = seedJobWithTrials();
+    const { job, store } = seedJobWithTrials({ verifiedJitter: true });
     const summary = buildResearchResultsSummary(job.id, store);
     const card = summary.backtestRecommendations[0] ?? summary.topRecommend!;
     expect(card.sourceResearchJobId).toBe(job.id);
@@ -441,6 +710,65 @@ describe("Research → Results completion", () => {
     }
   });
 
+  it("does not expose another owner's strategy ID or registration state for a matching candidate hash", () => {
+    const { job, store, foreignStrategy } = seedJobWithTrials({
+      ownerUserId: "research-owner-a",
+      canonicalFirstCandidateHash: true,
+      jitterEnabled: false,
+    });
+
+    const summary = buildResearchResultsSummary(job.id, store);
+    const candidate = [...summary.representatives, ...summary.backtestRecommendations].find(
+      (row) => row.paramsHash === foreignStrategy!.paramsHash,
+    );
+
+    expect(candidate).toBeTruthy();
+    expect(candidate?.registrationState).toBe("미등록");
+    expect(candidate?.registeredStrategyId).toBeNull();
+    expect(summary.counts.registeredStrategies).toBe(0);
+    expect(summary.counts.promotedStrategies).toBe(0);
+
+    const promoted = promoteSearchCandidateToStrategy({
+      jobId: job.id,
+      iteration: 1,
+      storeOptions: store,
+      ownerUserId: "research-owner-a",
+    });
+    expect(promoted.registrationState).toBe("registered");
+    expect(promoted.strategyId).not.toBe(foreignStrategy!.id);
+    expect(listStrategies().find((strategy) => strategy.id === promoted.strategyId)?.ownerUserId)
+      .toBe("research-owner-a");
+  });
+
+  it("resolves a matching registered strategy only within the research owner", () => {
+    const { job, store, foreignStrategy } = seedJobWithTrials({
+      ownerUserId: "research-owner-a",
+      canonicalFirstCandidateHash: true,
+    });
+    const owned = createStrategy({
+      ownerUserId: "research-owner-a",
+      name: "Research owner's registered strategy",
+      params: baseParams(12),
+    });
+    expect(owned.paramsHash).toBe(foreignStrategy!.paramsHash);
+
+    const summary = buildResearchResultsSummary(job.id, store);
+    const candidate = [...summary.representatives, ...summary.backtestRecommendations].find(
+      (row) => row.paramsHash === owned.paramsHash,
+    );
+
+    expect(candidate?.registrationState).toBe("등록됨");
+    expect(candidate?.registeredStrategyId).toBe(owned.id);
+    expect(candidate?.registeredStrategyId).not.toBe(foreignStrategy!.id);
+
+    expect(() => promoteSearchCandidateToStrategy({
+      jobId: job.id,
+      iteration: 1,
+      storeOptions: store,
+      ownerUserId: "strategy-owner-b",
+    })).toThrow(StrategySearchApiError);
+  });
+
   it("19. UI counts consistent with integrity validator", () => {
     const { job, store } = seedJobWithTrials();
     const summary = buildResearchResultsSummary(job.id, store);
@@ -452,7 +780,7 @@ describe("Research → Results completion", () => {
   });
 
   it("20-22. tests use isolated storage; SAFE immutable; no exchange order APIs", () => {
-    const { job, store, isolated } = seedJobWithTrials();
+    const { job, store, isolated } = seedJobWithTrials({ jitterEnabled: false });
     expect(isolated.root).toContain("rextora-strategies-");
     expect(store.rootDir).toContain("rextora-rrc-");
     const safeBefore = hashFile(canonicalSafeSourcePath());

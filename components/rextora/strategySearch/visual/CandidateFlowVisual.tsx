@@ -92,7 +92,7 @@ export function CandidateFlowVisual({
           data-campaign-qualified="true"
           data-enter={qualifiedEntering ? "true" : "false"}
         >
-          최종 적격 {qualified.qualifiedCount}
+          탐색 적격 {qualified.qualifiedCount}
         </p>
       ) : null}
       <div className="ss-cand-flow__diagram" aria-hidden="true">

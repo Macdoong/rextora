@@ -6,6 +6,7 @@ import { completionReasonLabelKo } from "../components/rextora/strategySearch/fo
 import {
   createSearchJob,
   markSearchJobRunning,
+  saveSearchTrial,
   type StrategySearchStoreOptions,
 } from "../src/lib/rextora/strategySearch/jobStore";
 import { resetJobExecutionOwnershipForTests } from "../src/lib/rextora/strategySearch/jobExecutionOwnership";
@@ -18,6 +19,7 @@ import {
   saveSearchPlan,
 } from "../src/lib/rextora/strategySearch/searchPlan";
 import type { StrategySearchConfig } from "../src/lib/rextora/strategySearch/types";
+import type { StrategySearchTrial } from "../src/lib/rextora/strategySearch/types";
 
 const roots: string[] = [];
 
@@ -138,6 +140,30 @@ function seedPlan(input: {
     },
     store,
   );
+  // Budget usage is reconciled from durable evidence before orchestration.
+  // Seed real non-qualifying trials instead of a plan-only counter so the
+  // fixture matches the persisted-state contract exercised by production.
+  for (let iteration = 1; iteration <= (input.candidateBudgetUsed ?? 0); iteration += 1) {
+    const trial: StrategySearchTrial = {
+      jobId: job.id,
+      iteration,
+      searchSpaceId: "ema_core",
+      candidateId: `budget-seed-${iteration}`,
+      params: { ema_fast: 10 + iteration },
+      paramsHash: `budget-seed-hash-${iteration}`,
+      generatorType: "random",
+      parentCandidateIds: [],
+      score: null,
+      passed: false,
+      failureReasons: [],
+      windowResults: [],
+      costStressResults: [],
+      jitterResults: [],
+      durationMs: 0,
+      createdAt: new Date().toISOString(),
+    };
+    saveSearchTrial(trial, store);
+  }
   return { store, jobId: job.id };
 }
 
@@ -156,7 +182,7 @@ describe("target mode stops at the first qualified candidate", () => {
       "QUALIFIED_TARGET_REACHED",
     );
     expect(completionReasonLabelKo("QUALIFIED_TARGET_REACHED")).toBe(
-      "합격 목표 달성",
+      "내부 탐색 목표 도달",
     );
   });
 
@@ -198,6 +224,9 @@ describe("target mode stops at the first qualified candidate", () => {
       orchInput(budget.jobId, budget.store),
     );
     expect(budgetResult.finalStopReason).toBe("MAX_CANDIDATE_BUDGET");
+    expect(getSearchPlan(budget.jobId, budget.store)?.spaces[0]?.status).toBe(
+      "completed",
+    );
     expect(SAFETY_BUDGET_CEILING).toBe(50_000);
   });
 });

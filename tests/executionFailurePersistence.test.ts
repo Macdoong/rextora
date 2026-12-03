@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { generateSyntheticCandles } from "@/src/lib/rextora/data/ohlcvTypes";
 import * as jobState from "@/src/lib/rextora/strategySearch/jobState";
 import * as searchOrchestrator from "@/src/lib/rextora/strategySearch/searchOrchestrator";
 import {
@@ -39,6 +40,9 @@ import type { StrategySearchConfig } from "@/src/lib/rextora/strategySearch/type
 
 const roots: string[] = [];
 const FAKE_SECRET = "FAKE_SECRET_ABC123";
+const INTERVAL_MS = 15 * 60 * 1_000;
+const WINDOW_FROM = Date.UTC(2024, 0, 1);
+const WINDOW_TO = WINDOW_FROM + INTERVAL_MS * 2;
 
 function tempStore(): StrategySearchStoreOptions {
   const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "rextora-p1c2-"));
@@ -61,8 +65,8 @@ function config(): StrategySearchConfig {
       {
         id: "full",
         label: "full",
-        fromOpenTime: 0,
-        toOpenTime: 1,
+        fromOpenTime: WINDOW_FROM,
+        toOpenTime: WINDOW_TO,
         requiredForPass: true,
       },
     ],
@@ -109,7 +113,11 @@ function executionProfile() {
       maximumScoreDropRatio: 1,
       parameterRanges: [],
     },
-    dataRef: { availableFrom: 0, availableTo: 1, source: "preloaded" as const },
+    dataRef: {
+      availableFrom: WINDOW_FROM,
+      availableTo: WINDOW_TO,
+      source: "preloaded" as const,
+    },
   };
 }
 
@@ -201,7 +209,12 @@ describe("P1-C2 unexpected execution failure persistence", () => {
 
     startSearchJobExecution(jobId, {
       storeOptions: store,
-      preloadedCandlesByKey: {},
+      preloadedCandlesByKey: {
+        "BTCUSDT|full": generateSyntheticCandles(3, 100, 0.00025, {
+          startOpenTime: WINDOW_FROM,
+          intervalMs: INTERVAL_MS,
+        }),
+      },
     });
     await expect(waitForSearchJobExecution(jobId)).rejects.toMatchObject({
       code: "FATAL",

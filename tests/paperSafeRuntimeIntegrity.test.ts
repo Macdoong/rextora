@@ -42,6 +42,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
 import { getConfig } from "../src/lib/rextora/config";
+import { loadOhlcvCandles } from "../src/lib/rextora/data/candleLoader";
+import { getAccountState, resetAccountStateForTests, setAccountMode } from "../src/lib/rextora/accountStateStore";
 import { getRuntimeState, markEmergencyStop, clearEmergencyStop } from "../src/lib/rextora/runtimeState";
 import { buildUnifiedTradeResult } from "../src/lib/rextora/metrics/tradeResult";
 import { loadUnifiedTradeResults } from "../src/lib/rextora/metrics/tradeResultStore";
@@ -87,6 +89,7 @@ import {
   resetPaperRiskStateForNewSession,
 } from "../src/lib/rextora/riskStateStore";
 import { getUnifiedRiskView } from "../src/lib/rextora/metrics/riskService";
+import { reconcilePaperAccountState } from "../src/lib/rextora/paper/paperAccountReconcile";
 import {
   isolateA834,
   openCanonical,
@@ -105,6 +108,7 @@ afterEach(() => {
   scannedSymbols.length = 0;
   resetSafePaperCandleRuntimeForTests();
   clearEmergencyStop();
+  resetAccountStateForTests();
   expect(productionRecordHashes()).toEqual(hashesBefore);
   expect(getRuntimeState().mode).not.toBe("LIVE");
   expect(getRuntimeState().running).toBe(false);
@@ -126,6 +130,38 @@ function prepareSafeBtcSession(symbol: string | null = "BTCUSDT") {
   });
   return { copy, session: activatePaperSession(prepared.id) };
 }
+
+describe("Paper scan strategy identity boundary", () => {
+  it("blocks an active session with definition drift before loading candles or producing trades", async () => {
+    isolate();
+    const { copy, session } = prepareSafeBtcSession("BTCUSDT");
+    const strategiesRoot = process.env.REXTORA_STRATEGIES_DIR;
+    expect(strategiesRoot).toBeTruthy();
+    const strategyPath = path.join(strategiesRoot!, `${copy.id}.json`);
+    const record = JSON.parse(fs.readFileSync(strategyPath, "utf8")) as {
+      params: Record<string, unknown>;
+    };
+    record.params.slope_min = Number(record.params.slope_min) + 0.01;
+    fs.writeFileSync(strategyPath, JSON.stringify(record));
+
+    vi.mocked(loadOhlcvCandles).mockClear();
+    const result = await runSafePaperScanLoop({ maxSymbols: 1, maxNewEntries: 1 });
+
+    expect(result).toMatchObject({ scanned: 0, entries: 0, signals: [] });
+    expect(result.blocked).toBe(true);
+    expect(result.blockCode).toBe("PAPER_STRATEGY_RESOLUTION_FAILED");
+    expect(result.blockReason).toMatch(/hash|definition|identity/i);
+    expect(vi.mocked(loadOhlcvCandles)).not.toHaveBeenCalled();
+    expect(getPaperSession(session.id)).toMatchObject({
+      id: session.id,
+      strategyId: copy.id,
+      strategyHash: session.strategyHash,
+      status: "active",
+      exchangeCalled: false,
+    });
+    expect(loadUnifiedTradeResults()).toEqual([]);
+  });
+});
 
 function closeSafeOwned(input: {
   sessionId: string;
@@ -220,20 +256,84 @@ describe("SYMBOL CONTRACT", () => {
     const { copy, session } = prepareSafeBtcSession("BTCUSDT");
     expect(copy.symbols).toEqual(["BTCUSDT"]);
     expect(session.symbol).toBe("BTCUSDT");
-    await runSafePaperScanLoop({ maxSymbols: 40, maxNewEntries: 2 });
+    vi.mocked(loadOhlcvCandles).mockClear();
+    const scan = await runSafePaperScanLoop({ maxSymbols: 40, maxNewEntries: 2 });
+    expect(vi.mocked(loadOhlcvCandles).mock.calls.length).toBeGreaterThan(0);
+    expect(vi.mocked(loadOhlcvCandles).mock.calls.every(([, options]) => options?.allowSynthetic === false)).toBe(true);
+    expect(scan.signals[0]?.observeCode).toBe("MARKET_CONTEXT_UNAVAILABLE");
     expect(scannedSymbols.length).toBeGreaterThan(0);
     expect([...new Set(scannedSymbols)]).toEqual(["BTCUSDT"]);
     expect(scannedSymbols).not.toContain("SUIUSDT");
     expect(scannedSymbols).not.toContain("PEPEUSDT");
 
     scannedSymbols.length = 0;
+    expect(() =>
+      saveStrategy(copy.id, { symbols: ["BTCUSDT", "ETHUSDT"] }),
+    ).toThrow("모의매매 세션이 이 전략을 사용 중이거나 승인을 기다리고 있습니다");
+    expect(getStrategyById(copy.id)?.symbols).toEqual(["BTCUSDT"]);
+    stopPaperSession(session.id);
     saveStrategy(copy.id, { symbols: ["BTCUSDT", "ETHUSDT"] });
+    const expandedPrepared = preparePaperSession({
+      strategyId: copy.id,
+      symbol: null,
+      requireApproval: false,
+      virtualBalance: 10_000,
+    });
+    activatePaperSession(expandedPrepared.id);
     await runSafePaperScanLoop({ maxSymbols: 40, maxNewEntries: 2 });
     expect([...new Set(scannedSymbols)].sort()).toEqual(["BTCUSDT", "ETHUSDT"]);
   });
 });
 
 describe("SAFE SESSION ACCOUNTING", () => {
+  it("never reconciles Paper equity while the account is in LIVE mode", () => {
+    isolate();
+    prepareSafeBtcSession();
+    resetAccountStateForTests({
+      mode: "PAPER",
+      balanceUsdt: 10_254.32,
+      availableBalanceUsdt: 10_012.1,
+    });
+    setAccountMode("LIVE");
+
+    const before = { ...getAccountState() };
+    const result = reconcilePaperAccountState();
+
+    expect(result).toMatchObject({ applied: false, reason: "live_mode" });
+    expect(getAccountState()).toEqual(before);
+  });
+
+  it("reconstructs active SAFE Paper equity from persisted session after a process restart", async () => {
+    isolate();
+    const { copy, session } = prepareSafeBtcSession();
+    const closed = closeSafeOwned({
+      sessionId: session.id,
+      strategyId: copy.id,
+      symbol: "BTCUSDT",
+      entryPrice: 100,
+      exitPrice: 101,
+      exitReason: "익절",
+    });
+    const persistedSession = getPaperSession(session.id)!;
+    const expectedEquity = paperSessionCapitalUsdt(persistedSession);
+    expect(persistedSession.realizedPnl).toBeCloseTo(closed.unified.realizedUsdt, 8);
+
+    resetAccountStateForTests({
+      mode: "PAPER",
+      balanceUsdt: 10_254.32,
+      availableBalanceUsdt: 10_012.1,
+    });
+    expect(getAccountState().balanceUsdt).not.toBeCloseTo(expectedEquity, 6);
+
+    await runSafePaperScanLoop({ maxSymbols: 1, maxNewEntries: 0 });
+
+    expect(getAccountState().mode).toBe("PAPER");
+    expect(getAccountState().balanceUsdt).toBeCloseTo(expectedEquity, 8);
+    expect(getAccountState().availableBalanceUsdt).toBeCloseTo(expectedEquity, 8);
+    expect(getPaperSession(session.id)?.realizedPnl).toBe(persistedSession.realizedPnl);
+    expect(getRuntimeState().running).toBe(false);
+  });
+
   it("10-22: SAFE close updates matching active session once using unified net PnL", () => {
     isolate();
     const { copy, session } = prepareSafeBtcSession();
@@ -346,7 +446,7 @@ describe("SAFE SESSION ACCOUNTING", () => {
     expect(getPaperSession(active.session.id)?.tradeCount).toBe(0);
   });
 
-  it("18: Event-Sequence session accounting path remains applyActivePaperSessionRealizedPnl", async () => {
+  it("18: Event-Sequence close accounting is tied to the owning session", async () => {
     isolate();
     const session = prepareIsolatedActiveSession();
     const opened = openCanonical({ strategyId: session.strategyId });

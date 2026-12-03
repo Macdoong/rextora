@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { readJsonStoreAtomic, writeJsonStoreAtomic } from "../storage/jsonStore";
-import { userStoreWriteGate } from "./authWriteGate";
+import { userStoreWriteGate, withAuthStoreLock } from "./authWriteGate";
 import { hashPassword } from "./password";
 import {
   AUTH_USERS_FILE,
@@ -19,9 +19,11 @@ type UserStoreFile = {
 const EMPTY: UserStoreFile = { version: 1, users: [] };
 
 function readStore(): UserStoreFile {
-  const stored = readJsonStoreAtomic<UserStoreFile>(AUTH_USERS_FILE, EMPTY, { ttlMs: 0 });
-  const users = Array.isArray(stored.users) ? stored.users : [];
-  return { version: 1, users };
+  return withAuthStoreLock("users", () => {
+    const stored = readJsonStoreAtomic<UserStoreFile>(AUTH_USERS_FILE, EMPTY, { ttlMs: 0 });
+    const users = Array.isArray(stored.users) ? stored.users : [];
+    return { version: 1, users };
+  });
 }
 
 function writeStore(store: UserStoreFile): UserStoreFile {

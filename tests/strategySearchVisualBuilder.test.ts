@@ -13,6 +13,7 @@ import {
   datesForPeriodPreset,
   operatorFormToCreateBody,
 } from "../components/rextora/strategySearch/formDefaults";
+import { validateStrategySearchForm } from "../components/rextora/strategySearch/formValidation";
 import {
   autoPresetEngineValues,
   autoPresetVisualDims,
@@ -30,6 +31,9 @@ import {
   visibleDirectLayerIds,
   visualSpaceIdsForDirectMode,
 } from "../components/rextora/strategySearch/visual/searchVisualCopy";
+import {
+  HISTORICAL_PERIOD_PRESETS as SERVER_HISTORICAL_PERIOD_PRESETS,
+} from "../src/lib/rextora/strategySearch/operatorProfiles";
 import { catalogDefaultsForPatternFamily } from "../src/lib/rextora/patternParameterCatalog";
 import {
   resolvePatternSelectionMode,
@@ -78,6 +82,18 @@ describe("Strategy Search visual builder", () => {
     expect(form.symbol).toBe("BTCUSDT");
     form.symbol = "ETHUSDT";
     expect(operatorFormToCreateBody(form).symbols).toEqual(["ETHUSDT"]);
+
+    form.symbol = "ETHUSDT";
+    form.symbols = "ETHUSDT, BTCUSDT";
+    expect(operatorFormToCreateBody(form).symbols).toEqual(["ETHUSDT", "BTCUSDT"]);
+    expect(validateStrategySearchForm(form).some((error) => error.field === "symbols")).toBe(false);
+    form.symbols = "ETHUSDT, SHIBUSDT";
+    expect(validateStrategySearchForm(form).find((error) => error.field === "symbols")?.message)
+      .toContain("지원하지 않는 마켓");
+    expect(builder).toContain('data-testid="ss-market-scope"');
+    expect(builder).toContain('data-testid={`ss-market-option-${market}`}');
+    expect(builder).toContain("시장별 결과를 따로 저장합니다");
+    expect(builder).toContain("단일 추천으로 만들지 않습니다");
   });
 
   it("timeframe selection updates form serialization and uses real values only", () => {
@@ -101,11 +117,25 @@ describe("Strategy Search visual builder", () => {
     expect(builder).toContain("ss-timeframe-hint");
   });
 
+  it("serializes only a non-default ranking basis and preserves the balanced default", () => {
+    const defaults = createDefaultOperatorFormState();
+    expect(defaults.rankingObjective).toBe("balanced_composite");
+    expect(operatorFormToCreateBody(defaults)).not.toHaveProperty("rankingObjective");
+
+    defaults.rankingObjective = "maximize_win_rate";
+    expect(operatorFormToCreateBody(defaults).rankingObjective).toBe("maximize_win_rate");
+  });
+
   it("analysis-period selection updates form dates from canonical presets", () => {
     expect(HISTORICAL_PERIOD_PRESETS.standard).toEqual({
       labelKo: "표준 (60일)",
       days: 60,
     });
+    expect(HISTORICAL_PERIOD_PRESETS.extended).toEqual({
+      labelKo: "확장 (365일)",
+      days: 365,
+    });
+    expect(HISTORICAL_PERIOD_PRESETS).toEqual(SERVER_HISTORICAL_PERIOD_PRESETS);
     expect(periodPresetHint("standard")).toBe("최근 60일 데이터로 검증");
     expect(periodPresetHint("short")).toBe("최근 30일 데이터로 검증");
     const form = createDefaultOperatorFormState();
@@ -116,9 +146,22 @@ describe("Strategy Search visual builder", () => {
     form.availableToDate = longDates.to;
     const body = operatorFormToCreateBody(form);
     expect(body.dataRef.availableFrom).toBeDefined();
+    const extendedDates = datesForPeriodPreset("extended");
+    form.periodPreset = "extended";
+    form.availableFromDate = extendedDates.from;
+    form.availableToDate = extendedDates.to;
+    const extendedBody = operatorFormToCreateBody(form);
+    expect(periodPresetHint("extended")).toBe("최근 365일 데이터로 검증");
+    expect(extendedBody.evaluationWindows[0]?.fromOpenTime).toBe(
+      Date.parse(`${extendedDates.from}T00:00:00.000Z`),
+    );
+    expect(extendedBody.evaluationWindows[0]?.toOpenTime).toBeGreaterThan(
+      Date.parse(`${extendedDates.from}T00:00:00.000Z`) + 364 * 24 * 60 * 60_000,
+    );
     const builder = readUi("visual/StrategySearchVisualBuilder.tsx");
     expect(builder).toContain("HISTORICAL_PERIOD_PRESETS");
     expect(builder).toContain('data-testid="ss-period"');
+    expect(builder).toContain('<option value="extended">');
   });
 
   it("automatic/manual resolved mode matches family-control lock source", () => {

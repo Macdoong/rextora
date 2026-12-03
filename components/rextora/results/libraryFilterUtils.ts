@@ -38,6 +38,16 @@ export const LIBRARY_CATEGORY_LABELS: Record<LibraryCategory, string> = {
   archive: "보관",
 };
 
+/** Default customer filters. Other categories stay available as secondary filters. */
+export const LIBRARY_CUSTOMER_FILTERS: Array<{
+  id: LibraryCategory;
+  label: string;
+}> = [
+  { id: "all", label: "전체" },
+  { id: "review", label: "검증 중" },
+  { id: "recommended", label: "사용 가능" },
+];
+
 export const LIBRARY_FILTER_BUTTONS: Array<{
   id: LibraryCategory;
   label: string;
@@ -88,6 +98,17 @@ export function parseLibraryProvenance(description: string | null | undefined): 
     pattern: pick("pattern"),
     leverage: pick("leverage"),
   };
+}
+
+/** Highlight / library backtest handoff — never infer job from jobs[0]. */
+export function resolveHighlightSourceResearchJobId(
+  description: string | null | undefined,
+  selectedJobId: string | null | undefined,
+): string {
+  const fromStrategy = parseLibraryProvenance(description).sourceResearchJobId;
+  if (fromStrategy) return fromStrategy;
+  if (selectedJobId) return selectedJobId;
+  return "";
 }
 
 export function libraryCategoryOf(s: LibraryStrategyRow): Exclude<
@@ -162,6 +183,19 @@ export function countLibraryCategories(
   }
 
   return counts;
+}
+
+export type LibraryCustomerFocus = "all" | "validating" | "usable";
+
+/** Customer buckets from existing lifecycle categories. Does not infer live from a backtest. */
+export function matchesLibraryCustomerFocus(
+  strategy: LibraryStrategyRow,
+  focus: LibraryCustomerFocus,
+): boolean {
+  if (focus === "all") return true;
+  const category = libraryCategoryOf(strategy);
+  if (focus === "validating") return category === "review" || category === "paper";
+  return category === "backtested";
 }
 
 export function filterLibraryStrategies<T extends LibraryStrategyRow>(

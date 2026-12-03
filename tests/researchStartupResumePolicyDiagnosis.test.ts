@@ -32,6 +32,7 @@ import {
 import type { StrategySearchConfig, StrategySearchJob } from "../src/lib/rextora/strategySearch/types";
 import { resumeStrategySearchJobApi } from "../src/lib/rextora/strategySearch/jobApiService";
 import { readRunnerPayloadFromCheckpoint } from "../src/lib/rextora/strategySearch/jobCheckpoint";
+import { visibleJobLifecycleActions } from "../components/rextora/strategySearch/jobActionVisibility";
 
 const ARTIFACT_DIR = path.join(
   process.cwd(),
@@ -269,8 +270,12 @@ describe("P2-G2 startup auto-resume policy diagnosis", () => {
       path.join(process.cwd(), "components/rextora/strategySearch/ExecutionControls.tsx"),
       "utf8",
     );
-    expect(ui).toContain('status === "interrupted"');
     expect(ui).toContain("ss-action-resume");
+    expect(ui).toContain("showRecover");
+    expect(ui).toContain("복구");
+    expect(
+      visibleJobLifecycleActions({ status: "interrupted", hasSelection: true }),
+    ).toEqual(["recover"]);
   });
 
   it("14. checkpoint remains resumable with auto-resume disabled", () => {

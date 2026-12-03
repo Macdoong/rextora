@@ -43,7 +43,11 @@ export function openaiCompletionBudget(
     case "READ_AND_ANSWER_COMPLEX":
       return 6500;
     case "PLAN_AND_APPROVE":
-      return 4500;
+      // GPT-5 reasoning consumes completion tokens before emitting the plan
+      // JSON. A real gpt-5-mini approval-plan request reached the 4,500-token
+      // ceiling and fell back with finish_reason=length; keep the response
+      // bounded, but reserve enough room for the validated structured plan.
+      return isGpt5 ? 8_000 : 4_500;
     default:
       return 1200;
   }
@@ -56,7 +60,10 @@ export function providerTimeoutMs(
 ): number {
   if (provider === "openai" && /gpt-5|o[134]/.test(model.toLowerCase())) {
     if (profile.startsWith("READ_AND_ANSWER")) return 60_000;
-    if (profile === "PLAN_AND_APPROVE") return 50_000;
+    // Structured GPT-5 research plans can require substantial reasoning before
+    // emitting their bounded JSON. Keep this finite, but do not abort valid
+    // approval-gated plans at the former 50-second ceiling.
+    if (profile === "PLAN_AND_APPROVE") return 90_000;
     return 45_000;
   }
   if (profile.startsWith("READ_AND_ANSWER")) return 30_000;

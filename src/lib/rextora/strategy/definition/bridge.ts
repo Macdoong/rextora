@@ -6,7 +6,7 @@ import {
   type CanonicalStrategyDefinition,
   type StrategyKind
 } from "./types";
-import { defaultDefinition } from "./validator";
+import { defaultDefinition, StrategyValidationError } from "./validator";
 
 /** Extend StoredStrategy with canonical fields (backward compatible). */
 export type StoredStrategyV1 = StoredStrategy & {
@@ -21,7 +21,12 @@ export type StoredStrategyV1 = StoredStrategy & {
 };
 
 export function storedToDefinition(s: StoredStrategyV1): CanonicalStrategyDefinition {
-  if (s.definition && s.definition.schemaVersion === STRATEGY_SCHEMA_VERSION) {
+  if (s.definition && s.definition.schemaVersion !== STRATEGY_SCHEMA_VERSION) {
+    throw new StrategyValidationError(
+      `지원하지 않는 전략 정의 버전입니다: ${String(s.definition.schemaVersion)}`,
+    );
+  }
+  if (s.definition) {
     return {
       ...s.definition,
       strategyId: s.id,

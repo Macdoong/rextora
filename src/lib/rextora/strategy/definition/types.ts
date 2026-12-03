@@ -32,6 +32,7 @@ export type ConditionCategory =
   | "trend_line"
   | "support_resistance"
   | "supply_demand"
+  | "visual_pattern"
   | "indicator"
   | "filter"
   | "group";
@@ -66,6 +67,10 @@ export type LeafConditionType =
   | "sr_flip"
   | "demand_zone"
   | "supply_zone"
+  // Explicit chart-authored geometry; never aliases a dynamic OB/FVG detector.
+  | "drawn_price_zone"
+  | "drawn_price_level"
+  | "drawn_price_trendline"
   // Indicators
   | "sma"
   | "ema"
@@ -83,6 +88,18 @@ export type LeafConditionType =
   | "cost_guard"
   | "candle_body_ratio"
   | "breakout_volume_multiplier";
+
+/** Leaf conditions whose `comparison` field is evaluated as a numeric/series operator. */
+export const COMPARISON_CAPABLE_LEAF_TYPES: ReadonlySet<LeafConditionType> = new Set([
+  "ema",
+  "sma",
+  "rsi",
+  "atr",
+  "vwap",
+  "roc",
+  "volume",
+  "candle_body_ratio",
+]);
 
 export interface ConditionNodeBase {
   id: string;

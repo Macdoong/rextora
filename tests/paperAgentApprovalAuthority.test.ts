@@ -48,6 +48,10 @@ describe("Paper/Agent approval authority", () => {
     expect(agent).toContain("status: session.status");
     expect(paper).toContain("session.status === \"pending_approval\"");
     expect(paper).toContain("paperOperatorStatusLabel");
+    expect(paper).toContain("paperActionIdempotencyKey(`session:${session.id}:${action}`)");
+    expect(paper).toContain("idempotencyKey,");
+    expect(paper).toContain("window.sessionStorage");
+    expect(paper).not.toContain("paper-start-${strategy.id}-${Date.now()}");
     expect(presentation).toContain('case "pending_approval"');
     expect(presentation).toContain('return "승인 대기"');
   });

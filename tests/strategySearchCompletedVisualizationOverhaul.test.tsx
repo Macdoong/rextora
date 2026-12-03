@@ -47,7 +47,7 @@ function multiCandidateJob(): StrategySearchJobDetail {
       evaluationEndUtc: "2026-09-24T23:59:59.999Z",
       searchApproachKo: "자동",
       completionReason: "QUALIFIED_TARGET_REACHED",
-      completionReasonLabelKo: "합격 목표 달성",
+      completionReasonLabelKo: "내부 탐색 목표 도달",
       passThresholds: {
         minTotalReturn: 0.1968,
         maxMdd: -0.25,
@@ -62,6 +62,13 @@ function multiCandidateJob(): StrategySearchJobDetail {
         rankingCompatibilityGroup: "safe_execution_price_v1",
         rankingEligible: true,
         bestPassedCandidate: {
+          candidateId: "c1",
+          iteration: 1,
+          paramsHash: "h1",
+          passed: true,
+          score: 0.683465,
+        },
+        bestFinalRecommendableCandidate: {
           candidateId: "c1",
           iteration: 1,
           paramsHash: "h1",
@@ -249,7 +256,7 @@ describe("Completed dashboard visualization overhaul", () => {
       />,
     );
     expect(screen.getByTestId("ss-completed-rec-win-donut")).toBeTruthy();
-    expect(screen.getByTestId("ss-insight-reason").textContent).toContain("검증 기준 통과");
+    expect(screen.getByTestId("ss-insight-reason").textContent).toContain("현재 탐색 게이트 통과");
     expect(screen.getByTestId("ss-briefing-chip-return").textContent).toContain("32.15");
   });
 

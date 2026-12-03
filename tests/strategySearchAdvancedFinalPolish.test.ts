@@ -106,7 +106,7 @@ describe("Strategy Search advanced final polish", () => {
     expect(results).not.toMatch(/원본 trial|trial 파일|유지 trial|합격 trial/);
     expect(current).not.toContain("iteration {");
     expect(current).not.toContain("탐색 trial");
-    expect(current).toContain("후보 번호");
+    expect(current).not.toContain("후보 번호");
   });
 
   it("N: form serialization is unchanged", () => {

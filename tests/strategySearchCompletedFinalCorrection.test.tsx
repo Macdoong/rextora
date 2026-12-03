@@ -21,6 +21,7 @@ import {
 import type { CompletedCandidateCompareRow } from "../components/rextora/strategySearch/completed/completedViewModel";
 import type { StrategySearchJobDetail } from "../components/rextora/strategySearch/types";
 import { CompletedRecommendationCard } from "../components/rextora/strategySearch/completed/CompletedRecommendationCard";
+import { CompletedInsightTiles } from "../components/rextora/strategySearch/completed/CompletedInsightTiles";
 
 const ROOT = process.cwd();
 function read(rel: string): string {
@@ -70,7 +71,7 @@ function jobFixture(): StrategySearchJobDetail {
       evaluationEndUtc: "2026-09-24T23:59:59.999Z",
       searchApproachKo: "자동",
       completionReason: "QUALIFIED_TARGET_REACHED",
-      completionReasonLabelKo: "합격 목표 달성",
+      completionReasonLabelKo: "내부 탐색 목표 도달",
       passThresholds: {
         minTotalReturn: 0.1968,
         maxMdd: -0.25,
@@ -85,6 +86,13 @@ function jobFixture(): StrategySearchJobDetail {
         rankingCompatibilityGroup: "safe_execution_price_v1",
         rankingEligible: true,
         bestPassedCandidate: {
+          candidateId: "c1",
+          iteration: 1,
+          paramsHash: "h1",
+          passed: true,
+          score: 0.683465,
+        },
+        bestFinalRecommendableCandidate: {
           candidateId: "c1",
           iteration: 1,
           paramsHash: "h1",
@@ -327,9 +335,24 @@ describe("Completed dashboard final correction", () => {
       trials: { jobId: "x", total: 0, limit: 200, offset: 0, trials: [] },
     });
     render(<CompletedRecommendationCard model={model} />);
+    const recommendation = screen.getByTestId("ss-completed-recommendation");
+    expect(recommendation.textContent).toContain("탐색 게이트 통과 후보");
+    expect(recommendation.textContent).toContain("독립 OOS·워크포워드 검증 전에는 AI 추천이나 Paper 승인 대상이 아닙니다.");
+    expect(recommendation.textContent).not.toContain("최종 추천 전략");
     const name = screen.getByTestId("ss-completed-recommendation-name").textContent ?? "";
     expect(name).toContain("15분봉");
     expect(name).not.toMatch(/\b15m\b/);
+
+    const insightModel = buildCompletedDashboardViewModel({
+      job: jobFixture(),
+      payloadReady: true,
+      trials: { jobId: "x", total: 0, limit: 200, offset: 0, trials: [] },
+    });
+    render(<CompletedInsightTiles model={insightModel} />);
+    const briefing = screen.getByTestId("ss-completed-ai-briefing");
+    expect(briefing.textContent).toContain("탐색 기준 근거");
+    expect(briefing.textContent).toContain("독립 OOS·워크포워드 검증 전 추천 보류");
+    expect(briefing.textContent).not.toContain("최종 추천 후보");
   });
 
   it("P: hover tooltip and table row linking", () => {
@@ -358,6 +381,9 @@ describe("Completed dashboard final correction", () => {
       />,
     );
     expect(screen.queryByTestId("ss-completed-return-mdd-scatter")).toBeNull();
+    expect(screen.getByTestId("ss-completed-recommendation-scope").textContent).toContain(
+      "독립 OOS·워크포워드·시장 국면 검증 전",
+    );
     expect(screen.queryByTestId("ss-completed-return-mdd-cards")).toBeNull();
     expect(screen.queryByTestId("ss-completed-return-risk-section")).toBeNull();
   });

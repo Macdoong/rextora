@@ -17,6 +17,8 @@ export const CUSTOMER_FAILURE_REASON_CODES = [
   "MAX_MDD",
   "MIN_MONTHLY_RETURN",
   "MAX_MONTHLY_RETURN_DISPERSION",
+  "COST_STRESS_NOT_PASSED",
+  "PARAMETER_JITTER_NOT_PASSED",
 ] as const;
 
 export type StrategySearchCustomerFailureReasonCode =
@@ -54,6 +56,12 @@ export type StrategySearchActivityEvent =
       metrics?: CustomerCandidateMetrics;
     }
   | {
+      type: "candidate_evaluation_incomplete";
+      at: string;
+      familyLabel?: string;
+      evaluatedCount: number;
+    }
+  | {
       type: "candidate_rejected";
       at: string;
       familyLabel?: string;
@@ -82,6 +90,7 @@ const ACTIVITY_EVENT_TYPES = new Set<StrategySearchActivityEvent["type"]>([
   "family_started",
   "family_completed",
   "candidate_evaluated",
+  "candidate_evaluation_incomplete",
   "candidate_rejected",
   "candidate_gate_passed",
   "campaign_qualified",
@@ -145,7 +154,26 @@ export function formatCustomerFailureReasonKo(
       return "월별 수익률 조건 미통과";
     case "MAX_MONTHLY_RETURN_DISPERSION":
       return "월별 수익률 편차 조건 미통과";
+    case "COST_STRESS_NOT_PASSED":
+      return "비용 스트레스 기준 미통과";
+    case "PARAMETER_JITTER_NOT_PASSED":
+      return "파라미터 민감도 기준 미통과";
   }
+}
+
+/** Allowlist measured final-gate failures without exposing internal evaluator details. */
+export function customerFailureReasonCodesForEvaluation(input: {
+  baseIssues?: ReadonlyArray<{ code?: string | null } | null | undefined>;
+  requiredCostStressFailed?: boolean;
+  jitterEnabled?: boolean;
+  jitterPassed?: boolean;
+}): StrategySearchCustomerFailureReasonCode[] {
+  const codes = mapCustomerFailureReasonCodes(input.baseIssues ?? []);
+  if (input.requiredCostStressFailed) codes.push("COST_STRESS_NOT_PASSED");
+  if (input.jitterEnabled === true && input.jitterPassed === false) {
+    codes.push("PARAMETER_JITTER_NOT_PASSED");
+  }
+  return [...new Set(codes)];
 }
 
 export function formatActivityEventLineKo(
@@ -158,6 +186,8 @@ export function formatActivityEventLineKo(
       return `${event.familyLabel} 전략군 분석 완료`;
     case "candidate_evaluated":
       return `후보 전략 ${event.evaluatedCount}번째 평가 완료`;
+    case "candidate_evaluation_incomplete":
+      return `후보 전략 ${event.evaluatedCount}번째 전체 평가 미완료`;
     case "candidate_rejected": {
       const first = event.reasonCodes?.[0];
       return first
@@ -167,7 +197,7 @@ export function formatActivityEventLineKo(
     case "candidate_gate_passed":
       return "평가 통과 후보 추가";
     case "campaign_qualified":
-      return `최종 적격 후보 ${event.qualifiedCount}개`;
+      return `탐색 적격 후보 ${event.qualifiedCount}개`;
     case "top10_refreshed":
       return "상위 후보 목록 갱신";
   }
@@ -286,6 +316,17 @@ export function sanitizeCustomerActivityEvent(
       evaluatedCount: Math.trunc(evaluatedCount),
       ...(familyLabel ? { familyLabel } : {}),
       ...(metrics ? { metrics } : {}),
+    };
+  }
+  if (type === "candidate_evaluation_incomplete") {
+    const evaluatedCount = finiteNumber(value.evaluatedCount);
+    if (evaluatedCount == null || evaluatedCount < 0) return null;
+    const familyLabel = sanitizeFamilyLabel(value.familyLabel);
+    return {
+      type,
+      at,
+      evaluatedCount: Math.trunc(evaluatedCount),
+      ...(familyLabel ? { familyLabel } : {}),
     };
   }
   return null;

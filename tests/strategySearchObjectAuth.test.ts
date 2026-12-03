@@ -1,16 +1,28 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { GET as listJobs, POST as createJob } from "../app/api/rextora/strategy-search/route";
 import {
   GET as getJob,
   DELETE as deleteJob,
 } from "../app/api/rextora/strategy-search/[jobId]/route";
+import { GET as getDeletionImpact } from "../app/api/rextora/strategy-search/[jobId]/deletion-impact/route";
+import { POST as cancelJob } from "../app/api/rextora/strategy-search/[jobId]/cancel/route";
+import { POST as pauseJob } from "../app/api/rextora/strategy-search/[jobId]/pause/route";
+import { POST as resumeJob } from "../app/api/rextora/strategy-search/[jobId]/resume/route";
+import { POST as startJob } from "../app/api/rextora/strategy-search/[jobId]/start/route";
+import { POST as archiveJob } from "../app/api/rextora/strategy-search/[jobId]/archive/route";
+import { POST as restoreJob } from "../app/api/rextora/strategy-search/[jobId]/restore/route";
 import { GET as getResultsSummary } from "../app/api/rextora/strategy-search/[jobId]/results-summary/route";
 import { GET as getTrials } from "../app/api/rextora/strategy-search/[jobId]/trials/route";
 import { GET as getBest } from "../app/api/rextora/strategy-search/[jobId]/best/route";
 import { POST as promoteJob } from "../app/api/rextora/strategy-search/[jobId]/promote/route";
+import {
+  GET as getHeldOutValidation,
+  POST as runHeldOutValidation,
+} from "../app/api/rextora/strategy-search/[jobId]/held-out-validation/route";
 import {
   GET as listConfigs,
   POST as saveConfig,
@@ -30,9 +42,11 @@ import { createSession } from "../src/lib/rextora/auth/sessionStore";
 import { invalidateJsonStoreCache } from "../src/lib/rextora/storage/jsonStore";
 import {
   createStrategySearchJobApi,
+  getStrategySearchJobApi,
   setStrategySearchApiStoreOptionsForTests,
 } from "../src/lib/rextora/strategySearch/jobApiService";
 import { saveSearchTrial } from "../src/lib/rextora/strategySearch/jobStore";
+import { markSearchJobCompleted, markSearchJobRunning } from "../src/lib/rextora/strategySearch/jobStore";
 import { saveJobExecutionProfile } from "../src/lib/rextora/strategySearch/jobExecutionProfile";
 import {
   acquireJobExecutionOwnership,
@@ -50,6 +64,11 @@ import {
   classifyOwnedResourceAccess,
 } from "../src/lib/rextora/auth/searchResourceAccess";
 import { validateCreateSearchJobBody } from "../src/lib/rextora/strategySearch/jobApiValidation";
+import {
+  transitionJobToPaused,
+  transitionJobToPauseRequested,
+  transitionJobToRunning,
+} from "../src/lib/rextora/strategySearch/jobState";
 
 const FROM = Date.UTC(2024, 0, 1);
 const TO = Date.UTC(2024, 0, 10);
@@ -228,7 +247,10 @@ describe("strategy search object authorization", () => {
         "http://localhost/api/rextora/strategy-search",
         {
           method: "POST",
-          headers: { "content-type": "application/json" },
+          headers: {
+            "content-type": "application/json",
+            "Idempotency-Key": `object-auth-create-${randomUUID()}`,
+          },
           body: JSON.stringify(validCreateBody()),
         },
         actor,
@@ -269,6 +291,92 @@ describe("strategy search object authorization", () => {
     expect(jobs.some((row) => row.id === job.id)).toBe(false);
   });
 
+  it("conceals another owner's deletion-impact preview without mutating the Search job", async () => {
+    const job = await createOwnedJob(userA);
+    const ownPreview = await getDeletionImpact(
+      request(`http://localhost/api/rextora/strategy-search/${job.id}/deletion-impact`, {}, userA),
+      jobCtx(job.id),
+    );
+    expect(ownPreview.status).toBe(200);
+
+    const foreignPreview = await getDeletionImpact(
+      request(`http://localhost/api/rextora/strategy-search/${job.id}/deletion-impact`, {}, userB),
+      jobCtx(job.id),
+    );
+    expect(foreignPreview.status).toBe(404);
+    expect(getStrategySearchJobApi(job.id).ownerUserId).toBe(userA.userId);
+    expect(getStrategySearchJobApi(job.id).status).toBe("queued");
+  });
+
+  it("denies cross-owner cancel and resume without changing queued or paused lifecycle state", async () => {
+    const queued = await createOwnedJob(userA);
+    const deniedCancel = await cancelJob(
+      request(
+        `http://localhost/api/rextora/strategy-search/${queued.id}/cancel`,
+        { method: "POST" },
+        userB,
+      ),
+      jobCtx(queued.id),
+    );
+    expect(deniedCancel.status).toBe(404);
+    expect(getStrategySearchJobApi(queued.id).status).toBe("queued");
+
+    transitionJobToRunning(queued.id, { rootDir: path.join(tmp, "strategy-search") });
+    transitionJobToPauseRequested(queued.id, { rootDir: path.join(tmp, "strategy-search") });
+    transitionJobToPaused(queued.id, { rootDir: path.join(tmp, "strategy-search") });
+    const deniedResume = await resumeJob(
+      request(
+        `http://localhost/api/rextora/strategy-search/${queued.id}/resume`,
+        { method: "POST" },
+        userB,
+      ),
+      jobCtx(queued.id),
+    );
+    expect(deniedResume.status).toBe(404);
+    expect(getStrategySearchJobApi(queued.id).status).toBe("paused");
+  });
+
+  it("enforces owner access on REST pause and delegates the approved state transition to the shared service", async () => {
+    const running = await createOwnedJob(userA);
+    const store = { rootDir: path.join(tmp, "strategy-search") };
+    markSearchJobRunning(running.id, store);
+
+    const pauseRequest = (actor: Authed) => request(
+      `http://localhost/api/rextora/strategy-search/${running.id}/pause`,
+      { method: "POST" },
+      actor,
+    );
+    const denied = await pauseJob(pauseRequest(userB), jobCtx(running.id));
+    expect(denied.status).toBe(404);
+    expect(getStrategySearchJobApi(running.id).status).toBe("running");
+
+    const accepted = await pauseJob(pauseRequest(userA), jobCtx(running.id));
+    expect(accepted.status).toBe(200);
+    expect(getStrategySearchJobApi(running.id)).toMatchObject({
+      ownerUserId: userA.userId,
+      status: "pause_requested",
+    });
+  });
+
+  it("denies cross-owner start before acquiring execution ownership or changing the queued job", async () => {
+    const job = await createOwnedJob(userA);
+    const store = { rootDir: path.join(tmp, "strategy-search") };
+
+    const deniedStart = await startJob(
+      request(
+        `http://localhost/api/rextora/strategy-search/${job.id}/start`,
+        { method: "POST" },
+        userB,
+      ),
+      jobCtx(job.id),
+    );
+
+    expect(deniedStart.status).toBe(404);
+    expect((await jsonOf(deniedStart)).code).toBe("JOB_NOT_FOUND");
+    expect(getStrategySearchJobApi(job.id).status).toBe("queued");
+    expect(getJobExecutionOwnership(job.id, store)).toBeNull();
+  });
+
   it("D-G. userB cannot read results, trials, best, report/export/compare sources", async () => {
     const job = await createOwnedJob(userA);
     const paths = [
@@ -287,6 +395,83 @@ describe("strategy search object authorization", () => {
       );
       expect(res.status).toBe(404);
     }
+  });
+
+  it("holds independent-validation read/write within the owning search and research permission", async () => {
+    const holdoutTo = Date.UTC(2024, 0, 12, 23, 45);
+    const create = await createJob(
+      request(
+        "http://localhost/api/rextora/strategy-search",
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "Idempotency-Key": `object-auth-holdout-${randomUUID()}`,
+          },
+          body: JSON.stringify(validCreateBody({
+            heldOutValidationWindow: {
+              fromOpenTime: Date.UTC(2024, 0, 11),
+              toOpenTime: holdoutTo,
+            },
+            dataRef: {
+              source: "binance_historical",
+              availableFrom: FROM,
+              availableTo: holdoutTo,
+            },
+          })),
+        },
+        userA,
+      ),
+    );
+    expect(create.status).toBe(201);
+    const job = (await jsonOf(create)).data as { id: string };
+
+    const ownRead = await getHeldOutValidation(
+      request(`http://localhost/api/rextora/strategy-search/${job.id}/held-out-validation`, {}, userA),
+      jobCtx(job.id),
+    );
+    expect(ownRead.status).toBe(200);
+    expect((await jsonOf(ownRead)).data).toMatchObject({
+      reservation: { symbols: ["BTCUSDT"], timeframe: "15m" },
+      result: null,
+    });
+
+    const foreignRead = await getHeldOutValidation(
+      request(`http://localhost/api/rextora/strategy-search/${job.id}/held-out-validation`, {}, userB),
+      jobCtx(job.id),
+    );
+    expect(foreignRead.status).toBe(404);
+
+    const foreignWrite = await runHeldOutValidation(
+      request(
+        `http://localhost/api/rextora/strategy-search/${job.id}/held-out-validation`,
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "Idempotency-Key": `object-auth-forged-owner-${randomUUID()}`,
+          },
+          body: JSON.stringify({ candidateId: "not-owned", iteration: 0 }),
+        },
+        userB,
+      ),
+      jobCtx(job.id),
+    );
+    expect(foreignWrite.status).toBe(404);
+
+    const ownWriteBeforeCompletion = await runHeldOutValidation(
+      request(
+        `http://localhost/api/rextora/strategy-search/${job.id}/held-out-validation`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ candidateId: "not-yet-qualified", iteration: 0 }),
+        },
+        userA,
+      ),
+      jobCtx(job.id),
+    );
+    expect(ownWriteBeforeCompletion.status).toBe(409);
   });
 
   it("H-I. userB cannot delete or promote userA job", async () => {
@@ -603,5 +788,73 @@ describe("strategy search object authorization", () => {
     expect(
       classifyOwnedResourceAccess(userB.userId, { ownerUserId: userA.userId }),
     ).toBe("denied");
+  });
+
+  it("R. archive and restore HTTP routes preserve owner isolation and fresh list state", async () => {
+    const job = await createOwnedJob(userA);
+    const store = { rootDir: path.join(tmp, "strategy-search") };
+    markSearchJobRunning(job.id, store);
+    markSearchJobCompleted(job.id, store);
+
+    const archiveRequest = (actor: Authed) => request(
+      `http://localhost/api/rextora/strategy-search/${job.id}/archive`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ reason: "route-regression" }),
+      },
+      actor,
+    );
+    const restoreRequest = (actor: Authed) => request(
+      `http://localhost/api/rextora/strategy-search/${job.id}/restore`,
+      { method: "POST" },
+      actor,
+    );
+
+    expect((await archiveJob(archiveRequest(userB), jobCtx(job.id))).status).toBe(404);
+    const afterDeniedAttempts = await listJobs(request(
+      "http://localhost/api/rextora/strategy-search?limit=50",
+      {},
+      userA,
+    ));
+    expect((await jsonOf(afterDeniedAttempts)).data)
+      .toEqual(expect.arrayContaining([expect.objectContaining({ id: job.id, isArchived: false })]));
+
+    expect((await archiveJob(archiveRequest(userA), jobCtx(job.id))).status).toBe(200);
+    expect((await restoreJob(restoreRequest(userB), jobCtx(job.id))).status).toBe(404);
+    const archivedList = await listJobs(request(
+      "http://localhost/api/rextora/strategy-search?limit=50&archivedOnly=true",
+      {},
+      userA,
+    ));
+    expect((await jsonOf(archivedList)).data)
+      .toEqual(expect.arrayContaining([expect.objectContaining({ id: job.id, isArchived: true })]));
+
+    expect((await restoreJob(restoreRequest(userA), jobCtx(job.id))).status).toBe(200);
+    const freshVisibleList = await listJobs(request(
+      "http://localhost/api/rextora/strategy-search?limit=50",
+      {},
+      userA,
+    ));
+    expect((await jsonOf(freshVisibleList)).data)
+      .toEqual(expect.arrayContaining([expect.objectContaining({ id: job.id, isArchived: false })]));
+  });
+
+  it("S. archive HTTP route refuses an active job without hiding it", async () => {
+    const job = await createOwnedJob(userA);
+    markSearchJobRunning(job.id, { rootDir: path.join(tmp, "strategy-search") });
+    const response = await archiveJob(request(
+      `http://localhost/api/rextora/strategy-search/${job.id}/archive`,
+      { method: "POST" },
+      userA,
+    ), jobCtx(job.id));
+    expect(response.status).toBe(409);
+    const visible = await listJobs(request(
+      "http://localhost/api/rextora/strategy-search?limit=50",
+      {},
+      userA,
+    ));
+    expect((await jsonOf(visible)).data)
+      .toEqual(expect.arrayContaining([expect.objectContaining({ id: job.id, isArchived: false })]));
   });
 });

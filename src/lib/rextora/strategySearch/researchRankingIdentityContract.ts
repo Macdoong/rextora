@@ -496,7 +496,8 @@ export function getChampionPolicy() {
       bestCandidate: "checkpoint.bestCandidate — single slot, any family",
       bestPassedCandidate: "checkpoint.bestPassedCandidate — single slot, passed only",
       top10: "researchTop10.selectResearchTop10 — one list, paramsHash identity",
-      finalRecommendation: "researchResultsSummary / researchTop10 최종 추천 via compositeScore",
+      finalRecommendation:
+        "researchResultsSummary uses bestFinalRecommendableCandidate backed by persisted final Search evidence; it is not held-out/Walk-forward validation or AI recommendation",
       promoteFromSearch: "explicit jobId+iteration; not auto from champion",
     },
     options: {
@@ -509,7 +510,7 @@ export function getChampionPolicy() {
       "B — one champion per rankingCompatibilityGroup; no implicit global champion before arithmetic parity",
     GLOBAL_CHAMPION_ALLOWED_BEFORE_PARITY: "NO" as const,
     groupChampionRule:
-      "Each rankingCompatibilityGroup keeps its own bestCandidate / bestPassedCandidate / 최종 추천. Operator may promote any Final PASS in a group (RANK-D UX).",
+      "Each rankingCompatibilityGroup keeps bestCandidate, bestPassedCandidate (configured Search-gate champion), and bestFinalRecommendableCandidate (strict final Search evidence) separately. The latter is not held-out/Walk-forward validation or an AI recommendation. Operator promotion remains explicit.",
   };
 }
 

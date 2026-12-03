@@ -34,16 +34,16 @@ export function CompletedInsightTiles(props: {
               data-testid="ss-insight-reason"
             >
               <span className="ss-completed-insight-tiles__accent" aria-hidden="true" />
-              <h4 className="ss-completed-type-card-title">추천 이유</h4>
-              <p className="ss-completed-type-body">✓ 검증 기준 통과</p>
-              <p className="ss-completed-type-body">✓ 최종 추천 후보</p>
+              <h4 className="ss-completed-type-card-title">탐색 기준 근거</h4>
+              <p className="ss-completed-type-body">✓ 현재 탐색 게이트 통과</p>
+              <p className="ss-completed-type-body">독립 OOS·워크포워드 검증 전 추천 보류</p>
             </article>
             <article
               className="ss-completed-insight-tiles__tile ss-completed-insight-tiles__tile--perf"
               data-testid="ss-insight-performance"
             >
               <span className="ss-completed-insight-tiles__accent" aria-hidden="true" />
-              <h4 className="ss-completed-type-card-title">성과</h4>
+              <h4 className="ss-completed-type-card-title">탐색 구간 성과</h4>
               <p className="ss-completed-type-metric" data-testid="ss-briefing-chip-return">
                 {formatSignedReturnPct(r.netReturn)}
               </p>
@@ -53,7 +53,7 @@ export function CompletedInsightTiles(props: {
               data-testid="ss-insight-risk"
             >
               <span className="ss-completed-insight-tiles__accent" aria-hidden="true" />
-              <h4 className="ss-completed-type-card-title">핵심 위험</h4>
+              <h4 className="ss-completed-type-card-title">탐색 구간 핵심 위험</h4>
               <p className="ss-completed-type-body">
                 최대 낙폭{" "}
                 {r.maxDrawdown != null ? formatMddAbsPct(r.maxDrawdown) : "—"}
@@ -65,13 +65,13 @@ export function CompletedInsightTiles(props: {
             >
               <span className="ss-completed-insight-tiles__accent" aria-hidden="true" />
               <h4 className="ss-completed-type-card-title">주의</h4>
-              <p className="ss-completed-type-body">과거 검증 결과</p>
-              <p className="ss-completed-type-body">미래 성과 보장 아님</p>
+              <p className="ss-completed-type-body">독립 OOS·워크포워드 미확인</p>
+              <p className="ss-completed-type-body">Paper 승인·미래 성과 보장 아님</p>
             </article>
           </>
         ) : (
           <article className="ss-completed-insight-tiles__tile ss-completed-insight-tiles__tile--empty">
-            <p className="ss-completed-type-body">추천 후보가 없어 인사이트가 제한적입니다.</p>
+            <p className="ss-completed-type-body">탐색 게이트 통과 후보가 없어 인사이트가 제한적입니다.</p>
           </article>
         )}
       </div>

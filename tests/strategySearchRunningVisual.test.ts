@@ -24,6 +24,27 @@ function read(rel: string): string {
   return fs.readFileSync(path.join(ROOT, rel), "utf8");
 }
 
+function mediaBlocks(css: string, query: string): string[] {
+  const blocks: string[] = [];
+  let from = 0;
+  while (true) {
+    const start = css.indexOf(`@media ${query}`, from);
+    if (start < 0) break;
+    const open = css.indexOf("{", start);
+    if (open < 0) break;
+    let depth = 0;
+    let end = open;
+    for (; end < css.length; end += 1) {
+      if (css[end] === "{") depth += 1;
+      if (css[end] === "}") depth -= 1;
+      if (depth === 0) break;
+    }
+    blocks.push(css.slice(start, end + 1));
+    from = end + 1;
+  }
+  return blocks;
+}
+
 describe("Strategy Search running visualization v2", () => {
   it("A: running page renders StrategySearchRunningVisual as primary activity panel", () => {
     const workbench = read(
@@ -168,9 +189,7 @@ describe("Strategy Search running visualization v2", () => {
 
   it("P: reduced-motion contract remains present", () => {
     const css = read("components/rextora/v3/strategy-search.css");
-    const reduced = css.slice(
-      css.lastIndexOf("@media (prefers-reduced-motion: reduce)"),
-    );
+    const reduced = mediaBlocks(css, "(prefers-reduced-motion: reduce)").join("\n");
     expect(reduced).toContain(".ss-run-particle");
     expect(reduced).toContain("animation: none !important");
     expect(reduced).toContain(".ss-run-sweep");
@@ -239,7 +258,8 @@ describe("Strategy Search running visualization v2", () => {
     expect(visual).toContain('data-testid="ss-running-activity-feed"');
     expect(visual).toContain('data-feed-priority="secondary"');
     expect(visual).toContain("평가 통과");
-    expect(visual).toContain("최종 적격");
+    expect(visual).toContain("탐색 적격");
+    expect(visual).not.toContain("최종 적격");
     expect(visual).toContain("formatActivityEventLineKo");
     expect(visual).not.toMatch(/거의 완료/);
     expect(visual).not.toMatch(/남음/);

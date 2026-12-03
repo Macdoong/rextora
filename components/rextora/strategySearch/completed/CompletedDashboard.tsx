@@ -19,6 +19,8 @@ import { CompletedRegisterSection } from "./CompletedRegisterSection";
 import { CompletedGroupRankingCta } from "./CompletedGroupRankingCta";
 import { buildCompletedDashboardViewModel } from "./completedViewModel";
 import type { StrategySearchTrialsPage } from "../types";
+import { HeldOutValidationPanel } from "./HeldOutValidationPanel";
+import { CompletedCscvEvidence } from "./CompletedCscvEvidence";
 
 export function CompletedDashboard(props: {
   job: StrategySearchJobDetail;
@@ -58,7 +60,11 @@ export function CompletedDashboard(props: {
     >
       <CompletedHero model={model} />
       <CompletedAskAiAction />
+      <p className="ss-completed-type-helper" data-testid="ss-completed-recommendation-scope">
+        아래 통과 표시는 현재 탐색의 내부 게이트 결과입니다. 독립 OOS·워크포워드·시장 국면 검증 전에는 AI 추천이나 Paper 승인 자격을 뜻하지 않습니다.
+      </p>
       <CompletedAnalysisContextCard model={model} />
+      <CompletedCscvEvidence evidence={summary?.cscvEvidence} />
       <CompletedKpiStrip model={model} />
       <CompletedSummaryRow model={model} />
       <CompletedRecommendationBriefingRow model={model} />
@@ -66,6 +72,9 @@ export function CompletedDashboard(props: {
       <CompletedInsightTiles model={model} />
       <CompletedCandidateVisualComparison model={model} />
       <CompletedGroupRankingCta model={model} job={props.job} />
+      {props.job.heldOutValidationReserved ? (
+        <HeldOutValidationPanel job={props.job} candidates={summary?.top10 ?? []} />
+      ) : null}
 
       <div
         className="ss-completed-actions ss-completed-actions--hierarchy"

@@ -16,6 +16,7 @@ import {
   RESEARCH_TOP10_LIMIT,
   selectResearchTop10,
   buildAndPersistResearchTop10,
+  buildResearchScopeKey,
   getResearchTop10,
 } from "@/src/lib/rextora/strategySearch/researchTop10";
 import type { ResearchResultCard } from "@/src/lib/rextora/strategySearch/researchResultsSummary";
@@ -106,6 +107,78 @@ describe("applied settings terminology", () => {
 });
 
 describe("selectResearchTop10", () => {
+  it("uses the same group's persisted objective value for final recommendation ranking", () => {
+    const objectiveWinner = card({
+      paramsHash: "return_objective_winner",
+      iteration: 1,
+      rankingObjective: "maximize_total_return",
+      rankingValue: 0.45,
+      rankingCompatibilityGroup: "safe_execution_price_v1",
+      netReturn: 0.1,
+      score: 0.2,
+    });
+    const compositeWinner = card({
+      paramsHash: "composite_winner",
+      iteration: 2,
+      rankingObjective: "maximize_total_return",
+      rankingValue: 0.25,
+      rankingCompatibilityGroup: "safe_execution_price_v1",
+      netReturn: 0.8,
+      score: 0.9,
+    });
+
+    const top = selectResearchTop10([compositeWinner, objectiveWinner]);
+    expect(top.find((candidate) => candidate.roles.includes("최종 추천"))?.paramsHash)
+      .toBe("return_objective_winner");
+  });
+
+  it("does not compare Top-10 history across different explicit ranking objectives", () => {
+    const base = {
+      symbol: "BTCUSDT",
+      timeframe: "15m",
+      qualificationProfile: "balanced",
+      depthProfile: "standard",
+    };
+    expect(buildResearchScopeKey(base)).toBe(
+      buildResearchScopeKey({ ...base, rankingObjective: "balanced_composite" }),
+    );
+    expect(buildResearchScopeKey({ ...base, rankingObjective: "maximize_total_return" }))
+      .not.toBe(buildResearchScopeKey({ ...base, rankingObjective: "minimize_max_drawdown" }));
+  });
+
+  it("does not publish a global objective Top-10 across incompatible execution groups", () => {
+    const top = selectResearchTop10([
+      card({
+        paramsHash: "group_a",
+        iteration: 1,
+        rankingObjective: "maximize_total_return",
+        rankingValue: 0.4,
+        rankingCompatibilityGroup: "execution_a",
+      }),
+      card({
+        paramsHash: "group_b",
+        iteration: 2,
+        rankingObjective: "maximize_total_return",
+        rankingValue: 0.6,
+        rankingCompatibilityGroup: "execution_b",
+      }),
+    ]);
+    expect(top).toEqual([]);
+  });
+
+  it("fails closed when explicit objective candidates lack a compatibility group", () => {
+    const top = selectResearchTop10([
+      card({
+        paramsHash: "unknown_group",
+        iteration: 1,
+        rankingObjective: "maximize_total_return",
+        rankingValue: 0.4,
+        rankingCompatibilityGroup: null,
+      }),
+    ]);
+    expect(top).toEqual([]);
+  });
+
   it("caps at 10 unique identities and includes role strategies without duplication", () => {
     const reps = Array.from({ length: 20 }, (_, i) =>
       card({

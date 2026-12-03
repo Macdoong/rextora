@@ -65,7 +65,7 @@ export function inspectStaleTerminalRecoveryCandidate(
     !isVerifiedTerminalStaleEvidence({
       status: job.status,
       completionReason,
-      executionActive: isSearchJobExecutionActive(job.id),
+      executionActive: isSearchJobExecutionActive(job.id, store),
       ownershipActive: isJobExecutionOwnedOnDisk(job.id, store),
       cancelRequestedAt: job.cancelRequestedAt ?? null,
       pausedAtMs: plan?.pausedAtMs ?? null,

@@ -27,11 +27,13 @@ import {
   canonicalSafeSourcePath,
 } from "./helpers/isolatedStrategyStore";
 import { createSearchJob, saveSearchTrial } from "../src/lib/rextora/strategySearch/jobStore";
+import { saveJobExecutionProfile } from "../src/lib/rextora/strategySearch/jobExecutionProfile";
 import {
   createEmptySearchPlan,
   saveSearchPlan,
 } from "../src/lib/rextora/strategySearch/searchPlan";
 import { buildResearchResultsSummary } from "../src/lib/rextora/strategySearch/researchResultsSummary";
+import { makePersistedJitterIdentity } from "./helpers/persistedJitterIdentity";
 
 import type { StrategySearchTrial } from "../src/lib/rextora/strategySearch/types";
 
@@ -170,7 +172,31 @@ describe("research display helpers", () => {
       resolveReviewStage({
         recommendable: true,
         stressPassed: true,
+        jitterPassed: false,
+      }),
+    ).toBe("기본 검토 가능");
+    expect(
+      resolveReviewStage({
+        recommendable: true,
+        stressPassed: true,
         jitterPassed: true,
+        jitterRequired: true,
+      }),
+    ).toBe("최종 추천 가능");
+    expect(
+      resolveReviewStage({
+        recommendable: true,
+        stressPassed: true,
+        jitterPassed: null,
+        jitterRequired: true,
+      }),
+    ).toBe("기본 검토 가능");
+    expect(
+      resolveReviewStage({
+        recommendable: true,
+        stressPassed: true,
+        jitterPassed: null,
+        jitterRequired: false,
       }),
     ).toBe("최종 추천 가능");
     expect(
@@ -328,10 +354,19 @@ describe("summary enrichment + SAFE isolation", () => {
       trades?: number;
       totalCost?: number | null;
       stressPassed?: boolean;
+      jitterPassed?: boolean;
       withRobustness?: boolean;
     },
   ): StrategySearchTrial {
     const robust = opts.withRobustness !== false;
+    const jitterIdentity = robust
+      ? makePersistedJitterIdentity({
+          paramsHash: opts.paramsHash,
+          sampleCount: 1,
+          minimumPassRate: 0.5,
+          maximumScoreDropRatio: 0.35,
+        })
+      : {};
     return {
       jobId,
       iteration,
@@ -356,7 +391,10 @@ describe("summary enrichment + SAFE isolation", () => {
       costStressResults: robust
         ? [{ passed: opts.stressPassed !== false, multiplier: 1.5 }]
         : [],
-      jitterResults: robust ? [{ passed: true, sample: 1 }] : [],
+      jitterResults: robust
+        ? [{ sampleIndex: 0, paramsHash: `jitter-${opts.paramsHash}`, passed: opts.jitterPassed !== false, score: opts.totalReturn, sample: 1 }]
+        : [],
+      ...jitterIdentity,
       durationMs: 10,
       createdAt: new Date().toISOString(),
     };
@@ -409,8 +447,17 @@ describe("summary enrichment + SAFE isolation", () => {
           negativeMonthWeight: 0.1,
           consistencyWeight: 0.1,
         },
-        costStressScenarios: [],
-        jitterConfig: {
+        costStressScenarios: [{
+          id: "stress-1",
+          label: "Stress",
+          requiredForPass: true,
+          feeMultiplier: 1.5,
+          slippageMultiplier: 1.5,
+          fundingMultiplier: 1,
+          spreadMultiplier: 1,
+          costGuardKMultiplier: 1,
+        }],
+        jitter: {
           enabled: true,
           sampleCount: 1,
           mutationScale: 0.1,
@@ -427,6 +474,48 @@ describe("summary enrichment + SAFE isolation", () => {
       },
       store,
     );
+    saveJobExecutionProfile(job.id, {
+      version: 1,
+      balance: 10_000,
+      baseCostConfig: {
+        feeRate: 0.0004,
+        slippageRate: 0.0002,
+        fundingRate: 0,
+        applyFunding: false,
+        applySpread: false,
+        spreadRate: 0,
+      },
+      passPolicy: { thresholds: {} },
+      scoreWeights: {
+        returnWeight: 1,
+        mddWeight: 1,
+        profitFactorWeight: 0.25,
+        winRateWeight: 0.25,
+        tradeAdequacyWeight: 0.25,
+        negativeMonthWeight: 0.1,
+        consistencyWeight: 0.1,
+      },
+      costStressScenarios: [{
+        id: "stress-1",
+        label: "Stress",
+        requiredForPass: true,
+        feeMultiplier: 1.5,
+        slippageMultiplier: 1.5,
+        fundingMultiplier: 1,
+        spreadMultiplier: 1,
+        costGuardKMultiplier: 1,
+      }],
+      jitterConfig: {
+        enabled: true,
+        sampleCount: 1,
+        mutationScale: 0.1,
+        seed: 1,
+        minimumPassRate: 0,
+        maximumScoreDropRatio: 1,
+        parameterRanges: [],
+      },
+      dataRef: { source: "binance_historical", availableFrom: 0, availableTo: 1 },
+    }, store);
     const plan = createEmptySearchPlan({
       searchName: "rux",
       depthProfile: "standard",
@@ -459,11 +548,21 @@ describe("summary enrichment + SAFE isolation", () => {
       trades: 12,
       totalCost: null,
       stressPassed: false,
+      jitterPassed: false,
     });
     (t1.params as Record<string, unknown>).confirm_bull = true;
+    t1.costStressResults = [{
+      scenarioId: "stress-1",
+      requiredForPass: true,
+      feeMultiplier: 1.5,
+      slippageMultiplier: 1.5,
+      fundingMultiplier: 1,
+      spreadMultiplier: 1,
+      costGuardKMultiplier: 1,
+      passed: false,
+    }];
     saveSearchTrial(t1, store);
-    saveSearchTrial(
-      makeTrial(job.id, 2, {
+    const passingTrial = makeTrial(job.id, 2, {
         paramsHash: "dd44ee55ff66",
         params: {
           ema_fast: 20,
@@ -480,11 +579,24 @@ describe("summary enrichment + SAFE isolation", () => {
         trades: 40,
         totalCost: 9.5,
         stressPassed: true,
-      }),
-      store,
-    );
+      });
+    passingTrial.costStressResults = [{
+      scenarioId: "stress-1",
+      requiredForPass: true,
+      feeMultiplier: 1.5,
+      slippageMultiplier: 1.5,
+      fundingMultiplier: 1,
+      spreadMultiplier: 1,
+      costGuardKMultiplier: 1,
+      passed: true,
+    }];
+    saveSearchTrial(passingTrial, store);
 
     const summary = buildResearchResultsSummary(job.id, store);
+    expect(summary.counts.stageStabilityPassed).toBe(1);
+    expect(summary.counts.stageOverfitOk).toBe(1);
+    expect(summary.representatives.find((card) => card.paramsHash === "aa11bb22cc33")?.robustnessStatus)
+      .toBe("비용 스트레스 미통과");
     expect(summary.representatives.length).toBeGreaterThanOrEqual(2);
     expect(
       summary.representatives.every(
@@ -510,17 +622,201 @@ describe("summary enrichment + SAFE isolation", () => {
     expect(withCost?.totalCost).toBe(9.5);
     expect(withCost?.finalRecommendable).toBe(true);
 
+    const legacyJitterTrial = makeTrial(job.id, 3, {
+      paramsHash: "legacy-jitter-hash",
+      params: {
+        ema_fast: 70,
+        ema_mid: 160,
+        ema_slow: 300,
+        rsi_period: 5,
+        sl_atr_mult: 5,
+        tp_atr_mult: 1,
+        vol_ratio_min: 3,
+        pullback_max_dist: 0.2,
+      },
+      totalReturn: 0.18,
+      mdd: -0.06,
+      trades: 24,
+      totalCost: 7.2,
+      stressPassed: true,
+    });
+    legacyJitterTrial.researchEvaluationIdentity = undefined;
+    legacyJitterTrial.researchEvaluationHash = undefined;
+    legacyJitterTrial.jitterResults = [{ passed: true, score: 0.18 }];
+    plan.qualifiedHashes = [...plan.qualifiedHashes, legacyJitterTrial.paramsHash];
+    plan.uniqueEvaluatedCount += 1;
+    saveSearchPlan(job.id, plan, store);
+    saveSearchTrial(legacyJitterTrial, store);
+
+    const legacySummary = buildResearchResultsSummary(job.id, store);
+    const legacyJitterCard = legacySummary.representatives.find(
+      (card) => card.paramsHash === "legacy-jitter-hash",
+    );
+    expect(legacyJitterCard).toMatchObject({
+      jitterPassed: null,
+      finalRecommendable: false,
+      eligibilityStatus: "추가 검증 필요",
+      robustnessStatus: "파라미터 민감도 검증 대기",
+    });
+    expect(legacyJitterCard?.roles).not.toContain("최종 추천");
+    expect(legacySummary.counts.stageFinalRecommendable).toBe(1);
+    expect(legacySummary.counts.stageOverfitOk).toBe(1);
+    expect(legacySummary.rankingGroups?.every(
+      (group) => group.bestPassedCandidate?.paramsHash !== "legacy-jitter-hash",
+    )).toBe(true);
+
     const lowSample = summary.representatives.find(
       (r) => r.paramsHash === "aa11bb22cc33",
     );
     expect(lowSample?.sampleConfidence).toBe("표본 보통");
-    expect(lowSample?.eligibilityStatus).toBe("기본 검토 가능");
+    expect(lowSample?.eligibilityStatus).toBe("추가 검증 필요");
 
     if (summary.topProfit) {
       expect(summary.topProfit.roles).toContain("TOP 수익");
     }
     expect(summary.backtestRecommendations.length).toBeLessThanOrEqual(10);
     expect(hashFile(canonicalSafeSourcePath())).toBe(beforeSafe);
+  });
+
+  it("does not label cost-stress-only evidence as trading stability", () => {
+    const store = makeRoot();
+    const isolated = installIsolatedStrategyStore();
+    cleanups.push(isolated.cleanup);
+    const job = createSearchJob(
+      {
+        searchVersion: "1",
+        strategyTemplateId: "rux",
+        symbols: ["BTCUSDT"],
+        timeframe: "15m",
+        dataVersion: "v1",
+        seed: 7,
+        generatorType: "random",
+        maxIterations: 1,
+        parameterRanges: [
+          { key: "ema_fast", min: 8, max: 40, step: 1, valueType: "integer" },
+        ],
+        evaluationWindows: [
+          { id: "w1", label: "w1", fromOpenTime: 0, toOpenTime: 1, requiredForPass: true },
+        ],
+        balance: 10_000,
+        baseCostConfig: {
+          feeRate: 0.0004,
+          slippageRate: 0.0002,
+          fundingRate: 0,
+          applyFunding: false,
+          applySpread: false,
+          spreadRate: 0,
+        },
+        passPolicy: { thresholds: {} },
+        scoreWeights: {
+          returnWeight: 1,
+          mddWeight: 1,
+          profitFactorWeight: 0.25,
+          winRateWeight: 0.25,
+          tradeAdequacyWeight: 0.25,
+          negativeMonthWeight: 0.1,
+          consistencyWeight: 0.1,
+        },
+        costStressScenarios: [{
+          id: "stress-1",
+          label: "Stress",
+          requiredForPass: true,
+          feeMultiplier: 1.5,
+          slippageMultiplier: 1.5,
+          fundingMultiplier: 1,
+          spreadMultiplier: 1,
+          costGuardKMultiplier: 1,
+        }],
+        jitter: {
+          enabled: false,
+          sampleCount: 1,
+          mutationScale: 0.1,
+          seed: 7,
+          minimumPassRate: 0.5,
+          maximumScoreDropRatio: 0.35,
+          parameterRanges: [],
+        },
+        dataRef: { source: "binance_historical", availableFrom: 0, availableTo: 1 },
+      },
+      store,
+    );
+    saveJobExecutionProfile(job.id, {
+      version: 1,
+      balance: 10_000,
+      baseCostConfig: {
+        feeRate: 0.0004,
+        slippageRate: 0.0002,
+        fundingRate: 0,
+        applyFunding: false,
+        applySpread: false,
+        spreadRate: 0,
+      },
+      passPolicy: { thresholds: {} },
+      scoreWeights: {
+        returnWeight: 1,
+        mddWeight: 1,
+        profitFactorWeight: 0.25,
+        winRateWeight: 0.25,
+        tradeAdequacyWeight: 0.25,
+        negativeMonthWeight: 0.1,
+        consistencyWeight: 0.1,
+      },
+      costStressScenarios: [{
+        id: "stress-1",
+        label: "Stress",
+        requiredForPass: true,
+        feeMultiplier: 1.5,
+        slippageMultiplier: 1.5,
+        fundingMultiplier: 1,
+        spreadMultiplier: 1,
+        costGuardKMultiplier: 1,
+      }],
+      jitterConfig: {
+        enabled: false,
+        sampleCount: 1,
+        mutationScale: 0.1,
+        seed: 7,
+        minimumPassRate: 0.5,
+        maximumScoreDropRatio: 0.35,
+        parameterRanges: [],
+      },
+      dataRef: { source: "binance_historical", availableFrom: 0, availableTo: 1 },
+    }, store);
+    const trial = makeTrial(job.id, 1, {
+      paramsHash: "cost-only-robustness",
+      params: { ema_fast: 18, ema_mid: 48, ema_slow: 96, rsi_period: 14 },
+      totalReturn: 0.12,
+      mdd: -0.04,
+      trades: 40,
+      stressPassed: true,
+      withRobustness: false,
+    });
+    trial.costStressResults = [{
+      scenarioId: "stress-1",
+      requiredForPass: true,
+      feeMultiplier: 1.5,
+      slippageMultiplier: 1.5,
+      fundingMultiplier: 1,
+      spreadMultiplier: 1,
+      costGuardKMultiplier: 1,
+      passed: true,
+    }];
+    saveSearchTrial(trial, store);
+
+    const summary = buildResearchResultsSummary(job.id, store);
+    expect(summary.representatives[0]).toMatchObject({
+      stressPassed: true,
+      jitterPassed: null,
+      robustnessStatus: "비용 스트레스 통과 · 민감도 미실행",
+    });
+    expect(summary.representatives[0]?.robustnessStatus).not.toBe("거래 안정성 통과");
+    expect(summary.counts.stageOverfitOk).toBe(0);
+    expect(summary.selectionSummary.overfittingNote)
+      .toBe("최종 추천 자격을 충족한 후보가 없습니다. 상세한 미충족 기준을 확인하세요.");
+    expect(summary.selectionSummary.whyExcluded.join(" "))
+      .toContain("필수 수익·위험·비용·안정성 기준 충족을 확인하지 못해");
+    expect(summary.selectionSummary.whyExcluded.join(" "))
+      .not.toContain("과거 데이터 편중 증거 부족");
   });
 });
 
@@ -534,11 +830,11 @@ describe("UI source contracts", () => {
       "utf8",
     );
     expect(src).toContain("results-top10");
-    expect(src).toContain("summary.top10");
+    expect(src).toContain("resolvedSummary.top10");
     expect(src).toContain("top10-rank-changes");
     expect(src).toContain("top10RankChanges");
     expect(src).toContain('data-testid="results-raw-candidates"');
-    expect(src).toContain("전체 원본 후보 보기");
+    expect(src).toContain("전체 후보 보기");
     expect(src).toContain("current-research-stage-counts");
     expect(src).toContain("stageBasicQualified");
     expect(src).toContain("pageSize");
@@ -558,8 +854,8 @@ describe("UI source contracts", () => {
     expect(src).toContain("results-section-nav");
     expect(src).toContain("results-section-outcome");
     expect(src).toContain("results-section-top10");
-    expect(src).toContain("results-section-final-recommendation");
-    expect(src).toContain("results-section-top3");
+    expect(src).not.toContain("results-section-final-recommendation");
+    expect(src).not.toContain('id="results-section-top3"');
     expect(src).toContain("results-raw-candidates");
     expect(src).toContain("results-storage-summary");
     expect(src).toContain("deletion-impact");

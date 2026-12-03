@@ -699,9 +699,13 @@ describe("P3-A5.2 SAFE execution-price slippage", () => {
 
   it("39. condition-builder arithmetic unchanged", () => {
     const src = source("src/lib/rextora/strategy/conditionBacktest.ts");
+    const settlement = source(
+      "src/lib/rextora/strategy/conditionBuilderSettlement.ts",
+    );
     expect(src).not.toContain("applyAdverseSlippage");
     expect(src).not.toContain("executionSlippage");
-    expect(src).toContain("const slipPct = input.slippageRate * 2");
+    expect(src).toContain("settleConditionBuilderTrade");
+    expect(settlement).toContain("const slippageFraction = input.slippageRate * 2");
   });
 
   it("40. production records unchanged", () => {

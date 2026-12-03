@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { StrategySearchOperatorFormState } from "../formDefaults";
 import type { FormFieldError } from "../formValidation";
 import {
@@ -34,11 +34,6 @@ export function useStrategySearchGuidedSetup(
   >(() => new Set());
   const [stepErrors, setStepErrors] = useState<FormFieldError[]>([]);
   const prevFormRef = useRef(form);
-  const visitedRef = useRef(visited);
-  const completedRef = useRef(completed);
-  visitedRef.current = visited;
-  completedRef.current = completed;
-  const headingRef = useRef<HTMLHeadingElement | null>(null);
 
   useEffect(() => {
     const prev = prevFormRef.current;
@@ -46,8 +41,8 @@ export function useStrategySearchGuidedSetup(
     const invalidated = detectDependencyInvalidatedSteps(prev, form);
     if (invalidated.length > 0) {
       const forReview = filterInvalidatedForNeedsReview(invalidated, {
-        visited: visitedRef.current,
-        completed: completedRef.current,
+        visited,
+        completed,
       });
       if (forReview.length > 0) {
         setNeedsReview((nr) => {
@@ -65,14 +60,12 @@ export function useStrategySearchGuidedSetup(
       });
     }
     prevFormRef.current = form;
-  }, [form]);
+  }, [form, visited, completed]);
 
-  const uiOpts = {
-    currentStepId,
-    visited,
-    completed,
-    needsReview,
-  };
+  const uiOpts = useMemo(
+    () => ({ currentStepId, visited, completed, needsReview }),
+    [currentStepId, visited, completed, needsReview],
+  );
 
   const stepStates: Record<StrategySearchSetupStepId, StrategySearchStepUiState> =
     {} as Record<StrategySearchSetupStepId, StrategySearchStepUiState>;
@@ -82,9 +75,9 @@ export function useStrategySearchGuidedSetup(
 
   const summaries = buildStepCompactSummaries(form);
 
-  const focusHeading = useCallback(() => {
+  const focusHeading = useCallback((stepId: StrategySearchSetupStepId) => {
     window.requestAnimationFrame(() => {
-      headingRef.current?.focus();
+      document.getElementById(`ss-guided-heading-${stepId}`)?.focus();
     });
   }, []);
 
@@ -94,7 +87,7 @@ export function useStrategySearchGuidedSetup(
       setCurrentStepId(stepId);
       setVisited((v) => new Set(v).add(stepId));
       setStepErrors([]);
-      focusHeading();
+      focusHeading(stepId);
       return true;
     },
     [uiOpts, focusHeading],
@@ -129,7 +122,7 @@ export function useStrategySearchGuidedSetup(
     setCurrentStepId(nextStep);
     setVisited((v) => new Set(v).add(nextStep));
     setStepErrors([]);
-    focusHeading();
+    focusHeading(nextStep);
     return true;
   }, [currentStepId, form, focusHeading]);
 
@@ -140,7 +133,7 @@ export function useStrategySearchGuidedSetup(
     setCurrentStepId(prevStep);
     setVisited((v) => new Set(v).add(prevStep));
     setStepErrors([]);
-    focusHeading();
+    focusHeading(prevStep);
     return true;
   }, [currentStepId, focusHeading]);
 
@@ -169,7 +162,6 @@ export function useStrategySearchGuidedSetup(
     stepStates,
     stepErrors,
     summaries,
-    headingRef,
     goToStep,
     goNext,
     goPrevious,

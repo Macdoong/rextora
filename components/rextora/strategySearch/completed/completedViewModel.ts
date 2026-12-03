@@ -5,6 +5,7 @@
 
 import { hasAuthoritativeRankingGroups } from "@/src/lib/rextora/researchRankingReadModel";
 import { completionReasonLabelKo } from "../formatters";
+import { completionReasonHeroMessageKo } from "../completionCustomerView";
 import type {
   CompletedAnalysisContextView,
   ResearchResultsSummaryView,
@@ -76,6 +77,7 @@ export type CompletedGroupRankingSummary = {
 
 export type CompletedDashboardViewModel = {
   jobId: string;
+  multiMarket: boolean;
   symbol: string;
   timeframe: string;
   analysisContext: CompletedAnalysisContextView | null;
@@ -114,6 +116,8 @@ const STOP_REASONS = new Set([
   "ENGINE_ERROR",
   "CONFIGURATION_INVALID",
   "DATA_UNAVAILABLE",
+  "INPUT_DATA_CHANGED",
+  "INPUT_DATA_UNVERIFIED",
   "RECOVERY_FAILED",
 ]);
 
@@ -153,36 +157,27 @@ export function resolveCompletedRecommendation(
     candidateId: string;
     iteration: number;
     paramsHash: string;
+    score: number | null;
     passed: boolean;
   };
   group: string;
 } | null {
+  if ((job.symbols?.length ?? job.config.symbols.length) > 1) return null;
   const groups = job.rankingGroups ?? [];
   for (const group of groups) {
-    const ref = group.bestPassedCandidate;
+    const ref = group.bestFinalRecommendableCandidate;
     if (ref && ref.passed === true) {
       return {
         ref: {
           candidateId: ref.candidateId,
           iteration: ref.iteration,
           paramsHash: ref.paramsHash,
+          score: ref.score,
           passed: true,
         },
         group: group.rankingCompatibilityGroup,
       };
     }
-  }
-  const scalar = job.checkpoint?.bestPassedCandidate;
-  if (scalar && scalar.passed === true) {
-    return {
-      ref: {
-        candidateId: scalar.candidateId,
-        iteration: scalar.iteration,
-        paramsHash: scalar.paramsHash,
-        passed: true,
-      },
-      group: groups[0]?.rankingCompatibilityGroup ?? "safe_execution_price_v1",
-    };
   }
   return null;
 }
@@ -206,10 +201,7 @@ export function buildCompletedRecommendationView(
     winRate: row?.winRate ?? null,
     score:
       row?.score ??
-      job.rankingGroups
-        ?.find((g) => g.rankingCompatibilityGroup === resolved.group)
-        ?.bestPassedCandidate?.score ??
-      null,
+      resolved.ref.score,
     passed: true,
     rankingCompatibilityGroup: resolved.group,
   };
@@ -276,7 +268,7 @@ function resolveHero(
     return {
       heroTone: "success",
       heroTitle: "전략 탐색 완료",
-      heroMessage: "목표 조건을 만족하는 후보를 찾았습니다.",
+      heroMessage: completionReasonHeroMessageKo(reason) ?? "설정한 탐색 내부 목표 조건에 도달했습니다. 최종 추천은 별도 검증이 필요합니다.",
     };
   }
 
@@ -284,7 +276,7 @@ function resolveHero(
     return {
       heroTone: "neutral",
       heroTitle: "전략 탐색 완료",
-      heroMessage: "탐색 한도에 도달해 현재까지의 결과를 정리했습니다.",
+      heroMessage: completionReasonHeroMessageKo(reason) ?? "설정한 실행 한도에 도달해 현재까지의 결과를 정리했습니다.",
     };
   }
 
@@ -304,6 +296,9 @@ export function buildCompareCandidatesForGroup(input: {
   limit?: number;
   recommendedParamsHash?: string | null;
 }): CompletedCandidateCompareRow[] {
+  if ((input.job.symbols?.length ?? input.job.config.symbols.length) > 1) {
+    return [];
+  }
   const limit = input.limit ?? 6;
   const catalog = top10Catalog(input.job);
   const recHash = input.recommendedParamsHash ?? null;
@@ -462,11 +457,12 @@ function buildCompareCommonStrategyContext(input: {
 function buildGroupRankingSummary(
   job: StrategySearchJobDetail,
 ): CompletedGroupRankingSummary | null {
+  if ((job.symbols?.length ?? job.config.symbols.length) > 1) return null;
   const groups = job.rankingGroups ?? [];
   if (groups.length === 0) return null;
   let withRecommendation = 0;
   for (const g of groups) {
-    if (g.bestPassedCandidate?.passed === true) withRecommendation += 1;
+    if (g.bestFinalRecommendableCandidate?.passed === true) withRecommendation += 1;
   }
   return {
     totalGroups: groups.length,
@@ -483,6 +479,7 @@ export function buildCompletedDashboardViewModel(input: {
   summary?: ResearchResultsSummaryView | null;
 }): CompletedDashboardViewModel {
   const { job } = input;
+  const multiMarket = (job.symbols?.length ?? job.config.symbols.length) > 1;
   const stats = job.statistics;
   const resolvedQualified = resolveCompletedQualifiedCount({
     job,
@@ -490,10 +487,10 @@ export function buildCompletedDashboardViewModel(input: {
     payloadReady: input.payloadReady,
   });
   const qualifiedCount = Math.max(0, resolvedQualified ?? 0);
-  const recommendation = buildCompletedRecommendationView(job);
-  const primaryRankingGroup =
+  const recommendation = multiMarket ? null : buildCompletedRecommendationView(job);
+  const primaryRankingGroup = multiMarket ? null :
     recommendation?.rankingCompatibilityGroup ??
-    job.rankingGroups?.find((g) => g.bestPassedCandidate?.passed)?.rankingCompatibilityGroup ??
+    job.rankingGroups?.find((g) => g.bestFinalRecommendableCandidate?.passed)?.rankingCompatibilityGroup ??
     job.rankingGroups?.[0]?.rankingCompatibilityGroup ??
     null;
 
@@ -506,6 +503,10 @@ export function buildCompletedDashboardViewModel(input: {
     : [];
 
   const hero = resolveHero(job, qualifiedCount);
+  if (multiMarket) {
+    hero.heroTone = "neutral";
+    hero.heroMessage = "여러 시장의 결과를 각각 검토하세요. 현재 단일 성과 추천과 후보 비교는 지원하지 않습니다.";
+  }
   const evaluated =
     job.evaluatedCount ??
     job.uniqueEvaluatedCount ??
@@ -521,7 +522,10 @@ export function buildCompletedDashboardViewModel(input: {
 
   return {
     jobId: job.id,
-    symbol: job.symbols?.[0] ?? "—",
+    multiMarket,
+    symbol: multiMarket
+      ? (job.symbols ?? job.config.symbols).join(", ")
+      : job.symbols?.[0] ?? "—",
     timeframe: job.timeframe ?? "—",
     analysisContext: job.completedAnalysisContext ?? null,
     completionReason: job.completionReason ?? null,
@@ -542,13 +546,15 @@ export function buildCompletedDashboardViewModel(input: {
     minScoreEnabled: thresholds?.minScore != null,
     compareCandidates,
     compareCommonStrategyContext: buildCompareCommonStrategyContext({
-      symbol: job.symbols?.[0] ?? "—",
+      symbol: multiMarket
+        ? (job.symbols ?? job.config.symbols).join(", ")
+        : job.symbols?.[0] ?? "—",
       timeframe: job.timeframe ?? "—",
       rows: compareCandidates,
     }),
     primaryRankingGroup,
-    groupAware: hasAuthoritativeRankingGroups(job),
-    groupRankingSummary: buildGroupRankingSummary(job),
+    groupAware: !multiMarket && hasAuthoritativeRankingGroups(job),
+    groupRankingSummary: multiMarket ? null : buildGroupRankingSummary(job),
     resultsHref: `/results?jobId=${encodeURIComponent(job.id)}`,
     reviewAvailable: true,
     dataStable: input.payloadReady,

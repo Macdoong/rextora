@@ -427,12 +427,12 @@ export function formatCostAssumptionsDisclosure(report: {
     : `미적용 ${formatDecimalRateAsPercentLabel(a.funding.configuredRate)}`;
   const spreadLabel = a.spread.enabled
     ? `적용 ${formatDecimalRateAsPercentLabel(primary?.spreadRate ?? a.spread.effectiveRate)}`
-    : "미적용";
+    : `미적용 ${formatDecimalRateAsPercentLabel(a.spread.configuredRate)}`;
   return [
     `수수료 ${formatDecimalRateAsPercentLabel(fee)}`,
-    `슬리피지 ${formatDecimalRateAsPercentLabel(slip)} (${a.slippage.modelVersion === "execution_price_v1" ? "체결 가격에 반영" : "기존 방식"})`,
-    `펀딩 ${fundingLabel}`,
-    `스프레드 ${spreadLabel}`,
+    `슬리피지 ${formatDecimalRateAsPercentLabel(slip)} (${a.slippage.modelVersion === "execution_price_v1" ? "체결 가격에 반영" : "왕복 비율을 손익에서 차감"})`,
+    `펀딩 ${fundingLabel} (거래당 고정 가정 · 과거 실측 자료 아님)`,
+    `스프레드 ${spreadLabel} (거래당 비율 가정)`,
     "비용 가정 기록됨",
   ].join(" · ");
 }

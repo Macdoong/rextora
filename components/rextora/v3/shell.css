@@ -280,6 +280,18 @@
   font-size: 11px;
 }
 
+.v3-shell-topbar .v3-context-stage-badge {
+  color: var(--v3-brand);
+  background-color: var(--v3-brand-soft);
+  border-color: #cdd6ff;
+}
+
+.v3-shell-topbar .v3-context-agent-badge {
+  color: var(--v3-warning);
+  background-color: var(--v3-warning-soft);
+  border-color: #f3d7a3;
+}
+
 .v3-shell-tech {
   flex: 0 0 auto;
   color: var(--v3-text-secondary);

@@ -32,12 +32,23 @@ import { applySearchSpaceMutation } from "../src/lib/rextora/strategySearch/sear
 import {
   SAFETY_BUDGET_CEILING,
   createEmptySearchPlan,
+  getSearchPlan,
   replenishDeadlineBudget,
+  saveSearchPlan,
 } from "../src/lib/rextora/strategySearch/searchPlan";
 import { createSeededRandom } from "../src/lib/rextora/strategySearch/random";
 import { buildSymbolSelectionEvidence } from "../src/lib/rextora/strategySearch/symbolSelection";
+import {
+  createStrategySearchJobApi,
+  getStrategySearchJobApi,
+  resumeStrategySearchJobApi,
+} from "../src/lib/rextora/strategySearch/jobApiService";
 import { recommendStrategyAction } from "../src/lib/rextora/results/recommendation";
 import { pipelineStageUiStatus } from "../components/rextora/strategySearch/formatters";
+import {
+  createDefaultOperatorFormState,
+  operatorFormToCreateBody,
+} from "../components/rextora/strategySearch/formDefaults";
 import type { StrategySearchParameterRange } from "../src/lib/rextora/strategySearch/types";
 import {
   createSearchJob,
@@ -73,6 +84,158 @@ function floatRange(
 }
 
 describe("strategy search runtime correction", () => {
+  it("never records a BTC recommendation when the actual selected symbol is ETH", () => {
+    const evidence = buildSymbolSelectionEvidence({
+      mode: "recommended",
+      selectedSymbol: "ETHUSDT",
+    });
+
+    expect(evidence).toMatchObject({
+      mode: "manual",
+      selectedSymbol: "ETHUSDT",
+      reasonKo: "사용자 요청 심볼",
+    });
+    expect(evidence.excludedAlternatives).toEqual([]);
+  });
+
+  it("does not claim manual-symbol data availability before Search execution", () => {
+    const evidence = buildSymbolSelectionEvidence({
+      mode: "manual",
+      selectedSymbol: "ETHUSDT",
+    });
+
+    expect(evidence).toMatchObject({
+      mode: "manual",
+      selectedSymbol: "ETHUSDT",
+      reasonKo: "사용자 요청 심볼",
+      liquidityStatus: "사용자 지정",
+      volatilityStatus: "사용자 지정",
+      dataAvailability: "선택 단계에서 미조회",
+      excludedAlternatives: [],
+    });
+  });
+
+  it("describes the default BTC symbol as a policy choice without inventing market checks", () => {
+    const evidence = buildSymbolSelectionEvidence({
+      mode: "recommended",
+      selectedSymbol: "BTCUSDT",
+    });
+
+    expect(evidence).toMatchObject({
+      mode: "recommended",
+      selectedSymbol: "BTCUSDT",
+      reasonKo: "기본 심볼 정책으로 BTCUSDT를 사용하며, 시장 적합성은 평가하지 않았습니다.",
+      liquidityStatus: "평가하지 않음",
+      volatilityStatus: "평가하지 않음",
+      dataAvailability: "선택 단계에서 미조회",
+      excludedAlternatives: [],
+    });
+  });
+
+  it("surfaces the default-symbol policy rather than a market recommendation in the saved summary", () => {
+    const store = isolatedStore();
+    const detail = createStrategySearchJobApi(
+      operatorFormToCreateBody(createDefaultOperatorFormState()),
+      { ...store, ownerUserId: "default-symbol-policy-owner" },
+    );
+
+    expect(detail.symbolSelection?.reasonKo).toBe(
+      "기본 심볼 정책으로 BTCUSDT를 사용하며, 시장 적합성은 평가하지 않았습니다.",
+    );
+    expect(detail.appliedSearchSummary.sections.find((section) => section.id === "target")?.rows)
+      .toEqual(expect.arrayContaining([
+        { labelKo: "시장 모드", valueKo: "기본 심볼 정책" },
+        { labelKo: "선택 이유", valueKo: "기본 심볼 정책으로 BTCUSDT를 사용하며, 시장 적합성은 평가하지 않았습니다." },
+      ]));
+  });
+
+  it("does not surface legacy hard-coded market claims for a matching BTC job", () => {
+    const store = isolatedStore();
+    const detail = createStrategySearchJobApi(
+      operatorFormToCreateBody(createDefaultOperatorFormState()),
+      { ...store, ownerUserId: "legacy-default-policy-owner" },
+    );
+    const plan = getSearchPlan(detail.id, store);
+    expect(plan).not.toBeNull();
+    saveSearchPlan(detail.id, {
+      ...plan!,
+      symbolSelection: {
+        mode: "recommended",
+        selectedSymbol: "BTCUSDT",
+        reasonKo: "충분한 거래량 · 데이터 정상 · 변동성 기준 충족",
+        liquidityStatus: "충분",
+        volatilityStatus: "기준 충족",
+        dataAvailability: "정상",
+        excludedAlternatives: [{
+          symbol: "ETHUSDT",
+          reasonKo: "기본 추천은 유동성·데이터 가용성이 가장 안정적인 BTCUSDT",
+        }],
+      },
+    }, store);
+
+    const readback = getStrategySearchJobApi(detail.id, store);
+    expect(readback.config.symbols).toEqual(["BTCUSDT"]);
+    expect(readback.symbolSelection).toBeNull();
+    expect(readback.appliedSearchSummary.sections.find((section) => section.id === "target")?.rows)
+      .toEqual(expect.arrayContaining([
+        { labelKo: "시장 모드", valueKo: "설정 당시 심볼" },
+        { labelKo: "선택 이유", valueKo: "저장된 선택 근거를 검증할 수 없습니다." },
+      ]));
+  });
+
+  it("persists actual non-default Search symbols instead of stale recommended metadata", () => {
+    const store = isolatedStore();
+    const form = createDefaultOperatorFormState();
+    form.symbol = "ETHUSDT";
+    // Reproduce a stale/default mode bit from a form or AI payload.
+    form.marketMode = "recommended";
+
+    const detail = createStrategySearchJobApi(operatorFormToCreateBody(form), {
+      ...store,
+      ownerUserId: "symbol-selection-owner",
+    });
+
+    expect(detail.config.symbols).toEqual(["ETHUSDT"]);
+    expect(detail.symbolSelection).toMatchObject({
+      mode: "manual",
+      selectedSymbol: "ETHUSDT",
+      reasonKo: "사용자 요청 심볼",
+    });
+    expect(detail.appliedSearchSummary.sections.find((section) => section.id === "target")?.rows)
+      .toEqual(expect.arrayContaining([
+        { labelKo: "시장 모드", valueKo: "수동 선택" },
+        { labelKo: "심볼", valueKo: "ETHUSDT" },
+        { labelKo: "선택 이유", valueKo: "사용자 요청 심볼" },
+      ]));
+
+    const legacyPlan = getSearchPlan(detail.id, store);
+    expect(legacyPlan).not.toBeNull();
+    saveSearchPlan(detail.id, {
+      ...legacyPlan!,
+      symbolSelection: {
+        mode: "recommended",
+        selectedSymbol: "BTCUSDT",
+        reasonKo: "충분한 거래량 · 데이터 정상 · 변동성 기준 충족",
+        liquidityStatus: "충분",
+        volatilityStatus: "기준 충족",
+        dataAvailability: "정상",
+        excludedAlternatives: [{
+          symbol: "ETHUSDT",
+          reasonKo: "기본 추천은 유동성·데이터 가용성이 가장 안정적인 BTCUSDT",
+        }],
+      },
+    }, store);
+    const legacyReadback = getStrategySearchJobApi(detail.id, store);
+    expect(legacyReadback.symbolSelection).toBeNull();
+    const legacyTargetRows = legacyReadback.appliedSearchSummary.sections
+      .find((section) => section.id === "target")?.rows;
+    expect(legacyTargetRows).toEqual(expect.arrayContaining([
+      { labelKo: "시장 모드", valueKo: "설정 당시 심볼" },
+      { labelKo: "심볼", valueKo: "ETHUSDT" },
+        { labelKo: "선택 이유", valueKo: "저장된 선택 근거를 검증할 수 없습니다." },
+    ]));
+  });
+
   it("raise_cost_guard never collapses cost_guard_k into an unusable point range", () => {
     let ranges = [floatRange("cost_guard_k", 3, 9, 0.01)];
     for (let i = 0; i < 30; i += 1) {
@@ -287,16 +450,17 @@ describe("strategy search runtime correction", () => {
     expect(rec.labelKo).toContain("추가 검증");
   });
 
-  it("persists automatic symbol selection reason", () => {
+  it("persists the BTC policy when the actual recommended symbol is BTC", () => {
     const evidence = buildSymbolSelectionEvidence({
       mode: "recommended",
-      selectedSymbol: "ETHUSDT",
+      selectedSymbol: "BTCUSDT",
     });
     expect(evidence.selectedSymbol).toBe("BTCUSDT");
-    expect(evidence.reasonKo).toContain("거래량");
-    expect(evidence.liquidityStatus).toBe("충분");
-    expect(evidence.dataAvailability).toBe("정상");
-    expect(evidence.excludedAlternatives.length).toBeGreaterThan(0);
+    expect(evidence.reasonKo).toContain("시장 적합성은 평가하지 않았습니다");
+    expect(evidence.liquidityStatus).toBe("평가하지 않음");
+    expect(evidence.volatilityStatus).toBe("평가하지 않음");
+    expect(evidence.dataAvailability).toBe("선택 단계에서 미조회");
+    expect(evidence.excludedAlternatives).toEqual([]);
   });
 
   it("failed job can be requeued for retry without wiping store root", () => {
@@ -336,6 +500,48 @@ describe("strategy search runtime correction", () => {
     const resumed = resumeSearchJob(job.id, store);
     expect(resumed.status).toBe("queued");
     expect(resumed.failureMessage).toBeNull();
+  });
+
+  it("stops API retries at the durable per-job failure limit without starting another worker", () => {
+    const store = isolatedStore();
+    const job = createSearchJob(
+      {
+        searchVersion: "1",
+        strategyTemplateId: "retry-limit-test",
+        symbols: ["BTCUSDT"],
+        timeframe: "15m",
+        dataVersion: "binance-v1",
+        seed: 2,
+        generatorType: "random",
+        maxIterations: 10,
+        parameterRanges: getDefaultSafeV44SearchSpace().slice(0, 3),
+        evaluationWindows: [
+          {
+            id: "full",
+            label: "full",
+            fromOpenTime: Date.now() - 86400000,
+            toOpenTime: Date.now(),
+            requiredForPass: true,
+          },
+        ],
+      },
+      store,
+    );
+
+    for (let retry = 0; retry < 3; retry += 1) {
+      markSearchJobRunning(job.id, store);
+      markSearchJobFailed(job.id, "candidate validation failed: OUT_OF_RANGE", store);
+      expect(resumeSearchJob(job.id, store).failureRetryCount).toBe(retry + 1);
+    }
+    markSearchJobRunning(job.id, store);
+    markSearchJobFailed(job.id, "candidate validation failed: OUT_OF_RANGE", store);
+
+    const detail = getStrategySearchJobApi(job.id, store);
+    expect(detail).toMatchObject({ failureRetryCount: 3, retryable: false });
+    expect(() => resumeStrategySearchJobApi(job.id, { storeOptions: store })).toThrow(
+      "최대 3회 재시도 한도에 도달했습니다.",
+    );
+    expect(getSearchJob(job.id, store)).toMatchObject({ status: "failed", failureRetryCount: 3 });
   });
 
   it("degenerate float range from production failure snapshot becomes generatable", () => {

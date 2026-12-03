@@ -10,6 +10,7 @@ import type {
 import type { ConversationEntityMemory } from "@/src/lib/rextora/agent/conversationContext";
 import type { ProposedAction } from "@/src/lib/rextora/agent/proposedAction";
 import type { ResearchWorkspaceSummary } from "@/src/lib/rextora/agent/researchWorkspace";
+import type { ConversationHistoryPage } from "@/src/lib/rextora/agent/v2/session/sessionTypes";
 import {
   buildMissionTimeline,
   emptyMissionTimeline,
@@ -18,11 +19,7 @@ import {
 import { analytics } from "./agentAnalytics";
 import {
   type AgentSessionTurn,
-  clearAgentPersistence,
-  hasResumableSession,
   loadEntityMemory,
-  loadPersistedWorkspace,
-  loadSessionTurns,
   persistEntityMemory,
   persistTurns,
   persistWorkspaceBundle,
@@ -32,10 +29,12 @@ import {
   buildSessionPatch,
   ensureClientSessionId,
   fetchAgentSession,
+  generateSessionId,
   hydrateStateFromRecord,
   patchAgentSessionClient,
+  reconcilePendingApprovalAfterSync,
   recoverPendingAction,
-  resetAgentSessionClient,
+  saveSessionId,
 } from "./agentSessionSync";
 import {
   clearAgentProviderSelection,
@@ -55,17 +54,21 @@ export function collectLifecycleContext(): AgentLifecycleContext {
   if (typeof window === "undefined") return {};
 
   const params = new URLSearchParams(window.location.search);
+  const isBacktestRoute = window.location.pathname === "/backtest" ||
+    window.location.pathname.startsWith("/backtest/");
   type ViewState = {
     strategyId?: string | null;
     runId?: string | null;
     symbol?: string | null;
   };
   let viewState: ViewState | null = null;
-  try {
-    const raw = sessionStorage.getItem("rextora.backtest.viewState");
-    if (raw) viewState = JSON.parse(raw) as ViewState;
-  } catch {
-    viewState = null;
+  if (isBacktestRoute) {
+    try {
+      const raw = sessionStorage.getItem("rextora.backtest.viewState");
+      if (raw) viewState = JSON.parse(raw) as ViewState;
+    } catch {
+      viewState = null;
+    }
   }
 
   let jobId: string | null = params.get("jobId");
@@ -76,31 +79,63 @@ export function collectLifecycleContext(): AgentLifecycleContext {
   }
 
   let lastStrategy: string | null = null;
-  try {
-    lastStrategy = localStorage.getItem("rextora.lastBacktestStrategyId");
-  } catch {
-    // ignore
+  if (isBacktestRoute) {
+    try {
+      lastStrategy = localStorage.getItem("rextora.lastBacktestStrategyId");
+    } catch {
+      // ignore
+    }
   }
 
   return {
     route: window.location.pathname,
     strategyId:
-      params.get("strategyId") || viewState?.strategyId || lastStrategy || null,
-    runId: params.get("runId") || viewState?.runId || null,
+      params.get("strategyId") ||
+      (isBacktestRoute ? viewState?.strategyId : null) ||
+      (isBacktestRoute ? lastStrategy : null) ||
+      null,
+    runId:
+      params.get("runId") ||
+      (isBacktestRoute && !params.get("strategyId") ? viewState?.runId : null) ||
+      null,
     jobId: jobId || null,
-    symbol: params.get("symbol") || viewState?.symbol || null,
+    symbol: params.get("symbol") || (isBacktestRoute ? viewState?.symbol : null) || null,
     timeframe: params.get("timeframe") || null,
     paperSessionId: params.get("sessionId") || null,
+    ...(window.location.pathname === "/strategy-search/compare"
+      ? {
+          compareLeftJobId: params.get("left") || null,
+          compareRightJobId: params.get("right") || null,
+        }
+      : {}),
   };
 }
 
 export interface UseAgentSessionResult {
   turns: AgentSessionTurn[];
+  conversationHistory: ConversationHistoryPage;
+  loadingOlderTurns: boolean;
+  olderTurnsError: boolean;
+  loadOlderTurns: () => Promise<void>;
   isThinking: boolean;
   sessionHydrated: boolean;
-  sendQuery: (query: string) => Promise<void>;
+  sessionHydrationError: boolean;
+  sessionRecoveryRequired: boolean;
+  sessionSwitchRecoveryRequired: boolean;
+  retrySessionHydration: () => void;
+  refreshConversationFromServer: () => Promise<boolean>;
+  sessionPersistenceError: boolean;
+  retrySessionPersistence: () => Promise<boolean>;
+  activeSessionId: string | null;
+  sendQuery: (
+    query: string,
+    contextOverride?: Partial<AgentLifecycleContext>,
+    followUpContext?: { selectedBacktestRunId?: string },
+    retryTurnId?: string,
+  ) => Promise<void>;
   stopResponse: () => void;
   clearSession: () => void;
+  switchSession: (sessionId: string) => Promise<boolean>;
   cancelPendingPlan: () => void;
   resumeWhereLeftOff: () => Promise<void>;
   entityMemory: ConversationEntityMemory | null;
@@ -117,8 +152,21 @@ export function useAgentSession(): UseAgentSessionResult {
   // Keep the server render and the browser's first render identical. Browser
   // persistence is applied after mount by the hydration effect below.
   const [turns, setTurns] = useState<AgentSessionTurn[]>([]);
+  const [conversationHistory, setConversationHistory] = useState<ConversationHistoryPage>({
+    totalTurns: 0,
+    hasOlder: false,
+    oldestTurnId: null,
+  });
+  const [loadingOlderTurns, setLoadingOlderTurns] = useState(false);
+  const [olderTurnsError, setOlderTurnsError] = useState(false);
   const [isThinking, setIsThinking] = useState(false);
   const [sessionHydrated, setSessionHydrated] = useState(false);
+  const [sessionHydrationError, setSessionHydrationError] = useState(false);
+  const [sessionRecoveryRequired, setSessionRecoveryRequired] = useState(false);
+  const [sessionSwitchRecoveryRequired, setSessionSwitchRecoveryRequired] = useState(false);
+  const [sessionPersistenceError, setSessionPersistenceError] = useState(false);
+  const [hydrationRetryToken, setHydrationRetryToken] = useState(0);
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [entityMemory, setEntityMemory] =
     useState<ConversationEntityMemory | null>(null);
   const [pendingProposedAction, setPendingProposedAction] =
@@ -143,10 +191,14 @@ export function useAgentSession(): UseAgentSessionResult {
   const persistReady = useRef(false);
   const hydratingRef = useRef(true);
   const sessionIdRef = useRef<string | null>(null);
+  const persistenceSessionIdRef = useRef<string | null>(null);
+  const sessionOwnerConfirmedRef = useRef(false);
   const serverUpdatedAtRef = useRef<string>(new Date(0).toISOString());
   const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const syncInFlightRef = useRef(false);
+  const syncPromiseRef = useRef<Promise<boolean> | null>(null);
   const syncQueuedRef = useRef(false);
+  const olderTurnsRequestRef = useRef(0);
+  const skipNextTurnsServerSyncRef = useRef(false);
 
   useEffect(() => {
     persistReady.current = true;
@@ -184,16 +236,20 @@ export function useAgentSession(): UseAgentSessionResult {
   const syncToServer = useCallback(async (immediate = false) => {
     const sessionId = sessionIdRef.current ?? ensureClientSessionId();
     sessionIdRef.current = sessionId;
-    if (hydratingRef.current) return;
+    if (hydratingRef.current || !sessionOwnerConfirmedRef.current) return false;
 
     const run = async () => {
-      if (syncInFlightRef.current) {
-        // A newer local approval must not be dropped while an older sync is in flight.
+      const currentSync = syncPromiseRef.current;
+      if (currentSync) {
+        // A caller that needs a flush (for example before switching sessions)
+        // must wait for the in-flight write and its queued latest snapshot.
         syncQueuedRef.current = true;
-        return;
+        return await currentSync;
       }
-      syncInFlightRef.current = true;
-      try {
+
+      const syncPromise = (async () => {
+        let succeeded = true;
+        try {
         do {
           syncQueuedRef.current = false;
           const updatedAt = new Date().toISOString();
@@ -209,51 +265,119 @@ export function useAgentSession(): UseAgentSessionResult {
             context: collectLifecycleContext(),
           });
           const result = await patchAgentSessionClient(patch);
-          if (result?.session) {
-            serverUpdatedAtRef.current = result.session.updatedAt;
-            if (!result.applied) {
-              const hydrated = hydrateStateFromRecord(result.session);
-              // On conflict, local pending wins — including explicit null after
-              // approve/cancel. Resurrecting a stale server pending re-opens the
-              // Approval Center on read-only status turns (lifecycle C).
-              const mergedPending = localPending;
-              pendingRef.current = mergedPending;
-              setTurns(hydrated.turns);
-              setEntityMemory(
-                hydrated.entityMemory
-                  ? {
-                      ...hydrated.entityMemory,
-                      pendingProposedAction: mergedPending,
-                    }
-                  : hydrated.entityMemory,
-              );
-              setPendingProposedAction(mergedPending);
-              setPinnedObjective(hydrated.pinnedObjective);
-              setWorkspace(hydrated.workspace);
-              if (hydrated.missionTimeline) {
-                setMissionTimeline(hydrated.missionTimeline);
-              }
-              applyServerRecordToCache(result.session);
-            } else {
-              applyServerRecordToCache(result.session);
+          if (!result?.session) {
+            succeeded = false;
+            continue;
+          }
+          const persistedTurnIds = new Set(
+            result.session.conversationTurns.map((turn) => turn.id),
+          );
+          const submittedTurnIds = new Set((patch.conversationTurns ?? []).map((turn) => turn.id));
+          const localUnpersistedTurns = turnsRef.current.filter(
+            (turn) => submittedTurnIds.has(turn.id) && !persistedTurnIds.has(turn.id),
+          );
+          const hasUnpersistedResponse = localUnpersistedTurns.some(
+            (turn) => Boolean(turn.response || turn.error),
+          );
+          const hydrated = hydrateStateFromRecord(result.session);
+          const mergedPending = reconcilePendingApprovalAfterSync({
+            submitted: localPending,
+            current: pendingRef.current,
+            authoritative: hydrated.pendingProposedAction,
+          });
+          if (mergedPending !== pendingRef.current) {
+            pendingRef.current = mergedPending;
+            setPendingProposedAction(mergedPending);
+          }
+          const currentEntityMemory = entityRef.current;
+          if (
+            currentEntityMemory &&
+            currentEntityMemory.pendingProposedAction !== mergedPending &&
+            JSON.stringify(currentEntityMemory.pendingProposedAction) !== JSON.stringify(mergedPending)
+          ) {
+            const reconciledEntityMemory = {
+              ...currentEntityMemory,
+              pendingProposedAction: mergedPending,
+            };
+            entityRef.current = reconciledEntityMemory;
+            setEntityMemory(reconciledEntityMemory);
+          }
+          succeeded = result.applied || !hasUnpersistedResponse;
+          sessionIdRef.current = result.session.sessionId;
+          persistenceSessionIdRef.current = result.session.sessionId;
+          serverUpdatedAtRef.current = result.session.updatedAt;
+          if (result.conversationHistory) {
+            setConversationHistory((current) => ({
+              ...current,
+              totalTurns: result.conversationHistory!.totalTurns,
+              oldestTurnId: current.oldestTurnId ?? result.conversationHistory!.oldestTurnId,
+            }));
+          }
+          if (!result.applied) {
+            const mergedById = new Map(turnsRef.current.map((turn) => [turn.id, turn]));
+            for (const turn of hydrated.turns) mergedById.set(turn.id, turn);
+            for (const turn of localUnpersistedTurns) mergedById.set(turn.id, turn);
+            const mergedTurns = [...mergedById.values()].sort((a, b) =>
+              a.timestamp.localeCompare(b.timestamp),
+            );
+            // Reconcile with the server's authoritative task/plan projection,
+            // unless a newer local approval changed while this write was in flight.
+            const mergedPendingPlan = entityRef.current?.pendingPlan ?? null;
+            pendingRef.current = mergedPending;
+            turnsRef.current = mergedTurns;
+            setTurns(mergedTurns);
+            const mergedEntityMemory = hydrated.entityMemory
+              ? {
+                  ...hydrated.entityMemory,
+                  pendingProposedAction: mergedPending,
+                  // A conflict snapshot may predate the just-returned plan.
+                  // Keep the locally reviewed plan paired with its pending action.
+                  pendingPlan: mergedPendingPlan ?? hydrated.entityMemory.pendingPlan,
+                }
+              : hydrated.entityMemory;
+            entityRef.current = mergedEntityMemory;
+            setEntityMemory(mergedEntityMemory);
+            setPendingProposedAction(mergedPending);
+            setPinnedObjective(hydrated.pinnedObjective);
+            setWorkspace(hydrated.workspace);
+            if (hydrated.missionTimeline) {
+              setMissionTimeline(hydrated.missionTimeline);
             }
+            applyServerRecordToCache(result.session);
+            // Retry from the merged local approval snapshot so a stale conflict
+            // response cannot leave the visible approval unpersisted.
+            syncQueuedRef.current = true;
+          } else {
+            applyServerRecordToCache(result.session);
           }
         } while (syncQueuedRef.current);
+        setSessionPersistenceError(!succeeded);
+        return succeeded;
+        } catch {
+          setSessionPersistenceError(true);
+          return false;
+        }
+      })();
+      syncPromiseRef.current = syncPromise;
+      try {
+        return await syncPromise;
       } finally {
-        syncInFlightRef.current = false;
+        if (syncPromiseRef.current === syncPromise) {
+          syncPromiseRef.current = null;
+        }
       }
     };
 
     if (immediate) {
       if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
-      await run();
-      return;
+      return await run();
     }
 
     if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
     syncTimerRef.current = setTimeout(() => {
       void run();
     }, SYNC_DEBOUNCE_MS);
+    return true;
   }, []);
 
   useEffect(() => {
@@ -261,82 +385,105 @@ export function useAgentSession(): UseAgentSessionResult {
     const sessionId = ensureClientSessionId();
     sessionIdRef.current = sessionId;
 
-    const cachedTurns = loadSessionTurns().map((turn) => ({
-      ...turn,
-      isLoading: false,
-    }));
-    const cachedEntity = loadEntityMemory();
-    const cachedBundle = loadPersistedWorkspace();
-    const cachedWorkspace = cachedBundle?.workspace ?? null;
-    const cachedMission =
-      cachedBundle?.missionTimeline ??
-      buildMissionTimeline({
-        entities: cachedEntity,
-        workspace: cachedWorkspace,
-      });
-
-    turnsRef.current = cachedTurns;
-    entityRef.current = cachedEntity;
-    pendingRef.current = cachedEntity?.pendingProposedAction ?? null;
-    workspaceRef.current = cachedWorkspace;
-    missionRef.current = cachedMission;
-
     void (async () => {
       // Defer the external-store hydration until after the mount effect returns.
       await Promise.resolve();
       if (cancelled) return;
-      setTurns(cachedTurns);
-      setEntityMemory(cachedEntity);
-      setPendingProposedAction(cachedEntity?.pendingProposedAction ?? null);
-      setPinnedObjective(cachedEntity?.pinnedObjectiveKo ?? null);
-      setWorkspace(cachedWorkspace);
-      setMissionTimeline(cachedMission);
-
-      const fetched = await fetchAgentSession(sessionId);
+      let fetched: Awaited<ReturnType<typeof fetchAgentSession>>;
+      try {
+        fetched = await fetchAgentSession(sessionId);
+      } catch {
+        fetched = { ok: false, status: 0 };
+      }
       if (cancelled) return;
 
-      if (fetched.ok) {
-        const hydrated = hydrateStateFromRecord(fetched.session);
-        serverUpdatedAtRef.current = fetched.session.updatedAt;
-        setTurns(hydrated.turns);
-        setEntityMemory(hydrated.entityMemory);
-        setPendingProposedAction(hydrated.pendingProposedAction);
-        setPinnedObjective(hydrated.pinnedObjective);
-        setWorkspace(hydrated.workspace);
-        if (hydrated.missionTimeline) {
-          setMissionTimeline(hydrated.missionTimeline);
-        } else {
-          setMissionTimeline(
-            buildMissionTimeline({
-              entities: hydrated.entityMemory,
-              workspace: hydrated.workspace,
-            }),
-          );
-        }
-        applyServerRecordToCache(fetched.session);
+      if (!fetched.ok) {
+        setSessionRecoveryRequired(fetched.recoveryRequired === true);
+        setSessionHydrationError(true);
+        return;
       }
 
+      // The server returns the authenticated owner's opaque session key.
+      // Browser caches are scoped to it, never to the global legacy keys.
+      sessionIdRef.current = fetched.session.sessionId;
+      persistenceSessionIdRef.current = fetched.session.sessionId;
+      setActiveSessionId(fetched.session.sessionId);
+      sessionOwnerConfirmedRef.current = true;
+      const hydrated = hydrateStateFromRecord(fetched.session);
+      serverUpdatedAtRef.current = fetched.session.updatedAt;
+      setTurns(hydrated.turns);
+      setConversationHistory(fetched.conversationHistory);
+      setEntityMemory(hydrated.entityMemory);
+      setPendingProposedAction(hydrated.pendingProposedAction);
+      setPinnedObjective(hydrated.pinnedObjective);
+      setWorkspace(hydrated.workspace);
+      if (hydrated.missionTimeline) {
+        setMissionTimeline(hydrated.missionTimeline);
+      } else {
+        setMissionTimeline(
+          buildMissionTimeline({
+            entities: hydrated.entityMemory,
+            workspace: hydrated.workspace,
+          }),
+        );
+      }
+      applyServerRecordToCache(fetched.session);
       hydratingRef.current = false;
       setSessionHydrated(true);
-      if (!fetched.ok) await syncToServer(true);
     })();
 
     return () => {
       cancelled = true;
     };
-  }, [syncToServer]);
+  }, [hydrationRetryToken, syncToServer]);
+
+  const retrySessionHydration = useCallback(() => {
+    if (sessionHydrated) return;
+    setSessionHydrationError(false);
+    setSessionRecoveryRequired(false);
+    setHydrationRetryToken((current) => current + 1);
+  }, [sessionHydrated]);
+
+  const refreshConversationFromServer = useCallback(async () => {
+    const sessionId = sessionIdRef.current;
+    if (!sessionId || !sessionOwnerConfirmedRef.current) return false;
+    const fetched = await fetchAgentSession(sessionId);
+    if (!fetched.ok || sessionIdRef.current !== sessionId) return false;
+
+    const serverTurns = hydrateStateFromRecord(fetched.session).turns;
+    const serverTurnIds = new Set(serverTurns.map((turn) => turn.id));
+    const localUnpersistedTurns = turnsRef.current.filter((turn) => !serverTurnIds.has(turn.id));
+    const mergedTurns = [...serverTurns, ...localUnpersistedTurns].sort((a, b) =>
+      a.timestamp.localeCompare(b.timestamp),
+    );
+    turnsRef.current = mergedTurns;
+    serverUpdatedAtRef.current = fetched.session.updatedAt;
+    setConversationHistory(fetched.conversationHistory);
+    skipNextTurnsServerSyncRef.current = true;
+    setTurns(mergedTurns);
+    return true;
+  }, []);
+
+  const retrySessionPersistence = useCallback(
+    () => syncToServer(true),
+    [syncToServer],
+  );
 
   useEffect(() => {
     turnsRef.current = turns;
     if (!persistReady.current || hydratingRef.current) return;
-    persistTurns(turns);
+    persistTurns(turns, persistenceSessionIdRef.current);
+    if (skipNextTurnsServerSyncRef.current) {
+      skipNextTurnsServerSyncRef.current = false;
+      return;
+    }
     void syncToServer();
   }, [turns, syncToServer]);
 
   useEffect(() => {
     entityRef.current = entityMemory;
     if (!persistReady.current || hydratingRef.current) return;
-    persistEntityMemory(entityMemory);
+    persistEntityMemory(entityMemory, persistenceSessionIdRef.current);
     persistWorkspaceBundle({
       entityMemory,
       workspace: workspaceRef.current,
@@ -344,7 +491,7 @@ export function useAgentSession(): UseAgentSessionResult {
       lastRoute:
         typeof window !== "undefined" ? window.location.pathname : null,
       updatedAt: new Date().toISOString(),
-    });
+    }, persistenceSessionIdRef.current);
     void syncToServer();
   }, [entityMemory, syncToServer]);
 
@@ -364,7 +511,7 @@ export function useAgentSession(): UseAgentSessionResult {
       lastRoute:
         typeof window !== "undefined" ? window.location.pathname : null,
       updatedAt: new Date().toISOString(),
-    });
+    }, persistenceSessionIdRef.current);
     void syncToServer();
   }, [workspace, syncToServer]);
 
@@ -378,7 +525,7 @@ export function useAgentSession(): UseAgentSessionResult {
       lastRoute:
         typeof window !== "undefined" ? window.location.pathname : null,
       updatedAt: new Date().toISOString(),
-    });
+    }, persistenceSessionIdRef.current);
     void syncToServer();
   }, [missionTimeline, syncToServer]);
 
@@ -396,9 +543,18 @@ export function useAgentSession(): UseAgentSessionResult {
     };
   }, []);
 
-  const sendQuery = useCallback(async (query: string) => {
+  const sendQuery = useCallback(async (
+    query: string,
+    contextOverride?: Partial<AgentLifecycleContext>,
+    followUpContext?: { selectedBacktestRunId?: string },
+    retryTurnId?: string,
+  ) => {
     const trimmed = query.trim();
     if (!trimmed) return;
+    const retryTurn = retryTurnId
+      ? turnsRef.current.find((turn) => turn.id === retryTurnId)
+      : undefined;
+    if (retryTurnId && (!retryTurn || !retryTurn.error || retryTurn.isLoading)) return;
     const approvalCommand = trimmed === "진행해" || trimmed === "취소해";
     if (activeTurnRef.current) {
       const inFlight = turnsRef.current.find((t) => t.id === activeTurnRef.current);
@@ -415,10 +571,12 @@ export function useAgentSession(): UseAgentSessionResult {
       setIsThinking(false);
     }
 
-    const id = `turn-${Date.now()}`;
-    const timestamp = new Date().toISOString();
+    const id = retryTurn?.id ?? `turn-${Date.now()}`;
+    const requestAttemptId = `attempt-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    const timestamp = retryTurn?.timestamp ?? new Date().toISOString();
 
     const newTurn: AgentSessionTurn = {
+      ...retryTurn,
       id,
       query: trimmed,
       response: null,
@@ -427,11 +585,11 @@ export function useAgentSession(): UseAgentSessionResult {
       timestamp,
     };
 
-    setTurns((prev) => {
-      const next = [...prev, newTurn];
-      turnsRef.current = next;
-      return next;
-    });
+    const turnsWithRequest = retryTurn
+      ? turnsRef.current.map((turn) => turn.id === id ? newTurn : turn)
+      : [...turnsRef.current, newTurn];
+    turnsRef.current = turnsWithRequest;
+    setTurns(turnsWithRequest);
     setIsThinking(true);
 
     const history: AgentTurn[] = turnsRef.current
@@ -465,7 +623,7 @@ export function useAgentSession(): UseAgentSessionResult {
     abortRef.current = controller;
     activeTurnRef.current = id;
 
-    const context = collectLifecycleContext();
+    const context = { ...collectLifecycleContext(), ...contextOverride };
     const clientTimeout = window.setTimeout(() => {
       controller.abort();
     }, CLIENT_REQUEST_TIMEOUT_MS);
@@ -489,6 +647,7 @@ export function useAgentSession(): UseAgentSessionResult {
         body: JSON.stringify({
           query: trimmed,
           turnId: id,
+          requestAttemptId,
           history,
           context,
           entityMemory: entityRef.current,
@@ -500,6 +659,9 @@ export function useAgentSession(): UseAgentSessionResult {
             ?.response?.conversationContext,
           sessionId: sessionIdRef.current ?? ensureClientSessionId(),
           providerSelection: providerSelectionRef.current,
+          ...(followUpContext?.selectedBacktestRunId
+            ? { selectedBacktestRunId: followUpContext.selectedBacktestRunId }
+            : {}),
         }),
         signal: controller.signal,
       });
@@ -572,9 +734,14 @@ export function useAgentSession(): UseAgentSessionResult {
         }
 
         if (data.entityMemory) {
-          entityRef.current = data.entityMemory;
-          setEntityMemory(data.entityMemory);
-          setPinnedObjective(data.entityMemory.pinnedObjectiveKo);
+          const pendingPlan =
+            data.intentType === "cancel_pending" || data.executionResult
+              ? null
+              : data.plan ?? data.entityMemory.pendingPlan;
+          const nextEntityMemory = { ...data.entityMemory, pendingPlan };
+          entityRef.current = nextEntityMemory;
+          setEntityMemory(nextEntityMemory);
+          setPinnedObjective(nextEntityMemory.pinnedObjectiveKo);
         }
         if (data.pinnedObjectiveKo) {
           setPinnedObjective(data.pinnedObjectiveKo);
@@ -632,13 +799,11 @@ export function useAgentSession(): UseAgentSessionResult {
         missionRef.current = nextTimeline;
         setMissionTimeline(nextTimeline);
 
-        setTurns((prev) => {
-          const next = prev.map((t) =>
-            t.id === id ? { ...t, isLoading: false, response: data } : t,
-          );
-          turnsRef.current = next;
-          return next;
-        });
+        const turnsWithResponse = turnsRef.current.map((turn) =>
+          turn.id === id ? { ...turn, isLoading: false, response: data } : turn,
+        );
+        turnsRef.current = turnsWithResponse;
+        setTurns(turnsWithResponse);
       }
     } catch (err) {
       if (err instanceof Error && err.name === "AbortError") {
@@ -673,8 +838,8 @@ export function useAgentSession(): UseAgentSessionResult {
       if (activeTurnRef.current === id) {
         activeTurnRef.current = null;
         abortRef.current = null;
+        await syncToServer(true);
         setIsThinking(false);
-        void syncToServer(true);
       }
     }
   }, [syncToServer]);
@@ -684,7 +849,7 @@ export function useAgentSession(): UseAgentSessionResult {
   }, [sendQuery]);
 
   const resumeWhereLeftOff = useCallback(async () => {
-    const memory = entityRef.current ?? loadEntityMemory();
+    const memory = entityRef.current ?? loadEntityMemory(persistenceSessionIdRef.current);
     if (memory?.pendingProposedAction) {
       await sendQuery("이어서 진행해줘. 지금 승인하면 어떤 일이 일어나?");
       return;
@@ -718,30 +883,92 @@ export function useAgentSession(): UseAgentSessionResult {
     void syncToServer(true);
   }, [syncToServer]);
 
-  const clearSession = useCallback(() => {
-    abortRef.current?.abort();
-    abortRef.current = null;
-    activeTurnRef.current = null;
-    setTurns([]);
-    setEntityMemory(null);
-    setPendingProposedAction(null);
-    setPinnedObjective(null);
-    setWorkspace(null);
-    setMissionTimeline(emptyMissionTimeline());
-    setIsThinking(false);
-    clearAgentPersistence();
-    // New session adopts global default — clear per-chat override.
-    clearAgentProviderSelection();
-    providerSelectionRef.current = null;
-    setProviderSelectionState(null);
-    const sessionId = sessionIdRef.current ?? ensureClientSessionId();
-    void resetAgentSessionClient(sessionId).then((record) => {
-      if (record) {
-        serverUpdatedAtRef.current = record.updatedAt;
-        applyServerRecordToCache(record);
-      }
+  const switchSession = useCallback(async (requestedSessionId: string) => {
+    if (!requestedSessionId || isThinking) return false;
+    setSessionSwitchRecoveryRequired(false);
+    olderTurnsRequestRef.current += 1;
+    setLoadingOlderTurns(false);
+    setOlderTurnsError(false);
+    if (!(await syncToServer(true))) return false;
+    const fetched = await fetchAgentSession(requestedSessionId);
+    if (!fetched.ok) {
+      setSessionSwitchRecoveryRequired(fetched.recoveryRequired === true);
+      return false;
+    }
+
+    const record = fetched.session;
+    const hydrated = hydrateStateFromRecord(record);
+    hydratingRef.current = true;
+    sessionOwnerConfirmedRef.current = true;
+    sessionIdRef.current = record.sessionId;
+    persistenceSessionIdRef.current = record.sessionId;
+    serverUpdatedAtRef.current = record.updatedAt;
+    turnsRef.current = hydrated.turns;
+    entityRef.current = hydrated.entityMemory;
+    pendingRef.current = hydrated.pendingProposedAction;
+    workspaceRef.current = hydrated.workspace;
+    const nextTimeline = hydrated.missionTimeline ?? buildMissionTimeline({
+      entities: hydrated.entityMemory,
+      workspace: hydrated.workspace,
     });
-  }, []);
+    missionRef.current = nextTimeline;
+    saveSessionId(record.sessionId);
+    setActiveSessionId(record.sessionId);
+    setTurns(hydrated.turns);
+    setConversationHistory(fetched.conversationHistory);
+    setEntityMemory(hydrated.entityMemory);
+    setPendingProposedAction(hydrated.pendingProposedAction);
+    setPinnedObjective(hydrated.pinnedObjective);
+    setWorkspace(hydrated.workspace);
+    setMissionTimeline(nextTimeline);
+    applyServerRecordToCache(record);
+    hydratingRef.current = false;
+    setSessionHydrated(true);
+    setSessionSwitchRecoveryRequired(false);
+    return true;
+  }, [isThinking, syncToServer]);
+
+  const loadOlderTurns = useCallback(async () => {
+    const sessionId = sessionIdRef.current;
+    const beforeTurnId = conversationHistory.oldestTurnId;
+    if (!sessionId || !beforeTurnId || !conversationHistory.hasOlder || loadingOlderTurns) return;
+    const requestId = ++olderTurnsRequestRef.current;
+    setLoadingOlderTurns(true);
+    setOlderTurnsError(false);
+    try {
+      const fetched = await fetchAgentSession(sessionId, beforeTurnId);
+      if (requestId !== olderTurnsRequestRef.current || sessionIdRef.current !== sessionId) return;
+      if (!fetched.ok) {
+        setOlderTurnsError(true);
+        return;
+      }
+      const olderTurns = hydrateStateFromRecord(fetched.session).turns;
+      const existingIds = new Set(turnsRef.current.map((turn) => turn.id));
+      const mergedTurns = [
+        ...olderTurns.filter((turn) => !existingIds.has(turn.id)),
+        ...turnsRef.current,
+      ];
+      turnsRef.current = mergedTurns;
+      setTurns(mergedTurns);
+      setConversationHistory(fetched.conversationHistory);
+    } catch {
+      if (requestId === olderTurnsRequestRef.current) setOlderTurnsError(true);
+    } finally {
+      if (requestId === olderTurnsRequestRef.current) setLoadingOlderTurns(false);
+    }
+  }, [conversationHistory, loadingOlderTurns]);
+
+  const clearSession = useCallback(() => {
+    if (isThinking) return;
+    const newSessionId = generateSessionId();
+    void switchSession(newSessionId).then((opened) => {
+      if (!opened) return;
+      // New conversation adopts global default — clear per-chat override.
+      clearAgentProviderSelection();
+      providerSelectionRef.current = null;
+      setProviderSelectionState(null);
+    });
+  }, [isThinking, switchSession]);
 
   const canResume =
     turns.length > 0 ||
@@ -749,16 +976,28 @@ export function useAgentSession(): UseAgentSessionResult {
       entityMemory?.pinnedObjectiveKo ||
         entityMemory?.pendingProposedAction ||
         entityMemory?.previousRecommendation,
-    ) ||
-    hasResumableSession();
+    );
 
   return {
     turns,
+    conversationHistory,
+    loadingOlderTurns,
+    loadOlderTurns,
+    olderTurnsError,
     isThinking,
     sessionHydrated,
+    sessionHydrationError,
+    sessionRecoveryRequired,
+    sessionSwitchRecoveryRequired,
+    retrySessionHydration,
+    refreshConversationFromServer,
+    sessionPersistenceError,
+    retrySessionPersistence,
+    activeSessionId,
     sendQuery,
     stopResponse,
     clearSession,
+    switchSession,
     cancelPendingPlan,
     resumeWhereLeftOff,
     entityMemory,

@@ -11,6 +11,7 @@ import type { OhlcvCandle } from "../data/ohlcvTypes";
 import type { SafeV44Params } from "../strategy/strategyTypes";
 import { GENERIC_SEARCH_BASELINE_PARAMS } from "../strategy/safeV44Params";
 import { isPatternCandidateParams } from "./patternSearchSpaces";
+import { createSearchLookAheadAudit } from "./lookAheadAudit";
 import {
   getJobExecutionProfile,
   resolveProfileEventSequenceCostModel,
@@ -54,6 +55,7 @@ import {
 import {
   getSearchJob,
   getSearchTrial,
+  listSearchTrials,
   saveSearchTrial,
   StrategySearchPersistenceError,
   updateSearchCheckpoint,
@@ -65,11 +67,19 @@ import {
   saveSearchPlan,
 } from "./searchPlan";
 import { refreshLiveResearchTop10 } from "./researchResultsSummary";
+import { getPersistedJitterPassStatus } from "./persistedJitterGate";
+import { SearchExecutionOwnershipLostError } from "./executionOwnershipFence";
+import { getPersistedCostStressPassStatus } from "./persistedCostStressGate";
 import { finalizeResearchTop10 } from "./researchTop10";
+import {
+  deriveStrategySearchRankingValue,
+  isStrategySearchRankingObjective,
+  type StrategySearchRankingObjective,
+} from "./rankingObjective";
 import {
   appendSearchActivityEvent,
   customerMetricsFromEvaluation,
-  mapCustomerFailureReasonCodes,
+  customerFailureReasonCodesForEvaluation,
   sanitizeRecentActivityEvents,
 } from "./activityTelemetry";
 import {
@@ -86,7 +96,8 @@ import {
   applyGroupChampA,
   classifyPersistedTrial,
   cloneBestByCompatibilityGroup,
-  reconstructGroupBestFromReferenced,
+  isVerifiedFinalPassTrial,
+  reconstructGroupBestFromTrials,
   stampResearchEvaluation,
 } from "./researchEvaluationIdentity";
 import {
@@ -128,6 +139,7 @@ export class StrategySearchJobRunnerError extends Error {
     | "INVALID_STATE"
     | "CORRUPT_CHECKPOINT"
     | "NOT_FOUND"
+    | "UNSUPPORTED_GENERATOR"
     | "CANCELLED"
     | "PAUSED";
   readonly cause: unknown;
@@ -152,10 +164,17 @@ export interface RunSearchJobInput {
   baseCostConfig: StrategySearchBacktestCostConfig;
   passPolicy: StrategySearchPassPolicy;
   scoreWeights: StrategySearchScoreWeights;
+  /** Optional, explicit ranking basis; omitted preserves legacy balanced behavior. */
+  rankingObjective?: StrategySearchRankingObjective;
   costStressScenarios: StrategySearchCostStressScenario[];
   jitterConfig: StrategySearchJitterConfig;
   baseParams?: Record<string, StrategySearchParameterValue> | SafeV44Params;
   preloadedCandlesByKey?: Record<string, OhlcvCandle[]>;
+  preloadedRegimeContextCandlesByKey?: Record<string, OhlcvCandle[]>;
+  regimeContextEvidenceByKey?: Record<
+    string,
+    import("./jobDataEvidence").JobDataRegimeContextEvidence
+  >;
   /**
    * Explicit Pattern Event-Sequence cost model for this run.
    * When omitted, resolved from the persisted job execution profile
@@ -167,6 +186,8 @@ export interface RunSearchJobInput {
     input: EvaluateCompleteCandidateInput,
   ) => Promise<StrategySearchCompleteCandidateEvaluation>;
   maxCheckpointRetries?: number;
+  /** Absolute Unix-ms active-runtime deadline supplied by the campaign plan. */
+  deadlineAtMs?: number | null;
   /** When true, stop cooperatively after the current iteration if pause was requested. */
   honorPause?: boolean;
 }
@@ -180,6 +201,7 @@ export interface RunSearchJobResult {
     | "cancelled"
     | "paused"
     | "failed"
+    | "max_runtime"
     | "max_iterations"
     | "search_space_exhausted";
 }
@@ -321,11 +343,25 @@ function trialFromEvaluation(input: {
   evaluationBalance: number;
   passPolicy: StrategySearchPassPolicy;
   scoreWeights: StrategySearchScoreWeights;
+  rankingObjective?: StrategySearchRankingObjective;
   costStressScenarios: StrategySearchCostStressScenario[];
   jitterConfig: StrategySearchJitterConfig;
   eventSequenceCostModel?: EventSequenceCostModel | null;
+  searchSpaceId?: string;
 }): StrategySearchTrial {
   const ev = input.evaluation;
+  const rankingObjective = input.rankingObjective ?? "balanced_composite";
+  const rankingValue = ev && rankingObjective !== "balanced_composite"
+    ? deriveStrategySearchRankingValue(
+        rankingObjective,
+        ev.baseEvaluation.windows.map((window) => ({
+          requiredForPass: window.window.requiredForPass,
+          totalReturn: window.metrics.totalReturn,
+          mdd: window.metrics.mdd,
+          winRate: window.metrics.winRate,
+        })),
+      )
+    : null;
   const pattern = isPatternCandidateParams(input.candidate.params);
   const stamped = stampResearchEvaluation({
     params: input.candidate.params,
@@ -343,6 +379,7 @@ function trialFromEvaluation(input: {
     evaluationBalance: input.evaluationBalance,
     passPolicy: input.passPolicy,
     scoreWeights: input.scoreWeights,
+    rankingObjective,
     costStressScenarios: input.costStressScenarios,
     jitterConfig: input.jitterConfig,
     ...(pattern
@@ -353,19 +390,29 @@ function trialFromEvaluation(input: {
         }
       : {}),
   });
+  const engineCostModel = stamped.classification.engineCostModel;
+  const lookAheadAudit = ev ? createSearchLookAheadAudit(engineCostModel) : null;
   return {
     jobId: input.job.id,
     iteration: input.iteration,
+    ...(input.searchSpaceId ? { searchSpaceId: input.searchSpaceId } : {}),
     candidateId: input.candidate.candidateId,
     params: { ...input.candidate.params },
     paramsHash: input.candidate.paramsHash,
     generatorType: input.candidate.generatorType,
     parentCandidateIds: [...input.candidate.parentCandidateIds],
     score: ev?.baseScore.finalScore ?? null,
+    ...(rankingObjective !== "balanced_composite"
+      ? { rankingObjective, rankingValue }
+      : {}),
     passed: ev?.finalPassed ?? false,
     failureReasons: input.failureReasons.map((f) => ({ ...f })),
     windowResults: (ev?.baseEvaluation.windows ?? []).map((w) => ({
       windowId: w.window.id,
+      windowLabel: w.window.label,
+      requestedFrom: w.window.requestedFrom,
+      requestedTo: w.window.requestedTo,
+      requiredForPass: w.window.requiredForPass,
       symbol: w.symbol,
       totalReturn: w.metrics.totalReturn,
       mdd: w.metrics.mdd,
@@ -378,15 +425,27 @@ function trialFromEvaluation(input: {
     })),
     costStressResults: (ev?.costStressResults ?? []).map((r) => ({
       scenarioId: r.scenario.id,
+      scenarioLabelKo: r.scenario.label,
       passed: r.passed,
       score: r.score.finalScore,
       requiredForPass: r.scenario.requiredForPass,
+      feeMultiplier: r.scenario.feeMultiplier,
+      slippageMultiplier: r.scenario.slippageMultiplier,
+      fundingMultiplier: r.scenario.fundingMultiplier,
+      spreadMultiplier: r.scenario.spreadMultiplier,
+      costGuardKMultiplier: r.scenario.costGuardKMultiplier,
     })),
     jitterResults: (ev?.jitterResult.samples ?? []).map((s) => ({
       sampleIndex: s.sampleIndex,
       paramsHash: s.paramsHash,
       passed: s.pass.passed,
       score: s.score.finalScore,
+      ...(typeof s.objectiveValue === "number" && Number.isFinite(s.objectiveValue)
+        ? { objectiveValue: s.objectiveValue }
+        : {}),
+      ...(typeof s.objectiveDropRatio === "number" && Number.isFinite(s.objectiveDropRatio)
+        ? { objectiveDropRatio: s.objectiveDropRatio }
+        : {}),
     })),
     durationMs: input.durationMs,
     createdAt: new Date().toISOString(),
@@ -394,13 +453,35 @@ function trialFromEvaluation(input: {
       | Record<string, unknown>
       | null,
     researchEvaluationHash: stamped.researchEvaluationHash,
-    engineCostModel: stamped.classification.engineCostModel,
+    engineCostModel,
+    ...(lookAheadAudit ? { lookAheadAudit } : {}),
+    ...(ev
+      ? (() => {
+          const evidence = ev.baseEvaluation.windows.flatMap((window) =>
+            window.marketRegimeEvidence ? [window.marketRegimeEvidence] : [],
+          );
+          return evidence.length > 0 ? { marketRegimeEvidence: evidence } : {};
+        })()
+      : {}),
+    ...(ev
+      ? (() => {
+          const evidence = ev.baseEvaluation.windows.flatMap((window) =>
+            window.riskConcentrationEvidence ? [window.riskConcentrationEvidence] : [],
+          );
+          return evidence.length > 0 ? { riskConcentrationEvidence: evidence } : {};
+        })()
+      : {}),
     rankingCompatibilityGroup: stamped.classification.rankingCompatibilityGroup,
     rankingEligible: stamped.classification.rankingEligible,
     promotionEligible: stamped.classification.promotionEligible,
     ...(ev
       ? (() => {
-          const codes = mapCustomerFailureReasonCodes(ev.basePass.issues);
+          const codes = customerFailureReasonCodesForEvaluation({
+            baseIssues: ev.basePass.issues,
+            requiredCostStressFailed: !ev.costStressPassed,
+            jitterEnabled: ev.jitterResult.enabled,
+            jitterPassed: ev.jitterResult.jitterPassed,
+          });
           return codes.length > 0
             ? { customerFailureReasonCodes: codes }
             : {};
@@ -465,6 +546,16 @@ export async function runSearchJob(
   const evaluate = input.evaluate ?? evaluateCompleteCandidate;
   const baseParams = input.baseParams ?? GENERIC_SEARCH_BASELINE_PARAMS;
   const persistedProfile = getJobExecutionProfile(input.jobId, store);
+  const rankingObjective =
+    input.rankingObjective ??
+    persistedProfile?.rankingObjective ??
+    "balanced_composite";
+  if (!isStrategySearchRankingObjective(rankingObjective)) {
+    throw new StrategySearchJobRunnerError(
+      "INVALID_STATE",
+      "invalid persisted Strategy Search ranking objective",
+    );
+  }
   const eventSequenceCostModel = resolveEventSequenceCostModel(
     input.eventSequenceCostModel ??
       resolveProfileEventSequenceCostModel(persistedProfile),
@@ -475,6 +566,13 @@ export async function runSearchJob(
     throw new StrategySearchJobRunnerError(
       "NOT_FOUND",
       `strategy-search job not found: ${input.jobId}`,
+    );
+  }
+  const jitterRequired = job.config.jitter?.enabled !== false;
+  if (job.config.generatorType === "genetic") {
+    throw new StrategySearchJobRunnerError(
+      "UNSUPPORTED_GENERATOR",
+      "genetic strategy-search generation is not implemented; no candidates were executed",
     );
   }
   if (isTerminalJobStatus(job.status)) {
@@ -546,14 +644,23 @@ export async function runSearchJob(
   const frozenStatsBestScore = statistics.bestScore;
   let bestCandidate = cloneBest(job.checkpoint.bestCandidate);
   let bestPassedCandidate = cloneBest(job.checkpoint.bestPassedCandidate);
-  const resumeJobId = job.id;
+  const reconstructedGroupBest = reconstructGroupBestFromTrials(
+    listSearchTrials(job.id, store),
+    rankingObjective,
+    {
+      jitterRequired,
+      expectedCostStressScenarios: persistedProfile?.costStressScenarios ?? input.costStressScenarios,
+    },
+  );
   let groupBest = job.checkpoint.bestByCompatibilityGroup?.length
-    ? cloneBestByCompatibilityGroup(job.checkpoint.bestByCompatibilityGroup)
-    : reconstructGroupBestFromReferenced({
-        bestCandidate,
-        bestPassedCandidate,
-        resolveTrial: (ref) => getSearchTrial(resumeJobId, ref.iteration, store),
-      });
+    ? cloneBestByCompatibilityGroup(job.checkpoint.bestByCompatibilityGroup).map((row) => ({
+        ...row,
+        bestFinalRecommendableCandidate:
+          reconstructedGroupBest.find((candidate) =>
+            candidate.rankingCompatibilityGroup === row.rankingCompatibilityGroup,
+          )?.bestFinalRecommendableCandidate ?? null,
+      }))
+    : reconstructedGroupBest;
   let iteration = job.checkpoint.nextIteration;
   let completed = job.checkpoint.completedIterations;
   let lastParent: StrategySearchCandidate | null = null;
@@ -581,9 +688,17 @@ export async function runSearchJob(
   let lastLiveTop10Passed = 0;
   const LIVE_TOP10_EVERY_PASSED = 5;
   const startedMs = Date.now() - statistics.elapsedMs;
-  const evaluationControl: StrategySearchEvaluationControl =
-    createJobEvaluationControl(job.id, store);
-  const shouldCancel = createJobShouldCancel(job.id, store);
+  const deadlineReached = () =>
+    input.deadlineAtMs != null && Date.now() >= input.deadlineAtMs;
+  const baseEvaluationControl = createJobEvaluationControl(job.id, store);
+  const evaluationControl: StrategySearchEvaluationControl = async () => {
+    const state = await baseEvaluationControl();
+    if (state !== "continue") return state;
+    return deadlineReached() ? "cancel" : "continue";
+  };
+  const jobShouldCancel = createJobShouldCancel(job.id, store);
+  const shouldCancel = async () =>
+    (await jobShouldCancel()) || deadlineReached();
   const shouldPause = createJobShouldPause(job.id, store);
   let activityEvents = sanitizeRecentActivityEvents(
     job.checkpoint.recentActivityEvents,
@@ -607,13 +722,41 @@ export async function runSearchJob(
       maxCheckpointRetries,
     );
 
-  const currentFamilyLabel = (): string | undefined => {
+  const currentSearchSpace = (): { id: string; labelKo: string } | null => {
     const plan = getSearchPlan(input.jobId, store);
-    const label = plan?.spaces[plan.currentSpaceIndex]?.labelKo?.trim();
-    return label ? label : undefined;
+    const space = plan?.spaces[plan.currentSpaceIndex];
+    if (!space || !space.id || !space.labelKo.trim()) return null;
+    return { id: space.id, labelKo: space.labelKo.trim() };
   };
 
   const maxIterations = job.config.maxIterations;
+
+  const finalizeRuntimeDeadline = async (): Promise<RunSearchJobResult> => {
+    // Discard the in-memory partial candidate. Only the last complete persisted
+    // checkpoint and its RNG state are authoritative at a runtime boundary.
+    const stableStatistics = recordElapsed(
+      { ...payload.statistics },
+      Date.now() - startedMs,
+      completed,
+      maxIterations,
+    );
+    const terminalPayload: StrategySearchRunnerCheckpointPayload = {
+      ...payload,
+      statistics: stableStatistics,
+      jobStatus: "completed",
+      stopReason: "max_runtime",
+    };
+    statistics = stableStatistics;
+    job = await persistWithActivity(terminalPayload);
+    job = transitionJobToCompleted(job.id, store);
+    freezeLiveTop10OnTerminal(job.id, store);
+    return {
+      job,
+      statistics,
+      iterationsCompletedThisRun: iterationsThisRun,
+      stopReason: "max_runtime",
+    };
+  };
 
   try {
     while (true) {
@@ -641,6 +784,7 @@ export async function runSearchJob(
           iterationsThisRun,
         );
       }
+      if (deadlineReached()) return await finalizeRuntimeDeadline();
       if (honorPause && job.status === "pause_requested") {
         // Persist checkpoint before pausing
         payload = {
@@ -727,13 +871,12 @@ export async function runSearchJob(
             {
               score: existingTrial.score,
               passed: existingTrial.passed,
-              stressPassed:
-                existingTrial.costStressResults.length > 0 &&
-                existingTrial.costStressResults.every((r) => r.passed),
-              jitterPassed:
-                existingTrial.jitterResults.length === 0
-                  ? null
-                  : existingTrial.jitterResults.every((r) => r.passed),
+              stressPassed: getPersistedCostStressPassStatus({
+                rows: existingTrial.costStressResults,
+                expectedScenarios:
+                  persistedProfile?.costStressScenarios ?? input.costStressScenarios,
+              }) === true,
+              jitterPassed: getPersistedJitterPassStatus(existingTrial),
               evaluationFailed: existingTrial.failureReasons.some(
                 (f) =>
                   f.code === "EVALUATION_ERROR" ||
@@ -753,8 +896,17 @@ export async function runSearchJob(
               iteration: existingTrial.iteration,
               paramsHash: existingTrial.paramsHash,
               score: existingTrial.score,
+              ...(existingTrial.rankingValue !== undefined
+                ? { rankingValue: existingTrial.rankingValue }
+                : {}),
               passed: existingTrial.passed,
             },
+            rankingObjective,
+            isVerifiedFinalPassTrial(
+              existingTrial,
+              jitterRequired,
+              persistedProfile?.costStressScenarios ?? input.costStressScenarios,
+            ),
           );
         }
         if (!isInvalidPlaceholder) {
@@ -975,9 +1127,12 @@ export async function runSearchJob(
           baseCostConfig: input.baseCostConfig,
           passPolicy: input.passPolicy,
           scoreWeights: input.scoreWeights,
+          rankingObjective,
           costStressScenarios: input.costStressScenarios,
           jitterConfig: input.jitterConfig,
           preloadedCandlesByKey: input.preloadedCandlesByKey,
+          preloadedRegimeContextCandlesByKey: input.preloadedRegimeContextCandlesByKey,
+          regimeContextEvidenceByKey: input.regimeContextEvidenceByKey,
           eventSequenceCostModel,
           shouldCancel,
           shouldPause,
@@ -1004,7 +1159,12 @@ export async function runSearchJob(
           });
         }
       } catch (err) {
+        if (err instanceof SearchExecutionOwnershipLostError) throw err;
         if (isEvaluationCancelledError(err)) {
+          const latest = getSearchJob(job.id, store);
+          if (!isEvaluationCancellationStatus(latest?.status) && deadlineReached()) {
+            return await finalizeRuntimeDeadline();
+          }
           return finalizeRunnerCancellation(
             job.id,
             store,
@@ -1054,6 +1214,7 @@ export async function runSearchJob(
       }
 
       const durationMs = Date.now() - iterStarted;
+      const searchSpace = currentSearchSpace();
       const trial = trialFromEvaluation({
         job,
         iteration,
@@ -1066,9 +1227,11 @@ export async function runSearchJob(
         evaluationBalance: input.balance,
         passPolicy: input.passPolicy,
         scoreWeights: input.scoreWeights,
+        rankingObjective,
         costStressScenarios: input.costStressScenarios,
         jitterConfig: input.jitterConfig,
         eventSequenceCostModel,
+        ...(searchSpace ? { searchSpaceId: searchSpace.id } : {}),
       });
       if (persistSearchTrialSafe(trial, store) === "conflict") {
         statistics = recordError(statistics);
@@ -1096,7 +1259,7 @@ export async function runSearchJob(
       }
 
       const activityAt = new Date().toISOString();
-      const familyLabel = currentFamilyLabel();
+      const familyLabel = searchSpace?.labelKo;
       const primaryWindow = evaluation?.baseEvaluation.windows[0]?.metrics;
       const metrics = customerMetricsFromEvaluation({
         totalReturn: primaryWindow?.totalReturn,
@@ -1106,33 +1269,45 @@ export async function runSearchJob(
         profitFactor: primaryWindow?.profitFactor,
         score: evaluation?.baseScore.finalScore ?? trial.score,
       });
-      activityEvents = appendSearchActivityEvent(activityEvents, {
-        type: "candidate_evaluated",
-        at: activityAt,
-        evaluatedCount: statistics.evaluated,
-        ...(familyLabel ? { familyLabel } : {}),
-        ...(metrics ? { metrics } : {}),
-      });
-      if (evaluation?.finalPassed) {
+      if (!evaluation) {
         activityEvents = appendSearchActivityEvent(activityEvents, {
-          type: "candidate_gate_passed",
+          type: "candidate_evaluation_incomplete",
           at: activityAt,
           evaluatedCount: statistics.evaluated,
           ...(familyLabel ? { familyLabel } : {}),
-          ...(metrics ? { metrics } : {}),
         });
       } else {
-        const reasonCodes = mapCustomerFailureReasonCodes(
-          evaluation?.basePass.issues ?? [],
-        );
         activityEvents = appendSearchActivityEvent(activityEvents, {
-          type: "candidate_rejected",
+          type: "candidate_evaluated",
           at: activityAt,
           evaluatedCount: statistics.evaluated,
           ...(familyLabel ? { familyLabel } : {}),
-          ...(reasonCodes.length > 0 ? { reasonCodes } : {}),
           ...(metrics ? { metrics } : {}),
         });
+        if (evaluation.finalPassed) {
+          activityEvents = appendSearchActivityEvent(activityEvents, {
+            type: "candidate_gate_passed",
+            at: activityAt,
+            evaluatedCount: statistics.evaluated,
+            ...(familyLabel ? { familyLabel } : {}),
+            ...(metrics ? { metrics } : {}),
+          });
+        } else {
+          const reasonCodes = customerFailureReasonCodesForEvaluation({
+            baseIssues: evaluation.basePass.issues,
+            requiredCostStressFailed: !evaluation.costStressPassed,
+            jitterEnabled: evaluation.jitterResult.enabled,
+            jitterPassed: evaluation.jitterResult.jitterPassed,
+          });
+          activityEvents = appendSearchActivityEvent(activityEvents, {
+            type: "candidate_rejected",
+            at: activityAt,
+            evaluatedCount: statistics.evaluated,
+            ...(familyLabel ? { familyLabel } : {}),
+            ...(reasonCodes.length > 0 ? { reasonCodes } : {}),
+            ...(metrics ? { metrics } : {}),
+          });
+        }
       }
 
       // Live Top-10: refresh when enough new qualified candidates appear.
@@ -1164,8 +1339,15 @@ export async function runSearchJob(
           iteration,
           paramsHash: candidate.paramsHash,
           score: trial.score,
+          ...(trial.rankingValue !== undefined
+            ? { rankingValue: trial.rankingValue }
+            : {}),
           passed: trial.passed,
-        });
+        }, rankingObjective, isVerifiedFinalPassTrial(
+          trial,
+          jitterRequired,
+          persistedProfile?.costStressScenarios ?? input.costStressScenarios,
+        ));
       }
 
       lastParent = candidate;
@@ -1224,7 +1406,12 @@ export async function runSearchJob(
       }
     }
   } catch (err) {
+    if (err instanceof SearchExecutionOwnershipLostError) throw err;
     if (isEvaluationCancelledError(err)) {
+      const latest = getSearchJob(input.jobId, store);
+      if (!isEvaluationCancellationStatus(latest?.status) && deadlineReached()) {
+        return await finalizeRuntimeDeadline();
+      }
       return finalizeRunnerCancellation(
         input.jobId,
         store,

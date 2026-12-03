@@ -30,10 +30,12 @@ import {
   isEventSequencePaperOwned,
   manageEventSequencePaperPositions,
   openEventSequencePaperPosition,
+  recoverPendingEventSequencePaperSettlements,
   settleEventSequencePaperClose,
 } from "../src/lib/rextora/paper/paperEventSequenceLifecycle";
 import {
   activatePaperSession,
+  getExecutablePaperSession,
   getPaperSession,
   preparePaperSession,
 } from "../src/lib/rextora/paper/paperSessionStore";
@@ -67,6 +69,9 @@ import {
   SPREAD,
 } from "./helpers/paperEventSequenceLifecycleForensics";
 import { installIsolatedStrategyStore } from "./helpers/isolatedStrategyStore";
+import * as tradeResultStore from "../src/lib/rextora/metrics/tradeResultStore";
+import * as paperStorage from "../src/lib/rextora/storage/tradeStore";
+import * as sessionStore from "../src/lib/rextora/paper/paperSessionStore";
 
 const SAFE_SHA =
   "fb3f19169c8911fe041f3f8cb1d9e654f9166078f0c5cd8e29f04ec02a56dfc0";
@@ -130,6 +135,21 @@ function nowAfter(candles: ReturnType<typeof entryWindow>, extra = 0): number {
 
 function openCanonical(overrides?: { costModel?: typeof EVENT_SEQUENCE_COST_MODEL_LEDGER_V0; def?: ReturnType<typeof patternDefinition>; applyFunding?: boolean; applySpread?: boolean }) {
   const def = overrides?.def ?? patternDefinition();
+  let session = getExecutablePaperSession();
+  if (!session) {
+    const strategy = createStrategy({
+      name: "A8.3.3 isolated lifecycle fixture",
+      description: "isolated Event-Sequence Paper lifecycle test fixture",
+      strategyType: "condition_builder",
+      definition: def,
+      sourceParamsHash: "a833-lifecycle-fixture",
+    });
+    const prepared = preparePaperSession({
+      strategyId: strategy.id,
+      requireApproval: false,
+    });
+    session = activatePaperSession(prepared.id);
+  }
   const candles = entryWindow();
   const costModel = overrides?.costModel ?? EVENT_SEQUENCE_COST_MODEL_EXECUTION_PRICE_V1;
   const es = evaluateEventSequencePaperSignal({
@@ -146,9 +166,9 @@ function openCanonical(overrides?: { costModel?: typeof EVENT_SEQUENCE_COST_MODE
   });
   const position = openEventSequencePaperPosition({
     symbol: "BTCUSDT",
-    strategyId: "custom_a833",
-    paperSessionId: "paper_test_a833",
-    paperStrategyId: "custom_a833",
+    strategyId: session.strategyId,
+    paperSessionId: session.id,
+    paperStrategyId: session.strategyId,
     strategyName: "A8.3.3",
     paramsHash: "diag_a833",
     def,
@@ -667,5 +687,91 @@ describe("P3-A8.3.3 Event-Sequence Paper lifecycle implementation", () => {
     expect(after.researchIndexSha256).toBe(hashesBefore.researchIndexSha256);
     expect(after.backtestIndexSha256).toBe(hashesBefore.backtestIndexSha256);
     expect(after.paramsHash).toBe("7893ca3f0e30");
+  });
+
+  it.each(["trade-result", "session-accounting", "position-flatten"] as const)(
+    "recovers an Event-Sequence close after a %s interruption without double accounting",
+    async (boundary) => {
+      isolate();
+      const { position } = openCanonical();
+      const failure = new Error(`injected ${boundary} interruption`);
+      if (boundary === "trade-result") {
+        vi.spyOn(tradeResultStore, "appendUnifiedTradeResult").mockImplementationOnce(() => {
+          throw failure;
+        });
+      } else if (boundary === "session-accounting") {
+        vi.spyOn(sessionStore, "applySafePaperSessionCloseAccounting").mockImplementationOnce(() => {
+          throw failure;
+        });
+      } else {
+        const save = paperStorage.savePaperPositions;
+        let writes = 0;
+        vi.spyOn(paperStorage, "savePaperPositions").mockImplementation((positions) => {
+          writes += 1;
+          if (writes === 2) throw failure;
+          return save(positions);
+        });
+      }
+
+      expect(() =>
+        settleEventSequencePaperClose({
+          position,
+          rawExitPrice: position.entryPrice * 1.02,
+          exitReason: "take_profit",
+        }),
+      ).toThrow(failure);
+      vi.restoreAllMocks();
+      invalidateJsonStoreCache();
+
+      const pending = getOpenPositions().find((item) => item.id === position.id)!;
+      const trade = pending.eventSequencePaper?.pendingSettlement;
+      expect(trade).toBeTruthy();
+      expect(trade).toMatchObject({
+        paperSessionId: position.paperSessionId,
+        stopLossPrice: position.eventSequencePaper?.stop,
+        takeProfitPrice: position.eventSequencePaper?.tp,
+      });
+      expect(pending.side).not.toBe("Flat");
+      expect(pending.eventSequencePaper?.settlementId).toBe(trade?.id);
+
+      expect(recoverPendingEventSequencePaperSettlements()).toEqual({
+        recovered: 1,
+        pending: 0,
+      });
+      expect(recoverPendingEventSequencePaperSettlements()).toEqual({
+        recovered: 0,
+        pending: 0,
+      });
+      const stored = getPaperSession(position.paperSessionId!)!;
+      expect(stored.tradeCount).toBe(1);
+      expect(stored.realizedPnl).toBeCloseTo(trade!.netPnl, 8);
+      expect(stored.accountedCloseIds).toContain(trade!.id);
+      expect(tradeResultStore.loadUnifiedTradeResults().filter((item) => item.id === trade!.id)).toHaveLength(1);
+      const flattened = (await import("../src/lib/rextora/positionManager")).getAllPaperPositions().find((item) => item.id === position.id)!;
+      expect(flattened.side).toBe("Flat");
+      expect(flattened.eventSequencePaper?.pendingSettlement).toBeNull();
+    },
+  );
+
+  it("keeps a close pending when the exact owning Paper session is unavailable", () => {
+    isolate();
+    const { position } = openCanonical();
+    const detached = { ...position, paperSessionId: "paper_missing_owner" };
+    expect(() =>
+      settleEventSequencePaperClose({
+        position: detached,
+        rawExitPrice: position.entryPrice * 1.02,
+        exitReason: "manual_close",
+      }),
+    ).toThrow(/remains pending/);
+    const pending = getOpenPositions().find((item) => item.id === position.id)!;
+    expect(pending.side).not.toBe("Flat");
+    expect(pending.eventSequencePaper?.pendingSettlement?.id).toBe(
+      pending.eventSequencePaper?.settlementId,
+    );
+    expect(recoverPendingEventSequencePaperSettlements()).toEqual({
+      recovered: 0,
+      pending: 1,
+    });
   });
 });

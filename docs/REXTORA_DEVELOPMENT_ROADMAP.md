@@ -2,6 +2,8 @@
 
 **Project path:** `D:\Rextora`
 
+> **Historical plan — not the current architecture inventory.** This roadmap describes an earlier pre-live/snapshot phase. Its route list, mock/snapshot classifications, and approval assumptions have not been maintained against the current checkout. The current tree includes the AI Desk, persisted Strategy Search, Results/Compare, canonical Backtest, Paper Trading, and a separately gated Live area. Read the current implementation and tests before treating any status below as true. This notice does not authorize Live activation or real-order execution.
+
 This document defines a documentation-only development roadmap based on the current confirmed Rextora state. It does not enable live trading or change runtime behavior.
 
 **Current status:** Pre-live verification and integration complete. **Live trading is not enabled yet.**

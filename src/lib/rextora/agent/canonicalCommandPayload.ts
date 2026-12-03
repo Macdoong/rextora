@@ -110,6 +110,9 @@ export function hashEngineParameters(
   ) {
     payload = {
       createBody: searchCreateBodyForHash(parameters.createBody),
+      ...(parameters.researchHypotheses != null
+        ? { researchHypotheses: parameters.researchHypotheses }
+        : {}),
     };
   } else if (commandType === "run_backtest") {
     payload = backtestParametersForHash(parameters);

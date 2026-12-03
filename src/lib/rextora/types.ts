@@ -320,9 +320,17 @@ export interface Position {
   paramsHash?: string;
   strategyName?: string;
   trailingDistance?: number;
+  /** Original risk stop used by the canonical condition-builder trail policy. */
+  initialStopLoss?: number;
+  /** Best completed-bar price since entry, used for deterministic trailing exits. */
+  bestFavorablePrice?: number;
   maxHoldBars?: number;
   barsHeld?: number;
   paperLifecycleModel?: "event_sequence_paper_v1";
+  /** Entry engine identity; condition-builder positions must not fall back to SAFE management. */
+  paperStrategyExecutionKind?: "safe_params" | "condition_builder";
+  /** Immutable Backtest cost contract captured when this Paper position was opened. */
+  conditionBuilderCostSnapshot?: import("./paper/conditionBuilderPaperCostModel").ConditionBuilderPaperCostSnapshot;
   eventSequencePaper?: EventSequencePaperPositionState;
   /** Owning Paper session. Absent on historical positions — fail closed. */
   paperSessionId?: string;
@@ -388,6 +396,8 @@ export interface EventSequencePaperPositionState {
   intervalMs: number;
   eventSequenceSnapshot?: unknown;
   settlementId?: string | null;
+  /** Durable intent used to finish a close after a process interruption. */
+  pendingSettlement?: import("./metrics/types").UnifiedTradeResult | null;
 }
 
 export interface OrderRecord {

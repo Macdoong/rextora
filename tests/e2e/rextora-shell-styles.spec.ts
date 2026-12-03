@@ -1,4 +1,5 @@
 import { expect, test, type Page, type Response } from "@playwright/test";
+import { loginAsE2eCeo } from "./e2eAuth";
 
 const ROUTES = [
   "/dashboard",
@@ -102,6 +103,10 @@ async function assertStyledShell(page: Page, route: string) {
 }
 
 test.describe("Rextora shell styles (production)", () => {
+  test.beforeEach(async ({ page }) => {
+    await loginAsE2eCeo(page);
+  });
+
   for (const route of ROUTES) {
     test(`${route} loads styled shell on direct entry`, async ({ page }) => {
       const errors: string[] = [];

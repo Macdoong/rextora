@@ -19,6 +19,38 @@ function goToStep5() {
 describe("Step 5 final action layout", () => {
   afterEach(() => cleanup());
 
+  it("keeps hook order stable when the active-job read-only form unlocks", () => {
+    function Harness() {
+      const [locked, setLocked] = useState(true);
+      return (
+        <>
+          <button type="button" data-testid="toggle-active-job" onClick={() => setLocked(false)}>
+            unlock
+          </button>
+          <JobCreateForm
+            form={createDefaultOperatorFormState()}
+            errors={[]}
+            submitting={false}
+            readOnly={locked}
+            activeJobSummary={locked ? {
+              searchName: "[test] active",
+              symbols: ["BTCUSDT"],
+              timeframe: "15m",
+              maxRuntimeMs: null,
+            } : null}
+            onChange={() => {}}
+            onSubmit={() => {}}
+          />
+        </>
+      );
+    }
+
+    render(<Harness />);
+    expect(screen.getByTestId("ss-create-form-readonly")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("toggle-active-job"));
+    expect(screen.getByTestId("ss-guided-step-surface")).toBeTruthy();
+  });
+
   it("A/B/C: one previous and one submit, both inside launch panel actions", () => {
     function Harness() {
       const [form, setForm] = useState(createDefaultOperatorFormState());

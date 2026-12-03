@@ -6,6 +6,12 @@ import { startBotRuntime, startLiveBotRuntime, stopBotRuntime, emergencyStopRunt
 import type { EngineResult, TradingMode } from "./types";
 
 export async function startExecution(mode: TradingMode = "PAPER"): Promise<EngineResult> {
+  if (mode === "BACKTEST") {
+    throw new Error("Backtest execution must use the dedicated Backtest execution path.");
+  }
+  if (mode !== "PAPER" && mode !== "LIVE") {
+    throw new Error(`unsupported execution mode: ${String(mode)}`);
+  }
   if (mode === "LIVE") {
     const preflight = preflightLiveExecution();
     if (!preflight.ok) {
@@ -28,6 +34,9 @@ export async function startExecution(mode: TradingMode = "PAPER"): Promise<Engin
 }
 
 export async function stopExecution(mode: TradingMode = "PAPER"): Promise<EngineResult> {
+  if (mode !== "PAPER" && mode !== "LIVE") {
+    throw new Error(`unsupported execution mode: ${String(mode)}`);
+  }
   if (mode === "LIVE") return stopBotRuntime();
   return stopBotRuntime();
 }

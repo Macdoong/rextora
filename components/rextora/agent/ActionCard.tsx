@@ -58,6 +58,10 @@ export function ActionCard({
 
   const reviewHref = plan?.reviewRoute ?? action.href;
   const openHref = plan?.openRoute ?? action.href;
+  const fieldLimit = plan?.kind === "approval_draft" &&
+    plan.fields.some((field) => field.key === "riskScopeWarning")
+    ? 7
+    : plan?.typedCommand?.commandType === "run_backtest" ? 9 : plan?.kind === "backtest_plan" ? 8 : 6;
   const showApprovalTrio = Boolean(
     plan && plan.requiresApproval && reviewHref && onCancel,
   );
@@ -86,12 +90,17 @@ export function ActionCard({
             className="mt-2 grid grid-cols-1 gap-1.5 sm:grid-cols-2"
             data-testid="agent-plan-fields"
           >
-            {plan.fields.slice(0, 6).map((field) => (
+            {plan.fields.slice(0, fieldLimit).map((field) => (
               <div key={field.key} className="min-w-0">
                 <dt className="text-[11px] uppercase tracking-wide text-slate-500">
                   {field.labelKo}
                 </dt>
-                <dd className="truncate text-sm text-slate-200">
+                <dd
+                  className={field.key === "riskScopeWarning"
+                    ? "whitespace-normal break-words text-sm text-amber-200"
+                    : "truncate text-sm text-slate-200"}
+                  data-testid={field.key === "riskScopeWarning" ? "agent-plan-risk-scope-warning" : undefined}
+                >
                   {sanitizePrimaryUserText(field.value)}
                 </dd>
               </div>

@@ -84,6 +84,15 @@ describe("canonical pattern parameter catalog", () => {
       );
     }
   });
+
+  it("describes the Order Block retest toggle as an exception to first-touch-only", () => {
+    const retest = PATTERN_PARAMETER_CATALOG.order_block.find((entry) => entry.key === "retestAllowed");
+    expect(retest).toMatchObject({
+      labelKo: "첫 접촉 제한 예외",
+      detectorField: "orderBlock.retestAllowed",
+      explanationLabel: "첫 접촉만 설정 시 재접촉 허용",
+    });
+  });
 });
 
 describe("supply/demand completed-candle detector and sequence", () => {

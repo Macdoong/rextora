@@ -104,6 +104,15 @@ describe("conversation provider failure preserves route mode", () => {
     expect(response.conversationRoute?.requiresApproval).toBe(true);
     expect(response.proposedAction?.requiresApproval).toBe(true);
     expect(response.executionResult).toBeUndefined();
+    expect(response.reasoningMeta?.fallbackUsed).toBe(true);
+    expect(response.researchHypotheses).toMatchObject([
+      { patternSpaceId: "order_block", status: "untested" },
+      { patternSpaceId: "fvg", status: "untested" },
+    ]);
+    expect(response.plan?.typedCommand).toMatchObject({
+      commandType: "create_strategy_search_job",
+      parameters: { researchHypotheses: response.researchHypotheses },
+    });
     expect(callReasoningProvider).toHaveBeenCalledTimes(1);
 
     const auditRoot = path.join(root, "tool-audit");
@@ -117,6 +126,43 @@ describe("conversation provider failure preserves route mode", () => {
     expect(auditText).not.toMatch(
       /"toolId":"(?:search\.create|search\.start|backtest\.run|paper\.prepare)"/,
     );
+  });
+
+  it("limits plan reasoning to the route-approved read and write tools", async () => {
+    const { callReasoningProvider } = await import(
+      "../src/lib/rextora/agent/v2/reasoning/reasoningProvider"
+    );
+    const response = await ask(
+      "BTCUSDT 15분봉 실제 과거 데이터에서 공급·수요 재진입 가설을 검증할 계획을 준비하세요.",
+    );
+
+    expect(response.conversationRoute?.mode).toBe("PLAN_AND_APPROVE");
+    expect(response.conversationRoute?.requestedReadTools).toEqual([
+      "workspace.current",
+      "lifecycle.current",
+    ]);
+    expect(response.conversationRoute?.requestedWriteTools).toEqual(["search.create", "search.start"]);
+    expect(callReasoningProvider).toHaveBeenCalledWith(expect.objectContaining({
+      availableToolIds: [
+        "workspace.current",
+        "lifecycle.current",
+        "search.create",
+        "search.start",
+      ],
+      toolMetadata: expect.arrayContaining([
+        expect.objectContaining({ id: "workspace.current" }),
+        expect.objectContaining({ id: "lifecycle.current" }),
+        expect.objectContaining({ id: "search.create" }),
+        expect.objectContaining({ id: "search.start" }),
+      ]),
+    }), expect.anything());
+    const [reasoningInput] = vi.mocked(callReasoningProvider).mock.calls[0]!;
+    expect(reasoningInput.toolMetadata.map((tool) => tool.id)).toEqual([
+      "workspace.current",
+      "lifecycle.current",
+      "search.create",
+      "search.start",
+    ]);
   });
 });
 

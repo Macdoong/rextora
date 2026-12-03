@@ -1,5 +1,5 @@
 /**
- * In-flight reasoning request deduplication by turnId.
+ * In-flight reasoning attempt deduplication within an owner/session scope.
  */
 
 import type { ReasoningEngineResult, ReasoningInput } from "./reasoningTypes";
@@ -22,13 +22,24 @@ export function createReasoningRequestId(): string {
 }
 
 export async function dedupeReasoningRun(input: {
+  ownerUserId?: string | null;
+  sessionId?: string | null;
   turnId: string | null;
+  /** New for each explicit retry; billing and conversation attribution still use turnId. */
+  requestAttemptId?: string | null;
   run: () => Promise<ReasoningEngineResult>;
 }): Promise<ReasoningEngineResult> {
-  if (!input.turnId?.trim()) {
+  const ownerUserId = input.ownerUserId?.trim();
+  const sessionId = input.sessionId?.trim();
+  const turnId = input.turnId?.trim();
+  const requestAttemptId = input.requestAttemptId?.trim();
+  // A client turn id is not globally unique or trusted without its
+  // authenticated owner and persisted session scope. Fail closed by not
+  // sharing cached results when any identity component is unavailable.
+  if (!ownerUserId || !sessionId || (!turnId && !requestAttemptId)) {
     return input.run();
   }
-  const key = input.turnId.trim();
+  const key = JSON.stringify([ownerUserId, sessionId, requestAttemptId || turnId]);
   const done = completed.get(key);
   if (done) return done;
 

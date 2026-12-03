@@ -8,9 +8,11 @@ import path from "node:path";
 import {
   getSearchJob,
   listSearchJobs,
+  writeDurableJsonPayload,
   type StrategySearchStoreOptions,
 } from "./jobStore";
-import { writeDeletionAudit } from "./deletionSafety";
+import { writeDeletionAuditOnce } from "./deletionSafety";
+import { withResearchReferenceGraphLock } from "./researchReferenceLock";
 import { strategySearchRoot } from "../storage/runtimePaths";
 
 export interface JobArchiveRecord {
@@ -33,6 +35,47 @@ function archivePath(root: string, jobId: string): string {
   return path.join(root, "jobs", `${jobId}.archive.json`);
 }
 
+function readArchiveRecord(filePath: string, jobId: string): JobArchiveRecord | null {
+  if (!fs.existsSync(filePath)) return null;
+  let value: unknown;
+  try {
+    value = JSON.parse(fs.readFileSync(filePath, "utf8"));
+  } catch {
+    throw new Error(`archive record is corrupt: ${jobId}`);
+  }
+  if (
+    !value ||
+    typeof value !== "object" ||
+    (value as JobArchiveRecord).jobId !== jobId ||
+    typeof (value as JobArchiveRecord).archivedAt !== "string" ||
+    typeof (value as JobArchiveRecord).reason !== "string" ||
+    typeof (value as JobArchiveRecord).previousStatus !== "string"
+  ) {
+    throw new Error(`archive record is invalid: ${jobId}`);
+  }
+  return value as JobArchiveRecord;
+}
+
+function persistArchiveRecord(filePath: string, record: JobArchiveRecord): void {
+  writeDurableJsonPayload(filePath, JSON.stringify(record, null, 2));
+}
+
+function archiveOperationId(record: JobArchiveRecord): string {
+  return `search-job-archive:${record.jobId}:${record.archivedAt}`;
+}
+
+function restoreOperationId(record: JobArchiveRecord): string {
+  return `search-job-restore:${record.jobId}:${record.restoredAt}`;
+}
+
+/** Strictly read an existing archive lifecycle record for recovery decisions. */
+export function getJobArchiveRecord(
+  jobId: string,
+  options?: StrategySearchStoreOptions,
+): JobArchiveRecord | null {
+  return readArchiveRecord(archivePath(resolveRoot(options), jobId), jobId);
+}
+
 export function isJobArchived(
   jobId: string,
   options?: StrategySearchStoreOptions,
@@ -53,40 +96,64 @@ export function archiveResearchJob(
   options?: StrategySearchStoreOptions,
 ): JobArchiveRecord {
   const root = resolveRoot(options);
-  const job = getSearchJob(jobId, options);
-  if (!job) {
-    throw new Error(`strategy-search job not found: ${jobId}`);
-  }
-  if (
-    job.status === "running" ||
-    job.status === "queued" ||
-    job.status === "interrupted"
-  ) {
-    throw new Error("active jobs cannot be archived; stop or cancel first");
-  }
-  const record: JobArchiveRecord = {
-    jobId,
-    archivedAt: new Date().toISOString(),
-    reason,
-    previousStatus: job.status,
-    restoredAt: null,
-  };
-  fs.mkdirSync(path.join(root, "jobs"), { recursive: true });
-  fs.writeFileSync(
-    archivePath(root, jobId),
-    JSON.stringify(record, null, 2),
-    "utf8",
-  );
-  writeDeletionAudit(
-    {
-      action: "archive",
+  return withResearchReferenceGraphLock(options, () => {
+    const target = archivePath(root, jobId);
+    const existing = readArchiveRecord(target, jobId);
+    if (existing && !existing.restoredAt) {
+      // Exact retries preserve the first committed archive intent. Replaying
+      // the deterministic audit identity completes a crash-lost audit only.
+      writeDeletionAuditOnce(
+        {
+          action: "archive",
+          jobId,
+          reason: existing.reason,
+          previousStatus: existing.previousStatus,
+          archivedAt: existing.archivedAt,
+        },
+        archiveOperationId(existing),
+        options,
+      );
+      return existing;
+    }
+
+    const job = getSearchJob(jobId, options);
+    if (!job) {
+      throw new Error(`strategy-search job not found: ${jobId}`);
+    }
+    if (
+      job.status === "running" ||
+      job.status === "queued" ||
+      job.status === "interrupted"
+    ) {
+      throw new Error("active jobs cannot be archived; stop or cancel first");
+    }
+    const previousArchiveMs = existing ? Date.parse(existing.archivedAt) : Number.NaN;
+    const archivedAtMs = Math.max(
+      Date.now(),
+      Number.isFinite(previousArchiveMs) ? previousArchiveMs + 1 : 0,
+    );
+    const record: JobArchiveRecord = {
       jobId,
+      archivedAt: new Date(archivedAtMs).toISOString(),
       reason,
       previousStatus: job.status,
-    },
-    options,
-  );
-  return record;
+      restoredAt: null,
+    };
+    fs.mkdirSync(path.join(root, "jobs"), { recursive: true });
+    persistArchiveRecord(target, record);
+    writeDeletionAuditOnce(
+      {
+        action: "archive",
+        jobId,
+        reason: record.reason,
+        previousStatus: record.previousStatus,
+        archivedAt: record.archivedAt,
+      },
+      archiveOperationId(record),
+      options,
+    );
+    return record;
+  });
 }
 
 export function restoreArchivedResearchJob(
@@ -95,20 +162,25 @@ export function restoreArchivedResearchJob(
 ): JobArchiveRecord {
   const root = resolveRoot(options);
   const fp = archivePath(root, jobId);
-  if (!fs.existsSync(fp)) {
-    throw new Error(`archive record not found: ${jobId}`);
-  }
-  const prev = JSON.parse(fs.readFileSync(fp, "utf8")) as JobArchiveRecord;
-  const next: JobArchiveRecord = {
-    ...prev,
-    restoredAt: new Date().toISOString(),
-  };
-  fs.writeFileSync(fp, JSON.stringify(next, null, 2), "utf8");
-  writeDeletionAudit(
-    { action: "restore_archive", jobId },
-    options,
-  );
-  return next;
+  return withResearchReferenceGraphLock(options, () => {
+    const prev = readArchiveRecord(fp, jobId);
+    if (!prev) throw new Error(`archive record not found: ${jobId}`);
+    const next: JobArchiveRecord = prev.restoredAt
+      ? prev
+      : { ...prev, restoredAt: new Date().toISOString() };
+    if (!prev.restoredAt) persistArchiveRecord(fp, next);
+    writeDeletionAuditOnce(
+      {
+        action: "restore_archive",
+        jobId,
+        archivedAt: next.archivedAt,
+        restoredAt: next.restoredAt,
+      },
+      restoreOperationId(next),
+      options,
+    );
+    return next;
+  });
 }
 
 export function listArchivedResearchJobs(

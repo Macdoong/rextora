@@ -2,6 +2,7 @@ import type { LiveExecutionContext } from "../serverTpSlManager";
 
 import { evaluateLiveSafetyGate } from "../liveSafetyGate";
 
+import { noteExchangeOrderAttempt } from "./exchangeOrderAttemptLedger";
 import { signedRequest } from "./binanceHttpClient";
 
 import { toDecimalString } from "./binanceSigner";
@@ -34,17 +35,26 @@ export class LiveTradeBlockedError extends Error {
 
 
 
-function assertLiveContext(context: LiveExecutionContext | undefined): LiveExecutionContext {
+function assertLiveContext(
+  context: LiveExecutionContext | undefined,
+  attemptedMutation?: string,
+): LiveExecutionContext {
+  const blockMutation = (message: string, blockedReasons: string[]): never => {
+    if (attemptedMutation) {
+      noteExchangeOrderAttempt(`blocked:${attemptedMutation}`);
+    }
+    throw new LiveTradeBlockedError(message, blockedReasons);
+  };
 
   if (!context) {
 
-    throw new LiveTradeBlockedError("LiveExecutionContext가 필요합니다.", ["LiveExecutionContext missing"]);
+    return blockMutation("LiveExecutionContext가 필요합니다.", ["LiveExecutionContext missing"]);
 
   }
 
   if (context.mode !== "LIVE") {
 
-    throw new LiveTradeBlockedError("PAPER 모드에서는 Binance trade endpoint를 호출할 수 없습니다.", ["PAPER must NEVER call Binance trade endpoints"]);
+    return blockMutation("PAPER 모드에서는 Binance trade endpoint를 호출할 수 없습니다.", ["PAPER must NEVER call Binance trade endpoints"]);
 
   }
 
@@ -58,19 +68,19 @@ function assertLiveContext(context: LiveExecutionContext | undefined): LiveExecu
 
     if (!gate.passed) {
 
-      throw new LiveTradeBlockedError("LIVE 안전 게이트 미통과", gate.blockedReasons);
+      return blockMutation("LIVE 안전 게이트 미통과", gate.blockedReasons);
 
     }
 
     if (!context.liveApproved || !context.preflightPassed || !context.riskPassed) {
 
-      throw new LiveTradeBlockedError("LIVE 실행 컨텍스트 검증 실패", ["live context validation failed"]);
+      return blockMutation("LIVE 실행 컨텍스트 검증 실패", ["live context validation failed"]);
 
     }
 
     if (!context.serverTpSlSatisfied) {
 
-      throw new LiveTradeBlockedError("서버 TP/SL 요구사항 미충족", ["server TP/SL required"]);
+      return blockMutation("서버 TP/SL 요구사항 미충족", ["server TP/SL required"]);
 
     }
 
@@ -110,7 +120,7 @@ export interface PlaceOrderInput {
 
 export async function placeFuturesOrder(input: PlaceOrderInput, context?: LiveExecutionContext): Promise<BinanceOrderResponse> {
 
-  assertLiveContext(context);
+  assertLiveContext(context, `POST:${ORDER_PATH}`);
 
   const params: Record<string, string | number | boolean> = {
 
@@ -160,7 +170,7 @@ export async function placeLimitOrder(input: PlaceOrderInput, context?: LiveExec
 
 export async function cancelFuturesOrder(symbol: string, orderId: number, context?: LiveExecutionContext): Promise<BinanceOrderResponse> {
 
-  assertLiveContext(context);
+  assertLiveContext(context, `DELETE:${ORDER_PATH}`);
 
   return signedRequest<BinanceOrderResponse>("DELETE", ORDER_PATH, { symbol, orderId });
 
@@ -170,7 +180,7 @@ export async function cancelFuturesOrder(symbol: string, orderId: number, contex
 
 export async function cancelAllFuturesOrders(symbol: string, context?: LiveExecutionContext): Promise<unknown> {
 
-  assertLiveContext(context);
+  assertLiveContext(context, `DELETE:${["/fapi", "/v1", "/allOpenOrders"].join("")}`);
 
   return signedRequest("DELETE", ["/fapi", "/v1", "/allOpenOrders"].join(""), { symbol });
 
@@ -180,7 +190,7 @@ export async function cancelAllFuturesOrders(symbol: string, context?: LiveExecu
 
 export async function changeLeverage(symbol: string, leverage: number, context?: LiveExecutionContext): Promise<unknown> {
 
-  assertLiveContext(context);
+  assertLiveContext(context, `POST:${LEVERAGE_PATH}`);
 
   return signedRequest("POST", LEVERAGE_PATH, { symbol, leverage: Math.floor(leverage) });
 
@@ -190,7 +200,7 @@ export async function changeLeverage(symbol: string, leverage: number, context?:
 
 export async function changeMarginType(symbol: string, marginType: "ISOLATED" | "CROSSED", context?: LiveExecutionContext): Promise<unknown> {
 
-  assertLiveContext(context);
+  assertLiveContext(context, `POST:${MARGIN_TYPE_PATH}`);
 
   return signedRequest("POST", MARGIN_TYPE_PATH, { symbol, marginType });
 
@@ -226,7 +236,7 @@ export interface TpSlOrderInput {
 
 export async function placeStopLossOrder(input: TpSlOrderInput, context?: LiveExecutionContext): Promise<BinanceOrderResponse> {
 
-  assertLiveContext(context);
+  assertLiveContext(context, `POST:${ALGO_ORDER_PATH}`);
 
   return signedRequest<BinanceOrderResponse>("POST", ALGO_ORDER_PATH, {
 
@@ -250,7 +260,7 @@ export async function placeStopLossOrder(input: TpSlOrderInput, context?: LiveEx
 
 export async function placeTakeProfitOrder(input: TpSlOrderInput, context?: LiveExecutionContext): Promise<BinanceOrderResponse> {
 
-  assertLiveContext(context);
+  assertLiveContext(context, `POST:${ALGO_ORDER_PATH}`);
 
   return signedRequest<BinanceOrderResponse>("POST", ALGO_ORDER_PATH, {
 

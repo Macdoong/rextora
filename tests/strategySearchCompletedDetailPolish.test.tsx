@@ -53,6 +53,13 @@ function threeGroupJob(): StrategySearchJobDetail {
           passed: true,
           score: 0.683465,
         },
+        bestFinalRecommendableCandidate: {
+          candidateId: "c1",
+          iteration: 1,
+          paramsHash: "h1",
+          passed: true,
+          score: 0.683465,
+        },
         bestCandidate: null,
         topCandidates: [
           { iteration: 1, paramsHash: "h1", score: 0.683465, passed: true },
@@ -140,15 +147,15 @@ describe("Completed dashboard detail polish", () => {
     expect(
       screen.getByTestId("research-group-recommend-safe_execution_price_v1")
         .textContent,
-    ).toContain("추천 후보 있음");
+    ).toContain("최종 추천 가능 후보 있음");
     expect(
       screen.getByTestId("research-group-recommend-event_sequence_execution_price_v1")
         .textContent,
-    ).toContain("추천 후보 없음");
+    ).toContain("최종 추천 가능 후보 없음");
     expect(
       screen.getByTestId("research-group-empty-event_sequence_execution_price_v1")
         .textContent,
-    ).toContain("검증 기준을 충족한 추천 후보가 없습니다");
+    ).toContain("비용·민감도 증거까지 충족한 추천 후보가 없습니다");
     expect(screen.getByText(/후보 비교 점수 0\.683/)).toBeTruthy();
     expect(screen.getByText("자격 통과")).toBeTruthy();
     expect(screen.queryByText(/0\.683 통과/)).toBeNull();

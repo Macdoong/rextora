@@ -1,19 +1,19 @@
 import { apiErrorResponse, apiJsonResponse } from "@/src/lib/rextora/apiResponse";
 import { classifyFirstRunStatus } from "@/src/lib/rextora/firstRun/firstRunStatus";
 import { getDemoDeepLinks } from "@/src/lib/rextora/firstRun/demoFixture";
-import { denyUnlessAuthenticated } from "@/src/lib/rextora/auth/requireUser";
+import { requireAuthenticatedUser } from "@/src/lib/rextora/auth/requireUser";
 
 /**
  * Read-only first-run readiness status.
  * Never returns absolute filesystem paths or secrets.
  */
 export async function GET(request: Request) {
-  const denied = await denyUnlessAuthenticated(request);
-  if (denied) return denied;
+  const auth = requireAuthenticatedUser(request);
+  if (!auth.ok) return auth.response;
 
   const start = Date.now();
   try {
-    const status = classifyFirstRunStatus();
+    const status = classifyFirstRunStatus(auth.user);
     const deepLinks = getDemoDeepLinks();
     return apiJsonResponse(
       {

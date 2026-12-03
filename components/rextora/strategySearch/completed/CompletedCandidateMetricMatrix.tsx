@@ -14,7 +14,7 @@ function relBar(value: number, max: number): string {
   return `${Math.min(100, (value / max) * 100)}%`;
 }
 
-function useMatrixScales(rows: CompletedCandidateCompareRow[]) {
+function getMatrixScales(rows: CompletedCandidateCompareRow[]) {
   const maxRet = Math.max(...rows.map((r) => Math.abs(r.netReturn ?? 0)), 0.01);
   const maxMdd = Math.max(
     ...rows.map((r) => Math.abs(r.maxDrawdown ?? 0)),
@@ -30,7 +30,7 @@ export function CompletedCandidateMetricMatrix(props: {
   const entered = usePresentationEnter(1100, props.model.dataStable);
   const rows = props.model.compareCandidates;
   if (rows.length === 0) return null;
-  const scales = useMatrixScales(rows);
+  const scales = getMatrixScales(rows);
   const commonContext = props.model.compareCommonStrategyContext;
 
   return (

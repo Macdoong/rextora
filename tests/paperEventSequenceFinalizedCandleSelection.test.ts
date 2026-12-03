@@ -79,7 +79,9 @@ import {
 } from "../src/lib/rextora/execution/safePaperLoop";
 import {
   activatePaperSession,
+  getPaperSession,
   preparePaperSession,
+  recordPaperSessionSignalEvaluation,
 } from "../src/lib/rextora/paper/paperSessionStore";
 import { createStrategy } from "../src/lib/rextora/strategy/strategyStore";
 import {
@@ -192,6 +194,7 @@ describe("Event-Sequence Paper decision candle selection", () => {
     const scan = await runSafePaperScanLoop({
       nowMs: pending[0]!.openTime + 1_000,
     });
+    expect(loadOhlcvMock.mock.calls.every(([, options]) => options?.allowSynthetic === false)).toBe(true);
     expect(scan.entries).toBe(0);
     expect(scan.signals[0]?.observeCode).toBe("WAITING_FOR_FINALIZED_CANDLE");
     expect(scan.signals[0]?.reason).not.toBe("미완료 봉");
@@ -200,7 +203,7 @@ describe("Event-Sequence Paper decision candle selection", () => {
 
   it("5-7: same finalized candle evaluates once; next candle once; rolling window safe", async () => {
     isolate();
-    prepareEsSession();
+    const { session } = prepareEsSession();
     const windowN = productionShapeWindow();
     armScan(windowN);
     const first = await runSafePaperScanLoop({ nowMs: SCAN_0516 });
@@ -209,6 +212,9 @@ describe("Event-Sequence Paper decision candle selection", () => {
     expect(firstArg.candles.at(-1)?.openTime).toBe(OPEN_0500);
     expect(firstArg.candles.at(-1)?.openTime).not.toBe(OPEN_0515);
     expect(first.signals[0]?.reason).not.toBe("미완료 봉");
+    const afterFirst = getPaperSession(session.id)!;
+    expect(afterFirst.evaluationCount).toBe(1);
+    expect((afterFirst.signalCount ?? 0) + (afterFirst.rejectedEvaluationCount ?? 0)).toBe(1);
 
     evaluateEsMock.mockClear();
     for (let i = 0; i < 20; i += 1) {
@@ -223,6 +229,7 @@ describe("Event-Sequence Paper decision candle selection", () => {
       expect(repeat.signals[0]?.observeCode).toBe("SAME_FINALIZED_CANDLE");
       expect(repeat.entries).toBe(0);
     }
+    expect(getPaperSession(session.id)?.evaluationCount).toBe(1);
 
     evaluateEsMock.mockClear();
     const after0515 = [...historyEndingAt(OPEN_0515, 80)];
@@ -234,6 +241,37 @@ describe("Event-Sequence Paper decision candle selection", () => {
     const nextArg = evaluateEsMock.mock.calls[0]![0] as { candles: OhlcvCandle[] };
     expect(nextArg.candles.at(-1)?.openTime).toBe(OPEN_0515);
     expect(next.signals[0]?.observeCode).not.toBe("SAME_FINALIZED_CANDLE");
+    expect(getPaperSession(session.id)?.evaluationCount).toBe(2);
+  });
+
+  it("blocks a passing signal when another process already recorded that finalized candle", async () => {
+    isolate();
+    const { created, session } = prepareEsSession();
+    recordPaperSessionSignalEvaluation({
+      paperSessionId: session.id,
+      strategyId: created.id,
+      strategyHash: session.strategyHash,
+      symbol: "BTCUSDT",
+      timeframe: "15m",
+      candleOpenTime: OPEN_0500,
+      passed: true,
+      marketDataSource: "binance",
+    });
+    armScan(productionShapeWindow());
+    evaluateEsMock.mockReturnValue({
+      passed: true,
+      side: "LONG",
+      entryPrice: 100,
+      reason: "fixture passing signal",
+      rejectReason: null,
+    });
+
+    const scan = await runSafePaperScanLoop({ nowMs: SCAN_0516 });
+
+    expect(scan.entries).toBe(0);
+    expect(scan.signals[0]?.observeCode).toBe("SAME_FINALIZED_CANDLE");
+    expect(scan.signals[0]?.reason).toContain("다른 실행이 이미 기록한 확정 봉");
+    expect(getPaperSession(session.id)?.evaluationCount).toBe(1);
   });
 
   it("8: BTCUSDT explicit symbol scope remains unchanged", () => {

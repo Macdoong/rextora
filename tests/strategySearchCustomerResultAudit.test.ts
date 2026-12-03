@@ -33,8 +33,9 @@ describe("Strategy Search customer completed-result audit", () => {
   it("D/E: completed headings and guidance use strong/neutral classes", () => {
     const completion = readUi("ResearchCompletionPanel.tsx");
     expect(completion).toContain("ss-completion-subhead");
-    expect(completion).toContain("그룹별 최종 추천");
-    expect(completion).not.toContain('text-emerald-100/80">그룹별 최종 추천');
+    expect(completion).toContain("그룹별 탐색 게이트 통과");
+    expect(completion).not.toContain('text-emerald-100/80">그룹별 탐색 게이트 통과');
+    expect(completion).toContain("독립 OOS·워크포워드·시장 국면 검증 전에는 AI 추천이나 Paper 승인 자격을 뜻하지 않습니다.");
     expect(completion).toContain("ss-completion-guidance");
     expect(completion).toContain(RESULTS_REVIEW_GUIDANCE);
     expect(completion).not.toContain("자동 이동하지 않습니다.");
@@ -70,7 +71,7 @@ describe("Strategy Search customer completed-result audit", () => {
     expect(panel).not.toContain("라이프사이클 진행");
     expect(panel).not.toContain("다음 단계 (라이프사이클)");
     expect(panel).toContain("ss-next-step-card");
-    expect(panel).toContain("통과 후보");
+    expect(panel).toContain("탐색 적격 후보");
     expect(panel).not.toContain("합격 trial");
     const css = fs.readFileSync(
       path.join(ROOT, "components", "rextora", "v3", "strategy-search.css"),

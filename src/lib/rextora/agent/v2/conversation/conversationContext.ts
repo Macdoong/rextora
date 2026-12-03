@@ -32,7 +32,7 @@ export function topicFromText(text: string): ConversationTopic {
       : "feature_backtest";
   }
   if (/모의매매|모의\s*매매|페이퍼|paper/.test(value)) {
-    return /현재|상태|진행|어때/.test(value)
+    return /현재|상태|진행|어때|검토\s*신호|알림\s*이력|모니터링/.test(value)
       ? "paper_status"
       : "feature_paper";
   }

@@ -35,6 +35,11 @@ describe("Strategy Search completed Backtest handoff", () => {
             paramsHash: "hash_passed",
             passed: true,
           },
+          bestFinalRecommendableCandidate: {
+            iteration: 4,
+            paramsHash: "hash_passed",
+            passed: true,
+          },
           bestCandidate: {
             iteration: 9,
             paramsHash: "hash_raw",
@@ -51,7 +56,7 @@ describe("Strategy Search completed Backtest handoff", () => {
     expect(candidate?.registeredStrategyId).toBe("strat_rec_1");
     expect(candidate?.alreadyRegistered).toBe(true);
     expect(candidate?.iteration).toBe(4);
-    expect(candidate?.source).toBe("bestPassedCandidate");
+    expect(candidate?.source).toBe("bestFinalRecommendableCandidate");
     const href = buildCompletedBacktestHref({
       strategyId: candidate!.registeredStrategyId!,
       sourceParamsHash: candidate!.paramsHash,
@@ -190,7 +195,7 @@ describe("Strategy Search completed Backtest handoff", () => {
     );
     expect(backtest).toContain('const urlStrategyId = searchParams.get("strategyId")');
     expect(backtest).toContain(
-      "const initialStrategyId = urlStrategyId || sessionBoot?.strategyId || null",
+      "const initialStrategyId = urlStrategyId || (!urlRunId ? sessionBoot?.strategyId : null) || null",
     );
     expect(backtest).toContain("Priority: URL → React state → localStorage → fallback");
     expect(backtest).toContain("rextora.lastBacktestStrategyId");

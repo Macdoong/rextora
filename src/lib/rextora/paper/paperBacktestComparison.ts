@@ -1,9 +1,17 @@
+import {
+  DEFAULT_PAPER_DRAWDOWN_DEVIATION_ALERT_THRESHOLD_PCT,
+  normalizePaperDrawdownDeviationAlertThresholdPct,
+} from "./paperRiskPolicy";
+
 /**
  * Machine-readable paper vs linked backtest comparison.
  * Uses only verified numeric inputs — marks unavailable fields explicitly.
  */
 
 export const PAPER_BACKTEST_COMPARISON_VERSION = 1 as const;
+/** Existing advisory threshold: Paper realized MDD > Backtest MDD by 5 pp. */
+export const PAPER_DRAWDOWN_DEVIATION_ALERT_THRESHOLD =
+  DEFAULT_PAPER_DRAWDOWN_DEVIATION_ALERT_THRESHOLD_PCT / 100;
 
 export type PaperFeedbackCode =
   | "paper_slippage_high"
@@ -54,6 +62,8 @@ export function buildPaperBacktestComparison(input: {
   actualWinRate?: number | null;
   expectedMdd?: number | null;
   actualMdd?: number | null;
+  /** Session-snapshotted advisory deviation limit in percentage points. */
+  drawdownDeviationAlertThresholdPct?: number;
   expectedFeeUsdt?: number | null;
   actualFeeUsdt?: number | null;
   expectedSlippageUsdt?: number | null;
@@ -66,6 +76,10 @@ export function buildPaperBacktestComparison(input: {
   const actualTrades = input.actualTrades ?? null;
   const expectedSignals = input.expectedSignalCount ?? null;
   const actualSignals = input.actualSignalCount ?? null;
+  const drawdownDeviationAlertThreshold =
+    normalizePaperDrawdownDeviationAlertThresholdPct(
+      input.drawdownDeviationAlertThresholdPct,
+    ) / 100;
 
   const missedSignals =
     expectedSignals != null && actualSignals != null
@@ -82,9 +96,12 @@ export function buildPaperBacktestComparison(input: {
       ? input.actualWinRate - input.expectedWinRate
       : null;
 
+  // Backtest MDD is commonly stored as a negative return while Paper's
+  // realized-session drawdown is projected as a positive percentage. Compare
+  // their magnitudes so the sign convention cannot fabricate a deviation.
   const drawdownDifference =
     input.expectedMdd != null && input.actualMdd != null
-      ? input.actualMdd - input.expectedMdd
+      ? Math.abs(input.actualMdd) - Math.abs(input.expectedMdd)
       : null;
 
   const feeDifference =
@@ -134,7 +151,7 @@ export function buildPaperBacktestComparison(input: {
 
   if (
     drawdownDifference != null &&
-    drawdownDifference > 0.05
+    drawdownDifference > drawdownDeviationAlertThreshold
   ) {
     codes.push("paper_drawdown_high");
     notes.push("모의 낙폭이 백테스트보다 큽니다.");

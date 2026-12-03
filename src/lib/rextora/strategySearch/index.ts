@@ -58,6 +58,7 @@ export {
 
 export {
   createSearchJob,
+  ensureSearchJob,
   deleteSearchJob,
   getSearchJob,
   getSearchTrial,
@@ -171,6 +172,7 @@ export type {
 } from "./jitterEvaluator";
 export {
   StrategySearchJitterError,
+  calculateObjectiveDropRatio,
   calculateScoreDropRatio,
   evaluateCandidateJitter,
   generateJitterCandidate,
@@ -289,6 +291,7 @@ export {
   SEARCH_ACTIVITY_FEED_LIMIT,
   appendSearchActivityEvent,
   appendSearchActivityEvents,
+  customerFailureReasonCodesForEvaluation,
   customerMetricsFromEvaluation,
   familyHandoffActivityEvents,
   formatActivityEventLineKo,
@@ -333,6 +336,20 @@ export {
   resolveProfileEventSequenceCostModel,
   saveJobExecutionProfile,
 } from "./jobExecutionProfile";
+
+export {
+  HeldOutValidationServiceError,
+  getHeldOutValidationResult,
+  getHeldOutValidationState,
+  runHeldOutCandidateSetValidation,
+  runHeldOutValidation,
+} from "./heldOutValidationService";
+export type { HeldOutCandidateSetSelection } from "./heldOutValidationService";
+export type { HeldOutCandidateSetArtifact } from "./heldOutCandidateSetStore";
+export type {
+  HeldOutValidationArtifact,
+  FrozenValidationCandidate,
+} from "./heldOutValidationStore";
 
 export type { SearchJobExecutionDeps } from "./jobExecutionRegistry";
 export {
@@ -755,3 +772,56 @@ export {
   StrategySearchApiValidationError,
   validateCreateSearchJobBody,
 } from "./jobApiValidation";
+
+export {
+  createHeldOutValidationReservation,
+  HeldOutValidationReservationError,
+} from "./heldOutValidationReservation";
+export type {
+  CreateHeldOutValidationReservationInput,
+  HeldOutValidationReservation,
+  ReservedHoldoutCandleEvidence,
+  TrainingCandleEvidence,
+} from "./heldOutValidationReservation";
+
+export {
+  createWalkForwardProtocol,
+  WalkForwardProtocolError,
+} from "./walkForwardProtocol";
+export type {
+  WalkForwardFoldInput,
+  WalkForwardProtocol,
+  WalkForwardProtocolInput,
+  WalkForwardRange,
+} from "./walkForwardProtocol";
+export {
+  getWalkForwardProtocol,
+  saveWalkForwardProtocol,
+  WalkForwardProtocolStoreError,
+} from "./walkForwardProtocolStore";
+export {
+  beginWalkForwardFold,
+  finishWalkForwardFold,
+  getWalkForwardRunState,
+  initializeWalkForwardRun,
+  markWalkForwardFoldEvaluating,
+  withWalkForwardRunLock,
+  WalkForwardRunStoreError,
+} from "./walkForwardRunStore";
+export {
+  prepareWalkForwardChildSearchJob,
+  walkForwardChildJobId,
+  WalkForwardChildJobFactoryError,
+} from "./walkForwardChildJobFactory";
+export {
+  runWalkForwardResearch,
+  startWalkForwardResearchInBackground,
+  waitForWalkForwardResearch,
+  WalkForwardRunnerError,
+} from "./walkForwardRunner";
+export type {
+  WalkForwardFoldRun,
+  WalkForwardFoldRunStatus,
+  WalkForwardRunState,
+  WalkForwardRunStatus,
+} from "./walkForwardRunStore";

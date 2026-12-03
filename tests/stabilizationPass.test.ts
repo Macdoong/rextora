@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest";
+import fs from "node:fs";
+import path from "node:path";
+import { describe, expect, it, vi } from "vitest";
 import {
   computeRemainingLossAllowancePct,
   computeRiskUsagePct,
@@ -104,7 +106,7 @@ describe("strategy metadata consistency", () => {
 });
 
 describe("ai report dedupe", () => {
-  it("blocks duplicate reports for same trade bucket", () => {
+  it("blocks duplicate reports for the same trade within a fixed bucket", () => {
     const input = {
       symbol: "BTCUSDT",
       side: "LONG" as const,
@@ -115,10 +117,21 @@ describe("ai report dedupe", () => {
       analysisType: "trade_close",
       mode: "PAPER" as const
     };
-    const first = generateAiTradeReport(input);
-    const second = generateAiTradeReport(input);
-    expect(second.id).toBe(first.id);
-    expect(first.analysisMethod).toBe("규칙 기반 분석");
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-10-16T00:00:30.000Z"));
+    try {
+      const first = generateAiTradeReport(input);
+      const second = generateAiTradeReport(input);
+      expect(second.id).toBe(first.id);
+      expect(first.analysisMethod).toBe("규칙 기반 분석");
+      const isolatedStore = path.join(
+        process.env.REXTORA_DATA_DIR ?? "",
+        "ai-trade-reports.json",
+      );
+      expect(fs.existsSync(isolatedStore)).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

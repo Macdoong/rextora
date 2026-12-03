@@ -6,6 +6,7 @@ import { useState } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   createDefaultOperatorFormState,
+  datesForPeriodPreset,
   operatorFormToCreateBody,
   SEARCHABLE_SPACE_OPTIONS,
 } from "@/components/rextora/strategySearch/formDefaults";
@@ -114,6 +115,45 @@ describe("Step 5 truthful configuration visuals", () => {
     expect(custom.textContent).toContain("사용자 설정");
     expect(custom.textContent).toContain("90분");
     expect(custom.querySelector("[data-duration-preset]")).toBeNull();
+  });
+
+  it("warns before launch when the evaluation window cannot meet the monthly risk-screen scope", () => {
+    const form = createDefaultOperatorFormState();
+    form.periodPreset = "custom";
+    form.availableFromDate = "2026-08-01";
+    form.availableToDate = "2026-08-31";
+
+    render(<StrategySearchFinalReview form={form} onEditStep={() => {}} />);
+
+    const warning = screen.getByTestId("ss-guided-risk-scope-warning");
+    expect(warning.getAttribute("role")).toBe("note");
+    expect(warning.textContent).toContain("월별 위험 집중도 심사");
+    expect(warning.textContent).toContain("예비 조사로 진행하세요");
+  });
+
+  it("does not show the risk-scope warning when the evaluation window spans at least 12 calendar months", () => {
+    const form = createDefaultOperatorFormState();
+    form.periodPreset = "custom";
+    form.availableFromDate = "2025-11-01";
+    form.availableToDate = "2026-10-26";
+
+    render(<StrategySearchFinalReview form={form} onEditStep={() => {}} />);
+
+    expect(screen.queryByTestId("ss-guided-risk-scope-warning")).toBeNull();
+  });
+
+  it("the extended preset reaches the preflight as a 365-day review window", () => {
+    const form = createDefaultOperatorFormState();
+    const dates = datesForPeriodPreset("extended");
+    form.periodPreset = "extended";
+    form.availableFromDate = dates.from;
+    form.availableToDate = dates.to;
+
+    render(<StrategySearchFinalReview form={form} onEditStep={() => {}} />);
+
+    expect(screen.queryByTestId("ss-guided-risk-scope-warning")).toBeNull();
+    fireEvent.click(screen.getByTestId("ss-guided-review-details").querySelector("summary")!);
+    expect(screen.getByTestId("ss-guided-review-details").textContent).toContain("확장 (365일)");
   });
 
   it("I: AI progress rail uses three existing review areas", () => {

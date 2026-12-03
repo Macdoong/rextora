@@ -68,6 +68,7 @@ export async function GET(request: Request) {
         rejectReason: row.signal.rejectReason,
         entryReason: row.signal.entryReason,
         observeCode: row.observeCode ?? null,
+        contextLimitations: row.contextLimitations ?? [],
         estimatedEntryPrice: risk?.entryPrice ?? null,
         estimatedStopPrice: risk?.stopLossPrice ?? null,
         estimatedTakeProfitPrice: risk?.takeProfitPrice ?? null,

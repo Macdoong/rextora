@@ -1,0 +1,5 @@
+('arena-desktop', {'width': 1440, 'scrollWidth': 1440, 'chartHeight': 345, 'headerHeight': 56}, 'PASS: 4 motion actions, navigation, no page errors')
+('arena-mobile-folded', {'width': 390, 'scrollWidth': 390, 'chartHeight': 240, 'headerHeight': 44}, 'PASS: 4 motion actions, navigation, no page errors')
+('arena-mobile-unfolded', {'width': 720, 'scrollWidth': 720, 'chartHeight': 285, 'headerHeight': 44}, 'PASS: 4 motion actions, navigation, no page errors')
+('arena-mobile-compact', {'width': 360, 'scrollWidth': 360, 'chartHeight': 240, 'headerHeight': 44}, 'PASS: 4 motion actions, navigation, no page errors')
+Browser file:// navigation was blocked by this environment policy; tested exact HTML source using set_content. No real Rextora runtime or device tested.

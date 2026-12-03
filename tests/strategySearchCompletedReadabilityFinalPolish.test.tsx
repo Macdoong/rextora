@@ -48,7 +48,7 @@ function jobFixture(): StrategySearchJobDetail {
       evaluationEndUtc: "2026-09-24T23:59:59.999Z",
       searchApproachKo: "자동",
       completionReason: "QUALIFIED_TARGET_REACHED",
-      completionReasonLabelKo: "합격 목표 달성",
+      completionReasonLabelKo: "내부 탐색 목표 도달",
       passThresholds: {
         minTotalReturn: 0.1968,
         maxMdd: -0.25,
@@ -63,6 +63,13 @@ function jobFixture(): StrategySearchJobDetail {
         rankingCompatibilityGroup: "safe_execution_price_v1",
         rankingEligible: true,
         bestPassedCandidate: {
+          candidateId: "c1",
+          iteration: 1,
+          paramsHash: "h1",
+          passed: true,
+          score: 0.683465,
+        },
+        bestFinalRecommendableCandidate: {
           candidateId: "c1",
           iteration: 1,
           paramsHash: "h1",
@@ -239,9 +246,9 @@ describe("Completed readability final polish", () => {
       trials: { jobId: "x", total: 0, limit: 200, offset: 0, trials: [] },
     });
     render(<CompletedInsightTiles model={model} />);
-    expect(screen.getByText("추천 이유")).toBeTruthy();
-    expect(screen.getByText("✓ 검증 기준 통과")).toBeTruthy();
-    expect(screen.getByText("과거 검증 결과")).toBeTruthy();
+    expect(screen.getByText("탐색 기준 근거")).toBeTruthy();
+    expect(screen.getByText("✓ 현재 탐색 게이트 통과")).toBeTruthy();
+    expect(screen.getByText("독립 OOS·워크포워드 검증 전 추천 보류")).toBeTruthy();
     const dash = read(
       "components/rextora/strategySearch/completed/CompletedDashboard.tsx",
     );

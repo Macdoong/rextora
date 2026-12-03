@@ -11,6 +11,7 @@ import type {
   SavedBacktestResult,
 } from "@/src/lib/rextora/backtest/backtestTypes";
 import type { BacktestTrade } from "@/src/lib/rextora/backtest/backtestEngine";
+import { SAMPLE_MIN_TRADES } from "@/src/lib/rextora/backtest/statusThresholds";
 import { BacktestAnalysisView } from "@/components/rextora/charts/BacktestAnalysisView";
 import { BacktestStrategyManageDrawer } from "@/components/rextora/backtest/BacktestStrategyManageDrawer";
 import type { OhlcvCandle } from "@/src/lib/rextora/data/ohlcvTypes";
@@ -32,13 +33,9 @@ import {
   toDateInput,
   validateBacktestCalendarRange,
 } from "@/src/lib/rextora/backtest/backtestDateRange";
+import { COVERAGE_BLOCKER_TITLE_KO } from "@/src/lib/rextora/backtest/backtestDataCoverage";
 import {
-  COVERAGE_BLOCKER_TITLE_KO,
-  formatCoverageBlockerDetail,
-  isBacktestDataCoverageErrorCode,
-  type BacktestDataCoverage,
-} from "@/src/lib/rextora/backtest/backtestDataCoverage";
-import {
+  conditionBuilderPaperModelOnlyBlock,
   evaluateBacktestEligibility,
   eligibilityBlocksPaperLive,
   eligibilityInputFromReport,
@@ -65,6 +62,7 @@ import type { AvailableCandleDateRange } from "@/src/lib/rextora/backtest/backte
 import { resolveEventSequenceFamilyFromStrategy } from "@/src/lib/rextora/backtest/patternOverlayAvailability";
 import { fetchJsonCached } from "@/src/lib/rextora/client/requestCache";
 import { useSetOperatorPageContext } from "@/components/rextora/shell/OperatorPageContext";
+import { clearPaperPrepareIdempotencyKey, paperPrepareIdempotencyKey } from "@/src/lib/rextora/paper/paperActionIdempotency";
 import {
   BACKTEST_OPERATOR_SECONDARY_VERDICT_POINTER,
   BACKTEST_OPERATOR_UNAVAILABLE,
@@ -83,7 +81,18 @@ import { BacktestOperatorHeader } from "@/components/rextora/backtest/operator/B
 import { BacktestKpiGrid } from "@/components/rextora/backtest/operator/BacktestKpiGrid";
 import { BacktestFailurePanel } from "@/components/rextora/backtest/operator/BacktestFailurePanel";
 import { BacktestResultState } from "@/components/rextora/backtest/operator/BacktestResultState";
+import { BacktestExecutionLimitations } from "@/components/rextora/backtest/operator/BacktestExecutionLimitations";
 import { executeBacktestPrimaryAction } from "@/src/lib/rextora/backtest/backtestPrimaryAction";
+import {
+  createBacktestIdempotencyKey,
+  getBacktestJobStatus,
+  isBacktestJobHandle,
+  requestBacktestJobCancellation,
+  submitOrResumeBacktestJob,
+  waitForBacktestJob,
+  type BacktestJobHandle,
+  type BacktestJobRequest,
+} from "@/src/lib/rextora/backtest/backtestJobClient";
 
 function sourceTypeLabelKo(source: string | null | undefined): string {
   if (source === "user_backtest_run") return "사용자 실행";
@@ -173,6 +182,36 @@ type ActivePaperSessionResponse = {
 };
 
 const BACKTEST_VIEW_STATE_KEY = "rextora.backtest.viewState";
+const BACKTEST_PENDING_JOB_KEY = "rextora.backtest.pendingJob";
+
+function readPendingBacktestJob(): BacktestJobHandle | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const value: unknown = JSON.parse(window.sessionStorage.getItem(BACKTEST_PENDING_JOB_KEY) ?? "null");
+    return isBacktestJobHandle(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function writePendingBacktestJob(handle: BacktestJobHandle): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    window.sessionStorage.setItem(BACKTEST_PENDING_JOB_KEY, JSON.stringify(handle));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function clearPendingBacktestJob(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.removeItem(BACKTEST_PENDING_JOB_KEY);
+  } catch {
+    // Ignore unavailable session storage.
+  }
+}
 
 function readPersistedBacktestViewState(): PersistedBacktestViewState | null {
   if (typeof window === "undefined") return null;
@@ -309,11 +348,11 @@ export function BacktestReviewWorkbench() {
 
   // A direct strategy URL is a new selection, not a request to replay whichever
   // saved run happened to be open in this tab previously.
-  const initialStrategyId = urlStrategyId || sessionBoot?.strategyId || null;
+  const initialStrategyId = urlStrategyId || (!urlRunId ? sessionBoot?.strategyId : null) || null;
   const initialRunId = urlRunId || (!urlStrategyId ? sessionBoot?.runId : null) || null;
   const initialSymbol =
-    urlSymbol || (sessionBoot?.symbol ?? "").toUpperCase() || "";
-  const initialTradeId = urlTradeId || (!urlStrategyId ? sessionBoot?.tradeId : null) || null;
+    urlSymbol || (!urlRunId ? (sessionBoot?.symbol ?? "").toUpperCase() : "") || "";
+  const initialTradeId = urlTradeId || (!urlStrategyId && !urlRunId ? sessionBoot?.tradeId : null) || null;
 
   const today = useMemo(() => new Date(), []);
   const defaultFrom = useMemo(() => {
@@ -324,7 +363,7 @@ export function BacktestReviewWorkbench() {
 
   const [strategies, setStrategies] = useState<StoredStrategy[]>([]);
   const [strategyId, setStrategyId] = useState(
-    () => urlStrategyId || sessionBoot?.strategyId || "",
+    () => initialStrategyId || "",
   );
   const [strategyPickerQuery, setStrategyPickerQuery] = useState("");
   const [strategyPickerFamily, setStrategyPickerFamily] = useState<
@@ -385,7 +424,11 @@ export function BacktestReviewWorkbench() {
     DEFAULT_SLIPPAGE_RATE,
   );
   const [runInFlight, setRunInFlight] = useState(false);
+  const [activeBacktestJobId, setActiveBacktestJobId] = useState<string | null>(null);
+  const [backtestCancellationPending, setBacktestCancellationPending] = useState(false);
   const runLock = useRef(false);
+  const pendingJobResumeRef = useRef(false);
+  const activeJobAbortRef = useRef<AbortController | null>(null);
   const [activeNavSection, setActiveNavSection] = useState("overview");
   const [strategyManageOpen, setStrategyManageOpen] = useState(false);
   const [runErrorDetail, setRunErrorDetail] = useState<string | null>(null);
@@ -626,6 +669,13 @@ export function BacktestReviewWorkbench() {
               // Honor explicit URL identity; never silently fall back to a different strategy.
               return initialStrategyId;
             }
+            // An explicit run-only URL is an identity request. Do not replace
+            // it with a stale session/localStorage strategy before hydrating
+            // the owner-checked saved run and deriving its strategy identity.
+            if (urlRunId) {
+              setHydrationState("loading_run");
+              return prev;
+            }
             if (prev && list.some((s) => s.id === prev)) {
               return prev;
             }
@@ -658,7 +708,7 @@ export function BacktestReviewWorkbench() {
         });
     }, 0);
     return () => clearTimeout(timer);
-  }, [initialStrategyId, initialRunId]);
+  }, [initialStrategyId, initialRunId, urlRunId]);
 
   useEffect(() => {
     if (!strategyId || !strategy) return;
@@ -783,89 +833,6 @@ export function BacktestReviewWorkbench() {
     }
   }
 
-  function applySavedRun(run: SavedBacktestResult) {
-    const runSymbol = (
-      run.report.symbol ??
-      run.config.symbols?.[0] ??
-      symbol
-    ).toUpperCase();
-    if (runSymbol && runSymbol !== symbol) {
-      setSymbol(runSymbol);
-    }
-    setSelectedRunId(run.id);
-    setRunJustCompleted(false);
-    setReport(run.report);
-    setTrades(run.trades ?? []);
-    setEquityCurve([]);
-    setCandles([]);
-    setChartSamplingApplied(false);
-    setProcessedCandleCount(run.report.processedCandleCount ?? 0);
-    setChartReproWarning(null);
-    setChartSource(null);
-    if (run.config.fromOpenTime) {
-      setFromDate(toDateInput(new Date(run.config.fromOpenTime)));
-    }
-    if (run.config.toOpenTime) {
-      setToDate(toDateInput(new Date(run.config.toOpenTime)));
-    }
-    setRunFeedback(
-      `저장된 백테스트를 불러왔습니다 · ${runSymbol} · ${run.report.fromDate ?? "?"} → ${run.report.toDate ?? "?"}`,
-    );
-    setRunStatus("info");
-    syncBacktestStrategyUrl(strategyId, runSymbol, { runId: run.id });
-    hydratedRunIdRef.current = run.id;
-    setHydrationState("loaded");
-    void hydrateChartForSavedRun(run.id);
-  }
-
-  async function fetchAndApplyRunById(
-    runId: string,
-    expectedStrategyId?: string | null,
-  ) {
-    const seq = ++hydrationSeqRef.current;
-    setHydrationState("loading_run");
-    setHydrationError(null);
-    try {
-      const res = await fetch(
-        `/api/rextora/backtest/run?runId=${encodeURIComponent(runId)}`,
-        { cache: "no-store" },
-      );
-      const json = await res.json();
-      if (seq !== hydrationSeqRef.current) return;
-      if (!json.ok || !json.data) {
-        setHydrationState("missing_run");
-        setHydrationError(
-          json.error ?? "요청한 저장 실행을 찾을 수 없습니다.",
-        );
-        return;
-      }
-      const run = json.data as SavedBacktestResult;
-      if (
-        expectedStrategyId &&
-        run.strategyId &&
-        run.strategyId !== expectedStrategyId
-      ) {
-        setHydrationState("missing_run");
-        setHydrationError(
-          `실행 ${runId}은(는) 다른 전략(${run.strategyId})에 속합니다.`,
-        );
-        return;
-      }
-      setSavedRuns((prev) =>
-        prev.some((r) => r.id === run.id) ? prev : [run, ...prev],
-      );
-      applySavedRun(run);
-    } catch (error) {
-      if (seq !== hydrationSeqRef.current) return;
-      setHydrationState("error");
-      setHydrationError(
-        error instanceof Error
-          ? error.message
-          : "저장 실행을 불러오지 못했습니다.",
-      );
-    }
-  }
-
   async function hydrateChartForSavedRun(runId: string) {
     chartHydrateRunIdRef.current = runId;
     try {
@@ -906,6 +873,105 @@ export function BacktestReviewWorkbench() {
     }
   }
 
+  function applySavedRun(run: SavedBacktestResult) {
+    const resolvedStrategyId = run.strategyId || strategyId;
+    if (resolvedStrategyId && resolvedStrategyId !== strategyId) {
+      setStrategyId(resolvedStrategyId);
+    }
+    const runSymbol = (
+      run.report.symbol ??
+      run.config.symbols?.[0] ??
+      symbol
+    ).toUpperCase();
+    if (runSymbol && runSymbol !== symbol) {
+      setSymbol(runSymbol);
+    }
+    setSelectedRunId(run.id);
+    setRunJustCompleted(false);
+    setReport(run.report);
+    setTrades(run.trades ?? []);
+    setEquityCurve([]);
+    setCandles([]);
+    setChartSamplingApplied(false);
+    setProcessedCandleCount(run.report.processedCandleCount ?? 0);
+    setChartReproWarning(null);
+    setChartSource(null);
+    if (run.config.fromOpenTime) {
+      setFromDate(toDateInput(new Date(run.config.fromOpenTime)));
+    }
+    if (run.config.toOpenTime) {
+      setToDate(toDateInput(new Date(run.config.toOpenTime)));
+    }
+    setRunFeedback(
+      `저장된 백테스트를 불러왔습니다 · ${runSymbol} · ${run.report.fromDate ?? "?"} → ${run.report.toDate ?? "?"}`,
+    );
+    setRunStatus("info");
+    syncBacktestStrategyUrl(resolvedStrategyId, runSymbol, { runId: run.id });
+    hydratedRunIdRef.current = run.id;
+    setHydrationState("loaded");
+    void hydrateChartForSavedRun(run.id);
+  }
+
+  async function fetchAndApplyRunById(
+    runId: string,
+    expectedStrategyId?: string | null,
+  ): Promise<SavedBacktestResult | null> {
+    const seq = ++hydrationSeqRef.current;
+    setHydrationState("loading_run");
+    setHydrationError(null);
+    try {
+      const res = await fetch(
+        `/api/rextora/backtest/run?runId=${encodeURIComponent(runId)}`,
+        { cache: "no-store" },
+      );
+      const json = await res.json();
+      if (seq !== hydrationSeqRef.current) return null;
+      if (!json.ok || !json.data) {
+        setHydrationState("missing_run");
+        setHydrationError(
+          json.error ?? "요청한 저장 실행을 찾을 수 없습니다.",
+        );
+        return null;
+      }
+      const run = json.data as SavedBacktestResult;
+      if (
+        expectedStrategyId &&
+        run.strategyId &&
+        run.strategyId !== expectedStrategyId
+      ) {
+        setHydrationState("missing_run");
+        setHydrationError(
+          `실행 ${runId}은(는) 다른 전략(${run.strategyId})에 속합니다.`,
+        );
+        return null;
+      }
+      setSavedRuns((prev) =>
+        prev.some((r) => r.id === run.id) ? prev : [run, ...prev],
+      );
+      applySavedRun(run);
+      return run;
+    } catch (error) {
+      if (seq !== hydrationSeqRef.current) return null;
+      setHydrationState("error");
+      setHydrationError(
+        error instanceof Error
+          ? error.message
+          : "저장 실행을 불러오지 못했습니다.",
+      );
+      return null;
+    }
+  }
+
+  const runOnlyHydrationStartedRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!urlRunId || urlStrategyId || runOnlyHydrationStartedRef.current === urlRunId) return;
+    runOnlyHydrationStartedRef.current = urlRunId;
+    void fetchAndApplyRunById(urlRunId);
+    // The request is intentionally one-shot for this explicit URL identity;
+    // changing ordinary workbench state must not issue duplicate detail reads.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [urlRunId, urlStrategyId]);
+
   useEffect(() => {
     if (!selectedRunId) return;
     if (hydratedRunIdRef.current === selectedRunId && report) return;
@@ -930,7 +996,192 @@ export function BacktestReviewWorkbench() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- hydrate when run selection settles
   }, [selectedRunId, savedRuns, strategyId, initialRunId, report, hydrationState]);
 
+  async function processPendingBacktestJob(initialHandle: BacktestJobHandle) {
+    if (runLock.current) return;
+    runLock.current = true;
+    setRunInFlight(true);
+    setLoading(true);
+    setResultRefreshing(true);
+    setNetworkError(false);
+    setRunErrorCode(null);
+    setRunErrorDetail(null);
+    setBacktestCancellationPending(false);
+    const controller = new AbortController();
+    activeJobAbortRef.current = controller;
+    let handle = initialHandle;
+    setRunFeedback(handle.jobId ? "백테스트 작업 상태를 확인하고 있습니다." : "백테스트 작업을 등록하고 있습니다.");
+    setRunStatus("loading");
+
+    try {
+      let jobId = handle.jobId;
+      let terminalStatus = null as Awaited<ReturnType<typeof getBacktestJobStatus>> | null;
+      if (jobId) {
+        const current = await getBacktestJobStatus(jobId);
+        if (current.status === "completed" || current.status === "failed" || current.status === "cancelled" ||
+            (current.status === "interrupted" && current.attemptCount >= 3)) {
+          terminalStatus = current;
+        } else if (current.status === "cancel_requested" || current.status === "finalizing") {
+          // Do not resubmit a cancellation or a job whose save boundary is closed.
+          setActiveBacktestJobId(current.status === "cancel_requested" ? jobId : null);
+        } else {
+          // Same owner-scoped key reattaches to queued/running work and safely
+          // claims it only if the prior process is verifiably gone.
+          jobId = await submitOrResumeBacktestJob(handle);
+        }
+      } else {
+        jobId = await submitOrResumeBacktestJob(handle);
+      }
+
+      handle = { ...handle, jobId, savedAt: Date.now() };
+      setActiveBacktestJobId(jobId);
+      writePendingBacktestJob(handle);
+      const status = terminalStatus ?? await waitForBacktestJob(handle, jobId!, {
+        signal: controller.signal,
+        onStatus: (current) => {
+          if (current.status === "queued") setRunFeedback("백테스트가 대기 중입니다.");
+          else if (current.status === "interrupted") setRunFeedback("중단된 백테스트를 복구하고 있습니다.");
+          else if (current.status === "running") setRunFeedback(`백테스트 실행 중입니다 · 실행 시도 ${current.attemptCount}`);
+          else if (current.status === "cancel_requested") {
+            setBacktestCancellationPending(true);
+            setRunFeedback("백테스트 취소를 처리하고 있습니다. 저장 결과는 생성되지 않습니다.");
+          } else if (current.status === "finalizing") {
+            setActiveBacktestJobId(null);
+            setBacktestCancellationPending(false);
+            setRunFeedback("결과 저장을 확정하고 있습니다. 이 단계에서는 취소할 수 없습니다.");
+          }
+        },
+      });
+
+      if (status.status === "cancelled") {
+        clearPendingBacktestJob();
+        setActiveBacktestJobId(null);
+        setBacktestCancellationPending(false);
+        setRunFeedback("백테스트가 취소되었습니다. 저장 결과는 생성되지 않았습니다.");
+        setRunStatus("info");
+        return;
+      }
+      if (status.status === "failed") {
+        clearPendingBacktestJob();
+        setRunFeedback("백테스트를 완료하지 못했습니다. 실행 상태와 오류 코드를 확인해 주세요.");
+        setRunStatus("error");
+        setRunErrorCode(status.errorCode ?? "BACKTEST_EXECUTION_FAILED");
+        setRunErrorDetail("저장된 백테스트 작업이 실패 상태로 종료됐습니다. 새 실행 전에 입력과 데이터 범위를 확인하세요.");
+        return;
+      }
+      if (!status.savedRunId) {
+        throw Object.assign(new Error("완료된 백테스트에 저장 결과 ID가 없습니다."), { code: "BACKTEST_RESULT_EVIDENCE_MISSING" });
+      }
+
+      if (strategyId === handle.request.strategyId) {
+        const run = await fetchAndApplyRunById(status.savedRunId, handle.request.strategyId);
+        if (!run) {
+          throw Object.assign(new Error("완료된 백테스트 결과를 다시 불러오지 못했습니다."), { code: "BACKTEST_RESULT_RELOAD_FAILED" });
+        }
+        await loadRuns(handle.request.strategyId, handle.request.symbols[0] ?? symbol, savedRunSymbolFilter);
+        setRunJustCompleted(true);
+        setLastDeduped(Boolean(run.deduplicatedResult));
+        setRunFeedback("백테스트가 완료되고 저장되었습니다.");
+        setRunStatus("success");
+      } else {
+        setRunFeedback(`이전 백테스트가 완료되어 저장됐습니다 · 실행 ID ${status.savedRunId}`);
+        setRunStatus("info");
+      }
+      clearPendingBacktestJob();
+    } catch (error) {
+      if (error instanceof Error && error.name === "AbortError") return;
+      const code = error instanceof Error && "code" in error ? String(error.code) : null;
+      const httpStatus = error instanceof Error && "status" in error ? Number(error.status) : null;
+      if (code === "BACKTEST_JOB_NOT_FOUND") {
+        clearPendingBacktestJob();
+        setNetworkError(false);
+        setRunFeedback("이 브라우저에 저장된 백테스트 작업을 찾을 수 없습니다. 새 실행을 시작할 수 있습니다.");
+        setRunStatus("error");
+        setRunErrorCode(code);
+        setRunErrorDetail(null);
+        return;
+      }
+      if (!initialHandle.jobId && httpStatus != null && httpStatus >= 400 && httpStatus < 500) {
+        clearPendingBacktestJob();
+        setNetworkError(false);
+        setRunFeedback("백테스트 요청을 검증하지 못했습니다. 입력과 권한을 확인한 뒤 다시 시도해 주세요.");
+        setRunStatus("error");
+        setRunErrorCode(code);
+        setRunErrorDetail(error instanceof Error ? error.message : null);
+        return;
+      }
+      setNetworkError(true);
+      setRunFeedback(
+        code === "BACKTEST_JOB_WAIT_TIMEOUT"
+          ? "백테스트는 계속 실행 중일 수 있습니다. 이 화면을 다시 열면 저장된 작업에 재연결됩니다."
+          : "백테스트 상태 연결이 끊겼습니다. 같은 실행 키로 재연결할 수 있도록 요청을 보존했습니다.",
+      );
+      setRunStatus("error");
+      setRunErrorCode(code);
+      setRunErrorDetail(error instanceof Error ? error.message : "백테스트 상태를 확인하지 못했습니다.");
+    } finally {
+      const ownsRunLock = activeJobAbortRef.current === controller;
+      if (!controller.signal.aborted && ownsRunLock) {
+        setLoading(false);
+        setRunInFlight(false);
+        setResultRefreshing(false);
+      }
+      if (ownsRunLock) {
+        runLock.current = false;
+        activeJobAbortRef.current = null;
+        setActiveBacktestJobId(null);
+        setBacktestCancellationPending(false);
+      }
+    }
+  }
+
+  async function cancelActiveBacktestJob() {
+    if (!activeBacktestJobId || backtestCancellationPending) return;
+    setBacktestCancellationPending(true);
+    try {
+      const receipt = await requestBacktestJobCancellation(activeBacktestJobId);
+      setRunFeedback(receipt.status === "cancelled"
+        ? "백테스트가 취소되었습니다. 저장 결과는 생성되지 않았습니다."
+        : "백테스트 취소를 처리하고 있습니다. 저장 결과는 생성되지 않습니다.");
+      if (receipt.status === "cancelled") {
+        clearPendingBacktestJob();
+        setRunStatus("info");
+      }
+    } catch (error) {
+      const code = error instanceof Error && "code" in error ? String(error.code) : null;
+      if (code === "CANCELLATION_TOO_LATE") {
+        setActiveBacktestJobId(null);
+        setBacktestCancellationPending(false);
+        setRunFeedback("결과 저장을 확정 중이어서 취소할 수 없습니다. 완료 상태를 확인하고 있습니다.");
+      } else {
+        setBacktestCancellationPending(false);
+        setRunFeedback("백테스트 취소 요청을 확인하지 못했습니다. 저장된 작업 상태를 다시 확인해 주세요.");
+      }
+      setRunStatus("info");
+    }
+  }
+
+  useEffect(() => {
+    const pending = readPendingBacktestJob();
+    if (!pending || pendingJobResumeRef.current) return;
+    pendingJobResumeRef.current = true;
+    void processPendingBacktestJob(pending);
+    return () => {
+      activeJobAbortRef.current?.abort();
+      runLock.current = false;
+      pendingJobResumeRef.current = false;
+    };
+    // Resume the tab's exact persisted request once; the server owns job status.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => () => activeJobAbortRef.current?.abort(), []);
+
   async function runUserBacktest() {
+    const pending = readPendingBacktestJob();
+    if (pending) {
+      await processPendingBacktestJob(pending);
+      return;
+    }
     setRunFeedback("백테스트를 준비하고 있습니다.");
     setRunStatus("loading");
     setRunErrorDetail(null);
@@ -952,7 +1203,20 @@ export function BacktestReviewWorkbench() {
       setRunStatus("error");
       return;
     }
-    const validated = validateBacktestCalendarRange(fromDate, toDate);
+    const timeframe =
+      strategy.timeframe && strategy.timeframe !== "unknown"
+        ? strategy.timeframe
+        : "15m";
+    const latestCandleOpenTime =
+      symbolDataRange?.symbol === symbol && symbolDataRange.timeframe === timeframe
+        ? symbolDataRange.toOpenTime
+        : undefined;
+    const validated = validateBacktestCalendarRange(
+      fromDate,
+      toDate,
+      Date.now(),
+      latestCandleOpenTime,
+    );
     if (!validated.ok) {
       setRunFeedback("백테스트 실행에 실패했습니다.");
       setRunStatus("error");
@@ -961,100 +1225,35 @@ export function BacktestReviewWorkbench() {
       return;
     }
 
-    runLock.current = true;
-    setRunInFlight(true);
-    setLoading(true);
-    setResultRefreshing(true);
-    setRunFeedback("백테스트 실행 중입니다.");
-    setRunStatus("loading");
     try {
-      const res = await fetch("/api/rextora/backtest/run", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          strategyId,
-          // Canonical definition identity (not SafeV44-compatible paramsHash).
-          strategyHash: strategy.strategyHash ?? strategy.paramsHash,
-          feeRate: backtestFeeRate,
-          slippageRate: backtestSlippageRate,
-          symbols: [symbol],
-          timeframe:
-            strategy.timeframe && strategy.timeframe !== "unknown"
-              ? strategy.timeframe
-              : "15m",
-          fromOpenTime: validated.fromOpenTime,
-          toOpenTime: validated.toOpenTime,
-          save: true,
-        }),
-      });
-      const json = await res.json();
-      const payload = json.data;
-      if (isBacktestDataCoverageErrorCode(json.code)) {
-        const coverage = (json.details?.dataCoverage ??
-          json.dataCoverage) as BacktestDataCoverage | undefined;
-        setRunFeedback(COVERAGE_BLOCKER_TITLE_KO);
+      const request: BacktestJobRequest = {
+        strategyId,
+        // Canonical definition identity (not SafeV44-compatible paramsHash).
+        strategyHash: strategy.strategyHash ?? strategy.paramsHash ?? "",
+        feeRate: backtestFeeRate,
+        slippageRate: backtestSlippageRate,
+        symbols: [symbol],
+        timeframe,
+        fromOpenTime: validated.fromOpenTime,
+        toOpenTime: validated.toOpenTime,
+        save: true,
+        asyncJob: true,
+        idempotencyKey: createBacktestIdempotencyKey(),
+      };
+      const handle: BacktestJobHandle = {
+        version: 1,
+        jobId: null,
+        idempotencyKey: request.idempotencyKey,
+        request,
+        savedAt: Date.now(),
+      };
+      if (!writePendingBacktestJob(handle)) {
+        setRunFeedback("이 브라우저에서 실행 복구 정보를 저장할 수 없어 백테스트를 시작하지 않았습니다.");
         setRunStatus("error");
-        setRunErrorCode(json.code ?? "BACKTEST_DATA_COVERAGE_INSUFFICIENT");
-        setRunErrorDetail(
-          coverage
-            ? formatCoverageBlockerDetail(coverage)
-            : (json.error ?? json.code ?? null),
-        );
+        setRunErrorCode("BACKTEST_RECOVERY_STORAGE_UNAVAILABLE");
         return;
       }
-      if (!json.ok || !payload?.report) {
-        setRunFeedback("백테스트 실행에 실패했습니다.");
-        setRunStatus("error");
-        setRunErrorCode(typeof json.code === "string" ? json.code : null);
-        setRunErrorDetail(json.error ?? json.code ?? null);
-        return;
-      }
-      const first =
-        (payload.symbolResults ?? []).find(
-          (r: { report?: BacktestReport | null }) => r.report != null,
-        ) ?? null;
-      const activeReport = (first?.report ?? payload.report) as BacktestReport;
-      if (activeReport.dataCoverage && !activeReport.dataCoverage.sufficient) {
-        setRunFeedback(COVERAGE_BLOCKER_TITLE_KO);
-        setRunStatus("error");
-        setRunErrorCode("BACKTEST_DATA_COVERAGE_INSUFFICIENT");
-        setRunErrorDetail(formatCoverageBlockerDetail(activeReport.dataCoverage));
-        return;
-      }
-      setRunJustCompleted(true);
-      setReport(activeReport);
-      setTrades((first?.trades ?? payload.trades ?? []) as BacktestTrade[]);
-      setEquityCurve(first?.equityCurve ?? payload.equityCurve ?? []);
-      setCandles(
-        (first?.chartCandles ??
-          first?.candles ??
-          payload.chartCandles ??
-          payload.candles ??
-          []) as OhlcvCandle[],
-      );
-      setChartSource("live_run");
-      setChartReproWarning(null);
-      setChartSamplingApplied(
-        Boolean(first?.chartSamplingApplied ?? payload.chartSamplingApplied),
-      );
-      setProcessedCandleCount(
-        first?.processedCandleCount ??
-          payload.processedCandleCount ??
-          activeReport.processedCandleCount ??
-          0,
-      );
-      const saved = payload.saved as SavedBacktestResult | null;
-      if (saved?.id) {
-        setSelectedRunId(saved.id);
-        setLastDeduped(Boolean(saved.deduplicatedResult));
-        setRunFeedback("백테스트가 완료되고 저장되었습니다.");
-        setRunStatus("success");
-      } else {
-        setRunFeedback("백테스트가 완료되고 저장되었습니다.");
-        setRunStatus("success");
-        setLastDeduped(false);
-      }
-      await loadRuns(strategyId, symbol, savedRunSymbolFilter);
+      await processPendingBacktestJob(handle);
     } catch (error) {
       setRunFeedback("백테스트 실행에 실패했습니다.");
       setRunStatus("error");
@@ -1062,11 +1261,6 @@ export function BacktestReviewWorkbench() {
       setRunErrorDetail(
         error instanceof Error ? error.message : "알 수 없는 오류",
       );
-    } finally {
-      setLoading(false);
-      setRunInFlight(false);
-      setResultRefreshing(false);
-      runLock.current = false;
     }
   }
 
@@ -1080,7 +1274,10 @@ export function BacktestReviewWorkbench() {
       const gate = evaluateBacktestEligibility(
         eligibilityInputFromReport(report, selectedRun?.status ?? "completed"),
       );
-      if (eligibilityBlocksPaperLive(gate)) {
+      if (
+        eligibilityBlocksPaperLive(gate) &&
+        !conditionBuilderPaperModelOnlyBlock(selectedStrategyExecutionType, gate)
+      ) {
         setActionMessage(gate.verdictLabel);
         setActionStatus("error");
         return;
@@ -1090,12 +1287,15 @@ export function BacktestReviewWorkbench() {
     setActionMessage("모의매매 준비 중…");
     setActionStatus("loading");
     try {
+      const prepareIdentity = `strategy:${strategyId}:hash:${strategy?.strategyHash ?? strategy?.paramsHash ?? "unknown"}:run:${selectedRunId || "latest"}:symbol:${report?.symbol ?? symbol}`;
+      const idempotencyKey = paperPrepareIdempotencyKey(prepareIdentity);
       const res = await fetch("/api/rextora/strategies", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action: "apply_paper",
           id: strategyId,
+          idempotencyKey,
           backtestRunId: selectedRunId,
           backtestResultId: selectedRunId,
           symbol:
@@ -1106,6 +1306,7 @@ export function BacktestReviewWorkbench() {
       });
       const json = await res.json();
       if (json.ok) {
+        clearPaperPrepareIdempotencyKey(prepareIdentity);
         const active = json.data?.session;
         if (active?.strategyId) {
           setPaperSessionStrategyId(String(active.strategyId));
@@ -1188,6 +1389,14 @@ export function BacktestReviewWorkbench() {
     );
   }, [report, selectedRun]);
 
+  const selectedStrategyExecutionType =
+    (strategy as StoredStrategyV1 | null)?.strategyType ??
+    (strategy as StoredStrategyV1 | null)?.definition?.strategyType ??
+    ((strategy as StoredStrategyV1 | null)?.definition?.eventSequence
+      ? "condition_builder"
+      : null) ??
+    "safe_params";
+
   const unresolvedStrategyOwner = Boolean(
     strategy && strategy.locked !== true && !strategy.ownerUserId?.trim(),
   );
@@ -1202,7 +1411,14 @@ export function BacktestReviewWorkbench() {
       )
     : costRatios?.totalCostPctOfGrossProfit ?? null;
 
-  const handoffBlocked = eligibility
+  const paperModelOnlyBlock = conditionBuilderPaperModelOnlyBlock(
+    selectedStrategyExecutionType,
+    eligibility,
+  );
+  const paperHandoffBlocked = eligibility
+    ? eligibilityBlocksPaperLive(eligibility) && !paperModelOnlyBlock
+    : false;
+  const liveHandoffBlocked = eligibility
     ? eligibilityBlocksPaperLive(eligibility)
     : false;
   const mddExceededReason =
@@ -1210,6 +1426,16 @@ export function BacktestReviewWorkbench() {
     null;
   const primaryBlockReason =
     mddExceededReason ?? eligibility?.reasons[0] ?? null;
+  const sampleTradeCount =
+    typeof report?.tradeCount === "number" && Number.isFinite(report.tradeCount)
+      ? report.tradeCount
+      : null;
+  const sampleMetricValue =
+    sampleTradeCount == null
+      ? "확인 불가"
+      : eligibility?.sampleAdequate
+        ? `충분 · ${sampleTradeCount}건`
+        : `부족 · ${sampleTradeCount}/${SAMPLE_MIN_TRADES}건`;
   // Always derive MDD % from actual drawdown — never from primary observedValue
   // (e.g. trade count would become "1500%" if multiplied by 100).
   const observedMddPct =
@@ -1222,10 +1448,10 @@ export function BacktestReviewWorkbench() {
     eligibility?.maxAllowedMddAbs != null
       ? (eligibility.maxAllowedMddAbs * 100).toFixed(2)
       : "20.00";
-  const paperBlockCode = handoffBlocked
+  const paperBlockCode = paperHandoffBlocked
     ? (primaryBlockReason?.code ?? "backtest_incomplete")
     : null;
-  const liveBlockCode = handoffBlocked
+  const liveBlockCode = liveHandoffBlocked
     ? (primaryBlockReason?.code ?? "backtest_incomplete")
     : !paperRegistered && !paperSessionForStrategy
       ? "paper_required"
@@ -1397,7 +1623,9 @@ export function BacktestReviewWorkbench() {
         : null;
   useSetOperatorPageContext({
     source: "backtest",
-    strategyId: strategy?.id ?? null,
+    strategyId:
+      strategy?.id ??
+      (hydrationState === "loading_strategy" ? strategyId || null : null),
     strategyLabel:
       (strategy as { displayAlias?: string | null; displayName?: string | null } | null)
         ?.displayAlias ||
@@ -1862,6 +2090,18 @@ export function BacktestReviewWorkbench() {
                 ? "새 백테스트 실행"
                 : "백테스트 실행"}
           </Button>
+          {activeBacktestJobId ? (
+            <button
+              type="button"
+              onClick={() => void cancelActiveBacktestJob()}
+              disabled={backtestCancellationPending}
+              aria-disabled={backtestCancellationPending}
+              className="inline-flex min-h-9 items-center rounded-lg border border-rose-700/70 px-3 py-1.5 text-sm font-medium text-rose-200 transition-colors hover:border-rose-500 hover:bg-rose-950/30 disabled:cursor-wait disabled:opacity-60"
+              data-testid="backtest-cancel"
+            >
+              {backtestCancellationPending ? "취소 처리 중…" : "백테스트 취소"}
+            </button>
+          ) : null}
           {historicalReview ? (
             <span className="text-xs rx-text-muted">결과를 닫고 설정으로 돌아갑니다. 저장된 실행은 기록에 남습니다.</span>
           ) : null}
@@ -2194,6 +2434,7 @@ export function BacktestReviewWorkbench() {
                   {eligibility.eligible ? "백테스트 기준 통과" : "백테스트 기준 미통과"}
                 </Badge>
               </div>
+              <BacktestExecutionLimitations limitations={report.executionLimitations} />
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 <Metric
                   label="백테스트 기준"
@@ -2211,9 +2452,9 @@ export function BacktestReviewWorkbench() {
                 />
                 <Metric
                   label="거래 수 신뢰도"
-                  value={eligibility.sampleAdequate ? "충분" : "부족"}
+                  value={<span data-testid="backtest-sample-adequacy">{sampleMetricValue}</span>}
                   tone={eligibility.sampleAdequate ? "success" : "warning"}
-                  help={`거래 ${report.tradeCount}건`}
+                  help={`최소 표본 기준 ${SAMPLE_MIN_TRADES}건`}
                 />
                 <Metric
                   label="경제적 비용 부담"
@@ -2306,6 +2547,14 @@ export function BacktestReviewWorkbench() {
             <p className="mb-2 text-xs font-semibold uppercase tracking-wide rx-text-muted">
               주요 단계
             </p>
+            {paperModelOnlyBlock ? (
+              <p
+                className="mb-3 rounded-lg border border-amber-500/40 bg-amber-950/25 px-3 py-2 text-sm text-amber-100"
+                data-testid="backtest-condition-builder-paper-cost-contract"
+              >
+                조건 빌더 모의매매 준비는 저장된 Backtest 비용 가정을 별도 검증합니다. 서버가 동일 소유자·전략 해시·실행 결과를 다시 확인하며, 이 경로는 실전 자격을 부여하지 않습니다.
+              </p>
+            ) : null}
             <div className="flex flex-wrap gap-2">
               {paperRegistered || paperSessionForStrategy ? (
                 <Link
@@ -2322,16 +2571,16 @@ export function BacktestReviewWorkbench() {
                     !strategyId ||
                     actionBusy ||
                     !selectedRunId ||
-                    handoffBlocked
+                    paperHandoffBlocked
                   }
                   onClick={() => void registerPaper()}
                   data-testid="backtest-paper-action"
                   title={paperBlockedReason ?? undefined}
                 >
-                  {handoffBlocked ? "모의매매 조건 미충족" : "모의매매 시작"}
+                  {paperHandoffBlocked ? "모의매매 조건 미충족" : "모의매매 시작"}
                 </Button>
               )}
-              {liveCandidate && !handoffBlocked && !liveBlockedReason ? (
+              {liveCandidate && !liveHandoffBlocked && !liveBlockedReason ? (
                 <Link
                   href={`/live-trading?candidate=${encodeURIComponent(strategyId)}&runId=${encodeURIComponent(selectedRunId || "")}&symbol=${encodeURIComponent(report?.symbol ?? symbol)}`}
                   className="inline-flex items-center rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-sm text-amber-100"
@@ -2346,7 +2595,7 @@ export function BacktestReviewWorkbench() {
                     !strategyId ||
                     actionBusy ||
                     !selectedRunId ||
-                    handoffBlocked ||
+                    liveHandoffBlocked ||
                     Boolean(liveBlockedReason)
                   }
                   onClick={() => void registerLiveCandidate()}
@@ -2354,7 +2603,7 @@ export function BacktestReviewWorkbench() {
                   aria-describedby={liveBlockedReason && !sharedPromotionBlock ? "backtest-live-action-help" : undefined}
                   title={liveBlockedReason ?? undefined}
                 >
-                  {handoffBlocked || liveBlockedReason
+                  {liveHandoffBlocked || liveBlockedReason
                     ? "실전 단계 이용 전 확인"
                     : "실전 단계 준비"}
                 </Button>
@@ -2370,15 +2619,11 @@ export function BacktestReviewWorkbench() {
             </p>
             <div className="flex flex-wrap gap-2">
               <Link
-                href={
-                  strategyId
-                    ? `/strategy-search?followUp=${encodeURIComponent(strategyId)}`
-                    : "/strategy-search"
-                }
+                href="/strategy-search"
                 className="inline-flex items-center rounded-lg border border-slate-600 px-3 py-1.5 text-sm text-slate-200"
                 data-testid="backtest-action-research"
               >
-                이 전략으로 재탐색
+                새 탐색 설정
               </Link>
               <Button
                 size="sm"
@@ -2458,14 +2703,7 @@ export function BacktestReviewWorkbench() {
                 clearTradeId: !tradeId,
               });
             }}
-            strategyType={
-              (strategy as StoredStrategyV1 | null)?.strategyType ??
-              (strategy as StoredStrategyV1 | null)?.definition?.strategyType ??
-              ((strategy as StoredStrategyV1 | null)?.definition?.eventSequence
-                ? "condition_builder"
-                : null) ??
-              "safe_params"
-            }
+            strategyType={selectedStrategyExecutionType}
             eventSequenceFamily={resolveEventSequenceFamilyFromStrategy(
               strategy as StoredStrategyV1 | null,
             )}

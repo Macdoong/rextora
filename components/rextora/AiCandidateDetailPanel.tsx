@@ -23,7 +23,12 @@ export function AiCandidateDetailPanel({ candidates }: { candidates: AiCandidate
   return (
     <div className="space-y-3">
       <Card title="AI 진입 후보 TOP 5" action={<Badge tone="purple">실시간 랭킹</Badge>}>
-        <div className="overflow-x-auto">
+        <div
+          className="overflow-x-auto rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-400"
+          role="region"
+          aria-label="AI 진입 후보 표 가로 스크롤 영역"
+          tabIndex={0}
+        >
           <table className="rextora-table w-full min-w-[640px] text-left">
             <thead>
               <tr className="border-b border-slate-800 text-slate-400">

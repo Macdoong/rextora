@@ -9,7 +9,12 @@ import path from "node:path";
 import type { StrategySearchStoreOptions } from "./jobStore";
 import type { StrategyRoleBadge } from "../results/researchDisplay";
 import type { ResearchResultCard } from "./researchResultsSummary";
+import {
+  compareStrategySearchRankingValues,
+  hasComparableRankingCompatibilityGroups,
+} from "./rankingObjective";
 import { strategySearchRoot } from "../storage/runtimePaths";
+import { candidateReviewToken } from "./candidateReviewIdentity";
 
 export const RESEARCH_TOP10_VERSION = 1 as const;
 export const RESEARCH_TOP10_LIMIT = 10;
@@ -46,6 +51,9 @@ export interface ResearchTop10Entry {
   risk?: string;
   miniSeries?: number[] | null;
   score: number | null;
+  rankingObjective?: ResearchResultCard["rankingObjective"];
+  rankingValue?: number | null;
+  rankingCompatibilityGroup?: string | null;
   costStatus: string;
   sampleConfidence: string;
   sampleConfidenceDetail: string;
@@ -207,10 +215,11 @@ export interface ResearchScopeKeyInput {
   jitterEnabled?: boolean | null;
   /** Pattern combination fingerprint — separates SafeV44 vs pattern stacks. */
   patternStackKey?: string | null;
+  rankingObjective?: ResearchResultCard["rankingObjective"];
 }
 
 export function buildResearchScopeKey(input: ResearchScopeKeyInput): string {
-  return [
+  const parts = [
     input.symbol.trim().toUpperCase() || "BTCUSDT",
     input.timeframe.trim() || "15m",
     input.qualificationProfile ?? "balanced",
@@ -219,7 +228,11 @@ export function buildResearchScopeKey(input: ResearchScopeKeyInput): string {
     input.stressEnabled === false ? "nostress" : "stress",
     input.jitterEnabled === false ? "nojitter" : "jitter",
     input.patternStackKey?.trim() || "default",
-  ].join("|");
+  ];
+  if (input.rankingObjective && input.rankingObjective !== "balanced_composite") {
+    parts.push(`objective:${input.rankingObjective}`);
+  }
+  return parts.join("|");
 }
 
 function defaultRoot(): string {
@@ -244,6 +257,24 @@ function compositeScore(card: ResearchResultCard): number {
   const pf = card.profitFactor ?? 0;
   const trades = card.tradeCount ?? 0;
   return ret * 100 - mdd * 40 + pf * 5 + Math.min(trades, 50) * 0.1;
+}
+
+function compareTop10Ranking(a: ResearchResultCard, b: ResearchResultCard): number {
+  const objective = a.rankingObjective;
+  if (
+    objective &&
+    objective !== "balanced_composite" &&
+    objective === b.rankingObjective &&
+    a.rankingCompatibilityGroup === b.rankingCompatibilityGroup
+  ) {
+    const order = compareStrategySearchRankingValues(
+      objective,
+      a.rankingValue,
+      b.rankingValue,
+    );
+    if (order !== 0) return order;
+  }
+  return compositeScore(b) - compositeScore(a);
 }
 
 function identityKey(card: ResearchResultCard): string {
@@ -280,6 +311,11 @@ function cardToEntry(
     risk: card.risk,
     miniSeries: card.miniSeries ? card.miniSeries.slice(0, 30) : null,
     score: card.score,
+    ...(card.rankingObjective ? { rankingObjective: card.rankingObjective } : {}),
+    ...(card.rankingValue !== undefined ? { rankingValue: card.rankingValue } : {}),
+    ...(card.rankingCompatibilityGroup !== undefined
+      ? { rankingCompatibilityGroup: card.rankingCompatibilityGroup }
+      : {}),
     costStatus: card.costStatus,
     sampleConfidence: card.sampleConfidence,
     sampleConfidenceDetail: card.sampleConfidenceDetail,
@@ -310,6 +346,14 @@ export function selectResearchTop10(
   representatives: ResearchResultCard[],
   options?: { champAHashes?: readonly string[] },
 ): ResearchResultCard[] {
+  const objective = representatives.find((card) => card.rankingObjective)?.rankingObjective ??
+    "balanced_composite";
+  if (!hasComparableRankingCompatibilityGroups(
+    objective,
+    representatives.map((card) => card.rankingCompatibilityGroup),
+  )) {
+    return [];
+  }
   const recommendable = representatives.filter((c) => c.recommendable);
   const byReturn = [...representatives].sort(
     (a, b) => (b.netReturn ?? -Infinity) - (a.netReturn ?? -Infinity),
@@ -321,7 +365,7 @@ export function selectResearchTop10(
     return (b.profitFactor ?? 0) - (a.profitFactor ?? 0);
   });
   const byRecommend = [...recommendable].sort(
-    (a, b) => compositeScore(b) - compositeScore(a),
+    compareTop10Ranking,
   );
 
   const selected: ResearchResultCard[] = [];
@@ -365,7 +409,7 @@ export function selectResearchTop10(
 
   // Fill remaining with best available (may be 추가 검증 필요)
   const remainder = [...representatives].sort(
-    (a, b) => compositeScore(b) - compositeScore(a),
+    compareTop10Ranking,
   );
   for (const c of remainder) {
     if (selected.length >= RESEARCH_TOP10_LIMIT) break;
@@ -452,6 +496,10 @@ export function mergeTop10AcrossScope(input: {
     if (byHash.has(prev.strategyHash)) continue;
     byHash.set(prev.strategyHash, {
       iteration: prev.sourceTrialIteration,
+      reviewToken: candidateReviewToken(prev.sourceResearchJobId, {
+        iteration: prev.sourceTrialIteration,
+        paramsHash: prev.strategyHash,
+      }),
       candidateId: prev.candidateId,
       paramsHash: prev.strategyHash,
       readableName: prev.readableName,

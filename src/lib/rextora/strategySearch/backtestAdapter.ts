@@ -27,7 +27,12 @@ import {
 import type { SafeV44Params } from "../strategy/strategyTypes";
 import { buildPatternSearchDefinition } from "./patternEventSequence";
 import { isPatternCandidateParams } from "./patternSearchSpaces";
+import { buildMarketRegimeEvidence } from "./marketRegimeEvidence";
+import { buildRiskConcentrationEvidence } from "./riskConcentrationEvidence";
+import type { JobDataRegimeContextEvidence } from "./jobDataEvidence";
 import {
+  isEvaluationCancelledError,
+  isEvaluationPausedError,
   throwIfEvaluationCancelled,
   throwIfEvaluationInterrupted,
   type StrategySearchShouldCancel,
@@ -51,6 +56,7 @@ export type StrategySearchAdapterErrorCode =
   | "INVALID_CANDIDATE"
   | "PROTECTED_HASH_COLLISION"
   | "INVALID_WINDOW"
+  | "PRELOADED_CANDLE_SET_INCOMPLETE"
   | "EMPTY_CANDLES"
   | "UNSORTED_CANDLES"
   | "DUPLICATE_CANDLE_TIME"
@@ -94,6 +100,9 @@ export interface EvaluateCandidateWindowInput {
   costConfig: StrategySearchBacktestCostConfig;
   /** When supplied, skips the production candle loader (tests / future cache). */
   preloadedCandles?: OhlcvCandle[];
+  /** Separate daily context used only for regime attribution, never Backtest PnL. */
+  regimeContextCandles?: OhlcvCandle[];
+  regimeContextEvidence?: JobDataRegimeContextEvidence | null;
   /** Explicit Pattern Event-Sequence cost model. Omitted → ledger_v0. */
   eventSequenceCostModel?: EventSequenceCostModel | null;
 }
@@ -110,8 +119,12 @@ export interface EvaluateCandidateAcrossWindowsInput {
    * Key format: `${symbol}|${windowId}`
    */
   preloadedCandlesByKey?: Record<string, OhlcvCandle[]>;
+  preloadedRegimeContextCandlesByKey?: Record<string, OhlcvCandle[]>;
+  regimeContextEvidenceByKey?: Record<string, JobDataRegimeContextEvidence>;
   /** Explicit Pattern Event-Sequence cost model. Omitted → ledger_v0. */
   eventSequenceCostModel?: EventSequenceCostModel | null;
+  /** Enabled only for the canonical base evaluation, never robustness reruns. */
+  captureMarketRegimeEvidence?: boolean;
   shouldCancel?: StrategySearchShouldCancel;
   shouldPause?: StrategySearchShouldCancel;
   evaluationControl?: StrategySearchEvaluationControl;
@@ -463,7 +476,10 @@ async function runCandidateWindowEvaluation(input: {
   /** When set, stress-only engine costGuardK. When omitted, candidate.params.cost_guard_k. */
   stressCostGuardKOverride?: number;
   preloadedCandles?: OhlcvCandle[];
+  regimeContextCandles?: OhlcvCandle[];
+  regimeContextEvidence?: JobDataRegimeContextEvidence | null;
   eventSequenceCostModel?: EventSequenceCostModel | null;
+  captureMarketRegimeEvidence?: boolean;
   evaluationControl?: StrategySearchEvaluationControl;
 }): Promise<StrategySearchWindowEvaluation> {
   const started = Date.now();
@@ -597,6 +613,7 @@ async function runCandidateWindowEvaluation(input: {
             params: input.candidate.params as Record<string, unknown>,
           });
     } catch (err) {
+      if (isEvaluationCancelledError(err) || isEvaluationPausedError(err)) throw err;
       if (err instanceof StrategySearchAdapterError) throw err;
       const message = err instanceof Error ? err.message : "backtest failed";
       throw new StrategySearchAdapterError("BACKTEST_FAILED", message, {
@@ -644,6 +661,38 @@ async function runCandidateWindowEvaluation(input: {
       candidateId: input.candidate.candidateId,
       paramsHash: input.candidate.paramsHash,
       metrics: mapReportMetrics(report),
+      ...(input.captureMarketRegimeEvidence
+        ? {
+            marketRegimeEvidence: {
+              ...buildMarketRegimeEvidence({
+                candles,
+                regimeContextCandles: input.regimeContextCandles,
+                regimeContextEvidence: input.regimeContextEvidence,
+                trades: obResult.trades,
+              }),
+              candidateId: input.candidate.candidateId,
+              paramsHash: input.candidate.paramsHash,
+              symbol: input.symbol,
+              timeframe: input.timeframe,
+              windowId: input.window.id,
+              requestedFrom: input.window.requestedFrom,
+              requestedTo: input.window.requestedTo,
+              engineCostModel: eventSequenceCostModel,
+            },
+            riskConcentrationEvidence: buildRiskConcentrationEvidence({
+              candles,
+              monthlyReturns: report.monthlyReturns,
+              candidateId: input.candidate.candidateId,
+              paramsHash: input.candidate.paramsHash,
+              symbol: input.symbol,
+              timeframe: input.timeframe,
+              windowId: input.window.id,
+              requestedFrom: input.window.requestedFrom,
+              requestedTo: input.window.requestedTo,
+              engineCostModel: eventSequenceCostModel,
+            }) ?? undefined,
+          }
+        : {}),
       tradeCount: report.tradeCount,
       processedCandleCount: report.processedCandleCount,
       firstProcessedOpenTime: candles[0]?.openTime ?? null,
@@ -692,6 +741,7 @@ async function runCandidateWindowEvaluation(input: {
         })
       : runSafeV44Backtest(engineInput);
   } catch (err) {
+    if (isEvaluationCancelledError(err) || isEvaluationPausedError(err)) throw err;
     if (err instanceof StrategySearchAdapterError) throw err;
     const message = err instanceof Error ? err.message : "backtest failed";
     throw new StrategySearchAdapterError("BACKTEST_FAILED", message, {
@@ -711,6 +761,38 @@ async function runCandidateWindowEvaluation(input: {
     candidateId: input.candidate.candidateId,
     paramsHash: input.candidate.paramsHash,
     metrics: mapReportMetrics(engineResult.report),
+      ...(input.captureMarketRegimeEvidence
+        ? {
+            marketRegimeEvidence: {
+              ...buildMarketRegimeEvidence({
+                candles: processed,
+                regimeContextCandles: input.regimeContextCandles,
+                regimeContextEvidence: input.regimeContextEvidence,
+                trades: engineResult.trades,
+              }),
+              candidateId: input.candidate.candidateId,
+              paramsHash: input.candidate.paramsHash,
+              symbol: input.symbol,
+              timeframe: input.timeframe,
+              windowId: input.window.id,
+              requestedFrom: input.window.requestedFrom,
+              requestedTo: input.window.requestedTo,
+              engineCostModel: "safe_execution_price_v1" as const,
+            },
+            riskConcentrationEvidence: buildRiskConcentrationEvidence({
+              candles: processed,
+              monthlyReturns: engineResult.report.monthlyReturns,
+              candidateId: input.candidate.candidateId,
+              paramsHash: input.candidate.paramsHash,
+              symbol: input.symbol,
+              timeframe: input.timeframe,
+              windowId: input.window.id,
+              requestedFrom: input.window.requestedFrom,
+              requestedTo: input.window.requestedTo,
+              engineCostModel: "safe_execution_price_v1",
+            }) ?? undefined,
+          }
+        : {}),
     tradeCount: engineResult.report.tradeCount,
     processedCandleCount: engineResult.report.processedCandleCount,
     firstProcessedOpenTime: processed[0]?.openTime ?? null,
@@ -763,6 +845,9 @@ async function evaluateAcrossWindowsCore(input: {
   shouldCancel?: StrategySearchShouldCancel;
   shouldPause?: StrategySearchShouldCancel;
   evaluationControl?: StrategySearchEvaluationControl;
+  captureMarketRegimeEvidence?: boolean;
+  preloadedRegimeContextCandlesByKey?: Record<string, OhlcvCandle[]>;
+  regimeContextEvidenceByKey?: Record<string, JobDataRegimeContextEvidence>;
 }): Promise<StrategySearchCandidateEvaluation> {
   const startedAtMs = Date.now();
   const startedAt = new Date(startedAtMs).toISOString();
@@ -801,6 +886,21 @@ async function evaluateAcrossWindowsCore(input: {
       }
       const key = preloadedKey(symbol, window.id);
       const preloaded = input.preloadedCandlesByKey?.[key];
+      if (
+        input.preloadedCandlesByKey !== undefined &&
+        (!Object.prototype.hasOwnProperty.call(input.preloadedCandlesByKey, key) ||
+          !Array.isArray(preloaded))
+      ) {
+        throw new StrategySearchAdapterError(
+          "PRELOADED_CANDLE_SET_INCOMPLETE",
+          "A supplied candle snapshot is missing a requested symbol/window.",
+          {
+            candidateId: input.candidate.candidateId,
+            symbol,
+            windowId: window.id,
+          },
+        );
+      }
       const evaluation = await runCandidateWindowEvaluation({
         candidate: input.candidate,
         symbol,
@@ -815,7 +915,10 @@ async function evaluateAcrossWindowsCore(input: {
         spreadRate: input.spreadRate,
         stressCostGuardKOverride: input.stressCostGuardKOverride,
         preloadedCandles: preloaded,
+        regimeContextCandles: input.preloadedRegimeContextCandlesByKey?.[key],
+        regimeContextEvidence: input.regimeContextEvidenceByKey?.[key] ?? null,
         eventSequenceCostModel: input.eventSequenceCostModel,
+        captureMarketRegimeEvidence: input.captureMarketRegimeEvidence,
         evaluationControl: input.evaluationControl,
       });
       windows.push(evaluation);
@@ -857,6 +960,9 @@ export async function evaluateCandidateAcrossWindows(
     spreadRate: input.costConfig.spreadRate,
     preloadedCandlesByKey: input.preloadedCandlesByKey,
     eventSequenceCostModel: input.eventSequenceCostModel,
+    captureMarketRegimeEvidence: input.captureMarketRegimeEvidence,
+    preloadedRegimeContextCandlesByKey: input.preloadedRegimeContextCandlesByKey,
+    regimeContextEvidenceByKey: input.regimeContextEvidenceByKey,
     shouldCancel: input.shouldCancel,
     shouldPause: input.shouldPause,
     evaluationControl: input.evaluationControl,

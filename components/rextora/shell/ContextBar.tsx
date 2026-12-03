@@ -216,6 +216,9 @@ export function ContextBar() {
   const showResume =
     session.sessionHydrated && session.canResume && !session.isThinking;
 
+  const hideTechnicalShell =
+    pathname === "/results" || pathname.startsWith("/results/");
+
   return (
     <div
       className="rextora-context-bar v3-shell-topbar"
@@ -235,7 +238,7 @@ export function ContextBar() {
           <span className="rextora-context-primary-label">
             {OPERATOR_LABEL.currentStage}
           </span>
-          <Badge tone="info" data-testid="shell-context-stage">
+          <Badge tone="info" className="v3-context-stage-badge" data-testid="shell-context-stage">
             {shellStageLabel}
           </Badge>
         </div>
@@ -319,12 +322,12 @@ export function ContextBar() {
                 : agentStatusLabel}
             </span>
             {session.sessionHydrated && session.isThinking ? (
-              <Badge tone="warning" data-testid="shell-context-agent-thinking">
+              <Badge tone="warning" className="v3-context-agent-badge" data-testid="shell-context-agent-thinking">
                 {OPERATOR_STATUS.thinking}
               </Badge>
             ) : null}
             {session.sessionHydrated && session.pendingProposedAction ? (
-              <Badge tone="warning" data-testid="shell-context-agent-pending">
+              <Badge tone="warning" className="v3-context-agent-badge" data-testid="shell-context-agent-pending">
                 {OPERATOR_STATUS.approvalPending}
               </Badge>
             ) : null}
@@ -340,6 +343,7 @@ export function ContextBar() {
         </div>
       </div>
 
+      {hideTechnicalShell ? null : (
       <details className="rextora-context-tech v3-shell-tech">
         <summary>{OPERATOR_LABEL.technicalDetail}</summary>
         <div className="rextora-context-tech-grid" aria-label={OPERATOR_LABEL.selectedWork}>
@@ -396,6 +400,7 @@ export function ContextBar() {
           </div>
         </div>
       </details>
+      )}
       </div>
     </div>
   );

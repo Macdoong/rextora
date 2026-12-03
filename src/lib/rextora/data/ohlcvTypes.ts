@@ -5,19 +5,25 @@ export interface OhlcvCandle {
   low: number;
   close: number;
   volume: number;
+  /** Binance kline quote-asset volume; absent on sources that do not provide it. */
+  quoteVolume?: number;
   closeTime?: number;
 }
 
 export function candlesFromBinanceKlines(rows: Array<Array<string | number>>): OhlcvCandle[] {
-  return rows.map((row) => ({
-    openTime: Number(row[0]),
-    open: Number(row[1]),
-    high: Number(row[2]),
-    low: Number(row[3]),
-    close: Number(row[4]),
-    volume: Number(row[5]),
-    closeTime: Number(row[6] ?? row[0])
-  }));
+  return rows.map((row) => {
+    const quoteVolume = Number(row[7]);
+    return {
+      openTime: Number(row[0]),
+      open: Number(row[1]),
+      high: Number(row[2]),
+      low: Number(row[3]),
+      close: Number(row[4]),
+      volume: Number(row[5]),
+      ...(Number.isFinite(quoteVolume) && quoteVolume >= 0 ? { quoteVolume } : {}),
+      closeTime: Number(row[6] ?? row[0])
+    };
+  });
 }
 
 export interface SyntheticCandleOptions {

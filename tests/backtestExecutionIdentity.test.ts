@@ -150,6 +150,20 @@ describe("backtest execution identity and UX polish", () => {
       completedAt: "2026-07-24T01:00:02.000Z",
       hasChartEvidence: true,
     });
+    const reloadedA = getSavedBacktest(a.id);
+    const listedA = listSavedBacktestsForStrategy("custom_mrxjff7z")
+      .find((run) => run.id === a.id);
+    for (const reloaded of [reloadedA, listedA]) {
+      expect(reloaded?.config).toMatchObject({
+        feeRate: config.feeRate,
+        slippageRate: config.slippageRate,
+        fundingRate: config.fundingRate,
+        applyFunding: config.applyFunding,
+        applySpread: config.applySpread,
+        spreadRate: config.spreadRate,
+        costGuardK: config.costGuardK,
+      });
+    }
     // Own chart sidecar for A
     saveChartEvidence({
       runId: a.id,

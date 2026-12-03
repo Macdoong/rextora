@@ -24,6 +24,7 @@ import type {
   StrategySearchConfig,
   StrategySearchJob,
   StrategySearchJobStatus,
+  StrategySearchTrial,
 } from "./types";
 import { CONTEXT_FALLBACK_PARAMS } from "../strategy/safeV44Params";
 import { appendRecoveryAudit } from "./recoveryAudit";
@@ -47,6 +48,7 @@ export const MISSING_JOB_RECOVERY_REASON = {
   INTERRUPTED: "process_loss_interrupted_proven",
   QUEUED: "queued_state_proven",
   COOPERATIVE_PAUSE: "cooperative_pause_proven",
+  MARKET_IDENTITY_CONFLICT: "persisted_trial_market_identity_conflict",
   INSUFFICIENT: "insufficient_lifecycle_evidence",
 } as const;
 
@@ -56,6 +58,8 @@ const FAILED_COMPLETION_REASONS = new Set([
   "RECOVERY_FAILED",
   "CONFIGURATION_INVALID",
   "DATA_UNAVAILABLE",
+  "INPUT_DATA_CHANGED",
+  "INPUT_DATA_UNVERIFIED",
   "RESOURCE_SAFETY_LIMIT",
 ]);
 
@@ -192,7 +196,7 @@ function readIndexJobs(root: string): Array<{
 
 function buildFallbackConfig(input: {
   strategyTemplateId: string;
-  symbol: string;
+  symbols: string[];
   timeframe: string;
   seed: number;
   maxIterations: number | null;
@@ -203,7 +207,7 @@ function buildFallbackConfig(input: {
   return {
     searchVersion: "1",
     strategyTemplateId: input.strategyTemplateId,
-    symbols: [input.symbol],
+    symbols: [...input.symbols],
     timeframe: input.timeframe,
     dataVersion: "binance-v1",
     seed: input.seed,
@@ -227,6 +231,68 @@ function buildFallbackConfig(input: {
     costStress: { enabled: true, multipliers: [1.5] },
     jitter: { enabled: true, samples: 2, relativeAmplitude: 0.2 },
   };
+}
+
+function persistedTrialMarketIdentity(trials: StrategySearchTrial[]):
+  | { symbols: string[]; timeframe: string; conflict: false }
+  | { symbols: null; timeframe: null; conflict: true }
+  | null {
+  let resolved: { symbols: string[]; timeframe: string } | null = null;
+  for (const trial of trials) {
+    const rawIdentity = trial.researchEvaluationIdentity;
+    const identity = rawIdentity && typeof rawIdentity === "object"
+      ? rawIdentity as Record<string, unknown>
+      : null;
+    const identitySymbols = Array.isArray(identity?.symbols)
+      ? identity.symbols.filter((symbol): symbol is string =>
+          typeof symbol === "string" && Boolean(symbol.trim()),
+        )
+      : [];
+    const identityTimeframe = typeof identity?.timeframe === "string"
+      ? identity.timeframe.trim()
+      : "";
+    const windowRows = trial.windowResults;
+    const windowSymbols = [...new Set(windowRows
+      .map((row) => typeof row.symbol === "string" ? row.symbol.trim() : "")
+      .filter(Boolean))];
+    const windowTimeframes = [...new Set(windowRows
+      .map((row) => typeof row.timeframe === "string" ? row.timeframe.trim() : "")
+      .filter(Boolean))];
+    const hasIncompleteWindowIdentity = windowRows.some((row) =>
+      typeof row.symbol !== "string" || !row.symbol.trim() ||
+      typeof row.timeframe !== "string" || !row.timeframe.trim(),
+    );
+
+    if (
+      (identitySymbols.length > 0 && windowSymbols.length > 0 &&
+        JSON.stringify(identitySymbols) !== JSON.stringify(windowSymbols)) ||
+      (identityTimeframe && windowTimeframes.some((value) => value !== identityTimeframe))
+    ) {
+      return { symbols: null, timeframe: null, conflict: true };
+    }
+
+    const symbols = identitySymbols.length > 0 ? identitySymbols : windowSymbols;
+    const timeframe = identityTimeframe || (windowTimeframes.length === 1 ? windowTimeframes[0]! : "");
+    if (symbols.length === 0 && !timeframe) continue;
+    if (
+      symbols.length === 0 || !timeframe || windowTimeframes.length > 1 ||
+      (windowRows.length > 0 && hasIncompleteWindowIdentity)
+    ) {
+      return { symbols: null, timeframe: null, conflict: true };
+    }
+    const normalized = {
+      symbols: [...symbols],
+      timeframe,
+    };
+    if (resolved && (
+      JSON.stringify(resolved.symbols) !== JSON.stringify(normalized.symbols) ||
+      resolved.timeframe !== normalized.timeframe
+    )) {
+      return { symbols: null, timeframe: null, conflict: true };
+    }
+    resolved = normalized;
+  }
+  return resolved ? { ...resolved, conflict: false } : null;
 }
 
 function defaultParameterRanges(): StrategySearchConfig["parameterRanges"] {
@@ -332,11 +398,31 @@ export function recoverMissingJobRecord(
     }
   }
 
-  const groupBest = reconstructGroupBestFromTrials(trials);
-
-  const symbol =
-    plan?.symbolSelection?.selectedSymbol ??
-    "BTCUSDT";
+  const groupBest = reconstructGroupBestFromTrials(
+    trials,
+    profile?.rankingObjective ?? "balanced_composite",
+    {
+      jitterRequired: profile?.jitterConfig.enabled === true,
+      expectedCostStressScenarios: profile?.costStressScenarios,
+    },
+  );
+  const trialMarketIdentity = persistedTrialMarketIdentity(trials);
+  if (trialMarketIdentity?.conflict) {
+    return {
+      jobId,
+      recovered: false,
+      reason: MISSING_JOB_RECOVERY_REASON.MARKET_IDENTITY_CONFLICT,
+      previousStatus,
+      recoveredStatus: null,
+      completedIterations: 0,
+      trialCount: trials.length,
+    };
+  }
+  const symbols = trialMarketIdentity?.symbols ?? [
+    plan?.symbolSelection?.selectedSymbol ?? "BTCUSDT",
+  ];
+  const symbol = symbols[0] ?? "BTCUSDT";
+  const timeframe = trialMarketIdentity?.timeframe ?? "15m";
   const seed = 42;
   const ranges =
     profile?.jitterConfig?.parameterRanges?.length
@@ -348,8 +434,8 @@ export function recoverMissingJobRecord(
   const config = buildFallbackConfig({
     strategyTemplateId:
       indexRow?.strategyTemplateId ?? plan?.searchName ?? `${symbol} 15m 탐색`,
-    symbol,
-    timeframe: "15m",
+    symbols,
+    timeframe,
     seed,
     maxIterations: plan?.candidateBudget ?? null,
     parameterRanges: ranges,

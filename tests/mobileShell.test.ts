@@ -38,6 +38,7 @@ describe("mobile shell branding and navigation", () => {
       "risk",
       "settings",
       "admin-users",
+      "scalp-arena",
     ]);
     expect(SIDEBAR_NAV_ITEMS.map((item) => item.id)).toContain("dashboard");
   });

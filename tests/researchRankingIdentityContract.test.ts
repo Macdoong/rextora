@@ -230,6 +230,15 @@ describe("P3-A7.1.1 Research ranking + identity contract", () => {
     );
     expect(groups.safeChampion.score).toBe(0.55);
     expect(groups.patternChampion.score).toBe(0.56);
+    expect(getChampionPolicy().groupChampionRule).toContain(
+      "bestPassedCandidate (configured Search-gate champion)",
+    );
+    expect(getChampionPolicy().groupChampionRule).toContain(
+      "bestFinalRecommendableCandidate (strict final Search evidence)",
+    );
+    expect(getChampionPolicy().groupChampionRule).toContain(
+      "not held-out/Walk-forward validation or an AI recommendation",
+    );
   });
 
   it("26. promotion contract", () => {

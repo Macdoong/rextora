@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Badge, Button, Card } from "@/components/ui/primitives";
 import type {
   SafeV44Params,
@@ -14,6 +14,8 @@ import {
   formatShortHash,
   uiLabel,
 } from "@/src/lib/rextora/displayLabels";
+import { clearPaperPrepareIdempotencyKey, paperPrepareIdempotencyKey } from "@/src/lib/rextora/paper/paperActionIdempotency";
+import { requestOpenAssistant } from "@/components/rextora/agent/agentPersistence";
 
 export function StrategyManagerPanel() {
   const [strategies, setStrategies] = useState<StoredStrategy[]>([]);
@@ -21,15 +23,29 @@ export function StrategyManagerPanel() {
   const [message, setMessage] = useState("");
   const [editParams, setEditParams] = useState<SafeV44Params | null>(null);
   const [editName, setEditName] = useState("");
+  const [editBaseStrategyRevision, setEditBaseStrategyRevision] = useState<string | undefined>();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [creatingStrategy, setCreatingStrategy] = useState(false);
+  const [strategyFollowUpPending, setStrategyFollowUpPending] = useState(false);
+  const creatingStrategyRef = useRef(false);
+  const copyingStrategyRef = useRef(false);
+  const pendingStrategyCreateRef = useRef<{
+    idempotencyKey: string;
+    name: string;
+  } | null>(null);
+  const pendingStrategyCopyRef = useRef<{ sourceId: string; idempotencyKey: string } | null>(null);
 
   const load = useCallback(async () => {
     const res = await fetch("/api/rextora/strategies");
     const json = await res.json();
     const list = (json.data ?? []) as StoredStrategy[];
     setStrategies(list);
-    if (list.length && !list.find((s) => s.id === selectedId))
+    if (list.length && !list.find((s) => s.id === selectedId)) {
       setSelectedId(list[0].id);
+      setEditParams({ ...list[0].params });
+      setEditName(list[0].name);
+      setEditBaseStrategyRevision(list[0].strategyRevision);
+    }
   }, [selectedId]);
 
   useEffect(() => {
@@ -47,19 +63,181 @@ export function StrategyManagerPanel() {
     if (s) {
       setEditParams({ ...s.params });
       setEditName(s.name);
+      setEditBaseStrategyRevision(s.strategyRevision);
     }
   }
 
-  async function act(action: string, extra: Record<string, unknown> = {}) {
+  async function act(
+    action: string,
+    extra: Record<string, unknown> = {},
+    idempotencyKey?: string,
+  ) {
     const res = await fetch("/api/rextora/strategies", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}),
+      },
       body: JSON.stringify({ action, id: selectedId, ...extra }),
     });
     const json = await res.json();
+    if (
+      action === "create" &&
+      idempotencyKey &&
+      (typeof res.status !== "number" || res.status < 500) &&
+      pendingStrategyCreateRef.current?.idempotencyKey === idempotencyKey
+    ) pendingStrategyCreateRef.current = null;
+    if (
+      (action === "copy" || action === "clone") && idempotencyKey &&
+      (typeof res.status !== "number" || res.status < 500) &&
+      pendingStrategyCopyRef.current?.idempotencyKey === idempotencyKey
+    ) {
+      try { sessionStorage.removeItem(`rextora.strategy-copy:${pendingStrategyCopyRef.current.sourceId}`); } catch { /* storage can be unavailable */ }
+      pendingStrategyCopyRef.current = null;
+    }
     setMessage(json.ok ? "완료" : (json.error ?? "실패"));
+    if (action === "save" && json.ok && json.data?.strategyRevision) {
+      setEditBaseStrategyRevision(json.data.strategyRevision);
+    }
     await load();
-    if (json.data?.id) setSelectedId(json.data.id);
+    if (json.data?.id) {
+      const nextSelected = json.data as StoredStrategy;
+      setSelectedId(nextSelected.id);
+      if (action === "create" || action === "copy" || action === "clone") {
+        setEditParams({ ...nextSelected.params });
+        setEditName(nextSelected.name);
+        setEditBaseStrategyRevision(nextSelected.strategyRevision);
+      }
+    }
+    return json;
+  }
+
+  async function createNewStrategy() {
+    if (creatingStrategyRef.current) return;
+    creatingStrategyRef.current = true;
+    setCreatingStrategy(true);
+    try {
+      const pending = pendingStrategyCreateRef.current ?? {
+        idempotencyKey: crypto.randomUUID(),
+        name: `사용자전략_${Date.now().toString(36)}`,
+      };
+      pendingStrategyCreateRef.current = pending;
+      await act("create", {
+        name: pending.name,
+      }, pending.idempotencyKey);
+    } catch {
+      setMessage("응답을 확인할 수 없습니다. 다시 시도하면 같은 전략 생성 요청을 확인합니다.");
+    } finally {
+      creatingStrategyRef.current = false;
+      setCreatingStrategy(false);
+    }
+  }
+
+  async function copySelectedStrategy() {
+    if (!selectedId || copyingStrategyRef.current) return;
+    copyingStrategyRef.current = true;
+    const sourceId = selectedId;
+    try {
+      let pending = pendingStrategyCopyRef.current?.sourceId === sourceId
+        ? pendingStrategyCopyRef.current
+        : null;
+      if (!pending) {
+        let idempotencyKey: string | null = null;
+        try { idempotencyKey = sessionStorage.getItem(`rextora.strategy-copy:${sourceId}`); } catch { /* use in-memory fallback */ }
+        pending = { sourceId, idempotencyKey: idempotencyKey || crypto.randomUUID() };
+        pendingStrategyCopyRef.current = pending;
+        try { sessionStorage.setItem(`rextora.strategy-copy:${sourceId}`, pending.idempotencyKey); } catch { /* keep in-memory key */ }
+      }
+      await act("copy", {}, pending.idempotencyKey);
+    } catch {
+      setMessage("응답을 확인할 수 없습니다. 다시 시도하면 같은 복사 요청을 확인합니다.");
+    } finally {
+      copyingStrategyRef.current = false;
+    }
+  }
+
+  async function preparePaper() {
+    if (!selectedId) return;
+    const identity = `strategy:${selectedId}:hash:${selected?.strategyHash ?? selected?.paramsHash ?? "unknown"}`;
+    const idempotencyKey = paperPrepareIdempotencyKey(identity);
+    const result = await act("apply_paper", { idempotencyKey }, idempotencyKey);
+    if (result?.ok) clearPaperPrepareIdempotencyKey(identity);
+  }
+
+  async function requestStrategyFollowUp() {
+    if (!selected || strategyFollowUpPending) return;
+    setStrategyFollowUpPending(true);
+    setMessage("");
+    try {
+      const response = await fetch("/api/rextora/strategy-search/follow-up", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ source: "strategy", strategyId: selected.id }),
+      });
+      const payload = await response.json() as {
+        ok?: boolean;
+        error?: string;
+        data?: {
+          suggestedCreateJobBody?: {
+            symbols?: unknown;
+            timeframe?: unknown;
+            operatorPlan?: unknown;
+            researchBasis?: {
+              source?: unknown;
+              strategyId?: unknown;
+              strategyHash?: unknown;
+              paramsHash?: unknown;
+            };
+            autoStart?: unknown;
+          };
+        };
+      };
+      const proposal = payload.data?.suggestedCreateJobBody;
+      const basis = proposal?.researchBasis;
+      if (
+        !response.ok || !payload.ok || !proposal ||
+        basis?.source !== "strategy" || basis.strategyId !== selected.id ||
+        typeof basis.strategyHash !== "string" || !basis.strategyHash ||
+        (selected.strategyHash && basis.strategyHash !== selected.strategyHash) ||
+        (basis.paramsHash !== undefined && basis.paramsHash !== selected.paramsHash) ||
+        !Array.isArray(proposal.symbols) || proposal.symbols.length === 0 ||
+        !proposal.symbols.every((symbol) =>
+          typeof symbol === "string" && /^[A-Z0-9]{3,20}$/.test(symbol),
+        ) ||
+        typeof proposal.timeframe !== "string" ||
+        proposal.autoStart !== false
+      ) {
+        throw new Error(payload.error || "저장된 전략의 후속 탐색 근거를 확인할 수 없습니다.");
+      }
+      const operatorPlan = proposal.operatorPlan && typeof proposal.operatorPlan === "object"
+        ? proposal.operatorPlan as Record<string, unknown>
+        : {};
+      const reviewDraft = {
+        strategyId: basis.strategyId,
+        strategyHash: basis.strategyHash,
+        paramsHash: basis.paramsHash,
+        symbols: proposal.symbols,
+        timeframe: proposal.timeframe,
+        candidateBudget: typeof operatorPlan.candidateBudget === "number"
+          ? operatorPlan.candidateBudget
+          : null,
+        maxRuntimeMs: typeof operatorPlan.maxRuntimeMs === "number"
+          ? operatorPlan.maxRuntimeMs
+          : null,
+        autoStart: false,
+      };
+      requestOpenAssistant({
+        query:
+          "선택한 저장 전략을 출처로 한 후속 탐색 제안입니다. 전략 해시와 범위·예산을 검토해 설명하고, 사용자가 별도로 승인하기 전에는 탐색을 생성하거나 시작하지 마세요. " +
+          JSON.stringify(reviewDraft),
+        context: { route: "/strategies", strategyId: selected.id },
+      });
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "후속 탐색 근거를 확인할 수 없습니다.");
+    } finally {
+      setStrategyFollowUpPending(false);
+    }
   }
 
   function updateParam<K extends keyof SafeV44Params>(
@@ -73,11 +251,21 @@ export function StrategyManagerPanel() {
   return (
     <div className="space-y-4" data-testid="strategy-manager">
       <div className="flex flex-wrap gap-2">
+        {selected ? (
+          <Button
+            data-testid="strategy-follow-up"
+            disabled={strategyFollowUpPending}
+            aria-busy={strategyFollowUpPending}
+            onClick={() => void requestStrategyFollowUp()}
+          >
+            {strategyFollowUpPending ? "근거 확인 중…" : "AI 후속 탐색 제안"}
+          </Button>
+        ) : null}
         {selected?.locked ? (
           <Button
             tone="success"
             data-testid="strategy-copy"
-            onClick={() => void act("copy")}
+            onClick={() => void copySelectedStrategy()}
           >
             복사해서 수정하기
           </Button>
@@ -86,25 +274,24 @@ export function StrategyManagerPanel() {
             <Button
               tone="success"
               data-testid="strategy-create"
-              onClick={() =>
-                void act("create", {
-                  name: `사용자전략_${Date.now().toString(36)}`,
-                })
-              }
+              disabled={creatingStrategy}
+              onClick={() => void createNewStrategy()}
             >
-              새 전략 만들기
+              {creatingStrategy ? "만드는 중..." : "새 전략 만들기"}
             </Button>
             <Button
               data-testid="strategy-copy"
-              onClick={() => void act("copy")}
+              onClick={() => void copySelectedStrategy()}
             >
               전략 복사
             </Button>
             <Button
               tone="success"
               data-testid="strategy-save"
+              disabled={!editBaseStrategyRevision}
               onClick={() =>
                 void act("save", {
+                  expectedStrategyRevision: editBaseStrategyRevision,
                   patch: { name: editName, params: editParams },
                 })
               }
@@ -113,7 +300,7 @@ export function StrategyManagerPanel() {
             </Button>
             <Button
               data-testid="strategy-apply-paper"
-              onClick={() => void act("apply_paper")}
+              onClick={() => void preparePaper()}
             >
               모의 매매에 적용
             </Button>

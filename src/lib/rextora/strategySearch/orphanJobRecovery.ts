@@ -19,7 +19,10 @@ import {
   isSearchJobExecutionWorkerActive,
   planHasNormalTerminalCompletionReason,
 } from "./jobExecutionRegistry";
-import { recoverStaleJobExecutionOwnershipDetailed } from "./jobExecutionOwnership";
+import {
+  getLatestJobExecutionOwnershipAudits,
+  recoverStaleJobExecutionOwnershipDetailed,
+} from "./jobExecutionOwnership";
 import { startStrategySearchJobApi } from "./jobApiService";
 import { recoverOrphanIndexEntries } from "./jobRecordRecovery";
 import { appendRecoveryAudit } from "./recoveryAudit";
@@ -31,8 +34,10 @@ import {
   inspectInterruptedRecovery,
   interruptRunningJobFromStaleOwnership,
   prepareInterruptedJobForRecovery,
+  reconcileStaleOwnershipInterruption,
   rollbackPreparedInterruptedRecovery,
 } from "./processInterruption";
+import { retryFailedPromotions } from "./searchOrchestrator";
 
 export interface OrphanJobRecoveryResult {
   scanned: number;
@@ -80,6 +85,7 @@ export function resolveOrphanAutoResumeLimit(
  */
 export function recoverOrphanSearchJobs(
   store?: StrategySearchStoreOptions,
+  options?: { allowAutoResume?: boolean },
 ): OrphanJobRecoveryResult {
   const recordRecovered: string[] = [];
   const audits: OrphanJobRecoveryResult["audits"] = [];
@@ -111,12 +117,21 @@ export function recoverOrphanSearchJobs(
   const interrupted: string[] = [];
   const deadlineCompleted: string[] = [];
   const recoveryBlocked: Array<{ jobId: string; reason: string }> = [];
+  const interruptionRepairFailed = new Set<string>();
   // Phase A0 — drop stale cross-process owner leases before any resume attempt.
+  let staleOwnership: ReturnType<typeof recoverStaleJobExecutionOwnershipDetailed> = [];
   try {
-    const staleOwnership = recoverStaleJobExecutionOwnershipDetailed(store);
+    staleOwnership = recoverStaleJobExecutionOwnershipDetailed(store);
     ownershipRecovered.push(...staleOwnership.map((row) => row.jobId));
-    for (const ownership of staleOwnership) {
-      if (isSearchJobExecutionActive(ownership.jobId)) continue;
+  } catch (e) {
+    errors.push({
+      jobId: "*",
+      message: e instanceof Error ? e.message : String(e),
+    });
+  }
+  for (const ownership of staleOwnership) {
+    if (isSearchJobExecutionActive(ownership.jobId, store)) continue;
+    try {
       const result = interruptRunningJobFromStaleOwnership(ownership, store);
       if (!result.interrupted) continue;
       interrupted.push(ownership.jobId);
@@ -148,12 +163,13 @@ export function recoverOrphanSearchJobs(
         recoveredState: "interrupted",
         reason: "process_loss_interrupted",
       });
+    } catch (e) {
+      interruptionRepairFailed.add(ownership.jobId);
+      errors.push({
+        jobId: ownership.jobId,
+        message: e instanceof Error ? e.message : String(e),
+      });
     }
-  } catch (e) {
-    errors.push({
-      jobId: "*",
-      message: e instanceof Error ? e.message : String(e),
-    });
   }
   // Phase B — stale cancel_requested/cancelling with no active worker → cancelled.
   try {
@@ -187,14 +203,98 @@ export function recoverOrphanSearchJobs(
     .slice()
     .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
     .slice(0, 100);
+  // A process can die after the runner persists its terminal job/trials but
+  // before the orchestrator commits the matching plan snapshot. Reconcile only
+  // the bounded recent completed-job set; the helper accepts complete evidence
+  // only and is idempotent. It never registers a strategy or starts execution.
+  for (const job of scan) {
+    if (job.status !== "completed" || isSearchJobExecutionActive(job.id, store)) continue;
+    if (!getSearchPlan(job.id, store)) continue;
+    try {
+      retryFailedPromotions(job.id, store);
+    } catch (e) {
+      errors.push({
+        jobId: job.id,
+        message: e instanceof Error ? e.message : String(e),
+      });
+    }
+  }
+  const latestOwnershipAudits = getLatestJobExecutionOwnershipAudits(
+    scan.map((job) => job.id),
+    store,
+  );
 
   // Hard cap auto-resumes per boot. Resuming dozens of shared-disk orphans into one
   // Next process (especially next-dev / Turbopack) saturates the event loop, blocks
   // compilation, and drops Settings/Agent HTTP readiness. Remaining eligible orphans
   // stay on disk for a later boot or explicit operator resume.
-  const resumeLimit = resolveOrphanAutoResumeLimit();
+  const resumeLimit = options?.allowAutoResume === false
+    ? 0
+    : resolveOrphanAutoResumeLimit();
 
   for (const job of scan) {
+    if (
+      !interruptionRepairFailed.has(job.id) &&
+      !isSearchJobExecutionActive(job.id, store)
+    ) {
+      const ownershipAudit = latestOwnershipAudits.get(job.id);
+      if (
+        ownershipAudit?.event === "recovered_stale" &&
+        (job.status === "running" || job.status === "interrupted")
+      ) {
+        try {
+          const repair = reconcileStaleOwnershipInterruption(
+            ownershipAudit,
+            store,
+          );
+          if (repair.repaired) {
+            if (!interrupted.includes(job.id)) interrupted.push(job.id);
+            const repairedJob = getSearchJob(job.id, store);
+            const repairedPlan = getSearchPlan(job.id, store);
+            appendRecoveryAudit(
+              {
+                jobId: job.id,
+                previousState: job.status,
+                recoveredState: "interrupted",
+                recoveryTime: ownershipAudit.at,
+                reason: "process_loss_interruption_reconciled",
+                resumedGeneration:
+                  repairedJob?.checkpoint.completedIterations ?? null,
+                remainingDurationMs:
+                  repairedPlan?.maxRuntimeMs != null
+                    ? Math.max(
+                        0,
+                        repairedPlan.maxRuntimeMs - activeElapsedMs(repairedPlan),
+                      )
+                    : null,
+                autoResumed: false,
+                interruptionStartedAt: new Date(
+                  repair.interruptionStartedAtMs!,
+                ).toISOString(),
+              },
+              store,
+            );
+            audits.push({
+              jobId: job.id,
+              previousState: job.status,
+              recoveredState: "interrupted",
+              reason: "process_loss_interruption_reconciled",
+            });
+          }
+        } catch (e) {
+          recoveryBlocked.push({
+            jobId: job.id,
+            reason: "PROCESS_LOSS_INTERRUPTION_REPAIR_FAILED",
+          });
+          errors.push({
+            jobId: job.id,
+            message: e instanceof Error ? e.message : String(e),
+          });
+          skipped.push(job.id);
+          continue;
+        }
+      }
+    }
     // A persisted normal terminal reason is authoritative even when the stale
     // job still says running. Keep P1-A repair explicit and never restart it.
     if (inspectStaleTerminalRecoveryCandidate(job, store)) {

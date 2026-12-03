@@ -227,6 +227,16 @@ export function validateEventSequence(
     if (!step.labelKo?.trim()) errors.push(`step ${step.kind} missing labelKo`);
     if (!step.params || typeof step.params !== "object") {
       errors.push(`step ${step.kind} missing params object`);
+      continue;
+    }
+    if (
+      step.kind === "pattern_creation" &&
+      step.patternFamily === "supply_demand" &&
+      Object.prototype.hasOwnProperty.call(step.params, "kind") &&
+      step.params.kind !== "supply" &&
+      step.params.kind !== "demand"
+    ) {
+      errors.push("unsupported supply_demand kind: expected supply or demand");
     }
   }
   if (seq.combination != null) {
@@ -263,6 +273,14 @@ export function validateEventSequence(
     let entryZones = 0;
     let totalWeight = 0;
     for (const b of c.blocks ?? []) {
+      if (
+        b.family === "supply_demand" &&
+        Object.prototype.hasOwnProperty.call(b.params, "kind") &&
+        b.params.kind !== "supply" &&
+        b.params.kind !== "demand"
+      ) {
+        errors.push("unsupported supply_demand kind: expected supply or demand");
+      }
       if (fams.has(b.family)) {
         errors.push(`duplicate combination family: ${b.family}`);
       }
@@ -316,9 +334,19 @@ export function validateEventSequence(
       entryStep.params as Record<string, unknown>,
     );
     if (!triggerValidation.ok) {
-      errors.push(
-        `entry triggerMode unsupported: ${triggerValidation.triggerMode} (only PENETRATION is executable)`,
-      );
+      if (triggerValidation.code === "UNSUPPORTED_TRIGGER_MODE") {
+        errors.push(
+          `entry triggerMode unsupported: ${triggerValidation.triggerMode} (only PENETRATION is executable)`,
+        );
+      } else if (triggerValidation.code === "UNSUPPORTED_SCHEMA_VERSION") {
+        errors.push(
+          `entry trigger schema version unsupported: ${String(triggerValidation.schemaVersion)}`,
+        );
+      } else {
+        errors.push(
+          `entry trigger parameter invalid: ${triggerValidation.parameter ?? "unknown"}`,
+        );
+      }
     }
   }
   return { ok: errors.length === 0, errors };

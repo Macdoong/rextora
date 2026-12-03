@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { BrainCircuit, RotateCcw, Play, ChevronDown } from "lucide-react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { BrainCircuit, RotateCcw, Play, ChevronDown, MessagesSquare, Plus } from "lucide-react";
 import { Badge } from "@/components/ui/primitives";
 import {
   useAgentSession,
@@ -13,8 +13,23 @@ import { AgentInput } from "./AgentInput";
 import { AgentSuggestions } from "./AgentSuggestions";
 import { AgentMessage } from "./AgentMessage";
 import { AgentWorkspacePanel } from "./AgentWorkspacePanel";
+import { AgentResearchJobReport } from "./AgentResearchJobReport";
 import { ApprovalCenter } from "./ApprovalCenter";
 import { AgentModelSelector } from "./AgentModelSelector";
+import { fetchAgentSessions, type AgentConversationSummary } from "./agentSessionSync";
+import { duplicateResearchReportTurnIds } from "@/src/lib/rextora/agent/researchReportPresentation";
+import { listStrategySearchJobs } from "@/components/rextora/strategySearch/apiClient";
+import { historyStatusLabelKo } from "@/components/rextora/strategySearch/formatters";
+import { displayJobSearchTitle } from "@/components/rextora/strategySearch/jobDisplayName";
+import type { StrategySearchJobSummary } from "@/components/rextora/strategySearch/types";
+import { sanitizePrimaryUserText } from "@/src/lib/rextora/agent/v2/reasoning/userVisibleSanitizer";
+import { isDemoJobId, isDemoSearchName } from "@/src/lib/rextora/firstRun/demoIdentity";
+import {
+  operatorPageContextLifecycleContext,
+  useOperatorPageContext,
+} from "@/components/rextora/shell/OperatorPageContext";
+
+const MAX_CONVERSATION_FIND_PAGES_PER_CLICK = 10;
 
 export type AgentPanelVariant =
   | "embedded"
@@ -62,11 +77,24 @@ function AgentPanelInner({
 }) {
   const {
     turns,
+    conversationHistory,
+    loadingOlderTurns,
+    olderTurnsError,
+    loadOlderTurns,
     isThinking,
     sessionHydrated,
-    sendQuery,
+    sessionHydrationError,
+    sessionRecoveryRequired,
+    sessionSwitchRecoveryRequired,
+    retrySessionHydration,
+    refreshConversationFromServer,
+    sessionPersistenceError,
+    retrySessionPersistence,
+    activeSessionId,
+    sendQuery: sendSessionQuery,
     stopResponse,
     clearSession,
+    switchSession,
     cancelPendingPlan,
     resumeWhereLeftOff,
     pinnedObjective,
@@ -78,9 +106,53 @@ function AgentPanelInner({
     providerSelection,
     setProviderSelection,
   } = session;
+  const operatorPageContext = useOperatorPageContext();
+  const sendQuery = useCallback<UseAgentSessionResult["sendQuery"]>(
+    (query, contextOverride, followUpContext, retryTurnId) =>
+      sendSessionQuery(
+        query,
+        {
+          ...operatorPageContextLifecycleContext(operatorPageContext),
+          ...contextOverride,
+        },
+        followUpContext,
+        retryTurnId,
+      ),
+    [operatorPageContext, sendSessionQuery],
+  );
   const { open: globalAgentOpen } = useGlobalAgentPresentation();
   const scrollRef = useRef<HTMLDivElement>(null);
-  const [detailsOpen, setDetailsOpen] = useState(false);
+  const detailsPanelId = useId();
+  const detailsToggleId = useId();
+  const [detailsOpen, setDetailsOpen] = useState(variant === "workspace");
+  const [toolPlanExecutionAvailable, setToolPlanExecutionAvailable] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(variant === "workspace");
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyLoaded, setHistoryLoaded] = useState(false);
+  const [historyError, setHistoryError] = useState(false);
+  const [historyRecoveryRequired, setHistoryRecoveryRequired] = useState(false);
+  const [historyMoreLoading, setHistoryMoreLoading] = useState(false);
+  const [historyMoreError, setHistoryMoreError] = useState(false);
+  const [historyMoreRecoveryRequired, setHistoryMoreRecoveryRequired] = useState(false);
+  const [conversationPagination, setConversationPagination] = useState({
+    hasMore: false,
+    nextCursor: null as string | null,
+  });
+  const [conversationSwitchErrorId, setConversationSwitchErrorId] = useState<string | null>(null);
+  const [switchingConversationId, setSwitchingConversationId] = useState<string | null>(null);
+  const [conversations, setConversations] = useState<AgentConversationSummary[]>([]);
+  const [researchJobs, setResearchJobs] = useState<StrategySearchJobSummary[]>([]);
+  const [researchJobsLoaded, setResearchJobsLoaded] = useState(false);
+  const [researchJobsError, setResearchJobsError] = useState(false);
+  const [researchJobsHasMore, setResearchJobsHasMore] = useState(false);
+  const [researchJobsMoreLoading, setResearchJobsMoreLoading] = useState(false);
+  const [researchJobsMoreError, setResearchJobsMoreError] = useState(false);
+  const researchJobsMoreRequestRef = useRef(false);
+  const [selectedResearchJobId, setSelectedResearchJobId] = useState<string | null>(null);
+  const visibleResearchJobs = useMemo(
+    () => researchJobs.filter((job) => !isDemoJobId(job.id) && !isDemoSearchName(job.searchName)),
+    [researchJobs],
+  );
   const suppressEmbeddedForGlobal =
     variant === "embedded" && globalAgentOpen;
 
@@ -90,14 +162,219 @@ function AgentPanelInner({
   }, [turns, isThinking]);
 
   const isEmpty = turns.length === 0;
+  const existingResearchReportJobIds = useMemo(() => [...new Set(turns.flatMap((turn) => {
+    const jobId = turn.response?.scope?.jobId;
+    return turn.response?.researchReport && typeof jobId === "string" && jobId.trim()
+      ? [jobId]
+      : [];
+  }))], [turns]);
   const compactChrome = isCompactVariant(variant);
   const expandedChrome = isExpandedVariant(variant);
   const isCompactHistory = variant === "drawer" || variant === "mobile-sheet";
   const hasPendingApproval = Boolean(
     pendingProposedAction || entityMemory?.pendingPlan,
   );
-  const visibleTurns =
-    isCompactHistory && !detailsOpen ? turns.slice(-1) : turns;
+  const showHistoryLoading = historyLoading || (
+    variant === "workspace" && sessionHydrated && !historyLoaded
+  );
+  const openHistory = useCallback(async () => {
+    if (isThinking || historyLoading) return;
+    setHistoryLoading(true);
+    setHistoryError(false);
+    setHistoryRecoveryRequired(false);
+    setHistoryMoreError(false);
+    setHistoryMoreRecoveryRequired(false);
+    setConversationSwitchErrorId(null);
+    try {
+      const result = await fetchAgentSessions();
+      if (!result.ok) {
+        setHistoryError(true);
+        setHistoryRecoveryRequired(result.recoveryRequired === true);
+      } else {
+        setConversations(result.sessions);
+        setConversationPagination(result.pagination);
+      }
+      setHistoryOpen(true);
+    } catch {
+      setHistoryError(true);
+    } finally {
+      setHistoryLoading(false);
+      setHistoryLoaded(true);
+    }
+  }, [historyLoading, isThinking]);
+  useEffect(() => {
+    if (variant !== "workspace" || !sessionHydrated || !historyOpen || historyLoaded) return;
+    void fetchAgentSessions()
+      .then((result) => {
+        if (!result.ok) {
+          setHistoryError(true);
+          setHistoryRecoveryRequired(result.recoveryRequired === true);
+          return;
+        }
+        setConversations(result.sessions);
+        setConversationPagination(result.pagination);
+      })
+      .catch(() => {
+        setHistoryError(true);
+      })
+      .finally(() => {
+        setHistoryLoading(false);
+        setHistoryLoaded(true);
+      });
+  }, [historyLoaded, historyLoading, historyOpen, sessionHydrated, variant]);
+  useEffect(() => {
+    if (variant !== "workspace" || !sessionHydrated || researchJobsLoaded) return;
+    let active = true;
+    void listStrategySearchJobs({ limit: 20 })
+      .then((jobs) => {
+        if (active) {
+          setResearchJobs(jobs);
+          setResearchJobsHasMore(jobs.length === 20);
+        }
+      })
+      .catch(() => {
+        if (active) setResearchJobsError(true);
+      })
+      .finally(() => {
+        if (active) setResearchJobsLoaded(true);
+      });
+    return () => { active = false; };
+  }, [researchJobsLoaded, sessionHydrated, variant]);
+  const refreshResearchJobs = async () => {
+    if (researchJobsMoreRequestRef.current) return;
+    setResearchJobsError(false);
+    try {
+      const jobs = await listStrategySearchJobs({ limit: 20 });
+      setResearchJobs(jobs);
+      setResearchJobsHasMore(jobs.length === 20);
+      setResearchJobsMoreError(false);
+      setSelectedResearchJobId((current) => current && jobs.some((job) =>
+        job.id === current && !isDemoJobId(job.id) && !isDemoSearchName(job.searchName),
+      ) ? current : null);
+    } catch {
+      setResearchJobsError(true);
+    } finally {
+      setResearchJobsLoaded(true);
+    }
+  };
+  const loadMoreResearchJobs = async () => {
+    if (!researchJobsHasMore || researchJobsMoreRequestRef.current) return;
+    researchJobsMoreRequestRef.current = true;
+    setResearchJobsMoreLoading(true);
+    setResearchJobsMoreError(false);
+    try {
+      const cursorJob = researchJobs.at(-1);
+      if (!cursorJob) return;
+      const jobs = await listStrategySearchJobs({
+        limit: 20,
+        before: { createdAt: cursorJob.createdAt, id: cursorJob.id },
+      });
+      setResearchJobs((current) => {
+        const existingIds = new Set(current.map((job) => job.id));
+        return [...current, ...jobs.filter((job) => !existingIds.has(job.id))];
+      });
+      setResearchJobsHasMore(jobs.length === 20);
+    } catch {
+      setResearchJobsMoreError(true);
+    } finally {
+      researchJobsMoreRequestRef.current = false;
+      setResearchJobsMoreLoading(false);
+    }
+  };
+  const loadMoreConversations = async () => {
+    if (!conversationPagination.hasMore || !conversationPagination.nextCursor || historyMoreLoading) return;
+    setHistoryMoreLoading(true);
+    setHistoryMoreError(false);
+    setHistoryMoreRecoveryRequired(false);
+    let nextCursor: string | null = conversationPagination.nextCursor;
+    let hasMore: boolean = conversationPagination.hasMore;
+    let failed = false;
+    let recoveryRequired = false;
+    const loadedSessions: AgentConversationSummary[] = [];
+    try {
+      for (
+        let page = 0;
+        page < MAX_CONVERSATION_FIND_PAGES_PER_CLICK && hasMore && nextCursor;
+        page += 1
+      ) {
+        const result = await fetchAgentSessions(nextCursor);
+        if (!result.ok) {
+          failed = true;
+          recoveryRequired = result.recoveryRequired === true;
+          break;
+        }
+        const existing = new Set([
+          ...conversations.map((conversation) => conversation.sessionId),
+          ...loadedSessions.map((conversation) => conversation.sessionId),
+        ]);
+        loadedSessions.push(...result.sessions.filter((conversation) => !existing.has(conversation.sessionId)));
+        hasMore = result.pagination.hasMore;
+        nextCursor = result.pagination.nextCursor;
+
+        if (selectedResearchJobId && loadedSessions.some((conversation) =>
+          conversation.researchJobIds?.includes(selectedResearchJobId),
+        )) break;
+      }
+      setConversations((current) => {
+        const existing = new Set(current.map((conversation) => conversation.sessionId));
+        return [...current, ...loadedSessions.filter((conversation) => !existing.has(conversation.sessionId))];
+      });
+      setConversationPagination({ hasMore: Boolean(hasMore && nextCursor), nextCursor });
+      setHistoryMoreError(failed);
+      setHistoryMoreRecoveryRequired(recoveryRequired);
+    } catch {
+      setHistoryMoreError(true);
+      setHistoryMoreRecoveryRequired(false);
+    } finally {
+      setHistoryMoreLoading(false);
+    }
+  };
+  const chooseConversation = async (sessionId: string) => {
+    if (isThinking || switchingConversationId) return;
+    setConversationSwitchErrorId(null);
+    setSwitchingConversationId(sessionId);
+    try {
+      if (await switchSession(sessionId)) {
+        setHistoryOpen(false);
+      } else {
+        setConversationSwitchErrorId(sessionId);
+      }
+    } catch {
+      setConversationSwitchErrorId(sessionId);
+    } finally {
+      setSwitchingConversationId(null);
+    }
+  };
+  const startNewConversation = () => {
+    setHistoryOpen(false);
+    setConversationSwitchErrorId(null);
+    clearSession();
+  };
+  const visibleTurns = useMemo(
+    () => (isCompactHistory && !detailsOpen ? turns.slice(-1) : turns),
+    [detailsOpen, isCompactHistory, turns],
+  );
+  const duplicateReportTurnIds = useMemo(
+    () => duplicateResearchReportTurnIds(visibleTurns),
+    [visibleTurns],
+  );
+  const selectedResearchConversation = useMemo(
+    () => selectedResearchJobId
+      ? conversations.find((conversation) => conversation.researchJobIds?.includes(selectedResearchJobId)) ?? null
+      : null,
+    [conversations, selectedResearchJobId],
+  );
+  const loadOlderConversationTurns = async () => {
+    const element = scrollRef.current;
+    const previousHeight = element?.scrollHeight ?? 0;
+    const previousTop = element?.scrollTop ?? 0;
+    await loadOlderTurns();
+    if (element) {
+      requestAnimationFrame(() => {
+        element.scrollTop = previousTop + element.scrollHeight - previousHeight;
+      });
+    }
+  };
 
   return (
     <section
@@ -105,7 +382,7 @@ function AgentPanelInner({
         suppressEmbeddedForGlobal
           ? " rextora-agent-panel--global-open-suppressed"
           : ""
-      }`}
+      }${historyOpen && variant === "workspace" ? " rextora-agent-panel--history-open" : ""}`}
       data-testid="dashboard-agent-workspace"
       data-agent-variant={variant}
       data-agent-session-hydrated={sessionHydrated ? "true" : "false"}
@@ -126,17 +403,33 @@ function AgentPanelInner({
                 <AgentModelSelector
                   value={providerSelection}
                   onChange={setProviderSelection}
+                  onToolPlanExecutionAvailabilityChange={setToolPlanExecutionAvailable}
                   disabled={isThinking}
                 />
               </div>
             </div>
           </div>
           <div className="rextora-agent-panel-header-actions">
+            <button
+              type="button"
+              onClick={() => void openHistory()}
+              disabled={isThinking || historyLoading || !sessionHydrated}
+              aria-busy={historyLoading}
+              aria-expanded={historyOpen}
+              aria-controls="rextora-agent-conversation-history"
+              aria-label={historyLoading ? "저장된 대화 불러오는 중" : "저장된 대화 보기"}
+              data-testid="agent-conversation-history"
+              className="rextora-agent-panel-action"
+            >
+              <MessagesSquare className="size-4" aria-hidden="true" />
+              <span className="rextora-agent-panel-action-label">대화 기록</span>
+            </button>
             {canResume && !isEmpty ? (
               <button
                 type="button"
                 onClick={() => void resumeWhereLeftOff()}
                 disabled={isThinking}
+                aria-label="이전 작업 이어서 하기"
                 data-testid="agent-resume-session"
                 className="rextora-agent-panel-action"
               >
@@ -146,8 +439,8 @@ function AgentPanelInner({
             ) : null}
             <button
               type="button"
-              onClick={clearSession}
-              disabled={isEmpty && !isThinking}
+              onClick={startNewConversation}
+              disabled={!sessionHydrated || (isEmpty && !isThinking)}
               aria-label="새 대화"
               data-testid="agent-new-conversation"
               className="rextora-agent-panel-action"
@@ -159,11 +452,267 @@ function AgentPanelInner({
         </div>
       ) : null}
 
+      {(expandedChrome || compactChrome) && historyOpen ? (
+        <div
+          id="rextora-agent-conversation-history"
+          className="rextora-agent-conversation-history"
+          role="region"
+          aria-label="저장된 대화 목록"
+        >
+          <div className="rextora-agent-conversation-history-heading">
+            <span>저장된 대화</span>
+            <button type="button" onClick={() => setHistoryOpen(false)} aria-label="대화 목록 닫기">닫기</button>
+          </div>
+          {showHistoryLoading ? (
+            <p
+              role="status"
+              aria-live="polite"
+              aria-atomic="true"
+              className="px-3 py-2 text-xs text-slate-400"
+              data-testid="agent-history-loading-status"
+            >
+              저장된 대화를 불러오는 중입니다.
+            </p>
+          ) : null}
+          {conversationSwitchErrorId ? (
+            <div
+              className="rextora-agent-conversation-history-error"
+              role="alert"
+              data-testid="agent-session-switch-error"
+            >
+              {sessionSwitchRecoveryRequired ? (
+                <p>선택한 대화 기록이 서로 일치하지 않아 열지 않았습니다. 저장된 기록은 보존되어 있으며 관리자 확인이 필요합니다.</p>
+              ) : (
+                <>
+                  <p>현재 대화를 저장하거나 선택한 대화를 불러오지 못했습니다. 현재 대화는 그대로 유지됩니다.</p>
+                  <button
+                    type="button"
+                    onClick={() => void chooseConversation(conversationSwitchErrorId)}
+                    disabled={Boolean(switchingConversationId)}
+                  >
+                    다시 시도
+                  </button>
+                </>
+              )}
+            </div>
+          ) : null}
+          {historyError ? (
+            <div className="rextora-agent-conversation-history-error" role="alert">
+              {historyRecoveryRequired ? (
+                <p>저장된 대화 중 서로 일치하지 않는 기록이 있어 목록을 열지 않았습니다. 기록은 보존되어 있으며 관리자 확인이 필요합니다.</p>
+              ) : (
+                <>
+                  <p>대화 기록을 불러오지 못했습니다. 연결을 확인한 뒤 다시 시도해 주세요.</p>
+                  <button type="button" onClick={() => void openHistory()} disabled={historyLoading}>
+                    다시 시도
+                  </button>
+                </>
+              )}
+            </div>
+          ) : conversations.length ? (
+            <>
+              {conversations.map((conversation) => (
+                <button
+                  key={conversation.sessionId}
+                  type="button"
+                  className="rextora-agent-conversation-history-item"
+                  aria-current={conversation.sessionId === activeSessionId ? "true" : undefined}
+                  disabled={isThinking || Boolean(switchingConversationId) || conversation.sessionId === activeSessionId}
+                  onClick={() => void chooseConversation(conversation.sessionId)}
+                >
+                  <span className="rextora-agent-conversation-history-title">{conversation.title}</span>
+                  <span className="rextora-agent-conversation-history-meta">
+                    {conversation.turnCount}개 메시지 · {new Date(conversation.updatedAt).toLocaleDateString("ko-KR")}
+                  </span>
+                </button>
+              ))}
+              {historyMoreError ? (
+                <p role="alert" className="rextora-agent-conversation-history-error">
+                  {historyMoreRecoveryRequired
+                    ? "이전 저장 대화 중 일치하지 않는 기록이 있어 목록 조회를 중단했습니다. 기록은 보존되어 있으며 관리자 확인이 필요합니다."
+                    : "이전 대화 목록을 불러오지 못했습니다. 다시 시도해 주세요."}
+                </p>
+              ) : null}
+              {conversationPagination.hasMore && !historyMoreRecoveryRequired ? (
+                <button
+                  type="button"
+                  className="rextora-agent-history-link"
+                  onClick={() => void loadMoreConversations()}
+                  disabled={historyMoreLoading || isThinking}
+                  aria-busy={historyMoreLoading}
+                  data-testid="agent-load-older-conversations"
+                >
+                  {historyMoreLoading
+                    ? "이전 대화를 불러오는 중입니다."
+                    : historyMoreError
+                      ? "다시 시도"
+                      : "이전 대화 더 불러오기"}
+                </button>
+              ) : null}
+            </>
+          ) : <p className="rextora-agent-conversation-history-empty">저장된 대화가 없습니다.</p>}
+          {variant === "workspace" ? (
+            <section className="rextora-agent-research-history" aria-label="실제 탐색 기록" data-testid="agent-research-history">
+              <div className="rextora-agent-conversation-history-heading">
+                <span>최근 탐색</span>
+                <button
+                  type="button"
+                  onClick={() => void refreshResearchJobs()}
+                  disabled={!researchJobsLoaded || researchJobsMoreLoading}
+                  aria-label="탐색 기록 새로고침"
+                  data-testid="agent-research-history-refresh"
+                >
+                  새로고침
+                </button>
+              </div>
+              {!sessionHydrated || !researchJobsLoaded ? (
+                <p role="status" className="rextora-agent-conversation-history-empty" data-testid="agent-research-history-loading">
+                  저장된 탐색을 확인하는 중입니다.
+                </p>
+              ) : researchJobsError ? (
+                <div className="rextora-agent-conversation-history-error" role="alert">
+                  <p>탐색 기록을 불러오지 못했습니다. 연결 또는 조회 권한을 확인하세요.</p>
+                  <button type="button" onClick={() => void refreshResearchJobs()} data-testid="agent-research-history-retry">
+                    다시 시도
+                  </button>
+                </div>
+              ) : visibleResearchJobs.length ? (
+                <>
+                  <p className="rextora-agent-conversation-history-empty">최근 탐색 {visibleResearchJobs.length}개 · 저장된 실제 작업</p>
+                  {visibleResearchJobs.map((job) => {
+                    const evaluated = job.evaluatedCount ?? job.statistics?.evaluated ?? null;
+                    const gatePassed = job.gatePassedCount ?? job.statistics?.passed ?? null;
+                    return (
+                      <button
+                        key={job.id}
+                        type="button"
+                        className="rextora-agent-conversation-history-item"
+                        aria-pressed={selectedResearchJobId === job.id}
+                        data-testid="agent-research-history-item"
+                        data-job-id={job.id}
+                        onClick={() => setSelectedResearchJobId((current) => current === job.id ? null : job.id)}
+                      >
+                        <span className="rextora-agent-conversation-history-title">{sanitizePrimaryUserText(displayJobSearchTitle(job))}</span>
+                        <span className="rextora-agent-conversation-history-meta">
+                          {historyStatusLabelKo(job.status, {
+                            completionReason: job.completionReason,
+                            preservedCandidateCount: job.preservedCandidateCount,
+                            executionActive: job.executionActive,
+                          })} · {job.symbols.join(" · ")} · {job.timeframe}
+                        </span>
+                        <span className="rextora-agent-conversation-history-meta">
+                          평가 {evaluated ?? "확인 불가"} · 조건 통과 {gatePassed ?? "확인 불가"}
+                        </span>
+                      </button>
+                    );
+                  })}
+                  {researchJobsMoreError ? (
+                    <div className="rextora-agent-conversation-history-error" role="alert">
+                      <p>이전 탐색 기록을 더 불러오지 못했습니다.</p>
+                      <button type="button" onClick={() => void loadMoreResearchJobs()} data-testid="agent-research-history-more-retry">
+                        다시 시도
+                      </button>
+                    </div>
+                  ) : null}
+                  {researchJobsHasMore ? (
+                    <button
+                      type="button"
+                      onClick={() => void loadMoreResearchJobs()}
+                      disabled={researchJobsMoreLoading}
+                      aria-busy={researchJobsMoreLoading}
+                      className="rextora-agent-conversation-history-item"
+                      data-testid="agent-research-history-load-more"
+                    >
+                      {researchJobsMoreLoading ? "탐색 기록을 불러오는 중…" : "이전 탐색 더 보기"}
+                    </button>
+                  ) : null}
+                  {selectedResearchJobId ? (
+                    <div className="rextora-agent-research-activity" data-testid="agent-research-history-selected">
+                      <p className="rextora-agent-conversation-history-meta">선택한 탐색의 저장된 활동</p>
+                      {selectedResearchConversation ? (
+                        selectedResearchConversation.sessionId === activeSessionId ? (
+                          <p className="rextora-agent-conversation-history-meta" role="status" data-testid="agent-research-history-conversation-current">
+                            이 탐색의 대화가 현재 열려 있습니다.
+                          </p>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => void chooseConversation(selectedResearchConversation.sessionId)}
+                            disabled={isThinking || Boolean(switchingConversationId)}
+                            className="rextora-agent-history-link"
+                            data-testid="agent-research-history-open-conversation"
+                          >
+                            이 탐색의 대화 열기 · {sanitizePrimaryUserText(selectedResearchConversation.title)}
+                          </button>
+                        )
+                      ) : conversationPagination.hasMore ? (
+                        <button
+                          type="button"
+                          onClick={() => void loadMoreConversations()}
+                          disabled={historyMoreLoading || isThinking}
+                          aria-busy={historyMoreLoading}
+                          className="rextora-agent-history-link"
+                          data-testid="agent-research-history-find-conversation"
+                        >
+                          {historyMoreLoading
+                            ? "이전 대화에서 탐색을 찾는 중입니다."
+                            : historyMoreError
+                              ? "이전 대화에서 다시 찾기"
+                              : "이전 대화에서 이 탐색 찾기"}
+                        </button>
+                      ) : historyLoaded ? (
+                        <p className="rextora-agent-conversation-history-meta" role="status" data-testid="agent-research-history-conversation-not-found">
+                          불러온 대화에서 연결된 탐색을 찾지 못했습니다.
+                        </p>
+                      ) : null}
+                      <AgentResearchJobReport jobId={selectedResearchJobId} />
+                    </div>
+                  ) : null}
+                </>
+              ) : (
+                <p className="rextora-agent-conversation-history-empty" data-testid="agent-research-history-empty">
+                  저장된 탐색 작업이 없습니다.
+                </p>
+              )}
+            </section>
+          ) : null}
+        </div>
+      ) : null}
+
       <div className="rextora-agent-panel-chrome" data-testid="agent-session-chrome">
+        {compactChrome ? (
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => void openHistory()}
+              disabled={isThinking || historyLoading || !sessionHydrated}
+              aria-busy={historyLoading}
+              aria-expanded={historyOpen}
+              aria-controls="rextora-agent-conversation-history"
+              data-testid="agent-conversation-history"
+              className="rextora-agent-panel-action"
+            >
+              <MessagesSquare className="size-4" aria-hidden="true" />
+              <span>저장된 대화</span>
+            </button>
+            <button
+              type="button"
+              onClick={startNewConversation}
+              disabled={isThinking || !sessionHydrated}
+              aria-label="새 대화"
+              data-testid="agent-new-conversation"
+              className="rextora-agent-panel-action"
+            >
+              <Plus className="size-4" aria-hidden="true" />
+              <span>새 대화</span>
+            </button>
+          </div>
+        ) : null}
         {compactChrome ? (
           <AgentModelSelector
             value={providerSelection}
             onChange={setProviderSelection}
+            onToolPlanExecutionAvailabilityChange={setToolPlanExecutionAvailable}
             disabled={isThinking}
           />
         ) : null}
@@ -172,36 +721,56 @@ function AgentPanelInner({
             {pinnedObjective}
           </p>
         ) : null}
-        <ApprovalCenter
-          pendingAction={pendingProposedAction}
-          pendingPlan={entityMemory?.pendingPlan ?? null}
-          timeline={missionTimeline}
-          onCancel={cancelPendingPlan}
-          onExplain={() => void sendQuery("왜 기다리는 거야?")}
-          onApprove={() => void sendQuery("진행해")}
-        />
+        {(!compactChrome || hasPendingApproval) ? (
+          <ApprovalCenter
+            pendingAction={pendingProposedAction}
+            pendingPlan={entityMemory?.pendingPlan ?? null}
+            toolPlanExecutionAvailable={toolPlanExecutionAvailable}
+            busy={isThinking}
+            timeline={missionTimeline}
+            onCancel={cancelPendingPlan}
+            onExplain={() => void sendQuery("왜 기다리는 거야?")}
+            onApprove={() => void sendQuery("진행해")}
+          />
+        ) : null}
         <button
+          id={detailsToggleId}
           type="button"
           onClick={() => setDetailsOpen((v) => !v)}
           className="rextora-agent-details-toggle"
           data-testid="agent-details-toggle"
           aria-expanded={detailsOpen}
+          aria-controls={detailsPanelId}
         >
-          <span>워크스페이스 · 타임라인 · 이전 대화</span>
+          <span>{detailsOpen ? "워크스페이스 접기" : "워크스페이스 · 타임라인 · 이전 대화"}</span>
           <ChevronDown
             className={`rextora-agent-details-chevron ${detailsOpen ? "is-open" : ""}`}
             aria-hidden="true"
           />
         </button>
-        {detailsOpen ? (
-          <div className="rextora-agent-details-panel" data-testid="agent-details-panel">
+        <div
+          id={detailsPanelId}
+          className="rextora-agent-details-panel"
+          data-testid="agent-details-panel"
+          role="region"
+          aria-labelledby={detailsToggleId}
+          tabIndex={0}
+          hidden={!detailsOpen}
+        >
+          {detailsOpen ? (
             <AgentWorkspacePanel
               timeline={missionTimeline}
               workspace={workspace}
+              sessionId={sessionHydrated ? activeSessionId : null}
+              fallbackSearchJobId={entityMemory?.jobId ?? null}
+              existingReportJobIds={existingResearchReportJobIds}
+              onReportPersisted={refreshConversationFromServer}
+              onRequestSearchResume={(prompt) => void sendQuery(prompt)}
+              onRequestResearchReport={(prompt) => void sendQuery(prompt)}
               compact
             />
-          </div>
-        ) : null}
+          ) : null}
+        </div>
       </div>
 
       <div
@@ -211,7 +780,46 @@ function AgentPanelInner({
         aria-label="에이전트 대화"
         data-testid="agent-conversation-scroll"
       >
-        {isEmpty ? (
+        {sessionHydrated && sessionPersistenceError ? (
+          <div
+            className="rextora-agent-conversation-history-error"
+            role="alert"
+            data-testid="agent-session-save-error"
+          >
+            <p>
+              서버에 대화 저장이 확인되지 않았습니다. 다시 저장하지 않으면 재접속 후 대화를 복구하지 못할 수 있습니다.
+            </p>
+            <button
+              type="button"
+              onClick={() => void retrySessionPersistence()}
+              disabled={isThinking}
+              data-testid="agent-session-save-retry"
+            >
+              다시 저장
+            </button>
+          </div>
+        ) : null}
+        {!sessionHydrated ? (
+          <div className="rextora-agent-empty" role={sessionHydrationError ? "alert" : "status"}>
+            <p className="rextora-agent-empty-title">
+              {sessionHydrationError
+                ? sessionRecoveryRequired
+                  ? "저장된 대화가 일치하지 않아 자동 복구를 중단했습니다. 기록은 보존되어 있으며 관리자 확인이 필요합니다."
+                  : "저장된 대화를 확인하지 못했습니다."
+                : "저장된 대화를 불러오는 중입니다."}
+            </p>
+            {sessionHydrationError && !sessionRecoveryRequired ? (
+              <button
+                type="button"
+                onClick={retrySessionHydration}
+                className="rextora-agent-continue-cta"
+                data-testid="agent-session-hydration-retry"
+              >
+                다시 시도
+              </button>
+            ) : null}
+          </div>
+        ) : isEmpty ? (
           <div className="rextora-agent-empty">
             <p className="rextora-agent-empty-title">
               {canResume
@@ -235,6 +843,24 @@ function AgentPanelInner({
           </div>
         ) : (
           <div className="rextora-agent-conversation-inner">
+            {conversationHistory.hasOlder && (!isCompactHistory || detailsOpen) ? (
+              <button
+                type="button"
+                className="rextora-agent-history-link"
+                onClick={() => void loadOlderConversationTurns()}
+                disabled={loadingOlderTurns || isThinking}
+                aria-busy={loadingOlderTurns}
+                aria-live="polite"
+                aria-label={olderTurnsError ? "이전 대화 기록 불러오기 재시도" : undefined}
+                data-testid="agent-load-older-turns"
+              >
+                {loadingOlderTurns
+                  ? "이전 메시지를 불러오는 중입니다."
+                  : olderTurnsError
+                    ? "이전 메시지를 불러오지 못했습니다. 다시 시도"
+                    : `이전 메시지 ${Math.max(1, conversationHistory.totalTurns - turns.length)}개 더 불러오기`}
+              </button>
+            ) : null}
             {visibleTurns.map((turn) => (
               <AgentMessage
                 key={turn.id}
@@ -243,10 +869,13 @@ function AgentPanelInner({
                 error={turn.error}
                 isLoading={turn.isLoading}
                 timestamp={turn.timestamp}
-                onRetry={() => sendQuery(turn.query)}
-                onFollowUp={sendQuery}
+                onRetry={() => sendQuery(turn.query, undefined, undefined, turn.id)}
+                onFollowUp={(query, followUpContext) =>
+                  sendQuery(query, undefined, followUpContext)
+                }
                 onCancelPlan={cancelPendingPlan}
                 hideApprovalActions={hasPendingApproval}
+                hideResearchReportSummary={duplicateReportTurnIds.has(turn.id)}
               />
             ))}
             {isCompactHistory && turns.length > 1 && !detailsOpen ? (
@@ -266,11 +895,13 @@ function AgentPanelInner({
         <AgentInput
           onSend={sendQuery}
           onStop={stopResponse}
-          disabled={isThinking}
+          disabled={isThinking || !sessionHydrated}
           disabledReason={
             isThinking
               ? "저장된 데이터를 확인해 답변을 준비하고 있습니다."
-              : undefined
+              : !sessionHydrated
+                ? "저장된 대화를 확인할 때까지 입력할 수 없습니다."
+                : undefined
           }
         />
       </div>

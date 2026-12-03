@@ -137,9 +137,9 @@ const nextConfig: NextConfig = {
       ...config.snapshot,
       managedPaths: [
         ...(Array.isArray(prevManaged) ? prevManaged : prevManaged ? [prevManaged] : []),
-        /[\\/]data[\\/]rextora[\\/]/,
-        /[\\/]\.validation[\\/]/,
-        /[\\/]tmp[\\/]/,
+        /^(.+?[\\/]data[\\/]rextora[\\/])(?:.*)$/,
+        /^(.+?[\\/]\.validation[\\/])(?:.*)$/,
+        /^(.+?[\\/]tmp[\\/])(?:.*)$/,
       ],
     };
     return config;

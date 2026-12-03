@@ -43,6 +43,7 @@ export interface ResearchRankingGroupView {
   rankingEligible: true;
   bestCandidate: RankingGroupCandidateRef | null;
   bestPassedCandidate: RankingGroupCandidateRef | null;
+  bestFinalRecommendableCandidate?: RankingGroupCandidateRef | null;
   topCandidates: RankingGroupCandidateRef[];
 }
 
@@ -61,6 +62,7 @@ export interface ResearchRankingAuthoritySource {
     rankingEligible?: boolean;
     bestCandidate?: RankingGroupCandidateRef | null;
     bestPassedCandidate?: RankingGroupCandidateRef | null;
+    bestFinalRecommendableCandidate?: RankingGroupCandidateRef | null;
     topCandidates?: RankingGroupCandidateRef[];
   } | null> | null;
   unknownLegacy?: ResearchUnknownLegacyView | null;
@@ -187,9 +189,17 @@ export function isCanonicalGroupRecommendation(
 }
 
 export function groupRecommendationLabel(
-  group: Pick<ResearchRankingGroupView, "bestPassedCandidate"> | null | undefined,
+  group:
+    | Pick<
+        ResearchRankingGroupView,
+        "bestPassedCandidate" | "bestFinalRecommendableCandidate"
+      >
+    | null
+    | undefined,
 ): string {
-  return group?.bestPassedCandidate ? "최종 추천" : "최종 추천 없음";
+  if (group?.bestFinalRecommendableCandidate) return "최종 적격 후보";
+  if (group?.bestPassedCandidate) return "탐색 게이트 통과";
+  return "통과 후보 없음";
 }
 
 export function groupShortlistTitle(groupId: string | null | undefined): string {
@@ -230,7 +240,11 @@ export function formatGroupAwareStatus(
   for (const group of source?.rankingGroups ?? []) {
     if (!group?.rankingCompatibilityGroup) continue;
     const title = rankingGroupLabel(group.rankingCompatibilityGroup);
-    if (group.bestPassedCandidate) labels.push(`${title} 추천`);
+    if (group.bestFinalRecommendableCandidate) {
+      labels.push(`${title} 최종 적격`);
+    } else if (group.bestPassedCandidate) {
+      labels.push(`${title} 탐색 게이트 통과`);
+    }
   }
   if (labels.length > 0) return labels.join(" · ");
   return "2개 평가 그룹";

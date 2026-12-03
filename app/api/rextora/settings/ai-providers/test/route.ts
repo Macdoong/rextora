@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { testAndOptionallySaveProvider } from "@/src/lib/rextora/agent/v2/providers";
 import { assertLocalOperatorRequest } from "@/src/lib/rextora/agent/v2/providers/providerRequestGuard";
-import { denyUnlessPermitted } from "@/src/lib/rextora/auth/requireUser";
+import { denyUnlessPermitted, requireAuthenticatedUser } from "@/src/lib/rextora/auth/requireUser";
 
 export async function POST(request: Request) {
   const denied = await denyUnlessPermitted(request, "credentials:manage");
@@ -13,6 +13,8 @@ export async function POST(request: Request) {
       { status: guard.status },
     );
   }
+  const auth = requireAuthenticatedUser(request);
+  if (!auth.ok) return auth.response;
   let body: {
     provider?: string;
     apiKey?: string;
@@ -41,6 +43,7 @@ export async function POST(request: Request) {
   }
   const result = await testAndOptionallySaveProvider({
     provider: body.provider,
+    ownerUserId: auth.user.userId,
     apiKey: body.apiKey,
     model: body.model ?? null,
     saveOnSuccess: body.saveOnSuccess === true,

@@ -19,12 +19,15 @@ import type { DecisionContext } from "./decisionContext";
 import type { ConversationWorkingState } from "./conversationState";
 import type { AgentGoal } from "./goalDetector";
 import type { MissionTimeline } from "./missionTimeline";
+import type { AgentResearchReportCustomerView } from "./v2/research/researchReport";
+import type { ResearchHypothesis } from "./v2/reasoning/reasoningTypes";
 
 // ─── Intent ──────────────────────────────────────────────────────────────────
 
 export type AgentIntentType =
   | "search_status"
   | "search_pause_request"
+  | "search_cancel_request"
   | "search_resume_request"
   | "explain_strategy"
   | "backtest_summary"
@@ -52,6 +55,9 @@ export type AgentIntentType =
   | "research_workspace"
   | "workspace_status"
   | "research_analysis"
+  | "research_validation_request"
+  | "research_candidate_set_validation_request"
+  | "research_walk_forward_request"
   | "results_promote_request"
   | "memory_recall"
   | "follow_up_why"
@@ -86,6 +92,9 @@ export interface AgentLifecycleContext {
   paperSessionId?: string | null;
   symbol?: string | null;
   timeframe?: string | null;
+  /** Selected completed Search pair on the customer comparison workspace. */
+  compareLeftJobId?: string | null;
+  compareRightJobId?: string | null;
 }
 
 /** Explicit scope echo for evidence — never invents missing fields. */
@@ -152,10 +161,14 @@ export interface AgentAction {
 
 export interface AgentRequest {
   query: string;
+  /** Exact saved Backtest explicitly selected from a persisted candidate report. */
+  selectedBacktestRunId?: string;
   /** Stable client session identity for server stores and idempotency. */
   sessionId?: string;
-  /** Per-turn identity used to deduplicate provider reasoning. */
+  /** Stable conversation-turn identity used for attribution and provider-request idempotency. */
   turnId?: string;
+  /** Unique reasoning-attempt identity; explicit retries retain the same conversation turn. */
+  requestAttemptId?: string;
   /** Optional conversation history for multi-turn context. Max 10 turns. */
   history?: AgentTurn[];
   /** Optional operator lifecycle context from the current UI. */
@@ -205,6 +218,19 @@ export interface AgentTurn {
 /** Where the interpretationKo text came from. */
 export type InterpretationSource = "llm" | "local";
 
+/** Conservative preflight provider request-cost bound and spend-policy context; never an actual bill. */
+export interface ProviderSpendBudgetEstimate {
+  requestMaximumUsd: number;
+  monthUtc: string;
+  configuredLimitUsd: number | null;
+  monthlyEstimatedCommittedUsd: number | null;
+  minimumLimitUsd: number | null;
+  /** Plan-scoped estimated provider-spend ceiling; never a compute-cost quote. */
+  researchRunLimitUsd?: number | null;
+  researchRunCommittedUsd?: number | null;
+  researchRunMinimumLimitUsd?: number | null;
+}
+
 /** LLM provider metadata — never contains secret values. */
 export interface ProviderMeta {
   provider: string;
@@ -212,8 +238,16 @@ export interface ProviderMeta {
   latencyMs: number;
   tokens?: { input: number; output: number; total: number };
   cached?: boolean;
+  /** Whether this request's provider usage was durably recorded. */
+  usageRecordStatus?: "not_applicable" | "recorded" | "failed";
   /** Normalised Korean error string, if provider failed and local fallback was used. */
   errorKo?: string;
+  /** Allowlisted diagnostic category; contains no provider response text. */
+  errorCategory?: string;
+  /** HTTP status code only; never includes response headers or body. */
+  httpStatus?: number;
+  /** Conservative token-bound estimate; never represents the provider's actual bill. */
+  spendBudgetEstimate?: ProviderSpendBudgetEstimate;
 }
 
 export interface AgentResponse {
@@ -267,6 +301,10 @@ export interface AgentResponse {
   pinnedObjectiveKo?: string | null;
   /** Optional research workspace snapshot (recommend / workspace intents). */
   workspace?: ResearchWorkspaceSummary | null;
+  /** Customer-safe detailed report snapshot, persisted with this conversation turn. */
+  researchReport?: AgentResearchReportCustomerView | null;
+  /** Untested, conceptual research proposals; never implies measured results. */
+  researchHypotheses?: ResearchHypothesis[];
   /** Updated entity memory for the client session. */
   entityMemory?: ConversationEntityMemory;
   /** Echo of strategy/job/run/symbol scope used for this answer (evidence only). */
@@ -307,6 +345,8 @@ export interface AgentResponse {
     verifiedFactRefs: string[];
     requestHash: string | null;
     latencyMs?: number;
+    /** Fixed allowlisted parser codes only; never raw provider output. */
+    schemaIssueCodes?: string[];
   } | null;
   /** Conversation-first route evidence; developer/evidence surfaces only. */
   conversationRoute?: {

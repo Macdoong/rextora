@@ -11,10 +11,17 @@ import {
   listSavedBacktestsForStrategy,
 } from "@/src/lib/rextora/backtest/backtestStore";
 import {
+  createBacktestExecutionJob,
+  getBacktestExecutionJob,
+  isBacktestExecutionWorkerAlive,
+} from "@/src/lib/rextora/backtest/backtestExecutionJobStore";
+import { runBacktestExecutionJob } from "@/src/lib/rextora/backtest/backtestExecutionJobRunner";
+import {
   ensureStrategyStore,
   getStrategyById,
 } from "@/src/lib/rextora/strategy/strategyStore";
-import type { BacktestConfig } from "@/src/lib/rextora/backtest/backtestTypes";
+import type { BacktestConfig, SavedBacktestResult } from "@/src/lib/rextora/backtest/backtestTypes";
+import { DEFAULT_BACKTEST_BALANCE } from "@/src/lib/rextora/backtest/backtestDefaults";
 import {
   CostAssumptionsError,
   DEFAULT_COST_STRESS_MULTIPLIERS,
@@ -35,6 +42,8 @@ import {
   resolveStrategySymbolCompatibility,
 } from "@/src/lib/rextora/backtest/strategySymbolCompatibility";
 import type { StoredStrategyV1 } from "@/src/lib/rextora/strategy/definition/bridge";
+import { storedToDefinition } from "@/src/lib/rextora/strategy/definition/bridge";
+import { computeStrategyHash } from "@/src/lib/rextora/strategy/strategyHash";
 import { requireAuthenticatedUser, requirePermission } from "@/src/lib/rextora/auth/requireUser";
 import {
   canExecuteStoredStrategy,
@@ -43,6 +52,23 @@ import {
   canReadStoredStrategy,
 } from "@/src/lib/rextora/auth/searchResourceAccess";
 
+function customerBacktestRecord(run: SavedBacktestResult): Omit<SavedBacktestResult, "agentExecutionRef"> {
+  const projected = { ...run };
+  delete projected.agentExecutionRef;
+  return projected;
+}
+
+function backtestStoreUnavailableResponse() {
+  return NextResponse.json(
+    {
+      ok: false,
+      error: "백테스트 기록을 확인할 수 없습니다. 저장소 점검이 필요합니다.",
+      code: "BACKTEST_STORE_UNAVAILABLE",
+    },
+    { status: 503 },
+  );
+}
+
 export async function GET(request: Request) {
   const auth = requireAuthenticatedUser(request);
   if (!auth.ok) return auth.response;
@@ -50,10 +76,43 @@ export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const strategyId = searchParams.get("strategyId");
   const runId = searchParams.get("runId") ?? searchParams.get("id");
+  const jobId = searchParams.get("jobId");
   const dataRange = searchParams.get("dataRange");
   const hydrateChart =
     searchParams.get("hydrateChart") === "1" ||
     searchParams.get("hydrateChart") === "true";
+  if (jobId) {
+    const job = getBacktestExecutionJob(jobId, auth.user.userId);
+    if (!job) {
+      return NextResponse.json(
+        { ok: false, error: "백테스트 작업을 찾을 수 없습니다.", code: "BACKTEST_JOB_NOT_FOUND" },
+        { status: 404 },
+      );
+    }
+    return NextResponse.json({
+      ok: true,
+      data: {
+        id: job.id,
+        // Project a provably dead owner as interrupted without mutating from GET.
+        // The owner can then repeat the idempotent POST to reclaim the job.
+        status: (() => {
+          const dead = isBacktestExecutionWorkerAlive(job.workerPid, job.workerHostId) === false;
+          if (job.status === "cancel_requested" && dead) return "cancelled";
+          if ((job.status === "running" || job.status === "finalizing") && dead) return "interrupted";
+          return job.status;
+        })(),
+        createdAt: job.createdAt,
+        updatedAt: job.updatedAt,
+        startedAt: job.startedAt,
+        completedAt: job.completedAt,
+        attemptCount: job.attemptCount,
+        symbols: [...job.config.symbols],
+        inputSnapshotsReady: Object.keys(job.snapshots),
+        savedRunId: job.savedRunId,
+        errorCode: job.errorCode,
+      },
+    });
+  }
   if (dataRange === "1" || dataRange === "true") {
     const symbol = (searchParams.get("symbol") ?? "BTCUSDT").toUpperCase();
     const timeframe = searchParams.get("timeframe") ?? "15m";
@@ -71,7 +130,12 @@ export async function GET(request: Request) {
     return NextResponse.json({ ok: true, data: range });
   }
   if (runId) {
-    const one = getSavedBacktest(runId);
+    let one: SavedBacktestResult | null;
+    try {
+      one = getSavedBacktest(runId);
+    } catch {
+      return backtestStoreUnavailableResponse();
+    }
     if (!one || !canReadOwnedResource(auth.user, one)) {
       return NextResponse.json(
         { ok: false, error: "저장된 백테스트 실행을 찾을 수 없습니다." },
@@ -79,7 +143,7 @@ export async function GET(request: Request) {
       );
     }
     if (!hydrateChart) {
-      return NextResponse.json({ ok: true, data: one });
+      return NextResponse.json({ ok: true, data: customerBacktestRecord(one) });
     }
     // Prefer persisted sidecar evidence (own path or chartEvidenceRef).
     // Never re-executes strategy or places orders.
@@ -91,7 +155,7 @@ export async function GET(request: Request) {
       return NextResponse.json({
         ok: true,
         data: {
-          run: one,
+          run: customerBacktestRecord(one),
           chartCandles: evidence.candles,
           equityCurve: evidence.equityCurve,
           drawdownCurve: evidence.drawdownCurve,
@@ -126,7 +190,7 @@ export async function GET(request: Request) {
             error: "저장된 실행에 차트 복원에 필요한 기간이 없습니다.",
             code: "CHART_HYDRATE_RANGE_MISSING",
             data: {
-              run: one,
+              run: customerBacktestRecord(one),
               chartCandles: [],
               equityCurve: [],
               chartSamplingApplied: false,
@@ -147,7 +211,7 @@ export async function GET(request: Request) {
       return NextResponse.json({
         ok: true,
         data: {
-          run: one,
+          run: customerBacktestRecord(one),
           chartCandles: loaded.candles,
           equityCurve: [],
           chartSamplingApplied: false,
@@ -171,7 +235,7 @@ export async function GET(request: Request) {
           error: message,
           code: "CHART_HYDRATE_FAILED",
           data: {
-            run: one,
+            run: customerBacktestRecord(one),
             chartCandles: [],
             equityCurve: [],
             chartSamplingApplied: false,
@@ -199,18 +263,29 @@ export async function GET(request: Request) {
     }
     const symbolFilter = searchParams.get("symbol");
     const allSymbols = searchParams.get("allSymbols") === "1";
-    const runs = listSavedBacktestsForStrategy(strategyId, 40, {
-      symbol: allSymbols ? null : symbolFilter,
-    }).filter((run) => canReadOwnedResource(auth.user, run));
+    let runs: SavedBacktestResult[];
+    try {
+      runs = listSavedBacktestsForStrategy(strategyId, 40, {
+        symbol: allSymbols ? null : symbolFilter,
+        strict: true,
+      }).filter((run) => canReadOwnedResource(auth.user, run));
+    } catch {
+      return backtestStoreUnavailableResponse();
+    }
     return NextResponse.json({
       ok: true,
-      data: runs,
+      data: runs.map(customerBacktestRecord),
     });
   }
-  const visible = listSavedBacktests(200)
-    .filter((run) => canReadOwnedResource(auth.user, run))
-    .slice(0, 30);
-  return NextResponse.json({ ok: true, data: visible });
+  let visible: SavedBacktestResult[];
+  try {
+    visible = listSavedBacktests(200, { strict: true })
+      .filter((run) => canReadOwnedResource(auth.user, run))
+      .slice(0, 30);
+  } catch {
+    return backtestStoreUnavailableResponse();
+  }
+  return NextResponse.json({ ok: true, data: visible.map(customerBacktestRecord) });
 }
 
 /** Cap equity points for chart payload; preserve first + last. Trades are never truncated. */
@@ -253,6 +328,8 @@ export async function POST(request: Request) {
   try {
     const body = (await request.json()) as Partial<BacktestConfig> & {
       save?: boolean;
+      asyncJob?: boolean;
+      idempotencyKey?: string;
       action?: string;
       dataMode?: string;
       strategyHash?: string;
@@ -369,7 +446,7 @@ export async function POST(request: Request) {
         (strategy.timeframe !== "unknown" ? strategy.timeframe : "15m"),
       fromOpenTime: body.fromOpenTime,
       toOpenTime: effectiveToOpenTime,
-      balance: body.balance ?? 10_000,
+      balance: body.balance ?? DEFAULT_BACKTEST_BALANCE,
       feeRate: rates.feeRate,
       slippageRate: rates.slippageRate,
       fundingRate: rates.fundingRate,
@@ -424,9 +501,55 @@ export async function POST(request: Request) {
     }
     config.symbols = requestedSymbols;
 
+    if (body.asyncJob === true) {
+      if (body.save !== true) {
+        return NextResponse.json(
+          { ok: false, error: "복구 가능한 백테스트 작업은 저장 실행만 지원합니다.", code: "BACKTEST_JOB_SAVE_REQUIRED" },
+          { status: 400 },
+        );
+      }
+      const canonicalStrategyHash =
+        strategy.strategyHash && /^[a-f0-9]{64}$/.test(strategy.strategyHash)
+          ? strategy.strategyHash
+          : computeStrategyHash(storedToDefinition(strategy as StoredStrategyV1));
+      let created: ReturnType<typeof createBacktestExecutionJob>;
+      try {
+        created = createBacktestExecutionJob({
+          ownerUserId: auth.user.userId,
+          idempotencyKey: body.idempotencyKey ?? "",
+          strategyHash: canonicalStrategyHash,
+          config,
+        });
+      } catch (error) {
+        const code = error instanceof Error && "code" in error ? String(error.code) : "BACKTEST_JOB_CREATE_FAILED";
+        return NextResponse.json(
+          { ok: false, error: error instanceof Error ? error.message : "백테스트 작업을 만들지 못했습니다.", code },
+          { status: code === "IDEMPOTENCY_CONFLICT" ? 409 : code === "OWNER_PENDING_LIMIT" ? 429 : 400 },
+        );
+      }
+      // Default mode preserves the existing inline execution behavior. A
+      // dedicated worker deployment can set this route to external_worker and
+      // run the separate poller against the same durable store volume.
+      if (process.env.REXTORA_BACKTEST_EXECUTION_MODE !== "external_worker") {
+        void runBacktestExecutionJob(created.job.id, auth.user.userId).catch(() => undefined);
+      }
+      return NextResponse.json({
+        ok: true,
+        data: {
+          id: created.job.id,
+          status: created.job.status,
+          created: created.created,
+          statusUrl: `/api/rextora/backtest/run?jobId=${encodeURIComponent(created.job.id)}`,
+        },
+      }, { status: 202 });
+    }
+
     const result = body.save
       ? await runAndSaveBacktest(config, { ownerUserId: auth.user.userId })
       : await runConfiguredBacktest(config);
+    const savedRun = body.save
+      ? (result as Awaited<ReturnType<typeof runAndSaveBacktest>>).saved
+      : null;
 
     return NextResponse.json({
       ok: true,
@@ -445,7 +568,7 @@ export async function POST(request: Request) {
         requestedSymbols: result.requestedSymbols,
         successSymbols: result.successSymbols,
         failedSymbols: result.failedSymbols,
-        saved: "saved" in result ? result.saved : null,
+        saved: savedRun ? customerBacktestRecord(savedRun) : null,
         note: "No live orders are placed by backtest.",
         dataSource: result.report.dataSource,
       },

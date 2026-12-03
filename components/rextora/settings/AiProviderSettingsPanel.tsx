@@ -4,12 +4,14 @@ import { useCallback, useEffect, useState } from "react";
 import { Badge } from "@/components/ui/primitives";
 import { V3Card } from "@/components/rextora/v3/V3Card";
 import { safeFetchJson } from "@/src/lib/rextora/client/safeFetchJson";
+import { providerTokenTotalPresentation } from "../providerUsagePresentation";
 import {
   settingsAiConfiguredLabel,
   settingsAiConfiguredTone,
   settingsAiEnabledLabel,
   settingsAiFallbackLabel,
   settingsAiModelOptionLabel,
+  settingsAiModelLifecycleNotice,
   settingsAiProviderDisplayName,
   settingsAiRecommendedModelNote,
   settingsAiRuntimeLabel,
@@ -49,6 +51,54 @@ interface ModelInfo {
   recommendedDefault?: boolean;
 }
 
+interface ProviderUsageSummary {
+  requestCount: number;
+  usageReportedCount: number;
+  usageUnavailableCount: number;
+  inputTokens: number;
+  outputTokens: number;
+  inputTokenReportedCount?: number;
+  outputTokenReportedCount?: number;
+  cachedInputTokens?: number;
+  cachedInputTokenReportedCount?: number;
+  totalTokens: number;
+  actualCostUsd: null;
+  costStatus: "not_priced";
+  estimatedCostUsd: number | null;
+  estimatedCostStatus: "no_usage" | "complete" | "partial" | "unavailable";
+  estimatedCostRequestCount: number;
+  estimateUnavailableRequestCount: number;
+  estimatedPricingAsOf: string | null;
+  estimatedPricingSources: string[];
+}
+
+function providerTokenTotalText(
+  tokenCount: number,
+  reportedRequestCount: number | undefined,
+  requestCount: number,
+): string {
+  const presentation = providerTokenTotalPresentation({
+    tokenCount,
+    reportedRequestCount,
+    requestCount,
+  });
+  return presentation.coverageText
+    ? `${presentation.totalText} (${presentation.coverageText}에서 확인)`
+    : presentation.totalText;
+}
+
+interface ProviderMonthlySpendBudgetStatus {
+  monthUtc: string;
+  ownerLimitUsd: number | null;
+  perResearchRunLimitUsd?: number | null;
+  operatorLimitUsd: number | null;
+  limitUsd: number | null;
+  estimatedUsedUsd: number | null;
+  reservedUsd: number;
+  estimatedRemainingUsd: number | null;
+  status: "disabled" | "available" | "limit_reached" | "usage_unavailable";
+}
+
 function ProviderCard(props: {
   id: ProviderId;
   title: string;
@@ -75,6 +125,8 @@ function ProviderCard(props: {
   const hasStoredModel =
     Boolean(model) && !props.models.some((item) => item.id === model);
   const recommendedNote = settingsAiRecommendedModelNote(props.models);
+  const modelLifecycleNotice =
+    props.id === "openai" ? settingsAiModelLifecycleNotice(model) : null;
 
   return (
     <V3Card
@@ -159,6 +211,11 @@ function ProviderCard(props: {
           ))}
         </select>
         {recommendedNote ? <p className="v3-st-help">{recommendedNote}</p> : null}
+        {modelLifecycleNotice ? (
+          <p className="v3-st-note" role="status" data-testid="ai-provider-model-lifecycle-warning">
+            {modelLifecycleNotice}
+          </p>
+        ) : null}
       </label>
 
       <div className="v3-st-toolbar" style={{ marginTop: 12 }}>
@@ -245,9 +302,9 @@ function ProviderCard(props: {
         <p className="v3-st-help">연결은 아직 검증되지 않았습니다.</p>
       ) : null}
       {props.health.lastErrorKo ? (
-        <p className="mt-1 text-xs text-rose-300">{props.health.lastErrorKo}</p>
+        <p className="mt-1 text-xs">{props.health.lastErrorKo}</p>
       ) : null}
-      {message ? <p className="mt-1 text-xs text-emerald-300">{message}</p> : null}
+      {message ? <p className="mt-1 text-xs">{message}</p> : null}
     </V3Card>
   );
 }
@@ -256,6 +313,15 @@ export function AiProviderSettingsPanel() {
   const [settings, setSettings] = useState<SettingsPayload | null>(null);
   const [openaiModels, setOpenaiModels] = useState<ModelInfo[]>([]);
   const [geminiModels, setGeminiModels] = useState<ModelInfo[]>([]);
+  const [usage, setUsage] = useState<ProviderUsageSummary | null>(null);
+  const [spendBudget, setSpendBudget] = useState<ProviderMonthlySpendBudgetStatus | null>(null);
+  const [spendLimitDraft, setSpendLimitDraft] = useState("");
+  const [researchSpendLimitDraft, setResearchSpendLimitDraft] = useState("");
+  const [spendBudgetMessage, setSpendBudgetMessage] = useState<string | null>(null);
+  const perResearchCapNeedsMonthlyLimit = researchSpendLimitDraft.trim() !== "" &&
+    spendLimitDraft.trim() === "" &&
+    (spendBudget === null || spendBudget.operatorLimitUsd === null);
+  const [usageUnavailable, setUsageUnavailable] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -315,6 +381,30 @@ export function AiProviderSettingsPanel() {
         return;
       }
       setSettings(parsed.data);
+      const usageParsed = await safeFetchJson<{
+        ok?: boolean;
+        data?: ProviderUsageSummary;
+        monthlySpendBudget?: ProviderMonthlySpendBudgetStatus;
+      }>("/api/rextora/agent/provider-usage");
+      if (!cancelled) {
+        if (usageParsed.ok && usageParsed.data.ok && usageParsed.data.data) {
+          setUsage(usageParsed.data.data);
+          setSpendBudget(usageParsed.data.monthlySpendBudget ?? null);
+          setSpendLimitDraft(
+            usageParsed.data.monthlySpendBudget?.ownerLimitUsd == null
+              ? ""
+              : String(usageParsed.data.monthlySpendBudget.ownerLimitUsd),
+          );
+          setResearchSpendLimitDraft(
+            usageParsed.data.monthlySpendBudget?.perResearchRunLimitUsd == null
+              ? ""
+              : String(usageParsed.data.monthlySpendBudget.perResearchRunLimitUsd),
+          );
+          setUsageUnavailable(false);
+        } else {
+          setUsageUnavailable(true);
+        }
+      }
       await Promise.allSettled(
         (["openai", "gemini"] as const).map(async (provider) => {
           const modelsParsed = await safeFetchJson<{ models?: ModelInfo[]; error?: boolean }>(
@@ -383,11 +473,11 @@ export function AiProviderSettingsPanel() {
           ) : null}
         </div>
         {!settings.reasoningActive ? (
-          <p className="mt-2 text-sm text-amber-300">
+          <p className="mt-2 text-sm">
             유효한 공급자 키와 모델이 없으면 대화가 로컬 폴백만 사용합니다.
           </p>
         ) : null}
-        {error ? <p className="mt-2 text-sm text-rose-300">{error}</p> : null}
+        {error ? <p className="mt-2 text-sm">{error}</p> : null}
         <details className="v3-st-disc" data-testid="settings-ai-source-keys">
           <summary>원본 설정 키</summary>
           <ul className="v3-st-tech-keys">
@@ -570,6 +660,272 @@ export function AiProviderSettingsPanel() {
         }}
       />
       </div>
+
+      <V3Card
+        title="AI 공급자 사용량"
+        meta="응답에서 확인된 토큰"
+        data-testid="ai-provider-usage"
+      >
+        {usageUnavailable ? (
+          <p className="v3-st-note">사용량 기록을 불러오지 못했습니다. 잠시 후 다시 확인하세요.</p>
+        ) : usage ? (
+          <>
+            {spendBudget ? (
+              <div data-testid="ai-provider-monthly-spend-budget">
+                {spendBudget.status === "disabled" ? (
+                  <p
+                    className="v3-st-note"
+                    data-testid="ai-provider-spend-cap-disabled-warning"
+                    role="status"
+                  >
+                    월간 추정 지출 한도가 설정되지 않아 외부 AI 요청과 연결 테스트가 차단됩니다. 월간 추정 한도를 설정한 뒤 다시 시도하세요.
+                  </p>
+                ) : null}
+                <div className="v3-st-facts">
+                <div className="v3-st-metric">
+                  <span>적용 월간 AI 추정 한도 (USD)</span>
+                  <b>
+                    {spendBudget.limitUsd === null
+                      ? "설정되지 않음"
+                      : spendBudget.limitUsd.toLocaleString("en-US", {
+                          style: "currency",
+                          currency: "USD",
+                          minimumFractionDigits: 2,
+                        })}
+                  </b>
+                </div>
+                <div className="v3-st-metric">
+                  <span>적용 연구 계획 1건당 추정 한도 (USD)</span>
+                  <b>
+                    {spendBudget.perResearchRunLimitUsd == null
+                      ? "별도 한도 없음"
+                      : spendBudget.perResearchRunLimitUsd.toLocaleString("en-US", {
+                          style: "currency",
+                          currency: "USD",
+                          minimumFractionDigits: 2,
+                          maximumFractionDigits: 2,
+                        })}
+                  </b>
+                </div>
+                <div className="v3-st-metric">
+                  <span>이번 달 추정 사용액</span>
+                  <b>
+                    {spendBudget.status === "disabled"
+                      ? "한도 미설정"
+                      : spendBudget.status === "usage_unavailable" || spendBudget.estimatedUsedUsd === null
+                        ? "사용량 확인 불가 · 새 요청 차단"
+                        : spendBudget.estimatedUsedUsd.toLocaleString("en-US", {
+                            style: "currency",
+                            currency: "USD",
+                            minimumFractionDigits: 6,
+                            maximumFractionDigits: 8,
+                          })}
+                  </b>
+                </div>
+                {spendBudget.limitUsd !== null ? (
+                  <>
+                    <div className="v3-st-metric">
+                      <span>진행 중 예약 추정액</span>
+                      <b>{spendBudget.reservedUsd.toLocaleString("en-US", {
+                        style: "currency",
+                        currency: "USD",
+                        minimumFractionDigits: 6,
+                        maximumFractionDigits: 8,
+                      })}</b>
+                    </div>
+                    <div className="v3-st-metric">
+                      <span>남은 추정 한도</span>
+                      <b>
+                        {spendBudget.estimatedRemainingUsd === null
+                          ? "확인 불가"
+                          : spendBudget.estimatedRemainingUsd.toLocaleString("en-US", {
+                              style: "currency",
+                              currency: "USD",
+                              minimumFractionDigits: 6,
+                              maximumFractionDigits: 8,
+                            })}
+                      </b>
+                    </div>
+                  </>
+                ) : null}
+                </div>
+                <div className="mt-3 flex flex-wrap items-end gap-2">
+                  <label className="v3-st-metric min-w-52 flex-1">
+                    <span>내 월간 추정 사용 한도 (USD)</span>
+                    <input
+                      aria-label="내 월간 추정 사용 한도 (USD)"
+                      data-testid="ai-provider-owner-spend-cap"
+                      type="number"
+                      min="0"
+                      max="1000000"
+                      step="0.01"
+                      inputMode="decimal"
+                      value={spendLimitDraft}
+                      onChange={(event) => setSpendLimitDraft(event.target.value)}
+                      disabled={busy}
+                    />
+                  </label>
+                  <label className="v3-st-metric min-w-52 flex-1">
+                    <span>연구 계획 1건당 추정 AI 한도 (USD)</span>
+                    <input
+                      aria-label="연구 계획 1건당 추정 AI 한도 (USD)"
+                      data-testid="ai-provider-research-spend-cap"
+                      type="number"
+                      min="0"
+                      max="1000000"
+                      step="0.01"
+                      inputMode="decimal"
+                      value={researchSpendLimitDraft}
+                      onChange={(event) => setResearchSpendLimitDraft(event.target.value)}
+                      disabled={busy}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    className="rounded-md border border-slate-600 px-3 py-2 text-xs"
+                    disabled={busy ||
+                      perResearchCapNeedsMonthlyLimit ||
+                      (spendLimitDraft !== "" && !Number.isFinite(Number(spendLimitDraft))) ||
+                      (researchSpendLimitDraft !== "" && !Number.isFinite(Number(researchSpendLimitDraft)))}
+                    onClick={async () => {
+                      setBusy(true);
+                      setSpendBudgetMessage(null);
+                      const parsed = await safeFetchJson<{
+                        ok?: boolean;
+                        error?: string;
+                        monthlySpendBudget?: ProviderMonthlySpendBudgetStatus;
+                      }>("/api/rextora/agent/provider-usage", {
+                        method: "PATCH",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({
+                          monthlyLimitUsd: spendLimitDraft.trim() === "" ? null : Number(spendLimitDraft),
+                          perResearchRunLimitUsd: researchSpendLimitDraft.trim() === ""
+                            ? null
+                            : Number(researchSpendLimitDraft),
+                        }),
+                      });
+                      if (parsed.ok && parsed.data.ok && parsed.data.monthlySpendBudget) {
+                        setSpendBudget(parsed.data.monthlySpendBudget);
+                        setSpendLimitDraft(
+                          parsed.data.monthlySpendBudget.ownerLimitUsd == null
+                            ? ""
+                            : String(parsed.data.monthlySpendBudget.ownerLimitUsd),
+                        );
+                        setResearchSpendLimitDraft(
+                          parsed.data.monthlySpendBudget.perResearchRunLimitUsd == null
+                            ? ""
+                            : String(parsed.data.monthlySpendBudget.perResearchRunLimitUsd),
+                        );
+                        setSpendBudgetMessage("월간 추정 한도를 저장했습니다.");
+                      } else {
+                        setSpendBudgetMessage(parsed.ok && parsed.data.error === "PROVIDER_MONTHLY_SPEND_CAP_REQUIRED_FOR_RESEARCH_CAP"
+                          ? "연구 계획별 한도를 사용하려면 월간 한도 또는 운영자 상한이 필요합니다."
+                          : "한도를 저장하지 못했습니다. 운영자 한도와 입력값을 확인하세요.");
+                      }
+                      setBusy(false);
+                    }}
+                  >
+                    한도 저장
+                  </button>
+                </div>
+                {perResearchCapNeedsMonthlyLimit ? (
+                  <p
+                    className="v3-st-note"
+                    role="status"
+                    data-testid="ai-provider-research-cap-needs-monthly-limit"
+                  >
+                    연구 계획별 한도를 사용하려면 월간 한도 또는 운영자 상한이 필요합니다.
+                  </p>
+                ) : null}
+                <p className="v3-st-help mt-2">
+                월간 한도를 비우면 운영자 상한을 따릅니다. 연구 계획 한도는 계획별 AI 모델 요청에 적용되며 월간 한도보다 높을 수 없습니다. 두 금액은 공급자 청구액이 아닌 단가 기반 추정치이며, 실제 청구액은 공급자 내역에서 확인하세요. 탐색 계산 비용은 별도로 가격 산정되지 않습니다.
+                </p>
+                {spendBudgetMessage ? <p role="status" className="v3-st-help">{spendBudgetMessage}</p> : null}
+              </div>
+            ) : null}
+            <div className="v3-st-facts">
+              <div className="v3-st-metric">
+                <span>기록된 요청</span>
+                <b>{usage.requestCount.toLocaleString()}</b>
+              </div>
+              <div className="v3-st-metric">
+                <span>입력 토큰 합계</span>
+                <b>
+                  {providerTokenTotalText(
+                    usage.inputTokens,
+                    usage.inputTokenReportedCount,
+                    usage.requestCount,
+                  )}
+                </b>
+              </div>
+              <div className="v3-st-metric">
+                <span>출력 토큰 합계</span>
+                <b>
+                  {providerTokenTotalText(
+                    usage.outputTokens,
+                    usage.outputTokenReportedCount,
+                    usage.requestCount,
+                  )}
+                </b>
+              </div>
+              <div className="v3-st-metric">
+                <span>공급자 보고 캐시 입력</span>
+                <b>
+                  {typeof usage.cachedInputTokens === "number"
+                    ? providerTokenTotalText(
+                        usage.cachedInputTokens,
+                        usage.cachedInputTokenReportedCount,
+                        usage.requestCount,
+                      )
+                    : "확인 불가"}
+                </b>
+              </div>
+              <div className="v3-st-metric">
+                <span>사용량 미보고 요청</span>
+                <b>{usage.usageUnavailableCount.toLocaleString()}</b>
+              </div>
+              <div className="v3-st-metric">
+                <span>공개 표준 단가 추정 (USD)</span>
+                <b>
+                  {usage.estimatedCostUsd === null
+                    ? "추정 불가"
+                    : usage.estimatedCostUsd.toLocaleString("en-US", {
+                        style: "currency",
+                        currency: "USD",
+                        minimumFractionDigits: 6,
+                        maximumFractionDigits: 8,
+                      })}
+                </b>
+              </div>
+              <div className="v3-st-metric">
+                <span>추정 불가 요청</span>
+                <b>{usage.estimateUnavailableRequestCount.toLocaleString()}</b>
+              </div>
+            </div>
+            <p className="v3-st-help" style={{ marginTop: 10 }}>
+              현재 기록된 응답만 집계합니다. 공개 표준 텍스트 단가 기준의 추정치이며
+              실제 청구액이나 비용 한도가 아닙니다. 무료 이용 구간, 캐시·할인과
+              계정별 청구 차이는 반영하지 않으며, 추정 불가 요청은 합계에서 제외합니다.
+              실제 청구 비용은 공급자 청구 데이터가 연결되지 않아 확인할 수 없습니다.
+              {usage.estimatedPricingAsOf
+                ? ` 가격 기준일: ${usage.estimatedPricingAsOf}.`
+                : ""}
+            </p>
+            {usage.estimatedPricingSources.length > 0 ? (
+              <p className="v3-st-help">
+                가격 출처: {usage.estimatedPricingSources.map((source, index) => (
+                  <span key={source}>
+                    {index > 0 ? " · " : ""}
+                    <a href={source} target="_blank" rel="noreferrer">공식 단가표 {index + 1}</a>
+                  </span>
+                ))}
+              </p>
+            ) : null}
+          </>
+        ) : (
+          <p className="v3-st-note">불러오는 중…</p>
+        )}
+      </V3Card>
     </div>
   );
 }

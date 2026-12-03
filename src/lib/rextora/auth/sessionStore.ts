@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { readJsonStoreAtomic, writeJsonStoreAtomic } from "../storage/jsonStore";
-import { sessionStoreWriteGate } from "./authWriteGate";
+import { sessionStoreWriteGate, withAuthStoreLock } from "./authWriteGate";
 import {
   AUTH_SESSIONS_FILE,
   AUTH_SESSION_TTL_MS,
@@ -18,8 +18,10 @@ type SessionStoreFile = {
 const EMPTY: SessionStoreFile = { version: 1, sessions: [] };
 
 function readStore(): SessionStoreFile {
-  const stored = readJsonStoreAtomic<SessionStoreFile>(AUTH_SESSIONS_FILE, EMPTY, { ttlMs: 0 });
-  return { version: 1, sessions: Array.isArray(stored.sessions) ? stored.sessions : [] };
+  return withAuthStoreLock("sessions", () => {
+    const stored = readJsonStoreAtomic<SessionStoreFile>(AUTH_SESSIONS_FILE, EMPTY, { ttlMs: 0 });
+    return { version: 1, sessions: Array.isArray(stored.sessions) ? stored.sessions : [] };
+  });
 }
 
 function writeStore(store: SessionStoreFile): SessionStoreFile {

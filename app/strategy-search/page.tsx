@@ -21,6 +21,7 @@ export default function StrategySearchPage() {
         fallback={
           <div
             className="v3-ss-hydrate"
+            role="status"
             aria-label="전략 탐색 화면 준비 중"
           />
         }

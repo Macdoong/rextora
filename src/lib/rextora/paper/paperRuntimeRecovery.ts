@@ -33,7 +33,12 @@ export type PaperRuntimeRecoveryDeps = {
   listSessions?: () => PaperSession[];
   getCurrent?: () => PaperSession | null;
   getExecutable?: () => PaperSession | null;
-  getStrategy?: (id: string) => { id: string } | null;
+  getStrategy?: (id: string) => {
+    id: string;
+    ownerUserId?: string | null;
+    locked?: boolean;
+    strategyHash?: string | null;
+  } | null;
   getSettings?: () => {
     trading: { liveTradingEnabled: boolean; allowLiveTrading: boolean };
   };
@@ -42,7 +47,12 @@ export type PaperRuntimeRecoveryDeps = {
   startPaperRuntime?: () => Promise<{ ok: boolean; message?: string }>;
 };
 
-function defaultGetStrategy(id: string): { id: string } | null {
+function defaultGetStrategy(id: string): {
+  id: string;
+  ownerUserId?: string | null;
+  locked?: boolean;
+  strategyHash?: string | null;
+} | null {
   return getStrategyById(id) ?? null;
 }
 
@@ -121,6 +131,24 @@ export function evaluatePaperRuntimeRecovery(
   const strategy = (deps.getStrategy ?? defaultGetStrategy)(session.strategyId);
   if (!strategy || strategy.id !== session.strategyId) {
     return skip("missing_strategy", session);
+  }
+
+  const sessionOwnerId = session.ownerUserId?.trim() || null;
+  if (!sessionOwnerId) {
+    return skip("session_owner_unverified", session);
+  }
+  const strategyOwnerId = strategy.ownerUserId?.trim() || null;
+  if (strategy.locked !== true && !strategyOwnerId) {
+    return skip("strategy_owner_unverified", session);
+  }
+  if (
+    strategy.locked !== true &&
+    strategyOwnerId !== sessionOwnerId
+  ) {
+    return skip("strategy_owner_mismatch", session);
+  }
+  if (!strategy.strategyHash || strategy.strategyHash !== session.strategyHash) {
+    return skip("strategy_hash_mismatch", session);
   }
 
   return {

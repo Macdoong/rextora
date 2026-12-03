@@ -41,7 +41,10 @@ describe("provider write plans require executable approval metadata", () => {
         {
           stepId: "paper_prepare",
           toolId: "paper.prepare",
-          arguments: { strategyId: "strategy_valid" },
+          arguments: {
+            strategyId: "strategy_valid",
+            strategyHash: "strategy_hash_valid",
+          },
           dependsOn: [],
           purpose: "모의매매 준비",
           expectedResult: "승인 대기 세션",

@@ -14,8 +14,24 @@ describe("orphan recovery internal route", () => {
     expect(response.status).toBe(403);
   });
 
-  it("accepts localhost boot requests and returns recovery summary", async () => {
+  it("denies an operator access to global recovery results", async () => {
     const headers = await authHeaders("operator", "http://127.0.0.1:3100");
+    const cookie = String((headers as Record<string, string>).Cookie ?? "");
+    const response = await POST(
+      new NextRequest("http://127.0.0.1:3100/api/rextora/internal/orphan-recovery", {
+        method: "POST",
+        headers: {
+          cookie,
+          origin: "http://127.0.0.1:3100",
+          "x-rextora-boot": "1",
+        },
+      }),
+    );
+    expect(response.status).toBe(403);
+  });
+
+  it("allows an admin localhost boot request and returns recovery summary", async () => {
+    const headers = await authHeaders("admin", "http://127.0.0.1:3100");
     const cookie = String((headers as Record<string, string>).Cookie ?? "");
     const response = await POST(
       new NextRequest("http://127.0.0.1:3100/api/rextora/internal/orphan-recovery", {

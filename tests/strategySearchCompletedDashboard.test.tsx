@@ -85,6 +85,13 @@ function baseJob(
           passed: true,
           score: 0.82,
         },
+        bestFinalRecommendableCandidate: {
+          candidateId: "c_pass",
+          iteration: 3,
+          paramsHash: "hash_pass",
+          passed: true,
+          score: 0.82,
+        },
         bestCandidate: {
           candidateId: "c_fail_top",
           iteration: 1,
@@ -177,7 +184,7 @@ describe("Strategy Search completed dashboard", () => {
       baseJob({ completionReason: "DEADLINE_REACHED", qualifiedCount: 2 }),
     );
     expect(model.heroTone).toBe("neutral");
-    expect(model.heroMessage).toContain("탐색 한도");
+    expect(model.heroMessage).toContain("최대 탐색 시간");
   });
 
   it("E: zero qualified does not use success tone", () => {
@@ -199,12 +206,19 @@ describe("Strategy Search completed dashboard", () => {
     expect(rec?.paramsHash).not.toBe("hash_fail");
   });
 
-  it("H: no recommendation when no passed candidate", () => {
+  it("H: a Search-gate pass without final evidence is not a recommendation", () => {
     const job = baseJob({
       rankingGroups: [
         {
           rankingCompatibilityGroup: "safe_execution_price_v1",
-          bestPassedCandidate: null,
+          bestPassedCandidate: {
+            candidateId: "c_search_gate",
+            iteration: 1,
+            paramsHash: "hash_search_gate",
+            passed: true,
+            score: 0.7,
+          },
+          bestFinalRecommendableCandidate: null,
           bestCandidate: {
             candidateId: "c_fail",
             iteration: 1,
@@ -218,9 +232,111 @@ describe("Strategy Search completed dashboard", () => {
     });
     const model = vm({ ...job, qualifiedCount: 0 });
     expect(model.recommendation).toBeNull();
+    expect(resolveCompletedRecommendation(job)).toBeNull();
     render(<CompletedReturnRiskChart model={model} />);
     expect(screen.queryByTestId("ss-completed-risk-point-recommended")).toBeNull();
     expect(screen.getByTestId("ss-completed-no-equity-chart")).toBeTruthy();
+  });
+
+  it("completed group recommendation counts and primary group use strict final evidence", () => {
+    const job = baseJob({
+      rankingGroups: [
+        {
+          rankingCompatibilityGroup: "safe_execution_price_v1",
+          bestPassedCandidate: {
+            candidateId: "search_gate_only",
+            iteration: 4,
+            paramsHash: "gate_only_hash",
+            passed: true,
+            score: 0.99,
+          },
+          bestFinalRecommendableCandidate: null,
+          bestCandidate: null,
+          topCandidates: [],
+        },
+        {
+          rankingCompatibilityGroup: "event_sequence_execution_price_v1",
+          bestPassedCandidate: {
+            candidateId: "final_candidate",
+            iteration: 5,
+            paramsHash: "final_hash",
+            passed: true,
+            score: 0.42,
+          },
+          bestFinalRecommendableCandidate: {
+            candidateId: "final_candidate",
+            iteration: 5,
+            paramsHash: "final_hash",
+            passed: true,
+            score: 0.42,
+          },
+          bestCandidate: null,
+          topCandidates: [],
+        },
+      ],
+    });
+    const model = vm(job);
+    expect(model.recommendation?.paramsHash).toBe("final_hash");
+    expect(model.primaryRankingGroup).toBe("event_sequence_execution_price_v1");
+    expect(model.groupRankingSummary).toEqual({
+      totalGroups: 2,
+      withRecommendation: 1,
+      withoutRecommendation: 1,
+    });
+  });
+
+  it("completed recommendation score fallback comes from the strict reference", () => {
+    const job = baseJob({
+      liveTop10: { entries: [], finalEntries: [] },
+      rankingGroups: [
+        {
+          rankingCompatibilityGroup: "safe_execution_price_v1",
+          bestPassedCandidate: {
+            candidateId: "gate_champ",
+            iteration: 3,
+            paramsHash: "gate_hash",
+            passed: true,
+            score: 0.99,
+          },
+          bestFinalRecommendableCandidate: {
+            candidateId: "final_champ",
+            iteration: 4,
+            paramsHash: "final_hash",
+            passed: true,
+            score: 0.42,
+          },
+          bestCandidate: null,
+          topCandidates: [],
+        },
+      ],
+    });
+    expect(vm(job).recommendation?.score).toBe(0.42);
+  });
+
+  it("withholds single-market recommendation and candidate ranking for multi-market jobs", () => {
+    const job = baseJob({ symbols: ["BTCUSDT", "ETHUSDT"] });
+    const model = vm(job);
+    expect(resolveCompletedRecommendation(job)).toBeNull();
+    expect(model.multiMarket).toBe(true);
+    expect(model.symbol).toBe("BTCUSDT, ETHUSDT");
+    expect(model.recommendation).toBeNull();
+    expect(model.compareCandidates).toEqual([]);
+    expect(model.groupAware).toBe(false);
+    expect(model.groupRankingSummary).toBeNull();
+    expect(model.heroMessage).toContain("여러 시장");
+    renderDashboard(job);
+    expect(screen.getByTestId("ss-completed-recommendation-empty").textContent)
+      .toContain("단일 대표 후보를 선정하지 않았습니다");
+    expect(screen.getByTestId("ss-completed-hero-market").textContent)
+      .toContain("BTCUSDT, ETHUSDT · 15분봉");
+    expect(screen.getByTestId("ss-completed-hero-market").textContent)
+      .toContain("탐색 적격 1개");
+    expect(screen.getByTestId("ss-completed-hero-market").textContent)
+      .not.toContain("최종 적격");
+    expect(screen.getByTestId("ss-completed-kpi-qualified").textContent)
+      .toContain("탐색 적격");
+    expect(screen.getByTestId("ss-completed-kpi-qualified").textContent)
+      .not.toContain("최종 적격");
   });
 
   it("I: funnel uses canonical statistics", () => {

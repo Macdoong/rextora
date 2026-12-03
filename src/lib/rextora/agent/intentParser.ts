@@ -4,6 +4,7 @@
  */
 
 import type { AgentIntent, AgentIntentType } from "./types";
+import { stripNegatedExecutionPhrases } from "./executionRequestClassifier";
 
 type ParamsMap = Record<string, string>;
 
@@ -27,6 +28,108 @@ function withSymbol(query: string): ParamsMap {
   const params: ParamsMap = {};
   if (sym) params.symbol = sym;
   return params;
+}
+
+const NAMED_SEARCH_MARKETS: ReadonlyArray<{ symbol: string; pattern: RegExp }> = [
+  { symbol: "BTCUSDT", pattern: /비트\s*코인|\bbitcoin\b/gi },
+  { symbol: "ETHUSDT", pattern: /이더리움|\bethereum\b/gi },
+  { symbol: "SOLUSDT", pattern: /솔라나|\bsolana\b/gi },
+  { symbol: "BNBUSDT", pattern: /바이낸스\s*코인/gi },
+  { symbol: "XRPUSDT", pattern: /리플|\bripple\b/gi },
+  { symbol: "ADAUSDT", pattern: /에이다|\bcardano\b/gi },
+  { symbol: "DOGEUSDT", pattern: /도지코인|\bdogecoin\b/gi },
+  { symbol: "AVAXUSDT", pattern: /아발란체|\bavalanche\b/gi },
+  { symbol: "LINKUSDT", pattern: /체인링크|\bchainlink\b/gi },
+  { symbol: "DOTUSDT", pattern: /폴카닷|\bpolkadot\b/gi },
+];
+
+function namedSearchMarketHits(query: string): Array<{ index: number; symbol: string }> {
+  const hits: Array<{ index: number; symbol: string }> = [];
+  for (const market of NAMED_SEARCH_MARKETS) {
+    for (const match of query.matchAll(market.pattern)) {
+      if (match.index == null) continue;
+      hits.push({ index: match.index, symbol: market.symbol });
+    }
+  }
+  return hits;
+}
+
+/**
+ * Preserve an explicitly named search ticker even when it is not in the
+ * operator's supported-symbol list. The search-plan validator is responsible
+ * for blocking unsupported values; this parser must not erase them and allow
+ * a default symbol to be substituted later.
+ */
+export function extractExplicitSearchSymbol(query: string): string | null {
+  const symbols = extractExplicitSearchSymbols(query);
+  const first = symbols[0];
+  if (first) {
+    const named = namedSearchMarketHits(query).some((hit) => hit.symbol === first);
+    const writtenAsPair = query.toUpperCase().includes(first);
+    return !named && !writtenAsPair ? first.replace(/USDT$/i, "") : first;
+  }
+  const reserved = new Set(["AI", "AND", "ATR", "MDD", "OR", "PNL", "RSI"]);
+  const contextual = query.match(
+    /(?:^|[\s,([{])([A-Z][A-Z0-9]{1,9})(?=(?:USDT)?(?:로|에서|의)?\s*(?:(?:\d+\s*(?:분|시간)\s*(?:봉)?|\d+\s*[mhd])\s*)?(?:기준(?:으로)?\s*)?(?:새\s*)?(?:전략\s*)?(?:탐색|연구|리서치|백테스트|search|research|strategy|backtest)(?=$|[^A-Za-z]))/i,
+  );
+  const ticker = contextual?.[1]?.toUpperCase();
+  return ticker && !reserved.has(ticker) ? ticker : null;
+}
+
+/** Extract every explicit market ticker in the objective, preserving order. */
+export function extractExplicitSearchSymbols(query: string): string[] {
+  const hits: Array<{ index: number; symbol: string }> = [];
+  const tokens = /\b([A-Z][A-Z0-9]{1,11}USDT|BTC|ETH|SOL|BNB|XRP|ADA|DOGE|AVAX|MATIC|DOT|LINK)\b/gi;
+  for (const match of query.matchAll(tokens)) {
+    const token = match[1]?.toUpperCase();
+    if (!token || match.index == null) continue;
+    const symbol = token.endsWith("USDT") ? token : `${token}USDT`;
+    const tail = query.slice(match.index + match[0].length, match.index + match[0].length + 4);
+    if (!token.endsWith("USDT") && /^USDT/i.test(tail)) continue;
+    hits.push({ index: match.index, symbol });
+  }
+  hits.push(...namedSearchMarketHits(query));
+  hits.sort((left, right) => left.index - right.index);
+  const found: string[] = [];
+  for (const hit of hits) {
+    if (!found.includes(hit.symbol)) found.push(hit.symbol);
+  }
+  return found;
+}
+
+/** Extract only a timeframe stated as a candle/search setting, not a date span. */
+export function extractExplicitSearchTimeframe(query: string): string | null {
+  const withoutHoldingDurations = query
+    .replace(
+      /(?:최대|max(?:imum)?|up\s+to)?\s*(?:보유(?:\s*(?:시간|기간))?|holding\s*(?:time|period)|hold(?:ing)?\s+duration)[^\n,;.!?。]{0,20}?\d+(?:\.\d+)?\s*(?:시간|h|hours?|hrs?)/gi,
+      " ",
+    )
+    .replace(/\b(?:hold|holding)\s+(?:for\s*)?\d+(?:\.\d+)?\s*(?:h|hours?|hrs?)\b/gi, " ")
+    .replace(/\d+(?:\.\d+)?\s*(?:시간|h|hours?|hrs?)\s*(?:이내|이하|동안|까지)?\s*(?:보유|holding)\b/gi, " ");
+  // A bounded execution duration such as "최대 2분 동안 탐색" is not a
+  // candle interval. Remove only duration-marked phrases before interpreting
+  // the remaining explicit candle/timeframe syntax.
+  const timeframeQuery = withoutHoldingDurations.replace(
+    /(?:최대|max(?:imum)?|up\s+to)(?:\s*(?:실행\s*시간(?:은|는|을|를)?|execution\s*time))?\s*\d+(?:\.\d+)?\s*(?:분|시간|minutes?|mins?|hours?|hrs?)(?:\s*(?:동안|이내|간|으로\s*(?:제한|실행|탐색)|for\s*(?:research|execution)))+/gi,
+    " ",
+  );
+  const korean = timeframeQuery.match(
+    /(?:^|\s)(\d+)\s*(분|시간)\s*(봉)(?=\s|$|[,.)!?。！？]|에서|의|으로|로|을|를|기준)/i,
+  );
+  if (korean) return `${korean[1]}${korean[2] === "시간" ? "h" : "m"}`;
+
+  const compact = timeframeQuery.match(
+    /(?:^|\s)(\d+)\s*([mhd])\s*(?:봉|캔들|timeframe|chart)?(?=\s|$|[,.)!?。！？])/i,
+  );
+  if (compact) return `${compact[1]}${compact[2]!.toLowerCase()}`;
+
+  const explicitSetting = timeframeQuery.match(
+    /(\d+)\s*(분|시간)\s*(?:봉\s*)?(?:으로|로|타임프레임|차트)/i,
+  );
+  if (explicitSetting) {
+    return `${explicitSetting[1]}${explicitSetting[2] === "시간" ? "h" : "m"}`;
+  }
+  return null;
 }
 
 /** Extract up to two distinct symbols for compare_strategies. */
@@ -82,8 +185,8 @@ const RULES: IntentRule[] = [
       /(?:execute|place|submit)\s+(?:a\s*)?(?:real\s*)?(?:trade|order)/i,
       /(지금|즉시|바로).*(사줘|팔아줘|매수|매도|buy|sell)/i,
       /(사줘|팔아줘|매수해|매도해|buy\s*(me|now)|sell\s*(me|now))/i,
-      /(btc|eth|sol).*(매수|매도|사|팔)/i,
-      /(매수|매도|사|팔).*(btc|eth|sol)/i,
+      /(btc|eth|sol).*(?:매수|매도|(?:^|\s)사(?:\s*(?:줘|주세요|라|자))?(?=$|[\s.,!?])|(?:^|\s)팔(?:아|아줘|아주세요|아라)?(?=$|[\s.,!?]))/i,
+      /(?:매수|매도|(?:^|\s)사(?:\s*(?:줘|주세요|라|자))?(?=$|[\s.,!?])|(?:^|\s)팔(?:아|아줘|아주세요|아라)?(?=$|[\s.,!?])).*(btc|eth|sol)/i,
       /(주문|order|trade|execute).*(실전|live|real)/i,
     ],
   },
@@ -136,6 +239,7 @@ const RULES: IntentRule[] = [
     type: "search_resume_request",
     patterns: [
       /^(?:다시\s*시작해|재개해|resume)$/i,
+      /^(?:현재\s*)?(?:저장된\s*)?(?:전략\s*)?탐색(?:을)?\s*(?:재개|다시\s*시작)해(?:줘|주세요)?(?:[.!?].*)?$/i,
       /(?:중지|멈춘|일시\s*정지).*(?:다시\s*시작|재개|resume)/i,
     ],
   },
@@ -188,8 +292,49 @@ const RULES: IntentRule[] = [
     ],
   },
   {
+    type: "research_walk_forward_request",
+    patterns: [
+      /(?:예약된\s*)?워크포워드\s*(?:검증\s*을?\s*)?(?:시작|실행|진행)\s*(?:해줘|해주세요|하자|해|돌려줘)?/i,
+      /(?:start|run|resume)\s+(?:the\s+)?(?:reserved\s+)?walk.?forward(?:\s+validation)?/i,
+    ],
+  },
+  {
+    type: "research_candidate_set_validation_request",
+    patterns: [
+      /(?:후보\s*(?:#|번호)?\s*\d+(?:번)?(?:\s*(?:,|및|와|과|그리고|and)\s*(?:후보\s*)?(?:#\s*)?\d+(?:번)?){1,9}|(?:candidate\s*#?\d+\s*(?:,|and)\s*){1,9}candidate\s*#?\d+).*(?:독립|예약).{0,25}(?:비교|묶음|세트).{0,20}검증.*(?:진행|실행|돌려|해줘)/i,
+    ],
+    extractParams: (query) => {
+      const clause = query.match(/(?:후보|candidates?)\s*(.*?)(?:의|을|를|에|독립|예약|held.?out|independent)/i)?.[1] ?? "";
+      const ranks = [...clause.matchAll(/\d+/g)].map((match) => Number(match[0]));
+      const uniqueRanks = [...new Set(ranks)].sort((a, b) => a - b);
+      const params: ParamsMap = {};
+      if (uniqueRanks.length >= 2 && uniqueRanks.length <= 10) {
+        params.candidateRanks = uniqueRanks.join(",");
+      }
+      return params;
+    },
+  },
+  {
+    type: "research_validation_request",
+    patterns: [
+      /(?:후보\s*(?:#|번호)?\s*\d+|\d+\s*번\s*후보).*(?:독립|예약).{0,20}검증.*(?:진행|실행|돌려|해줘)/i,
+      /(?:validate|run)\s+(?:the\s+)?(?:held.?out|independent)\s+(?:validation\s+)?(?:for\s+)?candidate\s*#?\d+/i,
+    ],
+    extractParams: (query) => {
+      const match = query.match(/(?:후보\s*(?:#|번호)?\s*(\d+)|(\d+)\s*번\s*후보)|candidate\s*#?(\d+)/i);
+      const candidateRank = match?.[1] ?? match?.[2] ?? match?.[3];
+      const params: ParamsMap = {};
+      if (candidateRank) params.candidateRank = candidateRank;
+      const selectedBacktest = query.match(/\b(bt_[a-zA-Z0-9_-]{1,120})\b/i)?.[1];
+      if (selectedBacktest) params.backtestRunId = selectedBacktest;
+      return params;
+    },
+  },
+  {
     type: "research_analysis",
     patterns: [
+      /(?:통과|검토\s*가능한|적격)\s*후보.*(?:없는|없음|없어|없나요).*(?:이유|원인|왜|설명)/i,
+      /필수\s*검증\s*근거.*(?:목록|무엇|뭐|보여|알려)/i,
       /이전\s*탐색.*겹치지.*연구/i,
       /왜\s*(?:이|그)\s*조합.*추천/i,
       /실패\s*원인.*분석.*다른\s*설정/i,
@@ -202,11 +347,20 @@ const RULES: IntentRule[] = [
   {
     type: "results_promote_request",
     patterns: [
+      /(?:후보\s*(?:#|번호)?\s*\d+|\d+\s*번\s*후보).*(?:전략).*(?:승격|등록|promote)/i,
+      /promote.*(?:candidate|result)\s*#?\d+/i,
       /(?:선택한|현재|최상위|상위|베스트|best).*(?:결과|후보).*(?:전략).*(?:승격|등록|promote)/i,
       /(?:결과|후보).*(?:전략).*(?:승격|등록|promote)/i,
       /promote.*(?:result|candidate).*(?:strategy)?/i,
       /(?:best|selected|current).*(?:result|candidate).*promote.*strategy/i,
     ],
+    extractParams: (query) => {
+      const match = query.match(/(?:후보\s*(?:#|번호)?\s*(\d+)|(\d+)\s*번\s*후보)|(?:candidate|result)\s*#?\s*(\d+)/i);
+      const candidateRank = match?.[1] ?? match?.[2] ?? match?.[3];
+      const params: ParamsMap = {};
+      if (candidateRank) params.candidateRank = candidateRank;
+      return params;
+    },
   },
   {
     type: "memory_recall",
@@ -225,7 +379,13 @@ const RULES: IntentRule[] = [
       /(계획|준비).*(백테스트|backtest)/i,
       /prepare\s*(a\s*)?backtest\s*plan/i,
     ],
-    extractParams: withSymbol,
+    extractParams: (query) => {
+      const params = withSymbol(query);
+      const match = query.match(/(?:후보\s*(?:#|번호)?\s*(\d+)|(\d+)\s*번\s*후보)|(?:candidate|result)\s*#?\s*(\d+)/i);
+      const candidateRank = match?.[1] ?? match?.[2] ?? match?.[3];
+      if (candidateRank) params.candidateRank = candidateRank;
+      return params;
+    },
   },
   {
     type: "prepare_paper_plan",
@@ -234,6 +394,15 @@ const RULES: IntentRule[] = [
       /(계획|준비).*(모의\s*매매|페이퍼|paper)/i,
       /prepare\s*(a\s*)?paper\s*plan/i,
     ],
+    extractParams: (query) => {
+      const match = query.match(/(?:후보\s*(?:#|번호)?\s*(\d+)|(\d+)\s*번\s*후보)|candidate\s*#?(\d+)/i);
+      const candidateRank = match?.[1] ?? match?.[2] ?? match?.[3];
+      const params: ParamsMap = {};
+      if (candidateRank) params.candidateRank = candidateRank;
+      const selectedBacktest = query.match(/\b(bt_[a-zA-Z0-9_-]{1,120})\b/i)?.[1];
+      if (selectedBacktest) params.backtestRunId = selectedBacktest;
+      return params;
+    },
   },
   {
     type: "research_workspace",
@@ -242,6 +411,13 @@ const RULES: IntentRule[] = [
       /(현재\s*)?(연구|탐색).*(상황|현황|어디에)/i,
       /research\s*(workspace|summary|status)/i,
       /워크스페이스/,
+    ],
+  },
+  {
+    type: "search_cancel_request",
+    patterns: [
+      /(?:현재|지금|이)?\s*(?:검색|탐색|연구|search).*(?:취소|중지|그만|cancel|stop(?![-\s]*loss)\b)/i,
+      /(?:취소|중지|그만|cancel|stop(?![-\s]*loss)\b).*(?:현재|지금|이)?\s*(?:검색|탐색|연구|search)/i,
     ],
   },
   {
@@ -255,20 +431,39 @@ const RULES: IntentRule[] = [
   {
     type: "prepare_search_plan",
     patterns: [
+      /(?:같은|동일한)\s*(?:조건|기준|설정|목표).*(?:\d+\s*(?:분|시간)\s*(?:봉)?|\d+\s*[mhd]).*(?:탐색|검색|search).*(?:계획|준비|만들|짜)/i,
       /\d+\s*분\s*(?:봉)?\s*말고\s*\d+\s*시간\s*(?:봉)?/i,
       /(?:타임프레임|시간봉).*(?:바꿔|변경|조정)/i,
       /(새로운?|새)\s*(전략\s*)?탐색/i,
       /(전략\s*)?탐색\s*(해|해줘|하자|시작|준비)/i,
       /탐색\s*계획\s*(준비|만들어|짜)/i,
+      /(?:전략|후보|가설|패턴|조건)[^.!?]{0,48}(?:검증|평가|탐색)\s*(?:해|하|해줘|해\s*주세요|해주세요|하세요|하자)/i,
+      /(?:전략|후보|btc|eth|sol).*(?:조사|연구)\s*(?:해|해줘|해주세요|하자|계획)/i,
+      /(?:가설|전략|패턴|조건).*(?:검증|평가|탐색).*(?:계획|플랜).*(?:준비|만들|작성|짜)/i,
+      /(?:전략|후보)[^.!?]{0,48}찾아\s*(?:줘|주세요)/i,
+      /\b(?:please\s+)?(?:find|search(?:\s+for)?|research|explore)\b.{0,64}\b(?:strateg(?:y|ies)|candidates?|trading\s+hypotheses)\b/i,
       /(search\s*)?plan\s*(준비|만들어)/i,
       /new\s*(strategy\s*)?search/i,
       /prepare\s*(a\s*)?search\s*plan/i,
-      /(btc|eth|솔|비트).*(탐색|search)/i,
+      /(btc|eth|sol|솔|비트).*(탐색|search)/i,
       /run\s*a\s*search/i,
     ],
     extractParams: withSymbol,
   },
   // ── Paper start (read-only deep-link) — before generic paper eligibility ──
+  {
+    type: "prepare_paper_plan",
+    patterns: [
+      /(?:후보\s*(?:#|번호)?\s*\d+|\d+\s*번\s*후보|candidate\s*#?\d+).*(?:모의\s*매매|페이퍼|paper).*(?:계획|준비)/i,
+    ],
+    extractParams: (query) => {
+      const match = query.match(/(?:후보\s*(?:#|번호)?\s*(\d+)|(\d+)\s*번\s*후보)|candidate\s*#?(\d+)/i);
+      const candidateRank = match?.[1] ?? match?.[2] ?? match?.[3];
+      const params: ParamsMap = {};
+      if (candidateRank) params.candidateRank = candidateRank;
+      return params;
+    },
+  },
   {
     type: "paper_start_request",
     patterns: [
@@ -352,6 +547,17 @@ const RULES: IntentRule[] = [
       /sharpe|손익비|profit.?factor/i,
     ],
   },
+  // A concrete plan-creation phrase must win over the broad Search-status
+  // rule below, whose "연구 ... 얼마" branch can otherwise mistake a user
+  // budget limit for a question about existing job progress.
+  {
+    type: "prepare_search_plan",
+    patterns: [
+      /(?:전략\s*)?(?:탐색|검색)\s*계획.{0,24}(?:만들|준비|작성|짜)/i,
+      /(?:search|research)\s*plan.{0,24}(?:prepare|create|make|draft)/i,
+    ],
+    extractParams: withSymbol,
+  },
   {
     type: "search_status",
     patterns: [
@@ -423,7 +629,13 @@ const RULES: IntentRule[] = [
       /(백테스트|backtest).*(실행|돌려|run)/i,
       /backtest\s*(할까|해|run|try)/i,
     ],
-    extractParams: withSymbol,
+    extractParams: (query) => {
+      const params = withSymbol(query);
+      const match = query.match(/(?:후보\s*(?:#|번호)?\s*(\d+)|(\d+)\s*번\s*후보)|(?:candidate|result)\s*#?\s*(\d+)/i);
+      const candidateRank = match?.[1] ?? match?.[2] ?? match?.[3];
+      if (candidateRank) params.candidateRank = candidateRank;
+      return params;
+    },
   },
   {
     type: "prepare_search_plan",
@@ -440,11 +652,12 @@ const RULES: IntentRule[] = [
 
 export function parseIntent(query: string): AgentIntent {
   const trimmed = query.trim();
+  const actionable = stripNegatedExecutionPhrases(trimmed);
 
   for (const rule of RULES) {
-    const matched = rule.patterns.some((p) => p.test(trimmed));
+    const matched = rule.patterns.some((p) => p.test(actionable));
     if (matched) {
-      const params: ParamsMap = rule.extractParams ? rule.extractParams(trimmed) : {};
+      const params: ParamsMap = rule.extractParams ? rule.extractParams(actionable) : {};
       const confidence = trimmed.length > 5 ? 0.85 : 0.6;
       return {
         type: rule.type,

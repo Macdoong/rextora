@@ -28,6 +28,8 @@ type ResetPhase = "idle" | "confirming" | "working" | "done" | "error";
 
 function modeLabel(mode: FirstRunMode): string {
   switch (mode) {
+    case "UNAVAILABLE":
+      return "저장 근거 확인 필요";
     case "EMPTY":
       return "최초 실행";
     case "DEMO_AVAILABLE":
@@ -197,6 +199,16 @@ export function FirstRunOnboarding({
         status="error"
         message={loadError}
         data-testid="first-run-load-error"
+      />
+    );
+  }
+
+  if (status?.mode === "UNAVAILABLE") {
+    return (
+      <StatusBanner
+        status="error"
+        message={status.messagesKo[0] ?? "저장된 연구 근거를 확인할 수 없습니다. 확인 후 다시 시도하세요."}
+        data-testid="first-run-evidence-unavailable"
       />
     );
   }

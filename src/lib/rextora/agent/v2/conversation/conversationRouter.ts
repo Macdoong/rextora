@@ -1,5 +1,6 @@
 import { detectFollowUpKind } from "../../conversationContext";
 import { parseIntent } from "../../intentParser";
+import { stripNegatedExecutionPhrases } from "../../executionRequestClassifier";
 import { isProposedActionExpired } from "../../proposedAction";
 import type { AgentIntentType } from "../../types";
 import {
@@ -8,6 +9,7 @@ import {
   isCorrectionTurn,
 } from "./conversationContext";
 import { defaultClarification, modeRequiresProvider } from "./conversationPolicy";
+import { parseExplicitCandidatePair } from "../research/candidatePairSelection";
 import {
   hasDeicticReference,
   resolveConversationReference,
@@ -23,12 +25,16 @@ const WRITE_INTENTS = new Set<AgentIntentType>([
   "prepare_backtest_plan",
   "prepare_paper_plan",
   "search_pause_request",
+  "search_cancel_request",
   "search_resume_request",
   "paper_start_request",
   "paper_pause_request",
   "paper_resume_request",
   "paper_stop_request",
   "results_promote_request",
+  "research_validation_request",
+  "research_candidate_set_validation_request",
+  "research_walk_forward_request",
   "strategy_rename_request",
   "strategy_archive_request",
   "strategy_restore_request",
@@ -69,6 +75,8 @@ const NEXT_ACTION_RE =
   /(?:지금|현재|오늘).*(?:난|내가|저는)?\s*(?:뭘|무엇을|뭐부터|뭐를|뭐)\s*(?:해야|하면|할까)|다음(?:엔|에는|으로)?\s*(?:뭘|무엇을|뭐)|가장\s*좋은\s*다음|뭐부터\s*해야/i;
 const ACTION_VERB_RE =
   /(?:탐색\s*해줘|탐색해줘|진행\s*해|진행해|시작해|돌려|취소하고|다시\s*해|(?:으로|로)\s*해|다른\s*패턴.*(?:해|써|바꿔)|준비해|변경해|바꿔|만들어\s*줘|만들어줘|백테스트\s*해|백테스트해|일시\s*정지|재개해|보관해|복원해|삭제해|승격해)/i;
+const IMPLICIT_LIVE_CONTROL_RE =
+  /^(?:지금\s*)?(?:시작|시작해|켜|켜줘|활성화|활성화해|진입|진입해|돌려|돌려줘|실행|실행해|start|enable|activate|run|go\s*live)$/i;
 
 function decision(
   input: Omit<
@@ -96,6 +104,11 @@ function readToolsForTopic(
   if (legacyIntent === "research_analysis") return ["research.summary"];
   if (legacyIntent === "research_workspace") return ["research.summary"];
   if (legacyIntent === "compare_strategies") {
+    if (
+      input.lifecycleContext?.route === "/strategy-search/compare" &&
+      input.lifecycleContext.compareLeftJobId &&
+      input.lifecycleContext.compareRightJobId
+    ) return ["research.compare_jobs"];
     return ["strategy.list", "backtest.list"];
   }
   switch (topic) {
@@ -196,15 +209,23 @@ function writeToolsForIntent(
       ? ["search.cancel", "search.create", "search.start"]
       : ["search.create", "search.start"];
   }
-  if (intent === "prepare_backtest_plan") return ["backtest.run"];
+  if (intent === "prepare_backtest_plan") {
+    return /(?:후보\s*(?:#|번호)?\s*\d+|\d+\s*번\s*후보|candidate\s*#?\d+)/i.test(query)
+      ? ["results.promote", "backtest.run"]
+      : ["backtest.run"];
+  }
   if (intent === "prepare_paper_plan") return ["paper.prepare"];
   if (intent === "search_pause_request") return ["search.pause"];
+  if (intent === "search_cancel_request") return ["search.cancel"];
   if (intent === "search_resume_request") return ["search.start"];
   if (intent === "paper_start_request") return ["paper.approve_start"];
   if (intent === "paper_pause_request") return ["paper.pause"];
   if (intent === "paper_resume_request") return ["paper.resume"];
   if (intent === "paper_stop_request") return ["paper.stop"];
   if (intent === "results_promote_request") return ["results.promote"];
+  if (intent === "research_validation_request") return ["research.validate_candidate"];
+  if (intent === "research_candidate_set_validation_request") return ["research.validate_candidate_set"];
+  if (intent === "research_walk_forward_request") return ["research.start_walk_forward"];
   if (intent === "strategy_rename_request") return ["strategy.rename"];
   if (intent === "strategy_archive_request") return ["strategy.archive"];
   if (intent === "strategy_restore_request") return ["strategy.restore"];
@@ -216,6 +237,7 @@ export function routeConversationTurn(
   input: ConversationRouterInput,
 ): ConversationRouteDecision {
   const query = input.query.trim();
+  const actionableQuery = stripNegatedExecutionPhrases(query);
   const conversation = buildConversationContextView({
     ...input,
     priorTopic: input.priorConversationTopic,
@@ -273,9 +295,10 @@ export function routeConversationTurn(
   }
   if (
     BLOCKED_INTENTS.has(parsedIntent.type) ||
-    REAL_ORDER_RE.test(query) ||
-    (conversation.currentTopic === "feature_live" &&
-      ACTION_VERB_RE.test(query))
+    REAL_ORDER_RE.test(actionableQuery) ||
+    ((conversation.currentTopic === "feature_live" ||
+      conversation.previousTopic === "feature_live") &&
+      IMPLICIT_LIVE_CONTROL_RE.test(controlQuery))
   ) {
     const legacyIntent: AgentIntentType =
       parsedIntent.type === "modify_safe" ||
@@ -309,6 +332,360 @@ export function routeConversationTurn(
     });
   }
 
+  // A Backtest-page follow-up can include a Search proposal for context, but
+  // the selected saved run remains its authoritative evidence source. Keep
+  // this read-only path ahead of generic research-analysis routing so proposal
+  // vocabulary cannot redirect the answer away from the exact persisted run.
+  const asksForSelectedBacktestEvidence =
+    Boolean(input.entities.runId) &&
+    /백\s*테\s*스\s*트|back\s*test|backtest/i.test(query) &&
+    /근거|결과|분석|지표|수익|낙폭|설명|검토/i.test(query) &&
+    !(
+      ACTION_VERB_RE.test(query) &&
+      /(?:탐색|검색|연구|백테스트).*(?:시작|실행|돌려|진행|해줘|만들|생성|등록|준비|작성)|(?:시작|실행|준비).*(?:탐색|검색|연구|백테스트)/i.test(query)
+    );
+  if (asksForSelectedBacktestEvidence) {
+    return decision({
+      mode: "READ_AND_ANSWER",
+      topic: "backtest_analysis",
+      resolvedReference,
+      confidence: 0.97,
+      needsWorkspaceFacts: true,
+      requestedReadTools: readToolsForTopic("backtest_analysis", input),
+      requestedWriteTools: [],
+      requiresApproval: false,
+      answerIntent: "grounded_backtest_answer",
+      reason: "selected saved Backtest evidence takes precedence over contextual Search proposal wording",
+      legacyIntent: "backtest_summary",
+      clarificationQuestionKo: null,
+      providerExpected: true,
+      lifecycleInfluencedRouting: false,
+    });
+  }
+
+  if (
+    /(?:후속|추가)\s*(?:연구|탐색)|(?:연구|탐색).*(?:후속|추가)/i.test(query) &&
+    /모의매매|페이퍼|paper|세션/i.test(query)
+  ) {
+    if (!input.entities.paperSessionId) {
+      return decision({
+        mode: "CLARIFY_REFERENCE",
+        topic: "paper_status",
+        resolvedReference,
+        confidence: 0.92,
+        needsWorkspaceFacts: false,
+        requestedReadTools: [],
+        requestedWriteTools: [],
+        requiresApproval: false,
+        answerIntent: "paper_session_required_for_follow_up",
+        reason: "Paper follow-up requires a selected persisted session",
+        legacyIntent: "unknown",
+        clarificationQuestionKo:
+          "먼저 확인할 모의매매 세션을 선택해 주세요. 실제 기록에 근거한 후속 탐색안만 제안하고, 작업은 자동 생성·시작하지 않습니다.",
+        providerExpected: false,
+      });
+    }
+    return decision({
+      mode: "READ_AND_ANSWER",
+      topic: "paper_status",
+      resolvedReference,
+      confidence: 0.96,
+      needsWorkspaceFacts: true,
+      requestedReadTools: ["paper.follow_up_proposal"],
+      requestedWriteTools: [],
+      requiresApproval: false,
+      answerIntent: "paper_follow_up_proposal",
+      reason: "follow-up suggestion uses persisted Paper evidence and does not execute",
+      legacyIntent: "research_analysis",
+      clarificationQuestionKo: null,
+      providerExpected: true,
+    });
+  }
+
+  if (parsedIntent.type === "research_candidate_set_validation_request") {
+    const candidateRanks = (parsedIntent.params.candidateRanks ?? "")
+      .split(",").map(Number).filter((rank) => Number.isSafeInteger(rank) && rank >= 1 && rank <= 10);
+    if (!input.entities.jobId) {
+      return decision({
+        mode: "CLARIFY_REFERENCE",
+        topic: "backtest_analysis",
+        resolvedReference,
+        confidence: parsedIntent.confidence,
+        needsWorkspaceFacts: false,
+        requestedReadTools: [],
+        requestedWriteTools: [],
+        requiresApproval: false,
+        answerIntent: "research_validation_job_required",
+        reason: "candidate-set validation requires one selected persisted Search job",
+        legacyIntent: "research_candidate_set_validation_request",
+        clarificationQuestionKo: "먼저 비교 검증할 탐색 작업을 선택해 주세요.",
+        providerExpected: false,
+      });
+    }
+    if (candidateRanks.length < 2 || candidateRanks.length > 10 || new Set(candidateRanks).size !== candidateRanks.length) {
+      return decision({
+        mode: "CLARIFY_REFERENCE",
+        topic: "backtest_analysis",
+        resolvedReference,
+        confidence: parsedIntent.confidence,
+        needsWorkspaceFacts: true,
+        requestedReadTools: ["research.summary"],
+        requestedWriteTools: [],
+        requiresApproval: false,
+        answerIntent: "research_validation_candidate_set_required",
+        reason: "a fixed comparison set needs 2–10 distinct candidate ranks from persisted report evidence",
+        legacyIntent: "research_candidate_set_validation_request",
+        clarificationQuestionKo: "저장 보고서에서 서로 다른 후보 2~10개의 번호를 선택해 주세요.",
+        providerExpected: false,
+      });
+    }
+    return decision({
+      mode: "PLAN_AND_APPROVE",
+      topic: "backtest_analysis",
+      resolvedReference,
+      confidence: parsedIntent.confidence,
+      needsWorkspaceFacts: true,
+      requestedReadTools: ["research.summary"],
+      requestedWriteTools: ["research.validate_candidate_set"],
+      requiresApproval: true,
+      answerIntent: "research_candidate_set_validation_plan",
+      reason: "candidate-set independent validation is bound to persisted Search identities and requires explicit approval",
+      legacyIntent: "research_candidate_set_validation_request",
+      clarificationQuestionKo: null,
+      providerExpected: false,
+    });
+  }
+
+  if (parsedIntent.type === "research_validation_request") {
+    const candidateRank = parsedIntent.params.candidateRank;
+    if (!input.entities.jobId) {
+      return decision({
+        mode: "CLARIFY_REFERENCE",
+        topic: "backtest_analysis",
+        resolvedReference,
+        confidence: parsedIntent.confidence,
+        needsWorkspaceFacts: false,
+        requestedReadTools: [],
+        requestedWriteTools: [],
+        requiresApproval: false,
+        answerIntent: "research_validation_job_required",
+        reason: "independent validation requires one selected persisted Search job",
+        legacyIntent: "research_validation_request",
+        clarificationQuestionKo: "먼저 검증할 탐색 작업을 선택해 주세요.",
+        providerExpected: false,
+      });
+    }
+    if (!candidateRank) {
+      return decision({
+        mode: "CLARIFY_REFERENCE",
+        topic: "backtest_analysis",
+        resolvedReference,
+        confidence: parsedIntent.confidence,
+        needsWorkspaceFacts: true,
+        requestedReadTools: ["research.summary"],
+        requestedWriteTools: [],
+        requiresApproval: false,
+        answerIntent: "research_validation_candidate_required",
+        reason: "the operator must select a numbered candidate from persisted report evidence",
+        legacyIntent: "research_validation_request",
+        clarificationQuestionKo: "저장 보고서에서 독립 검증할 후보 번호를 선택해 주세요.",
+        providerExpected: false,
+      });
+    }
+    return decision({
+      mode: "PLAN_AND_APPROVE",
+      topic: "backtest_analysis",
+      resolvedReference,
+      confidence: parsedIntent.confidence,
+      needsWorkspaceFacts: true,
+      requestedReadTools: ["research.summary"],
+      requestedWriteTools: ["research.validate_candidate"],
+      requiresApproval: true,
+      answerIntent: "research_validation_plan",
+      reason: "independent validation uses persisted Search evidence and requires explicit approval",
+      legacyIntent: "research_validation_request",
+      clarificationQuestionKo: null,
+      providerExpected: false,
+    });
+  }
+
+  if (
+    parsedIntent.type === "prepare_backtest_plan" &&
+    parsedIntent.params.candidateRank
+  ) {
+    if (!input.entities.jobId) {
+      return decision({
+        mode: "CLARIFY_REFERENCE",
+        topic: "backtest_analysis",
+        resolvedReference,
+        confidence: parsedIntent.confidence,
+        needsWorkspaceFacts: false,
+        requestedReadTools: [],
+        requestedWriteTools: [],
+        requiresApproval: false,
+        answerIntent: "candidate_backtest_job_required",
+        reason: "candidate Backtest requires one selected persisted Search job",
+        legacyIntent: "prepare_backtest_plan",
+        clarificationQuestionKo: "먼저 후보가 나온 저장 탐색 작업을 선택해 주세요.",
+        providerExpected: false,
+      });
+    }
+    return decision({
+      mode: "PLAN_AND_APPROVE",
+      topic: "backtest_analysis",
+      resolvedReference,
+      confidence: parsedIntent.confidence,
+      needsWorkspaceFacts: true,
+      requestedReadTools: ["research.summary"],
+      requestedWriteTools: ["results.promote", "backtest.run"],
+      requiresApproval: true,
+      answerIntent: "candidate_backtest_plan",
+      reason: "Backtest binds the selected qualified Search candidate and registers/runs it only after explicit approval",
+      legacyIntent: "prepare_backtest_plan",
+      clarificationQuestionKo: null,
+      providerExpected: false,
+      lifecycleInfluencedRouting: false,
+    });
+  }
+
+  if (
+    parsedIntent.type === "prepare_paper_plan" &&
+    parsedIntent.params.candidateRank &&
+    !input.entities.jobId
+  ) {
+    return decision({
+      mode: "CLARIFY_REFERENCE",
+      topic: "feature_paper",
+      resolvedReference,
+      confidence: parsedIntent.confidence,
+      needsWorkspaceFacts: false,
+      requestedReadTools: [],
+      requestedWriteTools: [],
+      requiresApproval: false,
+      answerIntent: "candidate_paper_job_required",
+      reason: "candidate Paper preparation requires one selected persisted Search job",
+      legacyIntent: "prepare_paper_plan",
+      clarificationQuestionKo: "먼저 후보가 나온 저장 탐색 작업을 선택해 주세요.",
+      providerExpected: false,
+    });
+  }
+
+  if (parsedIntent.type === "research_walk_forward_request") {
+    if (!input.entities.jobId) {
+      return decision({
+        mode: "CLARIFY_REFERENCE",
+        topic: "backtest_analysis",
+        resolvedReference,
+        confidence: parsedIntent.confidence,
+        needsWorkspaceFacts: false,
+        requestedReadTools: [],
+        requestedWriteTools: [],
+        requiresApproval: false,
+        answerIntent: "research_walk_forward_job_required",
+        reason: "Walk-Forward requires one selected persisted Search job",
+        legacyIntent: "research_walk_forward_request",
+        clarificationQuestionKo: "먼저 워크포워드 설정을 저장한 탐색 작업을 선택해 주세요.",
+        providerExpected: false,
+      });
+    }
+    return decision({
+      mode: "PLAN_AND_APPROVE",
+      topic: "backtest_analysis",
+      resolvedReference,
+      confidence: parsedIntent.confidence,
+      needsWorkspaceFacts: true,
+      requestedReadTools: ["research.summary"],
+      requestedWriteTools: ["research.start_walk_forward"],
+      requiresApproval: true,
+      answerIntent: "research_walk_forward_plan",
+      reason: "Walk-Forward starts only from the selected owner's persisted bounded protocol and requires explicit approval",
+      legacyIntent: "research_walk_forward_request",
+      clarificationQuestionKo: null,
+      providerExpected: false,
+    });
+  }
+
+  const requestsPaperBasedSearchPlan =
+    /(?:탐색\s*(?:계획|플랜)|(?:계획|플랜).{0,12}탐색)/i.test(query) &&
+    /(?:모의매매|페이퍼|paper).{0,36}(?:기록|제안|약점|성과)|(?:기록|제안|약점|성과).{0,36}(?:모의매매|페이퍼|paper)/i.test(query) &&
+    /(?:준비|계획|만들|작성|세워)/i.test(query);
+  if (requestsPaperBasedSearchPlan) {
+    if (!input.entities.paperSessionId) {
+      return decision({
+        mode: "CLARIFY_REFERENCE",
+        topic: "paper_status",
+        resolvedReference,
+        confidence: 0.96,
+        needsWorkspaceFacts: false,
+        requestedReadTools: [],
+        requestedWriteTools: [],
+        requiresApproval: false,
+        answerIntent: "paper_session_required_for_follow_up",
+        reason: "Paper-grounded Search plan requires a selected persisted session",
+        legacyIntent: "prepare_search_plan",
+        clarificationQuestionKo:
+          "먼저 근거로 사용할 저장 모의매매 세션을 선택해 주세요. 세션 기록을 확인한 뒤 탐색 계획만 준비하며, 생성·시작은 별도 승인 전에는 하지 않습니다.",
+        providerExpected: false,
+      });
+    }
+    return decision({
+      mode: "PLAN_AND_APPROVE",
+      topic: "feature_search",
+      resolvedReference,
+      confidence: 0.96,
+      needsWorkspaceFacts: true,
+      requestedReadTools: ["paper.follow_up_proposal"],
+      requestedWriteTools: writeToolsForIntent("prepare_search_plan", query),
+      requiresApproval: true,
+      answerIntent: "build_typed_plan",
+      reason: "Search plan uses owner-verified Paper evidence and remains approval-gated",
+      legacyIntent: "prepare_search_plan",
+      clarificationQuestionKo: null,
+      providerExpected: true,
+      lifecycleInfluencedRouting: false,
+    });
+  }
+
+  const requestsBacktestBasedSearchPlan =
+    /(?:후속|추가)\s*(?:탐색|검색)|(?:탐색|검색).{0,12}(?:후속|추가)/i.test(query) &&
+    /백\s*테\s*스\s*트|back\s*test|backtest/i.test(query) &&
+    /(?:준비|계획|플랜|만들|작성|세워|시작|실행)/i.test(query);
+  if (requestsBacktestBasedSearchPlan) {
+    if (!input.entities.runId) {
+      return decision({
+        mode: "CLARIFY_REFERENCE",
+        topic: "backtest_analysis",
+        resolvedReference,
+        confidence: 0.95,
+        needsWorkspaceFacts: false,
+        requestedReadTools: [],
+        requestedWriteTools: [],
+        requiresApproval: false,
+        answerIntent: "backtest_follow_up_run_required",
+        reason: "Backtest-based Search requires one selected persisted run",
+        legacyIntent: "prepare_search_plan",
+        clarificationQuestionKo: "후속 탐색의 근거로 사용할 저장 백테스트를 먼저 선택해 주세요.",
+        providerExpected: false,
+      });
+    }
+    return decision({
+      mode: "PLAN_AND_APPROVE",
+      topic: "backtest_analysis",
+      resolvedReference,
+      confidence: 0.97,
+      needsWorkspaceFacts: true,
+      requestedReadTools: readToolsForTopic("backtest_analysis", input),
+      requestedWriteTools: ["search.create", "search.start"],
+      requiresApproval: true,
+      answerIntent: "build_typed_plan",
+      reason: "Backtest-based Search is bound to the selected persisted run and requires explicit approval",
+      legacyIntent: "prepare_search_plan",
+      clarificationQuestionKo: null,
+      providerExpected: true,
+      lifecycleInfluencedRouting: false,
+    });
+  }
+
   // Plan diffs must stay deterministic — never free-form provider chat.
   if (
     parsedIntent.type === "compare_plans" ||
@@ -332,6 +709,40 @@ export function routeConversationTurn(
       clarificationQuestionKo: null,
       providerExpected: false,
       lifecycleInfluencedRouting: true,
+    });
+  }
+
+  // A broad status/next-action question can contain domain terms such as
+  // “research” and be parsed as research_analysis. In that case the generic
+  // analysis route skips the cross-store workspace snapshot (including the
+  // strict first-run evidence-read state), which can turn unreadable stores
+  // into an apparent empty workspace. Prefer the read-only workspace summary
+  // for explicit current-state questions; this never creates an approval or
+  // executes a write tool.
+  if (
+    !WRITE_INTENTS.has(parsedIntent.type) &&
+    !ACTION_VERB_RE.test(actionableQuery) &&
+    !input.entities.jobId &&
+    !input.entities.runId &&
+    !input.entities.paperSessionId &&
+    (CURRENT_STATE_RE.test(query) || NEXT_ACTION_RE.test(query)) &&
+    /연구|탐색|작업/i.test(query)
+  ) {
+    return decision({
+      mode: "READ_AND_ANSWER",
+      topic: "workspace_status",
+      resolvedReference,
+      confidence: 0.94,
+      needsWorkspaceFacts: true,
+      requestedReadTools: ["workspace.current", "lifecycle.current"],
+      requestedWriteTools: [],
+      requiresApproval: false,
+      answerIntent: "grounded_workspace_answer",
+      reason: "broad research status questions require the strict cross-store workspace evidence snapshot",
+      legacyIntent: "research_workspace",
+      clarificationQuestionKo: null,
+      providerExpected: true,
+      lifecycleInfluencedRouting: false,
     });
   }
 
@@ -397,10 +808,55 @@ export function routeConversationTurn(
     });
   }
 
+  const asksForSelectedResearchEvidence =
+    Boolean(input.entities.jobId) &&
+    (/(?:탐색|연구|후보).*(?:결과|근거|분석|요약|검증|지표)/i.test(query) ||
+      /(?:가설|전략군|패밀리|계열|hypotheses?|famil(?:y|ies)).*(?:평가|실험|통과|횟수|수|한계|evidence|evaluat|trial|gate|count|limit)/i.test(query) ||
+      /(?:예약|독립).*(?:검증|구간|결과)|(?:검증|구간|결과).*(?:예약|독립)/i.test(query)) &&
+    /(?:설명|분석|요약|알려|보여|확인|무엇|뭐|어떤|근거|한계)/i.test(query);
+  if (asksForSelectedResearchEvidence) {
+    return decision({
+      mode: "READ_AND_ANSWER",
+      topic: "backtest_analysis",
+      resolvedReference,
+      confidence: 0.96,
+      needsWorkspaceFacts: true,
+      requestedReadTools: ["research.summary"],
+      requestedWriteTools: [],
+      requiresApproval: false,
+      answerIntent: "grounded_research_answer",
+      reason: "explicit analysis request for the selected persisted research job",
+      legacyIntent: "research_analysis",
+      clarificationQuestionKo: null,
+      providerExpected: true,
+      lifecycleInfluencedRouting: false,
+    });
+  }
+
+  if (parsedIntent.type === "search_cancel_request" && !input.entities.jobId) {
+    return decision({
+      mode: "CLARIFY_REFERENCE",
+      topic: "search_status",
+      resolvedReference,
+      confidence: parsedIntent.confidence,
+      needsWorkspaceFacts: true,
+      requestedReadTools: ["search.list"],
+      requestedWriteTools: [],
+      requiresApproval: false,
+      answerIntent: "search_cancel_job_required",
+      reason: "cancelling a Search requires one selected persisted job",
+      legacyIntent: "search_cancel_request",
+      clarificationQuestionKo: "먼저 취소할 탐색 작업을 선택해 주세요. 다른 사용자의 탐색은 취소할 수 없습니다.",
+      providerExpected: false,
+      lifecycleInfluencedRouting: false,
+    });
+  }
+
   // Explicit present-turn product/concept meaning outranks every workflow state.
   if (
     conversation.currentTopic === "rextora_product" ||
-    conversation.currentTopic.startsWith("concept_") ||
+    (conversation.currentTopic.startsWith("concept_") &&
+      parsedIntent.type !== "prepare_search_plan") ||
     (conversation.currentTopic.startsWith("feature_") &&
       QUESTION_RE.test(query) &&
       !ACTION_VERB_RE.test(query))
@@ -590,9 +1046,11 @@ export function routeConversationTurn(
   }
 
   if (
-    (!ACTION_VERB_RE.test(query) &&
+    (!WRITE_INTENTS.has(parsedIntent.type) &&
+      !ACTION_VERB_RE.test(query) &&
       (CURRENT_STATE_RE.test(query) || NEXT_ACTION_RE.test(query))) ||
-    (!ACTION_VERB_RE.test(query) &&
+    (!WRITE_INTENTS.has(parsedIntent.type) &&
+      !ACTION_VERB_RE.test(query) &&
       [
         "workspace_status",
         "search_status",
@@ -626,15 +1084,15 @@ export function routeConversationTurn(
 
   if (
     WRITE_INTENTS.has(parsedIntent.type) ||
-    (ACTION_VERB_RE.test(query) &&
-      /탐색|백테스트|모의매매|전략|결과|후보|패턴|1\s*시간|시간봉/i.test(query))
+    (ACTION_VERB_RE.test(actionableQuery) &&
+      /탐색|백테스트|모의매매|전략|결과|후보|패턴|1\s*시간|시간봉/i.test(actionableQuery))
   ) {
     const legacyIntent =
       WRITE_INTENTS.has(parsedIntent.type)
         ? parsedIntent.type
-        : /백테스트/.test(query)
+        : /백테스트/.test(actionableQuery)
           ? "prepare_backtest_plan"
-          : /모의매매|페이퍼|paper/i.test(query)
+          : /모의매매|페이퍼|paper/i.test(actionableQuery)
             ? "prepare_paper_plan"
             : "prepare_search_plan";
     return decision({
@@ -644,8 +1102,14 @@ export function routeConversationTurn(
       confidence:
         parsedIntent.type !== "unknown" ? parsedIntent.confidence : 0.78,
       needsWorkspaceFacts: true,
-      requestedReadTools: readToolsForTopic("workspace_status", input),
-      requestedWriteTools: writeToolsForIntent(legacyIntent, query),
+      requestedReadTools:
+        legacyIntent === "search_cancel_request"
+          ? readToolsForTopic("search_status", input)
+          : legacyIntent === "results_promote_request" ||
+        (legacyIntent === "prepare_paper_plan" && Boolean(parsedIntent.params.candidateRank))
+          ? ["research.summary"]
+          : readToolsForTopic("workspace_status", input),
+      requestedWriteTools: writeToolsForIntent(legacyIntent, actionableQuery),
       requiresApproval: true,
       answerIntent: "build_typed_plan",
       reason: "explicit state-changing operating request",
@@ -653,6 +1117,46 @@ export function routeConversationTurn(
       clarificationQuestionKo: null,
       providerExpected: true,
       lifecycleInfluencedRouting: false,
+    });
+  }
+
+  if (
+    parsedIntent.type === "compare_strategies" &&
+    (input.lifecycleContext?.route === "/strategy-search" || input.lifecycleContext?.jobId) &&
+    (input.lifecycleContext?.jobId || input.entities.jobId) &&
+    /후보|candidate/i.test(query)
+  ) {
+    if (!parseExplicitCandidatePair(query)) {
+      return decision({
+        mode: "CLARIFY_REFERENCE",
+        topic: "backtest_analysis",
+        resolvedReference,
+        confidence: parsedIntent.confidence,
+        needsWorkspaceFacts: false,
+        requestedReadTools: [],
+        requestedWriteTools: [],
+        requiresApproval: false,
+        answerIntent: "research_candidate_comparison_pair_required",
+        reason: "candidate comparison requires two explicitly named candidate ranks in the selected Search",
+        legacyIntent: "compare_strategies",
+        clarificationQuestionKo: "같은 완료 탐색에서 비교할 최종 적격 후보 번호 두 개를 지정해 주세요.",
+        providerExpected: false,
+      });
+    }
+    return decision({
+      mode: "READ_AND_ANSWER",
+      topic: "backtest_analysis",
+      resolvedReference,
+      confidence: parsedIntent.confidence,
+      needsWorkspaceFacts: true,
+      requestedReadTools: ["research.compare_candidates"],
+      requestedWriteTools: [],
+      requiresApproval: false,
+      answerIntent: "research_candidate_comparison",
+      reason: "explicit same-Search candidates are compared from owner-scoped persisted evidence only",
+      legacyIntent: "compare_strategies",
+      clarificationQuestionKo: null,
+      providerExpected: false,
     });
   }
 

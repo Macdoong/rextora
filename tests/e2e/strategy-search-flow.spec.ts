@@ -45,6 +45,7 @@ function jobDetail(input: {
   searchSpaceExhausted?: boolean;
   completionReason?: string | null;
   terminationReason?: string | null;
+  symbols?: string[];
 }) {
   const maxIterations = input.maxIterations ?? 10;
   const completedIterations = input.completedIterations ?? 0;
@@ -93,7 +94,7 @@ function jobDetail(input: {
     failureMessage: input.failureMessage ?? null,
     executionActive: input.executionActive ?? false,
     searchVersion: "1",
-    symbols: ["BTCUSDT"],
+    symbols: input.symbols ?? ["BTCUSDT"],
     timeframe: "15m",
     seed: 42,
     searchName: "전략 탐색",
@@ -103,7 +104,7 @@ function jobDetail(input: {
     config: {
       searchVersion: "1",
       strategyTemplateId: "전략 탐색",
-      symbols: ["BTCUSDT"],
+      symbols: input.symbols ?? ["BTCUSDT"],
       timeframe: "15m",
       dataVersion: "binance-v1",
       seed: 42,
@@ -263,6 +264,7 @@ async function installSearchMocks(
     searchSpaceExhausted?: boolean;
     rejectCreate?: boolean;
     completionReason?: string | null;
+    symbols?: string[];
   },
 ) {
   await page.route("**/api/rextora/strategy-search**", async (route) => {
@@ -298,7 +300,7 @@ async function installSearchMocks(
             failureMessage: state.failureMessage ?? null,
             executionActive: state.executionActive,
             searchVersion: "1",
-            symbols: ["BTCUSDT"],
+            symbols: state.symbols ?? ["BTCUSDT"],
             timeframe: "15m",
             seed: 42,
             searchName: "전략 탐색",
@@ -482,6 +484,7 @@ async function installSearchMocks(
             failureMessage: state.failureMessage,
             searchSpaceExhausted: state.searchSpaceExhausted,
             completionReason: state.completionReason,
+            symbols: state.symbols,
           }),
         ),
       );
@@ -616,6 +619,35 @@ test.describe("Strategy Search operator UI (intercepted API)", () => {
     expect(overflow).toBe(false);
   });
 
+  test("extended 365-day research scope remains visible at mobile final review", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.route("**/api/rextora/strategy-search**", async (route) => {
+      if (
+        route.request().method() === "GET" &&
+        /\/api\/rextora\/strategy-search$/.test(
+          route.request().url().replace(/\?.*$/, ""),
+        )
+      ) {
+        await fulfillJson(route, 200, envelope([]));
+        return;
+      }
+      await fulfillJson(route, 404, { ok: false, error: "unmocked" });
+    });
+
+    await page.goto("/strategy-search");
+    await page.getByTestId("ss-period").selectOption("extended");
+    await expect(page.getByTestId("ss-period-hint")).toContainText("최근 365일 데이터로 검증");
+    await clickGuidedNext(page, 4);
+    await expect(page.getByTestId("ss-guided-final-review")).toBeVisible();
+    await expect(page.getByTestId("ss-guided-risk-scope-warning")).toHaveCount(0);
+    const reviewDetails = page.getByTestId("ss-guided-review-details");
+    await reviewDetails.locator("summary").click();
+    await expect(reviewDetails).toContainText("확장 (365일)");
+    expect(await page.evaluate(() =>
+      document.documentElement.scrollWidth > document.documentElement.clientWidth,
+    )).toBe(false);
+  });
+
   test("automatic target mode requests stopWhenQualifiedTarget", async ({
     page,
   }) => {
@@ -745,6 +777,27 @@ test.describe("Strategy Search operator UI (intercepted API)", () => {
     await expect(page.getByTestId("ss-guided-final-review")).toBeVisible();
     await expect(page.getByTestId("ss-create-submit")).toHaveText("탐색 시작");
     await expect(page.getByTestId("ss-advanced-settings-link")).toHaveCount(0);
+  });
+
+  test("optional independent validation period is disclosed and hidden until opted in", async ({ page }) => {
+    await page.route("**/api/rextora/strategy-search**", async (route) => {
+      const url = route.request().url().replace(/\?.*$/, "");
+      if (route.request().method() === "GET" && url.endsWith("/api/rextora/strategy-search")) {
+        await fulfillJson(route, 200, envelope([]));
+        return;
+      }
+      await fulfillJson(route, 404, { ok: false, error: "unmocked" });
+    });
+
+    await page.goto("/strategy-search");
+    await goToValidationStep(page);
+    await expect(page.getByTestId("ss-heldout-enabled")).not.toBeChecked();
+    await expect(page.getByTestId("ss-heldout-date-fields")).toHaveCount(0);
+    await page.getByTestId("ss-heldout-enabled").check();
+    await expect(page.getByTestId("ss-heldout-date-fields")).toBeVisible();
+    await expect(page.getByTestId("ss-heldout-from")).toBeVisible();
+    await expect(page.getByTestId("ss-heldout-to")).toBeVisible();
+    await expect(page.getByTestId("ss-heldout-guidance")).toContainText("추천을 보장하지 않으며");
   });
 
   test("renders simplified page and Korean nav", async ({ page }) => {
@@ -1172,6 +1225,37 @@ test.describe("Strategy Search operator UI (intercepted API)", () => {
     await expect(page.getByTestId("ss-completed-dashboard")).toHaveCount(0);
   });
 
+  test("multi-market completed dashboard does not present a single final-eligible result", async ({
+    page,
+  }) => {
+    const state = {
+      jobId: "search_e2e_completed_multi_market_0001",
+      status: "completed" as JobStatus,
+      completedIterations: 10,
+      executionActive: false,
+      completionReason: "QUALIFIED_TARGET_REACHED",
+      symbols: ["BTCUSDT", "ETHUSDT"],
+      detailGets: [] as number[],
+    };
+    await installSearchMocks(page, state);
+    await openSearchJob(page, state.jobId);
+
+    await expect(page.getByTestId("ss-completed-dashboard")).toBeVisible({
+      timeout: 12_000,
+    });
+    const marketSummary = page.getByTestId("ss-completed-hero-market");
+    await expect(marketSummary).toContainText("BTCUSDT, ETHUSDT");
+    await expect(marketSummary).toContainText("탐색 적격");
+    await expect(marketSummary).not.toContainText("최종 적격");
+    await expect(page.getByTestId("ss-completed-kpi-qualified"))
+      .toContainText("탐색 적격");
+    await expect(page.getByTestId("ss-completed-kpi-qualified"))
+      .not.toContainText("최종 적격");
+    await expect(page.getByTestId("ss-completed-recommendation-empty"))
+      .toContainText("단일 대표 후보를 선정하지 않았습니다");
+    await expect(page.getByTestId("ss-completed-candidate-matrix")).toHaveCount(0);
+  });
+
   test("failed job shows failureMessage; exhausted shows operator label", async ({
     page,
   }) => {
@@ -1207,7 +1291,46 @@ test.describe("Strategy Search operator UI (intercepted API)", () => {
       timeout: 12_000,
     });
     assertCompletedConsole();
-    await expect(page.getByTestId("ss-stop-reason")).toContainText("연구 범위 소진");
+    await expect(page.getByTestId("ss-stop-reason")).toContainText("탐색 범위 소진");
+  });
+
+  test("customer pattern matrix reflects verified Search/Backtest and partial Paper/Live support", async ({
+    page,
+  }) => {
+    const state = {
+      jobId: "search_e2e_pattern_support_0001",
+      status: "queued" as JobStatus,
+      completedIterations: 0,
+      executionActive: false,
+      detailGets: [] as number[],
+    };
+    await installSearchMocks(page, state);
+    await page.goto("/strategy-search");
+    await clickGuidedNext(page, 1);
+    await page.getByTestId("ss-search-mode-direct").click();
+    await clickGuidedNext(page, 1);
+    await openGuidedStep3PatternDeep(page);
+
+    const families = [
+      "order_block",
+      "fvg",
+      "trendline",
+      "support_resistance",
+      "supply_demand",
+    ];
+    for (const family of families) {
+      const cells = page.getByTestId(`ss-pattern-${family}`).locator("td");
+      await expect(cells.nth(1)).toHaveText("검증 완료");
+      await expect(cells.nth(2)).toHaveText("검증 완료");
+      await expect(cells.nth(3)).toHaveText("부분 지원");
+      await expect(cells.nth(4)).toHaveText("부분 지원");
+      await expect(page.getByTestId(`ss-pattern-${family}`)).not.toContainText(
+        "검증 필요",
+      );
+    }
+    await expect(page.getByTestId("ss-pattern-partial-limit")).toContainText(
+      "별도 권한, 위험 게이트, 승인이 필요합니다",
+    );
   });
 
   test("catalog builder controls persist through intercepted create", async ({

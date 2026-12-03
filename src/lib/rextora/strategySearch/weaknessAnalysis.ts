@@ -3,6 +3,36 @@
  * Uses only verified trial metrics — never fabricates unavailable fields.
  */
 
+import { getPersistedJitterPassStatus } from "./persistedJitterGate";
+import type {
+  StrategySearchBestCandidateReference,
+  StrategySearchTrial,
+} from "./types";
+
+/**
+ * Resolve the candidate whose persisted metrics should explain a generation.
+ * Prefer a gate-passing candidate when one exists; otherwise inspect the
+ * group's best evaluated candidate so rejected evidence can guide later
+ * search-space mutations without changing qualification or promotion.
+ */
+export function resolveWeaknessAnalysisTrial(
+  trials: StrategySearchTrial[],
+  bestPassedCandidate: StrategySearchBestCandidateReference | null,
+  bestCandidate: StrategySearchBestCandidateReference | null,
+): StrategySearchTrial | null {
+  for (const reference of [bestPassedCandidate, bestCandidate]) {
+    if (!reference) continue;
+    const resolved = trials.find(
+      (trial) =>
+        trial.candidateId === reference.candidateId &&
+        trial.iteration === reference.iteration &&
+        trial.paramsHash === reference.paramsHash,
+    );
+    if (resolved) return resolved;
+  }
+  return null;
+}
+
 export type StrategyWeaknessCategory =
   | "excessive_drawdown"
   | "insufficient_trades"
@@ -79,6 +109,7 @@ export function snapshotFromTrial(trial: {
   windowResults?: Array<Record<string, unknown>>;
   costStressResults?: Array<Record<string, unknown>>;
   jitterResults?: Array<Record<string, unknown>>;
+  researchEvaluationIdentity?: Record<string, unknown> | null;
 }): CandidateMetricsSnapshot {
   const primary = trial.windowResults?.[0] ?? null;
   const stress = trial.costStressResults ?? [];
@@ -86,11 +117,10 @@ export function snapshotFromTrial(trial: {
   const stressPassed =
     stress.length === 0
       ? null
-      : stress.every((r) => r.passed === true || r.ok === true);
-  const jitterPassed =
-    jitter.length === 0
-      ? null
-      : jitter.every((r) => r.passed === true || r.ok === true);
+      : stress.every((r) => r.passed === true);
+  const jitterPassed = getPersistedJitterPassStatus(trial as Parameters<
+    typeof getPersistedJitterPassStatus
+  >[0]);
   return {
     paramsHash: trial.paramsHash,
     totalReturn: primary ? num(primary.totalReturn) : null,

@@ -11,7 +11,7 @@ import {
   listStrategies,
   updateStrategyLastBacktest,
 } from "../strategy/strategyStore";
-import { type SafeV44Params } from "../strategy/strategyTypes";
+import { type SafeV44Params, type StrategyTimeframe } from "../strategy/strategyTypes";
 import { StrategySearchApiError } from "./jobApiService";
 import {
   getJobExecutionProfile,
@@ -32,6 +32,7 @@ import type {
 import { describeLeverageFromParams } from "./leverageMode";
 import { buildPatternSearchDefinition } from "./patternEventSequence";
 import { resolvePatternFamilyFromParams } from "./patternSearchSpaces";
+import { getPersistedJitterPassStatus } from "./persistedJitterGate";
 import {
   getSearchPlan,
   saveSearchPlan,
@@ -44,6 +45,7 @@ import {
 import { buildStrategyExecutionProvenance } from "../strategy/strategyExecutionProvenance";
 import type { StrategyExecutionProvenance } from "../strategy/strategyExecutionProvenance";
 import type { ResearchEngineCostModel } from "./researchEvaluationIdentity";
+import { withResearchReferenceGraphLock } from "./researchReferenceLock";
 
 export interface PromoteSearchCandidateInput {
   jobId: string;
@@ -122,10 +124,14 @@ function recordPlanPromotion(
   );
 }
 
-function findExistingByCandidateHash(candidateParamsHash: string) {
+function findExistingByCandidateHash(
+  candidateParamsHash: string,
+  ownerUserId: string | null,
+) {
   return listStrategies().find(
     (s) =>
       !s.locked &&
+      (s.ownerUserId?.trim() || null) === ownerUserId &&
       (s.paramsHash === candidateParamsHash ||
         (typeof s.description === "string" &&
           s.description.includes(
@@ -317,7 +323,7 @@ function buildProvenanceDescription(input: {
   );
 }
 
-export function promoteSearchCandidateToStrategy(
+function promoteSearchCandidateToStrategyLocked(
   input: PromoteSearchCandidateInput,
 ): PromoteSearchCandidateResult {
   const store = input.storeOptions;
@@ -327,6 +333,24 @@ export function promoteSearchCandidateToStrategy(
       "JOB_NOT_FOUND",
       `strategy-search job not found: ${input.jobId}`,
       404,
+    );
+  }
+  const jobOwnerUserId = job.ownerUserId?.trim() || null;
+  if (
+    input.ownerUserId != null &&
+    (input.ownerUserId.trim() || null) !== jobOwnerUserId
+  ) {
+    throw new StrategySearchApiError(
+      "JOB_NOT_FOUND",
+      "strategy-search job not found",
+      404,
+    );
+  }
+  if (job.config.symbols.length !== 1) {
+    throw new StrategySearchApiError(
+      "INVALID_REQUEST",
+      "여러 시장 탐색 후보는 단일 시장을 선택해 다시 검증하기 전까지 전략 등록을 지원하지 않습니다.",
+      409,
     );
   }
   const trial = getSearchTrial(input.jobId, input.iteration, store);
@@ -341,6 +365,16 @@ export function promoteSearchCandidateToStrategy(
     throw new StrategySearchApiError(
       "INVALID_REQUEST",
       "only Final PASS candidates can be promoted",
+      400,
+    );
+  }
+  if (
+    job.config.jitter?.enabled !== false &&
+    getPersistedJitterPassStatus(trial) !== true
+  ) {
+    throw new StrategySearchApiError(
+      "INVALID_REQUEST",
+      "promotion requires verified parameter-jitter evidence for this candidate",
       400,
     );
   }
@@ -391,10 +425,28 @@ export function promoteSearchCandidateToStrategy(
       : null;
 
   const tf = job.config.timeframe;
-  const timeframe: "5m" | "15m" | "1h" =
-    tf === "5m" || tf === "15m" || tf === "1h" ? tf : "15m";
+  const supportedStrategyTimeframes: readonly string[] = ["1m", "3m", "5m", "15m", "1h"];
+  if (!supportedStrategyTimeframes.includes(tf)) {
+    throw new StrategySearchApiError(
+      "INVALID_REQUEST",
+      "탐색 시간봉을 전략에 그대로 등록할 수 없어 등록을 중단했습니다.",
+      409,
+    );
+  }
+  const timeframe = tf as StrategyTimeframe;
 
-  if (isPattern && patternFamily) {    const existing = findExistingByCandidateHash(trial.paramsHash);
+  if (isPattern && patternFamily) {
+    if (timeframe !== "5m" && timeframe !== "15m" && timeframe !== "1h") {
+      throw new StrategySearchApiError(
+        "INVALID_REQUEST",
+        "패턴 전략 등록은 현재 5분·15분·1시간 시간봉만 지원합니다. 탐색 시간봉을 바꾸지 않고 등록을 중단했습니다.",
+        409,
+      );
+    }
+    const existing = findExistingByCandidateHash(
+      trial.paramsHash,
+      jobOwnerUserId,
+    );
     if (existing) {
       const dup: PromoteSearchCandidateResult = {
         strategyId: existing.id,
@@ -461,7 +513,7 @@ export function promoteSearchCandidateToStrategy(
       store,
     });
     const created = createStrategy({
-      ownerUserId: input.ownerUserId ?? null,
+      ownerUserId: jobOwnerUserId,
       name,
       displayAlias,
       displayName: name,
@@ -536,6 +588,7 @@ export function promoteSearchCandidateToStrategy(
   const existing = listStrategies().find(
     (s) =>
       !s.locked &&
+      (s.ownerUserId?.trim() || null) === jobOwnerUserId &&
       (s.paramsHash === paramsHash || s.paramsHash === trial.paramsHash),
   );
   if (existing) {
@@ -572,7 +625,7 @@ export function promoteSearchCandidateToStrategy(
     store,
   });
   const created = createStrategy({
-    ownerUserId: input.ownerUserId ?? null,
+    ownerUserId: jobOwnerUserId,
     name,
     displayAlias,
     displayName: name,
@@ -633,6 +686,14 @@ export function promoteSearchCandidateToStrategy(
   };
   recordPlanPromotion(input.jobId, createdResult, input.iteration, store);
   return createdResult;
+}
+
+export function promoteSearchCandidateToStrategy(
+  input: PromoteSearchCandidateInput,
+): PromoteSearchCandidateResult {
+  return withResearchReferenceGraphLock(input.storeOptions, () =>
+    promoteSearchCandidateToStrategyLocked(input),
+  );
 }
 
 /** Explicit multi-select registration — only the given iterations. */

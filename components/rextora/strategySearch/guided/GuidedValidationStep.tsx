@@ -120,6 +120,7 @@ export function GuidedValidationStep(props: {
     key: K,
     value: StrategySearchOperatorFormState[K],
   ) => void;
+  setMany: (patch: Partial<StrategySearchOperatorFormState>) => void;
   applyQualification: (profile: QualificationProfileId) => void;
   applyMddPreset: (preset: MddPresetId) => void;
   onEditStep2: () => void;
@@ -158,6 +159,28 @@ export function GuidedValidationStep(props: {
         srTitle="후보 평가"
         automaticTargetMode={props.automaticTargetMode}
       >
+        <ValidationField
+          id="ss-ranking-objective"
+          label="후보 순위 기준"
+          hint="순위만 바꾸며 합격 게이트는 완화하지 않습니다. 비용 모델이 다른 후보는 직접 비교하지 않습니다."
+        >
+          <select
+            id="ss-ranking-objective"
+            data-testid="ss-ranking-objective"
+            className={props.inputClass}
+            value={props.form.rankingObjective}
+            disabled={props.inputDisabled}
+            onChange={(event) => props.set(
+              "rankingObjective",
+              event.target.value as StrategySearchOperatorFormState["rankingObjective"],
+            )}
+          >
+            <option value="balanced_composite">균형 종합 평가 (기본)</option>
+            <option value="maximize_total_return">필수 구간 평균 총수익률 우선</option>
+            <option value="minimize_max_drawdown">필수 구간 평균 최대 낙폭 최소화</option>
+            <option value="maximize_win_rate">필수 구간 평균 승률 우선</option>
+          </select>
+        </ValidationField>
         {props.automaticTargetMode ? (
           <div className="ss-step4-setting-cards md:col-span-2 xl:col-span-3">
             <div className="ss-step4-setting-card">
@@ -322,6 +345,193 @@ export function GuidedValidationStep(props: {
           </>
         )}
       </ValidationBand>
+
+      <section
+        className="ss-step4-setting-card md:col-span-2 xl:col-span-3"
+        data-testid="ss-cscv-settings"
+      >
+        <ValidationField
+          id="ss-cscv-partition-count"
+          label="CSCV 과적합 진단 구간"
+          error={props.err("cscvPartitionCount")}
+          hint="선택한 분석 기간을 시간순의 서로 겹치지 않는 필수 탐색 구간으로 나눕니다. 고정 예산을 끝까지 완료하고 전체 데이터 근거가 저장된 경우에만 PBO를 계산합니다."
+        >
+          <select
+            id="ss-cscv-partition-count"
+            data-testid="ss-cscv-partition-count"
+            className={props.inputClass}
+            value={props.form.cscvPartitionCount ?? "off"}
+            disabled={props.inputDisabled}
+            onChange={(event) =>
+              props.set(
+                "cscvPartitionCount",
+                event.target.value as StrategySearchOperatorFormState["cscvPartitionCount"],
+              )
+            }
+          >
+            <option value="off">사용 안 함 · 전체 구간 한 번 평가</option>
+            <option value="4">4개 구간 · 최대 6개 조합</option>
+            <option value="6">6개 구간 · 최대 20개 조합</option>
+            <option value="8">8개 구간 · 최대 70개 조합</option>
+          </select>
+        </ValidationField>
+        <p className="mt-2 text-xs text-slate-300" role="note">
+          사용 시 수동으로 선택한 단일 탐색 공간과 고정 예산 완료가 필요합니다. 후보마다 구간별 평가를 반복하므로 실행 시간이 늘며, 구간별 기준은 모두 적용됩니다. 표본이나 데이터 근거가 불충분하면 결과는 충분한 근거 없음으로 남고, CSCV는 독립 OOS·워크포워드 검증을 대체하지 않습니다.
+        </p>
+      </section>
+
+      <section
+        className="ss-step4-setting-card md:col-span-2 xl:col-span-3"
+        data-testid="ss-heldout-reservation"
+      >
+        <div className="mb-4 rounded-xl border border-slate-700/70 bg-slate-950/40 p-3">
+          <label className="flex items-start gap-3 text-sm font-medium text-slate-100">
+            <input
+              type="checkbox"
+              data-testid="ss-walk-forward-enabled"
+              className="mt-0.5 h-4 w-4 accent-[var(--accent)]"
+              checked={props.form.walkForwardEnabled}
+              disabled={props.inputDisabled}
+              onChange={(event) => props.setMany({ walkForwardEnabled: event.target.checked })}
+            />
+            <span>
+              확장 구간 워크포워드 검증 (선택)
+              <span className="mt-1 block text-xs font-normal text-slate-300">
+                과거 데이터에서 탐색·재학습 구간을 늘려가며 2개 이후 구간을 순서대로 확인합니다. 각 구간은 별도 실행되며 결과만으로 추천이나 미래 성과를 보장하지 않습니다.
+              </span>
+            </span>
+          </label>
+          {props.form.walkForwardEnabled ? (
+            <div className="mt-4 grid gap-3 sm:grid-cols-2" data-testid="ss-walk-forward-settings">
+              <label className="grid gap-1 text-sm text-slate-200" htmlFor="ss-walk-forward-ranking-group">
+                평가 기준
+                <select
+                  id="ss-walk-forward-ranking-group"
+                  data-testid="ss-walk-forward-ranking-group"
+                  className={props.inputClass}
+                  value={props.form.walkForwardRankingGroup}
+                  disabled={props.inputDisabled}
+                  onChange={(event) => props.set("walkForwardRankingGroup", event.target.value as StrategySearchOperatorFormState["walkForwardRankingGroup"])}
+                >
+                  <option value="safe_execution_price_v1">기본 가격 체결 기준</option>
+                  <option value="event_sequence_execution_price_v1">이벤트 체결 기준</option>
+                </select>
+              </label>
+              <p className="self-end text-xs text-slate-300" role="note">
+                평가 기준은 결과를 비교하는 체결·비용 모델입니다. 두 구간의 데이터와 실험 한도는 아래 설정을 따르며, 실패한 기준을 통과로 바꾸지 않습니다.
+              </p>
+            </div>
+          ) : null}
+        </div>
+        {!props.form.walkForwardEnabled ? <label className="flex items-start gap-3 text-sm font-medium text-slate-100">
+          <input
+            type="checkbox"
+            data-testid="ss-heldout-enabled"
+            className="mt-0.5 h-4 w-4 accent-[var(--accent)]"
+            checked={props.form.heldOutValidationEnabled}
+            disabled={props.inputDisabled}
+            onChange={(event) =>
+              props.set("heldOutValidationEnabled", event.target.checked)
+            }
+          />
+          <span>
+            독립 검증 구간 예약 (선택)
+            <span className="mt-1 block text-xs font-normal text-slate-300">
+              탐색에 사용하지 않은 이후 기간을 예약합니다. 예약 구간은 탐색 점수·순위·합격 판정에 포함되지 않으며, 탐색 완료 후 후보 하나를 고정한 뒤 별도로 평가합니다.
+            </span>
+          </span>
+        </label> : <p className="text-sm text-slate-200" role="note">첫 번째 테스트 구간은 워크포워드 일정에 따라 별도로 예약됩니다.</p>}
+        {props.form.heldOutValidationEnabled || props.form.walkForwardEnabled ? (
+          <div className="mt-4 grid gap-3 sm:grid-cols-2" data-testid="ss-heldout-date-fields">
+            <label className="grid gap-1 text-sm text-slate-200" htmlFor="ss-heldout-from">
+              {props.form.walkForwardEnabled ? "첫 번째 테스트 시작일" : "독립 검증 시작일"}
+              <input
+                id="ss-heldout-from"
+                data-testid="ss-heldout-from"
+                className={props.inputClass}
+                type="date"
+                max={new Date().toISOString().slice(0, 10)}
+                value={props.form.heldOutFromDate}
+                disabled={props.inputDisabled}
+                aria-describedby="ss-heldout-guidance"
+                onChange={(event) => props.set("heldOutFromDate", event.target.value)}
+              />
+            </label>
+            <label className="grid gap-1 text-sm text-slate-200" htmlFor="ss-heldout-to">
+              {props.form.walkForwardEnabled ? "첫 번째 테스트 종료일" : "독립 검증 종료일"}
+              <input
+                id="ss-heldout-to"
+                data-testid="ss-heldout-to"
+                className={props.inputClass}
+                type="date"
+                max={new Date().toISOString().slice(0, 10)}
+                value={props.form.heldOutToDate}
+                disabled={props.inputDisabled}
+                aria-describedby="ss-heldout-guidance"
+                onChange={(event) => props.set("heldOutToDate", event.target.value)}
+              />
+            </label>
+            {!props.form.walkForwardEnabled ? <label className="flex items-center gap-2 text-sm text-slate-200 sm:col-span-2">
+              <input
+                type="checkbox"
+                data-testid="ss-heldout-multiple-enabled"
+                className="h-4 w-4 accent-[var(--accent)]"
+                checked={props.form.heldOutSecondPeriodEnabled}
+                disabled={props.inputDisabled}
+                onChange={(event) => props.set("heldOutSecondPeriodEnabled", event.target.checked)}
+              />
+              검증 기간을 하나 더 예약해 구간별 결과를 확인
+            </label> : null}
+            {props.form.walkForwardEnabled || props.form.heldOutSecondPeriodEnabled ? (
+              <>
+                <label className="grid gap-1 text-sm text-slate-200" htmlFor="ss-heldout-second-from">
+                  {props.form.walkForwardEnabled ? "두 번째 테스트 시작일" : "두 번째 검증 시작일"}
+                  <input
+                    id="ss-heldout-second-from"
+                    data-testid="ss-heldout-second-from"
+                    className={props.inputClass}
+                    type="date"
+                    max={new Date().toISOString().slice(0, 10)}
+                    value={props.form.heldOutSecondFromDate}
+                    disabled={props.inputDisabled}
+                    aria-describedby="ss-heldout-guidance"
+                    onChange={(event) => props.set("heldOutSecondFromDate", event.target.value)}
+                  />
+                </label>
+                <label className="grid gap-1 text-sm text-slate-200" htmlFor="ss-heldout-second-to">
+                  {props.form.walkForwardEnabled ? "두 번째 테스트 종료일" : "두 번째 검증 종료일"}
+                  <input
+                    id="ss-heldout-second-to"
+                    data-testid="ss-heldout-second-to"
+                    className={props.inputClass}
+                    type="date"
+                    max={new Date().toISOString().slice(0, 10)}
+                    value={props.form.heldOutSecondToDate}
+                    disabled={props.inputDisabled}
+                    aria-describedby="ss-heldout-guidance"
+                    onChange={(event) => props.set("heldOutSecondToDate", event.target.value)}
+                  />
+                </label>
+              </>
+            ) : null}
+            <p
+              id="ss-heldout-guidance"
+              data-testid="ss-heldout-guidance"
+              className="text-xs text-slate-300 sm:col-span-2"
+              role="note"
+            >
+              {props.form.walkForwardEnabled
+                ? "탐색 구간 다음의 과거 검증 날짜 두 개를 시간순으로 선택하세요. 두 번째 학습 구간은 첫 번째 테스트 구간까지 확장됩니다. 모든 구간을 별도로 실행하며 추천을 보장하지 않습니다."
+                : "탐색 기간 이후의 서로 겹치지 않는 기간을 시간순으로 선택하세요. 각 구간 결과를 따로 확인합니다. 예약은 추천을 보장하지 않으며, 다중 기간 검증은 walk-forward 평가가 아닙니다. 표본이 부족하면 충분한 근거 없음으로 표시됩니다."}
+            </p>
+            {props.err("heldOutValidationWindow") ? (
+              <p className="text-xs text-red-300 sm:col-span-2" role="alert">
+                {props.err("heldOutValidationWindow")}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+      </section>
 
       <ValidationBand
         band="risk"

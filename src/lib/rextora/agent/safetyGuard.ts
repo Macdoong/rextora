@@ -12,10 +12,12 @@
 
 import type { AgentAction, AgentIntentType } from "./types";
 
-// Intent types that are always safe — they only read data or deep-link.
+// Intents safe to answer or prepare for review. Approval-gated plans may pass
+// this request-level guard, but their write tools still enforce approval.
 const READ_ONLY_INTENTS: AgentIntentType[] = [
   "search_status",
   "search_pause_request",
+  "search_cancel_request",
   "search_resume_request",
   "explain_strategy",
   "backtest_summary",
@@ -43,6 +45,9 @@ const READ_ONLY_INTENTS: AgentIntentType[] = [
   "research_workspace",
   "workspace_status",
   "research_analysis",
+  "research_validation_request",
+  "research_candidate_set_validation_request",
+  "research_walk_forward_request",
   "results_promote_request",
   "memory_recall",
   "follow_up_why",

@@ -1,4 +1,10 @@
-import { readJsonStore, writeJsonStore, invalidateJsonStoreCache } from "./jsonStore";
+import {
+  invalidateJsonStoreCache,
+  readJsonStore,
+  readJsonStoreAtomic,
+  writeJsonStore,
+  writeJsonStoreAtomic,
+} from "./jsonStore";
 import type { LearningLogItem, OrderRecord, Position } from "../types";
 
 const TRADES_FILE = "trades.json";
@@ -19,17 +25,29 @@ export function resetTradeLogsForTests(seed: LearningLogItem[] = []): void {
 }
 
 export function loadPaperOrders(fallback: OrderRecord[] = []): OrderRecord[] {
-  return readJsonStore(ORDERS_FILE, fallback);
+  return readJsonStoreAtomic(ORDERS_FILE, fallback);
 }
 
 export function savePaperOrders(orders: OrderRecord[]): OrderRecord[] {
-  return writeJsonStore(ORDERS_FILE, orders);
+  return writeJsonStoreAtomic(ORDERS_FILE, orders);
 }
 
 export function loadPaperPositions(fallback: Position[] = []): Position[] {
-  return readJsonStore(POSITIONS_FILE, fallback);
+  const stored = readJsonStoreAtomic<Position[] | null>(POSITIONS_FILE, fallback);
+  return Array.isArray(stored) ? stored : fallback;
+}
+
+/** Read a real persisted positions snapshot without substituting demo seeds. */
+export function loadPaperPositionsSnapshot(): {
+  available: boolean;
+  positions: Position[];
+} {
+  const value = readJsonStoreAtomic<Position[] | null>(POSITIONS_FILE, null);
+  return Array.isArray(value)
+    ? { available: true, positions: value }
+    : { available: false, positions: [] };
 }
 
 export function savePaperPositions(positions: Position[]): Position[] {
-  return writeJsonStore(POSITIONS_FILE, positions);
+  return writeJsonStoreAtomic(POSITIONS_FILE, positions);
 }

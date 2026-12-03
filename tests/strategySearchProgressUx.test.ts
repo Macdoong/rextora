@@ -7,6 +7,8 @@ import {
   pipelineStageUiStatus,
   researchStatusLabelKo,
 } from "../components/rextora/strategySearch/formatters";
+import { deriveEvaluationPipelineStages } from "../components/rextora/strategySearch/SearchStatusCard";
+import type { StrategySearchJobDetail } from "../components/rextora/strategySearch/types";
 
 describe("strategy search progress / status UX labels", () => {
   it("treats qualified-target completion as early finish", () => {
@@ -15,7 +17,7 @@ describe("strategy search progress / status UX labels", () => {
       completionReason: "QUALIFIED_TARGET_REACHED",
     })).toBe("조기 완료");
     expect(completionReasonLabelKo("QUALIFIED_TARGET_REACHED")).toBe(
-      "합격 목표 달성",
+      "내부 탐색 목표 도달",
     );
     expect(historyStatusLabelKo("completed", {
       completionReason: "QUALIFIED_TARGET_REACHED",
@@ -65,5 +67,51 @@ describe("strategy search progress / status UX labels", () => {
         activeIndex: 1,
       }),
     ).toBe("running");
+  });
+
+  it("does not present a cancelled active stage as completed", () => {
+    expect(
+      pipelineStageUiStatus({
+        stageStatus: "active",
+        jobStatus: "cancelled",
+        stageIndex: 1,
+        activeIndex: 1,
+      }),
+    ).toBe("cancelled");
+    expect(pipelineStageLabelKo("cancelled")).toBe("중지됨");
+    expect(
+      pipelineStageUiStatus({
+        stageStatus: "pending",
+        jobStatus: "cancelled",
+        stageIndex: 2,
+        activeIndex: 1,
+      }),
+    ).toBe("skipped");
+  });
+
+  it("derives a conservative stopped stage from canceled Search evidence", () => {
+    const beforeFirstTrial = deriveEvaluationPipelineStages({
+      status: "cancelled",
+      completionReason: "USER_CANCELLED",
+      executionActive: false,
+      completedIterations: 0,
+      statistics: { evaluated: 0 },
+    } as StrategySearchJobDetail);
+    expect(beforeFirstTrial.map((stage) => stage.ui)).toEqual(
+      beforeFirstTrial.map((_, index) => index === 0 ? "cancelled" : "skipped"),
+    );
+
+    const afterPersistedTrial = deriveEvaluationPipelineStages({
+      status: "cancelled",
+      completionReason: "USER_CANCELLED",
+      executionActive: false,
+      completedIterations: 1,
+      statistics: { evaluated: 1 },
+    } as StrategySearchJobDetail);
+    expect(afterPersistedTrial.map((stage) => stage.ui)).toEqual(
+      afterPersistedTrial.map((_, index) =>
+        index < 3 ? "completed" : index === 3 ? "cancelled" : "skipped",
+      ),
+    );
   });
 });

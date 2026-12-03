@@ -7,6 +7,51 @@ import type { AgentSessionTurn } from "../components/rextora/agent/agentPersiste
 import type { AgentResponse } from "../src/lib/rextora/agent/types";
 
 describe("post-execution approval clearing", () => {
+  it("carries untested research hypotheses into research responses only", () => {
+    const hypothesis = {
+      titleKo: "추세 재접촉",
+      hypothesisKo: "검증 전 가설입니다.",
+      rationaleKo: "사전 가정입니다.",
+      testablePredictionKo: "신호 이후 결과를 기록합니다.",
+      falsificationCriteriaKo: "사전 기준 미달이면 기각합니다.",
+      assumptionsKo: [],
+      status: "untested" as const,
+    };
+    const artifact: ReasoningArtifact = {
+      reasoningId: "reason_hypothesis",
+      sessionId: "sess",
+      goal: "research",
+      userIntent: "연구 가설을 만들어줘",
+      confidence: 1,
+      currentStateSummary: "",
+      verifiedFactRefs: [],
+      assumptions: [],
+      missingInformation: [],
+      decision: "사전 가설",
+      decisionReason: "아직 검증 전입니다",
+      recommendedAction: "범위를 검토하세요",
+      toolPlan: [],
+      researchHypotheses: [hypothesis],
+      requiresApproval: false,
+      riskLevel: "low",
+      blockedReason: null,
+      fallbackUsed: false,
+      provider: "local",
+      model: "test",
+      createdAt: new Date().toISOString(),
+    };
+    const build = (intentType: AgentResponse["intentType"]) => buildResponseFromReasoning({
+      intentType,
+      facts: [],
+      artifact,
+      context: null,
+      entities: emptyEntityMemory(),
+    });
+
+    expect(build("research_analysis").researchHypotheses).toEqual([hypothesis]);
+    expect(build("market_status").researchHypotheses).toBeUndefined();
+  });
+
   it("does not resurrect pending proposed action after tool plan execution", () => {
     const pending = {
       actionId: "pa_test",

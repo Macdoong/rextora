@@ -13,6 +13,11 @@ import {
 } from "@/src/lib/rextora/strategySearch/jobExecutionOwnership";
 import { saveJobExecutionProfile } from "@/src/lib/rextora/strategySearch/jobExecutionProfile";
 import {
+  createJobDataEvidenceAttempt,
+  listJobDataEvidenceAttempts,
+  saveJobDataEvidenceAttempt,
+} from "@/src/lib/rextora/strategySearch/jobDataEvidence";
+import {
   createSearchJob,
   getSearchJob,
   markSearchJobPaused,
@@ -37,6 +42,7 @@ import {
   waitForSearchJobExecution,
 } from "@/src/lib/rextora/strategySearch/jobExecutionRegistry";
 import { transitionJobToInterrupted } from "@/src/lib/rextora/strategySearch/jobState";
+import * as searchPlanModule from "@/src/lib/rextora/strategySearch/searchPlan";
 import {
   cancelStrategySearchJobApi,
   getStrategySearchJobApi,
@@ -127,10 +133,14 @@ function createProcessLossFixture(input: {
   downtimeMs?: number;
   completedIterations?: number;
   checkpoint?: "valid" | "missing" | "invalid";
+  ownerUserId?: string;
 }) {
   const store = tempStore();
   vi.setSystemTime(T0);
-  const job = createSearchJob(config(), store);
+  const job = createSearchJob(config(), {
+    ...store,
+    ownerUserId: input.ownerUserId,
+  });
   saveJobExecutionProfile(job.id, executionProfile(), store);
   markSearchJobRunning(job.id, store);
   saveSearchPlan(
@@ -212,7 +222,10 @@ describe("P1-C1 process interruption lifecycle", () => {
   it("transitions proven stale ownership to interrupted and freezes active time", () => {
     vi.useFakeTimers();
     const activeMs = 45 * 60 * 1_000;
-    const fixture = createProcessLossFixture({ activeMs });
+    const fixture = createProcessLossFixture({
+      activeMs,
+      ownerUserId: "customer_owner_interrupted",
+    });
     vi.stubEnv("REXTORA_ORPHAN_AUTO_RESUME_LIMIT", "0");
 
     const result = recoverOrphanSearchJobs(fixture.store);
@@ -221,11 +234,37 @@ describe("P1-C1 process interruption lifecycle", () => {
 
     expect(result.interrupted).toEqual([fixture.jobId]);
     expect(persisted.status).toBe("interrupted");
+    expect(persisted.ownerUserId).toBe("customer_owner_interrupted");
     expect(persisted.checkpoint).toEqual(fixture.checkpoint);
     expect(isJobExecutionOwnedOnDisk(fixture.jobId, fixture.store)).toBe(false);
     expect(plan.interruptedAtMs).toBe(fixture.boundary);
     expect(activeElapsedMs(plan)).toBe(activeMs);
     expect(THREE_HOURS - activeElapsedMs(plan)).toBe(135 * 60 * 1_000);
+  });
+
+  it("repairs a process-loss interruption if plan persistence failed after job transition", () => {
+    vi.useFakeTimers();
+    const fixture = createProcessLossFixture({ activeMs: 45 * 60 * 1_000 });
+    vi.stubEnv("REXTORA_ORPHAN_AUTO_RESUME_LIMIT", "0");
+    const savePlan = vi.spyOn(searchPlanModule, "saveSearchPlan");
+    savePlan.mockImplementationOnce(() => {
+      throw new Error("simulated plan write failure");
+    });
+
+    const first = recoverOrphanSearchJobs(fixture.store);
+    expect(getSearchJob(fixture.jobId, fixture.store)?.status).toBe("interrupted");
+    expect(getSearchPlan(fixture.jobId, fixture.store)?.interruptedAtMs).toBeNull();
+    expect(first.errors.length).toBeGreaterThan(0);
+
+    savePlan.mockRestore();
+    const retried = recoverOrphanSearchJobs(fixture.store);
+    const recoveredPlan = getSearchPlan(fixture.jobId, fixture.store)!;
+    expect(retried.recoveryBlocked).not.toContainEqual({
+      jobId: fixture.jobId,
+      reason: "INVALID_TIMING",
+    });
+    expect(recoveredPlan.interruptedAtMs).toBe(fixture.boundary);
+    expect(activeElapsedMs(recoveredPlan)).toBe(45 * 60 * 1_000);
   });
 
   it("reports interrupted without an active execution and preserves cancellation", () => {
@@ -252,6 +291,7 @@ describe("P1-C1 process interruption lifecycle", () => {
     const fixture = createProcessLossFixture({
       activeMs: 45 * 60 * 1_000,
       completedIterations: 37,
+      ownerUserId: "customer_owner_resumed",
     });
     vi.stubEnv("REXTORA_ORPHAN_AUTO_RESUME_LIMIT", "2");
     const api = await import(
@@ -272,6 +312,7 @@ describe("P1-C1 process interruption lifecycle", () => {
     expect(result.resumed).toEqual([fixture.jobId]);
     expect(startSpy).toHaveBeenCalledTimes(1);
     expect(persisted.status).toBe("running");
+    expect(persisted.ownerUserId).toBe("customer_owner_resumed");
     expect(persisted.checkpoint).toEqual(fixture.checkpoint);
     expect(persisted.checkpoint.nextIteration).toBe(37);
     expect(plan.interruptedAtMs).toBeNull();
@@ -294,7 +335,17 @@ describe("P1-C1 process interruption lifecycle", () => {
     let evaluatedIteration: number | null = null;
     setDefaultSearchJobExecutionDepsForTests({
       storeOptions: fixture.store,
-      preloadedCandlesByKey: {},
+      preloadedCandlesByKey: {
+        "BTCUSDT|full": [{
+          openTime: 0,
+          open: 100,
+          high: 102,
+          low: 99,
+          close: 101,
+          volume: 10,
+          closeTime: 899_999,
+        }],
+      },
       evaluate: async (input) => {
         evaluatedIteration = input.candidate.iteration;
         await evaluationGate;
@@ -323,6 +374,33 @@ describe("P1-C1 process interruption lifecycle", () => {
         return actualStart(jobId, deps);
       });
 
+    const priorAttempt = createJobDataEvidenceAttempt({
+      jobId: fixture.jobId,
+      attemptId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      source: "preloaded_fixture",
+      dataVersion: "test-v1",
+      now: new Date(fixture.boundary).toISOString(),
+    });
+    saveJobDataEvidenceAttempt({
+      ...priorAttempt,
+      status: "partial",
+      updatedAt: new Date(fixture.boundary).toISOString(),
+      windows: [{
+        symbol: "BTCUSDT",
+        timeframe: "15m",
+        windowId: "full",
+        requestedFromUtc: new Date(0).toISOString(),
+        requestedToUtc: new Date(900_000).toISOString(),
+        actualFirstCandleUtc: new Date(0).toISOString(),
+        actualLastCandleUtc: new Date(0).toISOString(),
+        candleCount: 1,
+        candleSha256: "a".repeat(64),
+        pagesFetched: null,
+        expectedBars: 1,
+        paginationTerminatedBy: "interrupted_before_resume",
+      }],
+    }, fixture.store);
+
     const result = recoverOrphanSearchJobs(fixture.store);
     for (let attempt = 0; attempt < 20 && evaluatedIteration == null; attempt += 1) {
       await vi.advanceTimersByTimeAsync(1);
@@ -348,6 +426,26 @@ describe("P1-C1 process interruption lifecycle", () => {
       seenHashes: Array.from({ length: 37 }, (_, i) => `hash_${i}`),
     });
     expect(evaluatedIteration).toBe(37);
+    const attempts = listJobDataEvidenceAttempts(fixture.jobId, fixture.store);
+    expect(attempts).toMatchObject([
+      {
+        attemptId: priorAttempt.attemptId,
+        status: "partial",
+        windows: [{ candleSha256: "a".repeat(64) }],
+      },
+      {
+        source: "preloaded_fixture",
+        dataVersion: "test-v1",
+        status: "captured",
+        windows: [{
+          symbol: "BTCUSDT",
+          timeframe: "15m",
+          windowId: "full",
+          candleCount: 1,
+          candleSha256: expect.stringMatching(/^[a-f0-9]{64}$/),
+        }],
+      },
+    ]);
     expect(plan.accumulatedInterruptionMs).toBe(TEN_HOURS);
     expect(activeElapsedMs(plan)).toBeGreaterThanOrEqual(45 * 60 * 1_000);
     expect(activeElapsedMs(plan)).toBeLessThan(45 * 60 * 1_000 + 20);
@@ -367,6 +465,8 @@ describe("P1-C1 process interruption lifecycle", () => {
     await waitForSearchJobExecution(fixture.jobId);
     expect(isSearchJobExecutionActive(fixture.jobId)).toBe(false);
     expect(isJobExecutionOwnedOnDisk(fixture.jobId, fixture.store)).toBe(false);
+    expect(getSearchJob(fixture.jobId, fixture.store)?.status).toBe("cancelled");
+    expect(listJobDataEvidenceAttempts(fixture.jobId, fixture.store)).toEqual(attempts);
   });
 
   it("completes a truly exhausted active budget without starting a worker", async () => {
@@ -378,6 +478,37 @@ describe("P1-C1 process interruption lifecycle", () => {
     );
     const startSpy = vi.spyOn(api, "startStrategySearchJobApi");
 
+    const result = recoverOrphanSearchJobs(fixture.store);
+
+    expect(result.deadlineCompleted).toEqual([fixture.jobId]);
+    expect(result.resumed).toEqual([]);
+    expect(startSpy).not.toHaveBeenCalled();
+    expect(getSearchJob(fixture.jobId, fixture.store)?.status).toBe("completed");
+    expect(getSearchPlan(fixture.jobId, fixture.store)?.completionReason).toBe(
+      "DEADLINE_REACHED",
+    );
+  });
+
+  it("converges an interrupted job when deadline reason persisted before the completed job record", async () => {
+    vi.useFakeTimers();
+    const fixture = createProcessLossFixture({ activeMs: THREE_HOURS });
+    vi.stubEnv("REXTORA_ORPHAN_AUTO_RESUME_LIMIT", "2");
+    transitionJobToInterrupted(fixture.jobId, fixture.store);
+    const plan = getSearchPlan(fixture.jobId, fixture.store);
+    expect(plan).not.toBeNull();
+    saveSearchPlan(
+      fixture.jobId,
+      {
+        ...markPlanInterrupted(plan!, fixture.boundary, Date.now()),
+        completionReason: "DEADLINE_REACHED",
+      },
+      fixture.store,
+    );
+
+    const api = await import(
+      "@/src/lib/rextora/strategySearch/jobApiService"
+    );
+    const startSpy = vi.spyOn(api, "startStrategySearchJobApi");
     const result = recoverOrphanSearchJobs(fixture.store);
 
     expect(result.deadlineCompleted).toEqual([fixture.jobId]);

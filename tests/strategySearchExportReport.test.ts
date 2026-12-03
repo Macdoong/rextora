@@ -136,6 +136,13 @@ function summary(
           score: 1.4,
           passed: true,
         },
+        bestFinalRecommendableCandidate: {
+          candidateId: "c2",
+          iteration: 2,
+          paramsHash: "pass_a",
+          score: 1.4,
+          passed: true,
+        },
         topCandidates: [],
       },
     ],
@@ -216,7 +223,7 @@ function job(
           rows: [
             { labelKo: "심볼", valueKo: "BTCUSDT" },
             { labelKo: "타임프레임", valueKo: "15m" },
-            { labelKo: "시장 모드", valueKo: "추천 심볼" },
+            { labelKo: "시장 모드", valueKo: "기본 심볼 정책" },
           ],
         },
         {
@@ -342,6 +349,13 @@ describe("Strategy Search export / report", () => {
               score: 1.4,
               passed: true,
             },
+            bestFinalRecommendableCandidate: {
+              candidateId: "c2",
+              iteration: 2,
+              paramsHash: "pass_a",
+              score: 1.4,
+              passed: true,
+            },
             topCandidates: [],
           },
           {
@@ -362,6 +376,13 @@ describe("Strategy Search export / report", () => {
               score: 3.1,
               passed: true,
             },
+            bestFinalRecommendableCandidate: {
+              candidateId: "p2",
+              iteration: 4,
+              paramsHash: "pass_b",
+              score: 3.1,
+              passed: true,
+            },
             topCandidates: [],
           },
         ],
@@ -376,6 +397,78 @@ describe("Strategy Search export / report", () => {
     const src = read("components/rextora/strategySearch/searchJobExport.ts");
     expect(src).not.toContain("sort((a, b) =>");
     expect(src).toContain("rankingCompatibilityGroup");
+  });
+
+  it("uses only the strict final-pass reference as a customer recommendation", () => {
+    const gateOnly = buildSearchJobExport({
+      job: job("job_a"),
+      summary: summary({
+        rankingGroups: [
+          {
+            rankingCompatibilityGroup: GROUP_SAFE,
+            engineCostModel: GROUP_SAFE,
+            rankingEligible: true,
+            bestCandidate: null,
+            bestPassedCandidate: {
+              candidateId: "gate-only",
+              iteration: 2,
+              paramsHash: "gate-only-hash",
+              score: 0.9,
+              passed: true,
+            },
+            bestFinalRecommendableCandidate: null,
+            topCandidates: [],
+          },
+        ],
+      }),
+    });
+    expect(gateOnly.ok).toBe(true);
+    if (!gateOnly.ok) return;
+    expect(gateOnly.model.groups[0]?.recommended).toBeNull();
+
+    const finalPass = buildSearchJobExport({
+      job: job("job_a"),
+      summary: summary({
+        rankingGroups: [
+          {
+            rankingCompatibilityGroup: GROUP_SAFE,
+            engineCostModel: GROUP_SAFE,
+            rankingEligible: true,
+            bestCandidate: null,
+            bestPassedCandidate: {
+              candidateId: "gate-only",
+              iteration: 2,
+              paramsHash: "gate-only-hash",
+              score: 0.9,
+              passed: true,
+            },
+            bestFinalRecommendableCandidate: {
+              candidateId: "strict-final",
+              iteration: 5,
+              paramsHash: "strict-final-hash",
+              score: 0.7,
+              passed: true,
+            },
+            topCandidates: [],
+          },
+        ],
+        top10: [card({
+          iteration: 5,
+          candidateId: "strict-final",
+          readableName: "엄격 검증 통과 후보",
+          displayAlias: "엄격 검증 통과 후보",
+          score: 0.7,
+        })],
+      }),
+    });
+    expect(finalPass.ok).toBe(true);
+    if (!finalPass.ok) return;
+    expect(finalPass.model.groups[0]?.recommended).toMatchObject({
+      name: "엄격 검증 통과 후보",
+      scoreLabel: "0.70",
+      recommended: true,
+      status: "최종 추천",
+    });
   });
 
   it("J: cost/risk assumptions are included", () => {
@@ -419,7 +512,9 @@ describe("Strategy Search export / report", () => {
     const completion = read(
       "components/rextora/strategySearch/ResearchCompletionPanel.tsx",
     );
-    const results = read("components/rextora/results/ResultsWorkbench.tsx");
+    const results = read(
+      "components/rextora/results/CurrentResearchResultsPanel.tsx",
+    );
     expect(completion).toContain("ss-completion-actions--secondary");
     expect(completion).toContain("<SearchJobExportMenu");
     expect(

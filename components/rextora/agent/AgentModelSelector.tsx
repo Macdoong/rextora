@@ -2,6 +2,11 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { safeFetchJson } from "@/src/lib/rextora/client/safeFetchJson";
+import {
+  GEMINI_FALLBACK_STABLE,
+  OPENAI_RECOMMENDED_MODEL,
+} from "@/src/lib/rextora/agent/agentModelDefaults";
+import { settingsAiModelLifecycleNotice } from "@/src/lib/rextora/settings/settingsAiProviderPresentation";
 
 export type AgentProviderId = "openai" | "gemini";
 
@@ -18,6 +23,7 @@ interface ModelInfo {
 
 interface PublicSettings {
   reasoningActive: boolean;
+  toolPlanExecutionAvailable: boolean;
   emergencyDisabled: boolean;
   defaultProvider: AgentProviderId | null;
   openai: { configured: boolean; enabled: boolean; selectedModel: string | null };
@@ -58,6 +64,7 @@ function saveSessionSelection(selection: AgentProviderSelection | null): void {
 export function AgentModelSelector(props: {
   value: AgentProviderSelection | null;
   onChange: (next: AgentProviderSelection | null) => void;
+  onToolPlanExecutionAvailabilityChange?: (available: boolean) => void;
   disabled?: boolean;
 }) {
   const [settings, setSettings] = useState<PublicSettings | null>(null);
@@ -66,11 +73,17 @@ export function AgentModelSelector(props: {
   const [modelsLoading, setModelsLoading] = useState(false);
   const [warning, setWarning] = useState<string | null>(null);
   const onChangeRef = useRef(props.onChange);
+  const onAvailabilityChangeRef = useRef(props.onToolPlanExecutionAvailabilityChange);
   const valueRef = useRef(props.value);
   useEffect(() => {
     onChangeRef.current = props.onChange;
+    onAvailabilityChangeRef.current = props.onToolPlanExecutionAvailabilityChange;
     valueRef.current = props.value;
-  }, [props.onChange, props.value]);
+  }, [props.onChange, props.onToolPlanExecutionAvailabilityChange, props.value]);
+
+  useEffect(() => {
+    onAvailabilityChangeRef.current?.(settings?.toolPlanExecutionAvailable === true);
+  }, [settings]);
 
   const provider =
     props.value?.provider ??
@@ -109,6 +122,7 @@ export function AgentModelSelector(props: {
         );
         if (cancelled) return;
         if (!parsed.ok || parsed.data.error) {
+          onAvailabilityChangeRef.current?.(false);
           setWarning(
             parsed.ok
               ? (parsed.data.messageKo ?? "공급자 상태를 불러오지 못했습니다.")
@@ -118,6 +132,7 @@ export function AgentModelSelector(props: {
         }
         const data = parsed.data;
         setSettings(data);
+        onAvailabilityChangeRef.current?.(data.toolPlanExecutionAvailable === true);
 
         const session = loadSessionSelection();
         if (session) {
@@ -134,7 +149,7 @@ export function AgentModelSelector(props: {
           if (defaultProvider && !valueRef.current) {
             const model =
               data[defaultProvider].selectedModel ??
-              (defaultProvider === "openai" ? "gpt-5-mini" : "gemini-2.5-flash");
+              (defaultProvider === "openai" ? OPENAI_RECOMMENDED_MODEL : GEMINI_FALLBACK_STABLE);
             const next = { provider: defaultProvider, model };
             onChangeRef.current(next);
             saveSessionSelection(next);
@@ -143,10 +158,13 @@ export function AgentModelSelector(props: {
         }
       } catch {
         if (!cancelled) {
+          onAvailabilityChangeRef.current?.(false);
           setWarning("공급자 상태를 불러오지 못했습니다.");
         }
       } finally {
-        if (!cancelled) setLoading(false);
+        if (!cancelled) {
+          setLoading(false);
+        }
       }
     })();
     return () => {
@@ -166,7 +184,7 @@ export function AgentModelSelector(props: {
     if (!defaultProvider) return;
     const model =
       settings[defaultProvider].selectedModel ??
-      (defaultProvider === "openai" ? "gpt-5-mini" : "gemini-2.5-flash");
+      (defaultProvider === "openai" ? OPENAI_RECOMMENDED_MODEL : GEMINI_FALLBACK_STABLE);
     const next = { provider: defaultProvider, model };
     const timer = window.setTimeout(() => {
       onChangeRef.current(next);
@@ -211,6 +229,8 @@ export function AgentModelSelector(props: {
   }
 
   const selectedModel = props.value?.model ?? "";
+  const modelLifecycleNotice =
+    provider === "openai" ? settingsAiModelLifecycleNotice(selectedModel) : null;
 
   return (
     <div
@@ -231,7 +251,7 @@ export function AgentModelSelector(props: {
           const nextProvider = e.target.value as AgentProviderId;
           const fallbackModel =
             settings[nextProvider].selectedModel ??
-            (nextProvider === "openai" ? "gpt-5-mini" : "gemini-2.5-flash");
+            (nextProvider === "openai" ? OPENAI_RECOMMENDED_MODEL : GEMINI_FALLBACK_STABLE);
           const next = { provider: nextProvider, model: fallbackModel };
           props.onChange(next);
           saveSessionSelection(next);
@@ -276,6 +296,12 @@ export function AgentModelSelector(props: {
           ))
         )}
       </select>
+
+      {modelLifecycleNotice ? (
+        <span className="max-w-[16rem] text-[10px] text-amber-300" role="status" data-testid="agent-model-lifecycle-warning">
+          {modelLifecycleNotice}
+        </span>
+      ) : null}
 
       {warning ? (
         <span className="text-[10px] text-amber-300" title={warning}>

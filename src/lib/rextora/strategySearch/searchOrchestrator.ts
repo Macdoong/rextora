@@ -18,9 +18,9 @@ import {
   listSearchTrials,
   markSearchJobFailed,
   markSearchJobRunning,
+  patchSearchCheckpoint,
+  patchSearchJob,
   reopenSearchJobForNextSpace,
-  saveSearchJob,
-  updateSearchCheckpoint,
   type StrategySearchStoreOptions,
 } from "./jobStore";
 import {
@@ -54,6 +54,7 @@ import {
   markSpaceExhausted,
   mergeSeenHashes,
   replenishDeadlineBudget,
+  reconcileSearchPlanBudgetFromPersistedEvidence,
   saveSearchPlan,
   syncPlanTimingFields,
   updateCurrentFamilySpent,
@@ -72,6 +73,7 @@ import {
 } from "./jobRunner";
 import {
   analyzeCandidateWeaknesses,
+  resolveWeaknessAnalysisTrial,
   snapshotFromTrial,
 } from "./weaknessAnalysis";
 import {
@@ -125,6 +127,26 @@ function emitFamilyStartedEvent(
   );
 }
 
+/**
+ * A resumed runner may already be `running` when the persisted family budget
+ * is exhausted. Only a batch that transitioned to completed needs reopening;
+ * never attempt the invalid running → queued transition on resumed work.
+ */
+function reopenCompletedJobForNextFamily(
+  jobId: string,
+  store?: StrategySearchStoreOptions,
+): void {
+  const current = getSearchJob(jobId, store);
+  if (!current) throw new Error("strategy-search job disappeared before family handoff");
+  if (current.status === "completed") {
+    reopenSearchJobForNextSpace(jobId, store);
+    return;
+  }
+  if (current.status !== "running" && current.status !== "queued") {
+    throw new Error(`cannot continue family handoff from ${current.status}`);
+  }
+}
+
 function runtimeExceeded(plan: StrategySearchPlan): boolean {
   if (plan.maxRuntimeMs == null || plan.campaignStartedAtMs == null) {
     return false;
@@ -135,6 +157,15 @@ function runtimeExceeded(plan: StrategySearchPlan): boolean {
 
 function isDeadlineMode(plan: StrategySearchPlan): boolean {
   return plan.maxRuntimeMs != null;
+}
+
+function finalizeBudgetStopPlan(
+  plan: StrategySearchPlan,
+  reason: StrategySearchCompletionReason,
+): StrategySearchPlan {
+  const currentFamilyFinished = familyBudgetRemaining(plan) <= 0;
+  const finalized = currentFamilyFinished ? markSpaceCompleted(plan) : plan;
+  return { ...finalized, completionReason: reason };
 }
 
 /**
@@ -149,7 +180,7 @@ function tryReplenishOrStop(
   if (!isDeadlineMode(plan)) {
     return {
       kind: "stop",
-      plan: { ...plan, completionReason: "MAX_CANDIDATE_BUDGET" },
+      plan: finalizeBudgetStopPlan(plan, "MAX_CANDIDATE_BUDGET"),
       reason: "MAX_CANDIDATE_BUDGET",
     };
   }
@@ -162,10 +193,18 @@ function tryReplenishOrStop(
   }
   const replenished = replenishDeadlineBudget(plan);
   if (!replenished) {
+    const experimentCapReached =
+      Number.isInteger(plan.maxExperiments) &&
+      (plan.maxExperiments ?? 0) > 0 &&
+      (plan.uniqueEvaluatedCount >= plan.maxExperiments! ||
+        plan.candidateBudget >= plan.maxExperiments!);
+    const reason = experimentCapReached
+      ? "MAX_CANDIDATE_BUDGET"
+      : "HARD_SAFETY_LIMIT";
     return {
       kind: "stop",
-      plan: { ...plan, completionReason: "HARD_SAFETY_LIMIT" },
-      reason: "HARD_SAFETY_LIMIT",
+      plan: finalizeBudgetStopPlan(plan, reason),
+      reason,
     };
   }
   return { kind: "continue", plan: replenished };
@@ -328,17 +367,19 @@ export function applyStageConfig(
   const maxIterations = completed + batch;
 
   const ownedStageRanges = cloneSearchParameterRanges(stageRanges);
-  const nextJob = {
-    ...job,
-    config: {
-      ...job.config,
-      parameterRanges: ownedStageRanges,
-      maxIterations,
-    },
-    finishedAt: null,
-    failureMessage: null,
-  };
-  saveSearchJob(nextJob, store);
+  patchSearchJob(
+    jobId,
+    (current) => ({
+      config: {
+        ...current.config,
+        parameterRanges: ownedStageRanges,
+        maxIterations,
+      },
+      finishedAt: null,
+      failureMessage: null,
+    }),
+    store,
+  );
 
   const profile = getJobExecutionProfile(jobId, store);
   if (profile?.jitterConfig?.enabled) {
@@ -393,16 +434,14 @@ export function applyStageConfig(
         jobStatus: "queued",
       };
 
-  updateSearchCheckpoint(
+  return patchSearchCheckpoint(
     jobId,
-    {
-      ...job.checkpoint,
+    () => ({
       randomState: encodeRunnerCheckpointPayload(seeded),
       updatedAt: new Date().toISOString(),
-    },
+    }),
     store,
   );
-  return nextJob;
 }
 
 function syncPlanAfterRun(
@@ -459,10 +498,11 @@ function handoffToNextFamily(
   if (jobId && leaving) {
     try {
       working = recordGenerationForSpace(jobId, working, leaving, store);
-      leavingAdjustment = working.lastMutation;
-    } catch {
-      /* non-fatal — generation sidecar must not abort campaign */
+    } catch (error) {
+      restoreActiveStatusForGenerationFailure(jobId, store);
+      throw error;
     }
+    leavingAdjustment = working.lastMutation;
   }
   let next =
     mode === "exhausted"
@@ -546,17 +586,29 @@ function recordGenerationForSpace(
   const generationNumber = existing.length + 1;
   const trials = listSearchTrials(jobId, store);
   const leavingGroup = groupForSearchSpaceId(space.id);
-  const groupBest = reconstructGroupBestFromTrials(trials);
+  const executionProfile = getJobExecutionProfile(jobId, store);
+  const groupBest = reconstructGroupBestFromTrials(
+    trials,
+    executionProfile?.rankingObjective ?? "balanced_composite",
+    {
+      jitterRequired: executionProfile?.jitterConfig.enabled === true,
+      expectedCostStressScenarios: executionProfile?.costStressScenarios,
+    },
+  );
   const groupRow = leavingGroup
     ? groupBest.find((row) => row.rankingCompatibilityGroup === leavingGroup)
     : null;
-  const bestRef = groupRow?.bestPassedCandidate ?? null;
-  const bestTrial = bestRef
-    ? trials.find((t) => t.iteration === bestRef.iteration) ??
-      trials.find((t) => t.paramsHash === bestRef.paramsHash) ??
-      null
-    : null;
-  const bestHash = bestTrial?.paramsHash ?? null;
+  const bestTrial = resolveWeaknessAnalysisTrial(
+    trials,
+    groupRow?.bestPassedCandidate ?? null,
+    groupRow?.bestCandidate ?? null,
+  );
+  const bestPassedTrial = resolveWeaknessAnalysisTrial(
+    trials,
+    groupRow?.bestPassedCandidate ?? null,
+    null,
+  );
+  const bestHash = bestPassedTrial?.paramsHash ?? null;
   const nextSpace = plan.spaces[plan.currentSpaceIndex + 1];
   const analysis = analyzeCandidateWeaknesses(
     bestTrial
@@ -573,6 +625,8 @@ function recordGenerationForSpace(
           jitterResults: bestTrial.jitterResults as Array<
             Record<string, unknown>
           >,
+          researchEvaluationIdentity:
+            bestTrial.researchEvaluationIdentity ?? null,
         })
       : null,
     { nextFamilyLabelKo: nextSpace?.labelKo ?? null },
@@ -635,6 +689,21 @@ function recordGenerationForSpace(
 }
 
 /**
+ * A completed runner batch is only an intermediate state while the campaign
+ * orchestrator is still advancing. If the following generation write fails,
+ * restore the active lifecycle state so the execution registry can persist a
+ * sanitized ENGINE_ERROR instead of treating the batch as a final success.
+ */
+function restoreActiveStatusForGenerationFailure(
+  jobId: string,
+  store?: StrategySearchStoreOptions,
+): void {
+  if (getSearchJob(jobId, store)?.status !== "completed") return;
+  reopenSearchJobForNextSpace(jobId, store);
+  markSearchJobRunning(jobId, store);
+}
+
+/**
  * Record Final PASS candidates as search-qualified only.
  * Does NOT write to Strategy Management ??registration is explicit/user-driven.
  */
@@ -643,11 +712,35 @@ function recordQualifiedPasses(
   plan: StrategySearchPlan,
   store?: StrategySearchStoreOptions,
 ): StrategySearchPlan {
-  const beforeCount = plan.qualifiedHashes.length;
-  const trials = listSearchTrials(jobId, store).filter((t) => t.passed);
-  const qualified = new Set(nextQualified(plan, trials));
+  const job = getSearchJob(jobId, store);
+  if (!job) return plan;
+  const requiredWindows = job.config.evaluationWindows.filter((window) => window.requiredForPass);
+  const trials = listSearchTrials(jobId, store).filter((trial) => {
+    if (!trial.paramsHash || trial.paramsHash.startsWith("duplicate_exhausted_")) return false;
+    if (requiredWindows.length === 0 || job.config.symbols.length === 0) return false;
+    return job.config.symbols.every((symbol) => requiredWindows.every((window) => {
+      const row = (trial.windowResults ?? []).find(
+        (candidate) => candidate.symbol === symbol && candidate.windowId === window.id,
+      );
+      return !!row &&
+        typeof row.totalReturn === "number" && Number.isFinite(row.totalReturn) &&
+        typeof row.mdd === "number" && Number.isFinite(row.mdd) && row.mdd <= 0 &&
+        typeof row.trades === "number" && Number.isSafeInteger(row.trades) && row.trades >= 0 &&
+        typeof row.winRate === "number" && Number.isFinite(row.winRate) && row.winRate >= 0 && row.winRate <= 1 &&
+        typeof row.profitFactor === "number" && Number.isFinite(row.profitFactor) && row.profitFactor >= 0;
+    }));
+  });
+  const withRecoveredEvaluations = mergeSeenHashes(
+    plan,
+    trials.map((trial) => trial.paramsHash),
+  );
+  const beforeCount = withRecoveredEvaluations.qualifiedHashes.length;
+  const qualified = new Set(nextQualified(
+    withRecoveredEvaluations,
+    trials.filter((trial) => trial.passed),
+  ));
   const next: StrategySearchPlan = {
-    ...plan,
+    ...withRecoveredEvaluations,
     qualifiedHashes: [...qualified],
   };
   if (next.qualifiedHashes.length > beforeCount) {
@@ -753,6 +846,24 @@ async function runOrchestratedSearchJobInner(
     };
   }
 
+  const persistedJob = getSearchJob(jobId, store);
+  if (persistedJob) {
+    const runnerPayload = readRunnerPayloadFromCheckpoint(persistedJob.checkpoint);
+    const reconciledPlan = reconcileSearchPlanBudgetFromPersistedEvidence(plan, {
+      checkpointSeenHashes: runnerPayload?.seenHashes,
+      persistedTrials: listSearchTrials(jobId, store),
+    });
+    const budgetChanged =
+      reconciledPlan.candidateBudgetUsed !== plan.candidateBudgetUsed ||
+      reconciledPlan.uniqueEvaluatedCount !== plan.uniqueEvaluatedCount ||
+      reconciledPlan.spaces[reconciledPlan.currentSpaceIndex]?.budgetSpent !==
+        plan.spaces[plan.currentSpaceIndex]?.budgetSpent;
+    if (budgetChanged) {
+      plan = reconciledPlan;
+      saveSearchPlan(jobId, plan, store);
+    }
+  }
+
   if (plan.campaignStartedAtMs == null) {
     const now = Date.now();
     plan = syncPlanTimingFields(
@@ -837,7 +948,7 @@ async function runOrchestratedSearchJobInner(
             plan = { ...outcome.plan, spaces, completionReason: null };
             saveSearchPlan(jobId, plan, store);
             emitFamilyStartedEvent(jobId, plan, store);
-            reopenSearchJobForNextSpace(jobId, store);
+            reopenCompletedJobForNextFamily(jobId, store);
             applyStageConfig(jobId, plan, store);
             continue;
           }
@@ -861,7 +972,7 @@ async function runOrchestratedSearchJobInner(
       }
       plan = handed;
       saveSearchPlan(jobId, plan, store);
-      reopenSearchJobForNextSpace(jobId, store);
+      reopenCompletedJobForNextFamily(jobId, store);
       applyStageConfig(jobId, plan, store);
       continue;
     }
@@ -894,6 +1005,10 @@ async function runOrchestratedSearchJobInner(
     lastRun = await runSearchJob({
       ...input,
       baseParams: resolveStageBaseParams(plan),
+      deadlineAtMs:
+        plan.maxRuntimeMs == null
+          ? input.deadlineAtMs
+          : Date.now() + Math.max(0, plan.maxRuntimeMs - activeElapsedMs(plan)),
     });
 
     plan = syncPlanAfterRun(plan, lastRun);
@@ -926,6 +1041,14 @@ async function runOrchestratedSearchJobInner(
         plan,
         lastRun,
       };
+    }
+    if (lastRun.stopReason === "max_runtime") {
+      const reason: StrategySearchCompletionReason = isDeadlineMode(plan)
+        ? "DEADLINE_REACHED"
+        : "MAX_RUNTIME";
+      plan = { ...plan, completionReason: reason };
+      saveSearchPlan(jobId, plan, store);
+      return { jobId, finalStopReason: reason, plan, lastRun };
     }
 
     if (plan.qualifiedHashes.length >= plan.qualifiedTarget) {
@@ -979,7 +1102,7 @@ async function runOrchestratedSearchJobInner(
             plan = { ...outcome.plan, spaces, completionReason: null };
             saveSearchPlan(jobId, plan, store);
             emitFamilyStartedEvent(jobId, plan, store);
-            reopenSearchJobForNextSpace(jobId, store);
+            reopenCompletedJobForNextFamily(jobId, store);
             applyStageConfig(jobId, plan, store);
             continue;
           }
@@ -1003,7 +1126,7 @@ async function runOrchestratedSearchJobInner(
       }
       plan = handed;
       saveSearchPlan(jobId, plan, store);
-      reopenSearchJobForNextSpace(jobId, store);
+      reopenCompletedJobForNextFamily(jobId, store);
       applyStageConfig(jobId, plan, store);
       continue;
     }
@@ -1024,7 +1147,7 @@ async function runOrchestratedSearchJobInner(
               plan = { ...outcome.plan, spaces, completionReason: null };
               saveSearchPlan(jobId, plan, store);
               emitFamilyStartedEvent(jobId, plan, store);
-              reopenSearchJobForNextSpace(jobId, store);
+              reopenCompletedJobForNextFamily(jobId, store);
               applyStageConfig(jobId, plan, store);
               continue;
             }
@@ -1048,7 +1171,7 @@ async function runOrchestratedSearchJobInner(
         }
         plan = handed;
         saveSearchPlan(jobId, plan, store);
-        reopenSearchJobForNextSpace(jobId, store);
+        reopenCompletedJobForNextFamily(jobId, store);
         applyStageConfig(jobId, plan, store);
         continue;
       }
@@ -1072,12 +1195,13 @@ async function runOrchestratedSearchJobInner(
         if (space) {
           try {
             plan = recordGenerationForSpace(jobId, plan, space, store);
-          } catch {
-            /* non-fatal */
+          } catch (error) {
+            restoreActiveStatusForGenerationFailure(jobId, store);
+            throw error;
           }
         }
         saveSearchPlan(jobId, plan, store);
-        reopenSearchJobForNextSpace(jobId, store);
+        reopenCompletedJobForNextFamily(jobId, store);
         applyStageConfig(jobId, plan, store);
         continue;
       }

@@ -5,6 +5,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { createHash, randomUUID } from "node:crypto";
 import { RETIRED_SAFE_FILE_NAME } from "../strategy/retiredSafeBaseline";
 import { canReadStrategySearchResource, legacyOwnershipMarker } from "../auth/searchResourceAccess";
 import {
@@ -30,8 +31,10 @@ import {
   type SearchJobExecutionDeps,
 } from "./jobExecutionRegistry";
 import {
+  MAX_SEARCH_FAILURE_RETRIES,
   StrategySearchPersistenceError,
   createSearchJob,
+  ensureSearchJob,
   getSearchJob,
   getSearchTrial,
   listSearchJobs,
@@ -43,22 +46,39 @@ import {
   activeElapsedMs,
   computeExpectedCompletionAtMs,
   createEmptySearchPlan,
+  normalizeResearchObjectiveKo,
+  normalizeSearchResearchHypotheses,
   getSearchPlan,
   markPlanPaused,
   markPlanResumed,
   saveSearchPlan,
   type StrategySearchPlan,
+  type SearchSettingSourceSnapshot,
 } from "./searchPlan";
+import type { PaperResearchBasisSnapshot } from "./paperResearchBasis";
+import type { BacktestResearchBasisSnapshot } from "./backtestResearchBasis";
+import type { StrategyResearchBasisSnapshot } from "./strategyResearchBasis";
 import { resolveTerminationReason } from "./terminationReason";
+import {
+  SEARCH_FAMILY_LABELS_KO,
+  matchesSearchFamilyGatePassHypothesis,
+} from "../agent/v2/research/hypothesisOutcomeEvaluation";
 import {
   deriveCanonicalCounters,
   deriveErrorRateWarning,
 } from "./jobStatistics";
 import { SAFETY_BUDGET_CEILING } from "./searchPlan";
-import { buildSymbolSelectionEvidence } from "./symbolSelection";
+import {
+  buildSymbolSelectionEvidence,
+  isSymbolSelectionConsistentWithActualSymbols,
+} from "./symbolSelection";
 import { classifyEngineError } from "./engineErrorClassification";
 import { recoverMissingJobRecord } from "./jobRecordRecovery";
 import { resolveSpacesForDepth } from "./operatorProfiles";
+import {
+  buildSearchObjectiveSettingProvenance,
+  isSearchObjectiveProvenanceCurrent,
+} from "./searchObjectiveProvenance";
 import {
   getSearchSpaceById,
   rangesForSpace,
@@ -66,6 +86,8 @@ import {
 } from "./searchSpaces";
 import { listStrategies } from "../strategy/strategyStore";
 import { buildReadableStrategyIdentity } from "./readableStrategyName";
+import { getPersistedJitterPassStatus } from "./persistedJitterGate";
+import { getPersistedCostStressPassStatus } from "./persistedCostStressGate";
 import {
   STRATEGY_SEARCH_HISTORY_VISIBLE_DEFAULT,
   compareJobsNewestFirst,
@@ -75,8 +97,11 @@ import {
 import {
   executeResearchJobDeletion,
   ResearchJobDeletionError,
+  ResearchJobDeletionRequestError,
 } from "./deletionSafety";
+import { strategySearchRoot } from "../storage/runtimePaths";
 import {
+  getJobArchiveRecord,
   isJobArchived,
   listArchivedResearchJobs,
   listVisibleResearchJobs,
@@ -108,6 +133,7 @@ import { buildPersistedSearchSummary } from "./persistedSearchSummary";
 import { combinationLabelKo } from "./patternCombination";
 import {
   classifyPersistedTrial,
+  isVerifiedFinalPassTrial,
   reconstructGroupBestFromTrials,
   sortTrialsByChampA,
 } from "./researchEvaluationIdentity";
@@ -126,6 +152,8 @@ export type StrategySearchApiErrorCode =
   | "JOB_NOT_FOUND"
   | "INVALID_STATE"
   | "JOB_ALREADY_RUNNING"
+  | "EXECUTION_CAPACITY_REACHED"
+  | "PENDING_JOB_LIMIT_REACHED"
   | "CORRUPT_CHECKPOINT"
   | "UNSUPPORTED_CHECKPOINT_VERSION"
   | "PROTECTED_STRATEGY_VIOLATION"
@@ -232,6 +260,7 @@ export interface StrategySearchJobSummary {
   bestScore: number | null;
   bestCandidateHash: string | null;
   bestPassedCandidateHash: string | null;
+  bestFinalRecommendableCandidateHash?: string | null;
   /** Authoritative group ranking. Scalars above are compatibility-only. */
   rankingGroups?: Array<{
     rankingCompatibilityGroup:
@@ -245,6 +274,7 @@ export interface StrategySearchJobSummary {
     rankingEligible: true;
     bestCandidate: StrategySearchBestCandidateReference | null;
     bestPassedCandidate: StrategySearchBestCandidateReference | null;
+    bestFinalRecommendableCandidate?: StrategySearchBestCandidateReference | null;
     topCandidates: Array<{
       iteration: number;
       paramsHash: string;
@@ -270,6 +300,8 @@ export interface StrategySearchJobSummary {
     count: number;
   };
   failureMessage: string | null;
+  /** Explicit recoverable-failure retries already consumed by this job. */
+  failureRetryCount: number;
   /** Canonical termination reason — never blank when status=failed. */
   terminationReason?: string | null;
   executionActive: boolean;
@@ -305,6 +337,8 @@ export interface StrategySearchJobSummary {
   exhaustedSpaceCount?: number | null;
   completionReason?: string | null;
   candidateBudget?: number | null;
+  /** Configured hard total evaluation cap (not the replenishable allocation). */
+  maxExperiments?: number | null;
   promotionWarnings?: number | null;
   /**
    * Derived live error-rate warning (not persisted).
@@ -453,6 +487,7 @@ export type CompletedAnalysisContextApi =
   import("./completedAnalysisContext").CompletedAnalysisContextApi;
 
 export interface StrategySearchJobDetail extends StrategySearchJobSummary {
+  heldOutValidationReserved?: boolean;
   /** Customer-safe completed analysis context (completed jobs only). */
   completedAnalysisContext?: CompletedAnalysisContextApi | null;
   config: {
@@ -466,12 +501,21 @@ export interface StrategySearchJobDetail extends StrategySearchJobSummary {
     maxIterations: number | null;
     parameterRangeKeys: string[];
     evaluationWindowIds: string[];
+    /** Exact configured UTC evaluation ranges; IDs alone are not period identity. */
+    evaluationWindows: Array<{
+      id: string;
+      label: string;
+      fromOpenTime: number;
+      toOpenTime: number;
+      requiredForPass: boolean;
+    }>;
   };
   checkpoint: {
     completedIterations: number;
     nextIteration: number;
     bestCandidate: StrategySearchBestCandidateReference | null;
     bestPassedCandidate: StrategySearchBestCandidateReference | null;
+    bestFinalRecommendableCandidate: StrategySearchBestCandidateReference | null;
     updatedAt: string;
     hasRunnerPayload: boolean;
   };
@@ -481,6 +525,7 @@ export interface StrategySearchJobDetail extends StrategySearchJobSummary {
 export interface StrategySearchBestResultResponse {
   bestCandidate: StrategySearchBestCandidateReference | null;
   bestPassedCandidate: StrategySearchBestCandidateReference | null;
+  bestFinalRecommendableCandidate?: StrategySearchBestCandidateReference | null;
   rankingGroups?: StrategySearchJobSummary["rankingGroups"];
   unknownLegacy?: StrategySearchJobSummary["unknownLegacy"];
   rankingAuthority?: "rankingGroups" | "legacy_scalar";
@@ -515,17 +560,57 @@ function buildRankingReadModel(
   options?: StrategySearchStoreOptions,
   rankingTrialScan = true,
 ): Pick<StrategySearchJobSummary, "rankingGroups" | "unknownLegacy"> {
+  const expectedStressScenarios = getJobExecutionProfile(job.id, options)?.costStressScenarios;
+  const verifiedSearchPassRef = (
+    ref: StrategySearchBestCandidateReference | null | undefined,
+  ): StrategySearchBestCandidateReference | null => {
+    if (!ref || ref.passed !== true) return null;
+    const trial = getSearchTrial(job.id, ref.iteration, options);
+    if (!trial || trial.passed !== true || trial.paramsHash !== ref.paramsHash) return null;
+    return { ...ref, passed: true };
+  };
+  const verifiedFinalPassRef = (
+    ref: StrategySearchBestCandidateReference | null | undefined,
+  ): StrategySearchBestCandidateReference | null => {
+    if (!ref || ref.passed !== true) return null;
+    const trial = getSearchTrial(job.id, ref.iteration, options);
+    if (!trial || trial.passed !== true || trial.paramsHash !== ref.paramsHash) return null;
+    if (getPersistedCostStressPassStatus({
+      rows: trial.costStressResults,
+      expectedScenarios: expectedStressScenarios,
+    }) !== true) {
+      return null;
+    }
+    if (
+      job.config.jitter?.enabled !== false &&
+      getPersistedJitterPassStatus(trial) !== true
+    ) return null;
+    return { ...ref, passed: true };
+  };
   const checkpointGroups = job.checkpoint.bestByCompatibilityGroup;
   if (checkpointGroups?.length) {
+    const reconstructedGroups = rankingTrialScan
+      ? reconstructGroupBestFromTrials(
+          listSearchTrials(job.id, options),
+          getJobExecutionProfile(job.id, options)?.rankingObjective ?? "balanced_composite",
+          {
+            jitterRequired: job.config.jitter?.enabled !== false,
+            expectedCostStressScenarios: expectedStressScenarios,
+          },
+        )
+      : [];
     return {
       rankingGroups: checkpointGroups.map((row) => ({
         rankingCompatibilityGroup: row.rankingCompatibilityGroup,
         engineCostModel: row.rankingCompatibilityGroup,
         rankingEligible: true as const,
         bestCandidate: row.bestCandidate ? { ...row.bestCandidate } : null,
-        bestPassedCandidate: row.bestPassedCandidate
-          ? { ...row.bestPassedCandidate }
-          : null,
+        bestPassedCandidate: verifiedSearchPassRef(row.bestPassedCandidate),
+        bestFinalRecommendableCandidate:
+          verifiedFinalPassRef(row.bestFinalRecommendableCandidate) ??
+          reconstructedGroups.find(
+            (candidate) => candidate.rankingCompatibilityGroup === row.rankingCompatibilityGroup,
+          )?.bestFinalRecommendableCandidate ?? null,
         topCandidates: [],
       })),
       unknownLegacy: {
@@ -550,16 +635,22 @@ function buildRankingReadModel(
     };
   }
   const trials = listSearchTrials(job.id, options);
-  const groups = reconstructGroupBestFromTrials(trials);
+  const groups = reconstructGroupBestFromTrials(
+    trials,
+    getJobExecutionProfile(job.id, options)?.rankingObjective ?? "balanced_composite",
+    {
+      jitterRequired: job.config.jitter?.enabled !== false,
+      expectedCostStressScenarios: expectedStressScenarios,
+    },
+  );
   return {
     rankingGroups: groups.map((row) => ({
       rankingCompatibilityGroup: row.rankingCompatibilityGroup,
       engineCostModel: row.rankingCompatibilityGroup,
       rankingEligible: true as const,
       bestCandidate: row.bestCandidate ? { ...row.bestCandidate } : null,
-      bestPassedCandidate: row.bestPassedCandidate
-        ? { ...row.bestPassedCandidate }
-        : null,
+      bestPassedCandidate: verifiedSearchPassRef(row.bestPassedCandidate),
+      bestFinalRecommendableCandidate: verifiedFinalPassRef(row.bestFinalRecommendableCandidate),
       topCandidates: sortTrialsByChampA(
         trials.filter((trial) => {
           const classified = classifyPersistedTrial(trial);
@@ -594,6 +685,135 @@ function buildRankingReadModel(
 const DEFAULT_TRIAL_LIMIT = 50;
 const MAX_TRIAL_LIMIT = 200;
 
+interface SearchCreationIdempotencyRecord {
+  schemaVersion: 1;
+  keyHash: string;
+  requestHash: string;
+  jobId: string;
+}
+
+function stableSerialize(value: unknown): string {
+  if (Array.isArray(value)) {
+    return `[${value.map(stableSerialize).join(",")}]`;
+  }
+  if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    return `{${Object.keys(record).sort().map((key) => `${JSON.stringify(key)}:${stableSerialize(record[key])}`).join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}
+
+function digest(value: string): string {
+  return createHash("sha256").update(value).digest("hex");
+}
+
+function deterministicJobIdFromDigest(hex: string): string {
+  const uuid = hex.slice(0, 32);
+  return `search_${uuid.slice(0, 8)}-${uuid.slice(8, 12)}-${uuid.slice(12, 16)}-${uuid.slice(16, 20)}-${uuid.slice(20, 32)}`;
+}
+
+/**
+ * Reserve one stable Search identity for an owner-scoped tool approval.
+ * The small sidecar is written before the job record so a retry after process
+ * loss can recreate/reconcile the same job, while a changed request using the
+ * same key fails closed.
+ */
+function reserveSearchCreationIdentity(input: {
+  rootDir: string;
+  ownerUserId: string | null;
+  idempotencyKey: string;
+  request: unknown;
+}): string {
+  const owner = input.ownerUserId?.trim() || null;
+  const keyHash = digest(stableSerialize([owner, input.idempotencyKey]));
+  const requestHash = digest(stableSerialize({ owner, request: input.request }));
+  const jobId = deterministicJobIdFromDigest(keyHash);
+  const directory = path.join(input.rootDir, "agent-search-idempotency");
+  const file = path.join(directory, `${keyHash}.json`);
+  fs.mkdirSync(directory, { recursive: true });
+
+  const verifyExisting = (): string => {
+    let record: SearchCreationIdempotencyRecord;
+    try {
+      record = JSON.parse(fs.readFileSync(file, "utf8")) as SearchCreationIdempotencyRecord;
+    } catch {
+      throw new StrategySearchApiError(
+        "INTERNAL_EXECUTION_FAILURE",
+        "Search 요청의 멱등성 기록을 확인할 수 없습니다. 중복 실행을 막기 위해 요청을 중단했습니다.",
+        500,
+      );
+    }
+    if (
+      record.schemaVersion !== 1 ||
+      record.keyHash !== keyHash ||
+      record.jobId !== jobId ||
+      record.requestHash !== requestHash
+    ) {
+      throw new StrategySearchApiError(
+        "INVALID_REQUEST",
+        "같은 Search 승인 키에 다른 요청이 연결되어 실행을 중단했습니다.",
+        409,
+      );
+    }
+    return record.jobId;
+  };
+
+  if (fs.existsSync(file)) return verifyExisting();
+  const record: SearchCreationIdempotencyRecord = {
+    schemaVersion: 1,
+    keyHash,
+    requestHash,
+    jobId,
+  };
+  let fd: number | null = null;
+  try {
+    fd = fs.openSync(file, "wx", 0o600);
+    fs.writeFileSync(fd, JSON.stringify(record), "utf8");
+    fs.fsyncSync(fd);
+    fs.closeSync(fd);
+    fd = null;
+    return jobId;
+  } catch (error) {
+    if (fd !== null) fs.closeSync(fd);
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+      return verifyExisting();
+    }
+    throw error;
+  }
+}
+
+function removeUncreatedSearchReservation(input: {
+  rootDir: string;
+  ownerUserId: string | null;
+  idempotencyKey: string;
+}): void {
+  const owner = input.ownerUserId?.trim() || null;
+  const keyHash = digest(stableSerialize([owner, input.idempotencyKey]));
+  const jobId = deterministicJobIdFromDigest(keyHash);
+  try {
+    if (getSearchJob(jobId, { rootDir: input.rootDir })) return;
+  } catch {
+    // Preserve the reservation if the corresponding job record is ambiguous.
+    return;
+  }
+  const file = path.join(input.rootDir, "agent-search-idempotency", `${keyHash}.json`);
+  if (!fs.existsSync(file)) return;
+  try {
+    const record = JSON.parse(fs.readFileSync(file, "utf8")) as SearchCreationIdempotencyRecord;
+    if (
+      record.schemaVersion === 1 &&
+      record.keyHash === keyHash &&
+      record.jobId === jobId &&
+      typeof record.requestHash === "string" &&
+      /^[a-f0-9]{64}$/i.test(record.requestHash)
+    ) {
+      fs.unlinkSync(file);
+    }
+  } catch {
+    // Preserve ambiguous reservation evidence; only verified records are removed.
+  }
+}
+
 /** Test-only default store root so route handlers can use temp dirs. */
 let defaultStoreOptionsForTests: StrategySearchStoreOptions | null = null;
 
@@ -606,14 +826,121 @@ export function setStrategySearchApiStoreOptionsForTests(
 function resolveStore(
   options?: StrategySearchStoreOptions,
 ): StrategySearchStoreOptions | undefined {
-  return options ?? defaultStoreOptionsForTests ?? undefined;
+  if (!defaultStoreOptionsForTests) return options;
+  return { ...defaultStoreOptionsForTests, ...options };
 }
 
 export function getSearchJobForApi(
   jobId: string,
   options?: StrategySearchStoreOptions,
 ): StrategySearchJob | null {
-  return getSearchJob(jobId, resolveStore(options));
+  try {
+    return getSearchJob(jobId, resolveStore(options));
+  } catch (err) {
+    if (err instanceof StrategySearchPersistenceError && err.code === "CORRUPTED") {
+      throw new StrategySearchApiError(
+        "JOB_NOT_FOUND",
+        "strategy-search job not found",
+        404,
+      );
+    }
+    mapCaught(err);
+  }
+}
+
+/**
+ * Read-only reconciliation for an approved Search-create tool whose durable
+ * tool receipt is still in flight. It resolves the owner/key-bound sidecar
+ * identity and returns only an already-persisted job; it never creates or
+ * resumes a Search job.
+ */
+export function findSearchJobByCreationIdempotencyKey(input: {
+  ownerUserId: string;
+  idempotencyKey: string;
+}, options?: StrategySearchStoreOptions): StrategySearchJobDetail | null {
+  const ownerUserId = input.ownerUserId.trim();
+  const idempotencyKey = input.idempotencyKey.trim();
+  if (!ownerUserId || !idempotencyKey) return null;
+
+  const store = resolveStore(options);
+  const keyHash = digest(stableSerialize([ownerUserId, idempotencyKey]));
+  const rootDir = path.resolve(store?.rootDir ?? strategySearchRoot());
+  const file = path.join(rootDir, "agent-search-idempotency", `${keyHash}.json`);
+  if (!fs.existsSync(file)) return null;
+
+  let record: SearchCreationIdempotencyRecord;
+  try {
+    record = JSON.parse(fs.readFileSync(file, "utf8")) as SearchCreationIdempotencyRecord;
+  } catch {
+    throw new StrategySearchApiError(
+      "INTERNAL_EXECUTION_FAILURE",
+      "Search 요청의 멱등성 기록을 확인할 수 없습니다. 중복 실행을 막기 위해 복구를 중단했습니다.",
+      500,
+    );
+  }
+  const expectedJobId = deterministicJobIdFromDigest(keyHash);
+  if (
+    !record ||
+    typeof record !== "object" ||
+    record.schemaVersion !== 1 ||
+    record.keyHash !== keyHash ||
+    record.jobId !== expectedJobId ||
+    typeof record.requestHash !== "string" ||
+    !/^[a-f0-9]{64}$/i.test(record.requestHash)
+  ) {
+    throw new StrategySearchApiError(
+      "INTERNAL_EXECUTION_FAILURE",
+      "Search 요청의 멱등성 기록이 유효하지 않습니다. 중복 실행을 막기 위해 복구를 중단했습니다.",
+      500,
+    );
+  }
+
+  const job = getSearchJob(expectedJobId, store);
+  if (!job || job.ownerUserId?.trim() !== ownerUserId) return null;
+  return getStrategySearchJobApi(expectedJobId, store);
+}
+
+/**
+ * Check whether the exact owner/key reservation exists before allowing the
+ * approved create tool's in-flight recovery callback to replay its request.
+ * A missing reservation is not enough evidence to distinguish an active
+ * handler from a lost process, so callers must remain fail-closed in that case.
+ */
+export function hasSearchCreationReservation(input: {
+  ownerUserId: string;
+  idempotencyKey: string;
+}, options?: StrategySearchStoreOptions): boolean {
+  const ownerUserId = input.ownerUserId.trim();
+  const idempotencyKey = input.idempotencyKey.trim();
+  if (!ownerUserId || !idempotencyKey) return false;
+  const store = resolveStore(options);
+  const keyHash = digest(stableSerialize([ownerUserId, idempotencyKey]));
+  const expectedJobId = deterministicJobIdFromDigest(keyHash);
+  const rootDir = path.resolve(store?.rootDir ?? strategySearchRoot());
+  const file = path.join(rootDir, "agent-search-idempotency", `${keyHash}.json`);
+  if (!fs.existsSync(file)) return false;
+  let record: SearchCreationIdempotencyRecord;
+  try {
+    record = JSON.parse(fs.readFileSync(file, "utf8")) as SearchCreationIdempotencyRecord;
+  } catch {
+    throw new StrategySearchApiError(
+      "INTERNAL_EXECUTION_FAILURE",
+      "Search 요청의 멱등성 기록을 확인할 수 없습니다. 중복 실행을 막기 위해 복구를 중단했습니다.",
+      500,
+    );
+  }
+  if (
+    !record || typeof record !== "object" || record.schemaVersion !== 1 ||
+    record.keyHash !== keyHash || record.jobId !== expectedJobId ||
+    typeof record.requestHash !== "string" || !/^[a-f0-9]{64}$/i.test(record.requestHash)
+  ) {
+    throw new StrategySearchApiError(
+      "INTERNAL_EXECUTION_FAILURE",
+      "Search 요청의 멱등성 기록이 유효하지 않습니다. 중복 실행을 막기 위해 복구를 중단했습니다.",
+      500,
+    );
+  }
+  return true;
 }
 
 function mapCaught(err: unknown): never {
@@ -627,6 +954,13 @@ function mapCaught(err: unknown): never {
     );
   }
   if (err instanceof StrategySearchExecutionRegistryError) {
+    if (err.code === "CAPACITY_REACHED") {
+      throw new StrategySearchApiError(
+        "EXECUTION_CAPACITY_REACHED",
+        "현재 탐색 실행이 최대 동시 실행 수에 도달했습니다. 이 작업은 시작되지 않았습니다. 현재 상태를 확인한 뒤 잠시 후 다시 시도해 주세요.",
+        429,
+      );
+    }
     if (err.code === "ALREADY_RUNNING" || err.code === "ALREADY_OWNED") {
       throw new StrategySearchApiError(
         "JOB_ALREADY_RUNNING",
@@ -674,6 +1008,13 @@ function mapCaught(err: unknown): never {
     }
     if (err.code === "CORRUPTED") {
       throw new StrategySearchApiError("CORRUPT_CHECKPOINT", err.message, 409);
+    }
+    if (err.code === "OWNER_PENDING_LIMIT") {
+      throw new StrategySearchApiError(
+        "PENDING_JOB_LIMIT_REACHED",
+        "대기 중인 탐색 작업이 계정 한도에 도달했습니다. 기존 작업을 마치거나 취소한 뒤 다시 시도해 주세요.",
+        429,
+      );
     }
   }
   throw new StrategySearchApiError(
@@ -732,15 +1073,18 @@ function progressRatio(
 ): number | null {
   const plan = getSearchPlan(job.id, options);
   if (plan?.maxRuntimeMs != null && plan.maxRuntimeMs > 0) {
-    if (job.status === "completed") return 1;
     const terminal =
+      job.status === "completed" ||
       job.status === "cancelled" ||
       job.status === "failed";
     const elapsed = terminal
-      ? Math.max(0, plan.elapsedMs ?? 0)
+      ? plan.elapsedMs
       : plan.campaignStartedAtMs != null
         ? activeElapsedMs(plan)
-        : Math.max(0, plan.elapsedMs ?? 0);
+        : plan.elapsedMs;
+    if (typeof elapsed !== "number" || !Number.isFinite(elapsed) || elapsed < 0) {
+      return null;
+    }
     return Math.min(1, Math.max(0, elapsed / plan.maxRuntimeMs));
   }
   return null;
@@ -779,6 +1123,14 @@ function summarizeJob(
   }
 
   const plan = getSearchPlan(job.id, options);
+  const multiMarket = job.config.symbols.length > 1;
+  const persistedSymbolSelection = plan?.symbolSelection ?? null;
+  const symbolSelection = isSymbolSelectionConsistentWithActualSymbols(
+    persistedSymbolSelection,
+    job.config.symbols,
+  )
+    ? persistedSymbolSelection
+    : null;
   const completedAnalysisContext = buildCompletedAnalysisContextApi(
     job,
     plan,
@@ -793,11 +1145,19 @@ function summarizeJob(
   }
 
   const activeSpace = plan?.spaces[plan.currentSpaceIndex] ?? null;
+  const rankingReadModel = buildRankingReadModel(job, options, rankingTrialScan);
+  const verifiedBestPassedRef =
+    rankingReadModel.rankingGroups
+      ?.map((group) => group.bestPassedCandidate)
+      .find((ref) => ref != null) ?? null;
+  const verifiedBestFinalRecommendableRef =
+    rankingReadModel.rankingGroups
+      ?.map((group) => group.bestFinalRecommendableCandidate)
+      .find((ref) => ref != null) ?? null;
   let bestReturn: number | null = null;
   let currentBestSummary: string | null = null;
-  const bestRef =
-    job.checkpoint.bestPassedCandidate ?? job.checkpoint.bestCandidate;
-  if (bestRef) {
+  const bestRef = verifiedBestPassedRef ?? job.checkpoint.bestCandidate;
+  if (bestRef && !multiMarket) {
     try {
       const trial = getSearchTrial(job.id, bestRef.iteration, options);
       const primary = trial?.windowResults?.[0];
@@ -879,16 +1239,18 @@ function summarizeJob(
     statistics,
     bestScore: job.checkpoint.bestCandidate?.score ?? null,
     bestCandidateHash: job.checkpoint.bestCandidate?.paramsHash ?? null,
-    bestPassedCandidateHash:
-      job.checkpoint.bestPassedCandidate?.paramsHash ?? null,
-    ...buildRankingReadModel(job, options, rankingTrialScan),
+    bestPassedCandidateHash: verifiedBestPassedRef?.paramsHash ?? null,
+    bestFinalRecommendableCandidateHash:
+      verifiedBestFinalRecommendableRef?.paramsHash ?? null,
+    ...rankingReadModel,
     failureMessage: job.failureMessage,
+    failureRetryCount: job.failureRetryCount ?? 0,
     terminationReason: resolveTerminationReason({
       status: job.status,
       completionReason: plan?.completionReason ?? null,
       failureMessage: job.failureMessage,
     }),
-    executionActive: isSearchJobExecutionActive(job.id),
+    executionActive: isSearchJobExecutionActive(job.id, options),
     searchVersion: job.config.searchVersion,
     symbols: [...job.config.symbols],
     timeframe: job.config.timeframe,
@@ -914,6 +1276,7 @@ function summarizeJob(
     exhaustedSpaceCount: plan?.exhaustedSpaceCount ?? null,
     completionReason: plan?.completionReason ?? null,
     candidateBudget: plan?.candidateBudget ?? job.config.maxIterations,
+    maxExperiments: plan?.maxExperiments ?? SAFETY_BUDGET_CEILING,
     promotionWarnings:
       plan?.promotions.filter((p) => p.status === "failed").length ?? null,
     currentSearchFamily: (() => {
@@ -1006,9 +1369,11 @@ function summarizeJob(
     candidateBudgetUsed: plan?.candidateBudgetUsed ?? null,
     // Time-based progress for deadline jobs; never present budget as completion %.
     overallProgressPct: (() => {
-      if (job.status === "completed") return 100;
       if (plan?.maxRuntimeMs != null && plan.maxRuntimeMs > 0) {
-        const elapsed = elapsedMs ?? 0;
+        if (typeof elapsedMs !== "number" || !Number.isFinite(elapsedMs) || elapsedMs < 0) {
+          return null;
+        }
+        const elapsed = elapsedMs;
         return Math.min(
           100,
           Math.round((elapsed / plan.maxRuntimeMs) * 100),
@@ -1064,6 +1429,7 @@ function summarizeJob(
     retryable: (() => {
       if (job.status === "paused" || job.status === "interrupted") return true;
       if (job.status !== "failed") return false;
+      if ((job.failureRetryCount ?? 0) >= MAX_SEARCH_FAILURE_RETRIES) return false;
       const msg = (job.failureMessage ?? "").toLowerCase();
       // Proven recoverable generation failures (OUT_OF_RANGE after mutation).
       if (
@@ -1092,8 +1458,21 @@ function summarizeJob(
       return done?.labelKo ?? done?.id ?? null;
     })(),
     terminationDetail: job.failureMessage,
-    symbolSelection: plan?.symbolSelection ?? null,
+    symbolSelection,
     currentBestRisk: (() => {
+      if (multiMarket) {
+        return {
+          netReturn: null,
+          maxDrawdown: null,
+          tradeCount: null,
+          totalCost: null,
+          profitFactor: null,
+          robustnessStatus: "시장별 결과 검토 필요",
+          overfittingRisk: "시장별 검토 필요",
+          eligibilityStatus: "시장별 결과 검토 필요",
+          recommendable: false,
+        };
+      }
       if (!bestRef) {
         return {
           netReturn: null,
@@ -1118,23 +1497,32 @@ function summarizeJob(
               totalCost?: number;
             }
           | undefined;
-        const stressOk =
-          (trial?.costStressResults?.length ?? 0) > 0 &&
-          (trial?.costStressResults ?? []).every((r) => r.passed);
-        const jitterOk =
-          (trial?.jitterResults?.length ?? 0) === 0
-            ? null
-            : (trial?.jitterResults ?? []).every((r) => r.passed);
-        const hasRisk =
-          primary != null &&
-          typeof primary.mdd === "number" &&
-          typeof primary.trades === "number";
-        const recommendable = bestRef.passed === true && hasRisk && stressOk;
+        const stressStatus = getPersistedCostStressPassStatus({
+          rows: trial?.costStressResults,
+          expectedScenarios: getJobExecutionProfile(job.id, options)?.costStressScenarios,
+        });
+        const stressOk = stressStatus === true;
+        const jitterOk = trial ? getPersistedJitterPassStatus(trial) : null;
+        const jitterEvidenceSatisfied =
+          job.config.jitter?.enabled === true
+            ? jitterOk === true
+            : jitterOk !== false;
+        const validMdd =
+          typeof primary?.mdd === "number" &&
+          Number.isFinite(primary.mdd) &&
+          primary.mdd <= 0;
+        const validTradeCount =
+          typeof primary?.trades === "number" &&
+          Number.isSafeInteger(primary.trades) &&
+          primary.trades >= 0;
+        const hasRisk = validMdd && validTradeCount;
+        const recommendable =
+          bestRef.passed === true && hasRisk && stressOk && jitterEvidenceSatisfied;
         return {
           netReturn:
             typeof primary?.totalReturn === "number" ? primary.totalReturn : null,
-          maxDrawdown: typeof primary?.mdd === "number" ? primary.mdd : null,
-          tradeCount: typeof primary?.trades === "number" ? primary.trades : null,
+          maxDrawdown: validMdd ? primary!.mdd! : null,
+          tradeCount: validTradeCount ? primary!.trades! : null,
           totalCost:
             typeof primary?.totalCost === "number" ? primary.totalCost : null,
           profitFactor:
@@ -1143,9 +1531,17 @@ function summarizeJob(
               : null,
           robustnessStatus: !hasRisk
             ? "검증 대기"
-            : stressOk
-              ? "거래 안정성 통과"
-              : "거래 안정성 미통과",
+            : stressStatus === false
+              ? "비용 스트레스 미통과"
+              : stressStatus === null
+                ? "비용 스트레스 검증 대기"
+              : jitterOk === false
+                ? "파라미터 민감도 미통과"
+                : job.config.jitter?.enabled === true && jitterOk !== true
+                  ? "파라미터 민감도 검증 대기"
+                  : jitterOk === true
+                    ? "비용·파라미터 민감도 통과"
+                    : "비용 스트레스 통과",
           overfittingRisk:
             jitterOk == null
               ? "검증 대기"
@@ -1170,6 +1566,7 @@ function summarizeJob(
       }
     })(),
     liveTop10: (() => {
+      if (multiMarket) return null;
       const snap = getResearchTop10(job.id, options);
       if (!snap) return null;
       // Hard jobId boundary: never surface another Research Job's shortlist.
@@ -1258,6 +1655,14 @@ function detailJob(
   options?: StrategySearchStoreOptions,
 ): StrategySearchJobDetail {
   const summary = summarizeJob(job, options);
+  const verifiedBestPassedCandidate =
+    summary.rankingGroups
+      ?.map((group) => group.bestPassedCandidate)
+      .find((ref) => ref != null) ?? null;
+  const verifiedBestFinalRecommendableCandidate =
+    summary.rankingGroups
+      ?.map((group) => group.bestFinalRecommendableCandidate)
+      .find((ref) => ref != null) ?? null;
   const plan = getSearchPlan(job.id, options);
   let hasRunnerPayload = false;
   try {
@@ -1267,6 +1672,8 @@ function detailJob(
   }
   return {
     ...summary,
+    heldOutValidationReserved:
+      getJobExecutionProfile(job.id, options)?.heldOutValidationReservation != null,
     completedAnalysisContext: buildCompletedAnalysisContextApi(job, plan, options),
     config: {
       searchVersion: job.config.searchVersion,
@@ -1279,6 +1686,13 @@ function detailJob(
       maxIterations: job.config.maxIterations,
       parameterRangeKeys: job.config.parameterRanges.map((r) => r.key),
       evaluationWindowIds: job.config.evaluationWindows.map((w) => w.id),
+      evaluationWindows: job.config.evaluationWindows.map((window) => ({
+        id: window.id,
+        label: window.label,
+        fromOpenTime: window.fromOpenTime,
+        toOpenTime: window.toOpenTime,
+        requiredForPass: window.requiredForPass !== false,
+      })),
     },
     checkpoint: {
       completedIterations: job.checkpoint.completedIterations,
@@ -1286,9 +1700,8 @@ function detailJob(
       bestCandidate: job.checkpoint.bestCandidate
         ? { ...job.checkpoint.bestCandidate }
         : null,
-      bestPassedCandidate: job.checkpoint.bestPassedCandidate
-        ? { ...job.checkpoint.bestPassedCandidate }
-        : null,
+      bestPassedCandidate: verifiedBestPassedCandidate,
+      bestFinalRecommendableCandidate: verifiedBestFinalRecommendableCandidate,
       updatedAt: job.checkpoint.updatedAt,
       hasRunnerPayload,
     },
@@ -1298,12 +1711,25 @@ function detailJob(
 
 export function createStrategySearchJobApi(
   body: unknown,
-  options?: StrategySearchStoreOptions & { ownerUserId?: string | null },
+  options?: StrategySearchStoreOptions & {
+    ownerUserId?: string | null;
+    researchObjectiveKo?: string | null;
+    settingSourceSnapshot?: SearchSettingSourceSnapshot[];
+    researchHypotheses?: unknown;
+    paperResearchBasis?: PaperResearchBasisSnapshot | null;
+    backtestResearchBasis?: BacktestResearchBasisSnapshot | null;
+    strategyResearchBasis?: StrategyResearchBasisSnapshot | null;
+    idempotencyKey?: string | null;
+  },
 ): StrategySearchJobDetail {
+  const store = resolveStore(options);
+  const ownerUserId = options?.ownerUserId ?? null;
+  let idempotencyKey: string | null = null;
+  let reservedJobId: string | null = null;
   try {
-    const store = resolveStore(options);
     const validated = validateCreateSearchJobBody(body);
     let config = validated.config;
+    let effectivePlanSpaceIds: string[] = [];
     if (validated.operatorPlan) {
       const depthSpaces = resolveSpacesForDepth(validated.operatorPlan.depthProfile);
       let effectiveSpaces = resolveSelectedSearchSpaces(
@@ -1326,6 +1752,7 @@ export function createStrategySearchJobApi(
           effectiveSpaces = [entrySpace];
         }
       }
+      effectivePlanSpaceIds = effectiveSpaces.map((space) => space.id);
       const first = effectiveSpaces[0];
       if (first) {
         const spaceDef = getSearchSpaceById(first.id);
@@ -1341,10 +1768,96 @@ export function createStrategySearchJobApi(
         }
       }
     }
-    const job = createSearchJob(config, {
-      ...store,
-      ownerUserId: options?.ownerUserId ?? null,
-    });
+    const normalizedResearchHypotheses = normalizeSearchResearchHypotheses(
+      options?.researchHypotheses,
+      effectivePlanSpaceIds,
+    );
+    const suppliedResearchHypotheses = options?.researchHypotheses != null &&
+      (!Array.isArray(options.researchHypotheses) || options.researchHypotheses.length > 0);
+    if (suppliedResearchHypotheses && !normalizedResearchHypotheses) {
+      throw new StrategySearchApiError(
+        "INVALID_REQUEST",
+        "AI 연구 가설이 현재 탐색 패밀리에 안전하게 연결되지 않았습니다.",
+        400,
+      );
+    }
+    if (normalizedResearchHypotheses?.some((hypothesis) => {
+      const patternSpaceId = hypothesis.patternSpaceId;
+      // Unmapped proposals remain explicitly untested and receive no outcome
+      // attribution. Once mapped to an executable Search family, however, the
+      // claim and prediction must match the exact persisted gate-count rule.
+      if (!patternSpaceId) return false;
+      const patternSpaceLabelKo = patternSpaceId
+        ? SEARCH_FAMILY_LABELS_KO[patternSpaceId]
+        : null;
+      return !patternSpaceLabelKo ||
+        !matchesSearchFamilyGatePassHypothesis({
+          patternSpaceLabelKo,
+          hypothesisKo: hypothesis.hypothesisKo,
+          testablePredictionKo: hypothesis.testablePredictionKo,
+          falsificationCriteriaKo: hypothesis.falsificationCriteriaKo,
+        });
+    })) {
+      throw new StrategySearchApiError(
+        "INVALID_REQUEST",
+        "AI 연구 가설은 저장된 탐색 결과로 판정할 수 있는 정확한 내부 게이트 가설이어야 합니다.",
+        400,
+      );
+    }
+    idempotencyKey = options?.idempotencyKey?.trim() || null;
+    if (idempotencyKey && idempotencyKey.length > 256) {
+      throw new StrategySearchApiError(
+        "INVALID_REQUEST",
+        "Search 멱등성 키가 허용 길이를 초과했습니다.",
+        400,
+      );
+    }
+    reservedJobId = idempotencyKey
+      ? reserveSearchCreationIdentity({
+          rootDir: path.resolve(store?.rootDir ?? strategySearchRoot()),
+          ownerUserId,
+          idempotencyKey,
+          request: {
+            body,
+            researchObjectiveKo: normalizeResearchObjectiveKo(
+              options?.researchObjectiveKo,
+            ),
+            settingSourceSnapshot: options?.settingSourceSnapshot ?? null,
+            researchHypotheses: normalizedResearchHypotheses ?? null,
+            paperResearchBasis: options?.paperResearchBasis ?? null,
+            backtestResearchBasis: options?.backtestResearchBasis ?? null,
+            strategyResearchBasis: options?.strategyResearchBasis ?? null,
+          },
+        })
+      : null;
+    const existingJob = reservedJobId
+      ? getSearchJob(reservedJobId, store)
+      : null;
+    let job: StrategySearchJob;
+    if (existingJob) {
+      if ((existingJob.ownerUserId?.trim() || null) !== (ownerUserId?.trim() || null)) {
+        throw new StrategySearchApiError(
+          "INVALID_REQUEST",
+          "Search 멱등성 키가 다른 소유자의 작업과 충돌했습니다.",
+          409,
+        );
+      }
+      // A retry after start must preserve the running/terminal job exactly.
+      // Before execution, retain ensureSearchJob's strict config check.
+      job = existingJob.status === "queued" && existingJob.checkpoint.completedIterations === 0
+        ? ensureSearchJob(reservedJobId!, config, { ...store, ownerUserId })
+        : existingJob;
+    } else if (reservedJobId) {
+      job = ensureSearchJob(reservedJobId, config, {
+        ...store,
+        ownerUserId,
+      });
+    } else {
+      job = createSearchJob(config, {
+        ...store,
+        ownerUserId,
+      });
+    }
     // Jitter ranges must match the search space. The UI/API create body uses a
     // SafeV44 placeholder (ema_fast); leaving it causes every pattern candidate
     // to fail jitter with UNKNOWN_PARAMETER and zero qualification.
@@ -1355,8 +1868,39 @@ export function createStrategySearchJobApi(
         parameterRanges: config.parameterRanges.map((r) => ({ ...r })),
       },
     };
-    saveJobExecutionProfile(job.id, execution, store);
-    if (validated.operatorPlan) {
+    if (validated.heldOutValidationWindows?.length) {
+      const isMultiWindow = validated.heldOutValidationWindows.length > 1;
+      const reservedWindows = validated.heldOutValidationWindows.map((window, index) => ({
+        id: isMultiWindow ? `heldout-validation-${index + 1}` : "heldout-validation",
+        label: isMultiWindow ? `독립 검증 구간 ${index + 1}` : "Reserved held-out validation window",
+        fromOpenTime: window.fromOpenTime,
+        toOpenTime: window.toOpenTime,
+        requiredForPass: false as const,
+      }));
+      const reservation: NonNullable<
+        typeof execution.heldOutValidationReservation
+      > = {
+        schemaVersion: 1,
+        reservationId: randomUUID(),
+        sourceJobId: job.id,
+        // The reservation is written as part of job creation, before the
+        // separate start request. Reuse the job timestamp so same-millisecond
+        // create/start requests cannot make an eligible reservation look late.
+        createdAt: job.createdAt,
+        status: "reserved",
+        symbols: [...config.symbols],
+        timeframe: config.timeframe,
+        dataVersion: config.dataVersion,
+        window: reservedWindows[0]!,
+        ...(isMultiWindow ? { windows: reservedWindows } : {}),
+        candidateFrozenAt: null,
+      };
+      execution.heldOutValidationReservation = reservation;
+    }
+    if (!getJobExecutionProfile(job.id, store)) {
+      saveJobExecutionProfile(job.id, execution, store);
+    }
+    if (validated.operatorPlan && !getSearchPlan(job.id, store)) {
       const depthSpaces = resolveSpacesForDepth(validated.operatorPlan.depthProfile);
       let effectiveSpaces = resolveSelectedSearchSpaces(
         validated.operatorPlan.selectedSpaceIds,
@@ -1381,16 +1925,21 @@ export function createStrategySearchJobApi(
         (body as { marketMode?: string } | null)?.marketMode === "manual"
           ? "manual"
           : "recommended";
-      saveSearchPlan(
-        job.id,
-        createEmptySearchPlan({
+      const createdPlan = createEmptySearchPlan({
           searchName: validated.operatorPlan.searchName,
+          researchObjectiveKo: normalizeResearchObjectiveKo(options?.researchObjectiveKo),
+          settingSourceSnapshot: options?.settingSourceSnapshot,
+          researchHypotheses: normalizedResearchHypotheses,
+          paperResearchBasis: options?.paperResearchBasis ?? null,
+          backtestResearchBasis: options?.backtestResearchBasis ?? null,
+          strategyResearchBasis: options?.strategyResearchBasis ?? null,
           depthProfile: validated.operatorPlan.depthProfile,
           qualificationProfile: validated.operatorPlan.qualificationProfile,
           qualifiedTarget: validated.operatorPlan.qualifiedTarget,
           stopWhenQualifiedTarget:
             validated.operatorPlan.stopWhenQualifiedTarget === true,
           candidateBudget: validated.operatorPlan.candidateBudget,
+          maxExperiments: validated.operatorPlan.maxExperiments,
           stageBatchSize: validated.operatorPlan.stageBatchSize,
           maxRuntimeMs: validated.operatorPlan.maxRuntimeMs,
           spaces: effectiveSpaces.map((s) => ({ id: s.id, labelKo: s.labelKo })),
@@ -1439,7 +1988,23 @@ export function createStrategySearchJobApi(
             validated.operatorPlan.patternCombinationFamilies,
           patternCombinationSpec:
             validated.operatorPlan.patternCombinationSpec,
-        }),
+        });
+      const settingProvenance = buildSearchObjectiveSettingProvenance({
+        objective: options?.researchObjectiveKo,
+        job: {
+          symbols: job.config.symbols,
+          timeframe: job.config.timeframe,
+          evaluationWindows: job.config.evaluationWindows,
+        },
+        plan: createdPlan,
+        executionProfile: execution,
+        settingSourceSnapshot: options?.settingSourceSnapshot,
+      });
+      saveSearchPlan(
+        job.id,
+        settingProvenance
+          ? { ...createdPlan, settingProvenance }
+          : createdPlan,
         store,
       );
     }
@@ -1466,6 +2031,18 @@ export function createStrategySearchJobApi(
     }
     return detailJob(readBack, store);
   } catch (err) {
+    if (
+      err instanceof StrategySearchPersistenceError &&
+      err.code === "OWNER_PENDING_LIMIT" &&
+      reservedJobId &&
+      idempotencyKey
+    ) {
+      removeUncreatedSearchReservation({
+        rootDir: path.resolve(store?.rootDir ?? strategySearchRoot()),
+        ownerUserId,
+        idempotencyKey,
+      });
+    }
     mapCaught(err);
   }
 }
@@ -1475,6 +2052,9 @@ export function listStrategySearchJobsApi(
     /** Default: newest 20. Pass a larger value only for pagination. */
     limit?: number | null;
     offset?: number | null;
+    /** Stable exclusive cursor. When supplied, offset is ignored. */
+    beforeCreatedAt?: string | null;
+    beforeJobId?: string | null;
     /** When false (default), archived jobs are hidden from history lists. */
     includeArchived?: boolean;
     /** When true, only archived (non-restored) jobs are returned. */
@@ -1527,10 +2107,20 @@ export function listStrategySearchJobsApi(
       )
     : sourceJobs;
 
-  return visibleJobs
+  const beforeCreatedAt = options?.beforeCreatedAt?.trim() || null;
+  const beforeJobId = options?.beforeJobId?.trim() || null;
+  const hasCursor = Boolean(beforeCreatedAt && beforeJobId);
+  const cursorJobs = hasCursor
+    ? visibleJobs.filter((job) => compareJobsNewestFirst(
+        job,
+        { id: beforeJobId!, createdAt: beforeCreatedAt! } as StrategySearchJob,
+      ) > 0)
+    : visibleJobs;
+
+  return cursorJobs
     .slice()
     .sort(compareJobsNewestFirst)
-    .slice(offset, offset + limit)
+    .slice(hasCursor ? 0 : offset, (hasCursor ? 0 : offset) + limit)
     .map((job) => ({
       ...summarizeJob(job, store, false),
       isArchived: isJobArchived(job.id, store),
@@ -1540,11 +2130,28 @@ export function listStrategySearchJobsApi(
 export function deleteStrategySearchJobApi(
   jobId: string,
   options?: StrategySearchStoreOptions,
-): { deleted: true; jobId: string } {
+  request?: { ownerUserId: string; idempotencyKey: string },
+): {
+  deleted: true;
+  jobId: string;
+  auditStatus?: "completion_pending";
+  auditWarningKo?: string;
+} {
   try {
     const store = resolveStore(options);
-    return executeResearchJobDeletion(jobId, store);
+    if (!request) {
+      throw new ResearchJobDeletionRequestError("not_found", "삭제 요청을 확인할 수 없습니다.");
+    }
+    return executeResearchJobDeletion(jobId, store, request);
   } catch (err) {
+    if (err instanceof ResearchJobDeletionRequestError) {
+      throw new StrategySearchApiError(
+        err.code === "not_found" ? "JOB_NOT_FOUND" :
+          err.code === "conflict" ? "INVALID_STATE" : "INTERNAL_EXECUTION_FAILURE",
+        err.message,
+        err.code === "not_found" ? 404 : err.code === "conflict" ? 409 : 500,
+      );
+    }
     if (err instanceof ResearchJobDeletionError) {
       throw new StrategySearchApiError(
         err.code === "protected" ? "INVALID_STATE" : "INVALID_STATE",
@@ -1571,7 +2178,8 @@ export function restoreStrategySearchJobApi(
 ): { restored: true; jobId: string } {
   try {
     const store = resolveStore(options);
-    if (!isJobArchived(jobId, store)) {
+    const archiveRecord = getJobArchiveRecord(jobId, store);
+    if (!isJobArchived(jobId, store) && !archiveRecord?.restoredAt) {
       throw new StrategySearchApiError(
         "INVALID_STATE",
         "보관된 작업이 아닙니다.",
@@ -1601,6 +2209,45 @@ export function getStrategySearchJobApi(
   }
 }
 
+function assertSearchObjectiveRequirementsExecutable(
+  job: StrategySearchJob,
+  store?: StrategySearchStoreOptions,
+): void {
+  const objectivePlan = getSearchPlan(job.id, store);
+  const researchObjectiveKo = normalizeResearchObjectiveKo(objectivePlan?.researchObjectiveKo);
+  if (!researchObjectiveKo) return;
+
+  const executionProfile = getJobExecutionProfile(job.id, store);
+  const provenance = objectivePlan?.settingProvenance;
+  const provenanceCurrent = isSearchObjectiveProvenanceCurrent({
+    provenance,
+    objective: researchObjectiveKo,
+    job: {
+      symbols: job.config.symbols,
+      timeframe: job.config.timeframe,
+      evaluationWindows: job.config.evaluationWindows,
+    },
+    plan: objectivePlan,
+    executionProfile,
+  });
+  const unresolved = provenance?.unresolvedRequirements ?? [];
+  const unapplied = provenance?.explicitRequirements
+    .filter((requirement) => requirement.status !== "applied")
+    .map((requirement) => `${requirement.labelKo}: ${requirement.requestedValueKo}`) ?? [];
+  if (!provenanceCurrent || unresolved.length > 0 || unapplied.length > 0) {
+    throw new StrategySearchApiError(
+      "INVALID_STATE",
+      "사용자 연구 목표의 필수 조건이 저장된 탐색 설정에서 확인되지 않아 실행을 차단했습니다.",
+      409,
+      [
+        ...(!provenanceCurrent ? ["연구 목표와 저장된 설정의 증거 연결이 없거나 최신이 아닙니다."] : []),
+        ...unresolved.map((requirement) => `미해결 요구: ${requirement}`),
+        ...unapplied.map((requirement) => `미적용 요구: ${requirement}`),
+      ],
+    );
+  }
+}
+
 export function startStrategySearchJobApi(
   jobId: string,
   deps: SearchJobExecutionDeps = {},
@@ -1609,7 +2256,7 @@ export function startStrategySearchJobApi(
     const store = resolveStore(deps.storeOptions);
     const merged: SearchJobExecutionDeps = { ...deps, storeOptions: store };
     const job = requireJob(jobId, store);
-    if (isSearchJobExecutionActive(jobId)) {
+    if (isSearchJobExecutionActive(jobId, store)) {
       throw new StrategySearchApiError(
         "JOB_ALREADY_RUNNING",
         `strategy-search job already running: ${jobId}`,
@@ -1623,6 +2270,7 @@ export function startStrategySearchJobApi(
         409,
       );
     }
+    assertSearchObjectiveRequirementsExecutable(job, store);
     if (job.status === "queued") {
       const plan = getSearchPlan(jobId, store);
       if (planHasNormalTerminalCompletionReason(plan)) {
@@ -1707,7 +2355,7 @@ export function resumeStrategySearchJobApi(
     const store = resolveStore(deps.storeOptions);
     const merged: SearchJobExecutionDeps = { ...deps, storeOptions: store };
     const job = requireJob(jobId, store);
-    if (isSearchJobExecutionActive(jobId)) {
+    if (isSearchJobExecutionActive(jobId, store)) {
       throw new StrategySearchApiError(
         "JOB_ALREADY_RUNNING",
         `strategy-search job already running: ${jobId}`,
@@ -1725,6 +2373,7 @@ export function resumeStrategySearchJobApi(
         409,
       );
     }
+    assertSearchObjectiveRequirementsExecutable(job, store);
     if (job.status === "interrupted") {
       const inspection = inspectInterruptedRecovery(jobId, store);
       if (!inspection.eligible) {
@@ -1755,9 +2404,13 @@ export function resumeStrategySearchJobApi(
     if (job.status === "failed") {
       const detail = detailJob(job, store);
       if (!detail.retryable) {
+        const retryLimitReached =
+          (job.failureRetryCount ?? 0) >= MAX_SEARCH_FAILURE_RETRIES;
         throw new StrategySearchApiError(
           "INVALID_STATE",
-          "이 실패는 안전하게 재시도할 수 없습니다.",
+          retryLimitReached
+            ? `최대 ${MAX_SEARCH_FAILURE_RETRIES}회 재시도 한도에 도달했습니다. 새 탐색을 시작하거나 실패 원인을 먼저 해결해 주세요.`
+            : "이 실패는 안전하게 재시도할 수 없습니다.",
           409,
         );
       }
@@ -1839,6 +2492,19 @@ export function listStrategySearchTrialsApi(
     /** Additive operator fields — never fabricated client-side. */
     readableName?: string | null;
     strategyFamilyLabelKo?: string | null;
+    marketResults?: Array<{
+      symbol: string | null;
+      windowId: string | null;
+      windowLabel: string | null;
+      requestedFrom: number | null;
+      requestedTo: number | null;
+      requiredForPass: boolean | null;
+      totalReturn: number | null;
+      mdd: number | null;
+      trades: number | null;
+      winRate: number | null;
+      profitFactor: number | null;
+    }>;
     totalReturn?: number | null;
     mdd?: number | null;
     trades?: number | null;
@@ -1870,6 +2536,7 @@ export function listStrategySearchTrialsApi(
   try {
     const store = resolveStore(options);
     const job = requireJob(jobId, store);
+    const multiMarket = job.config.symbols.length > 1;
     const limitRaw = query.limit ?? DEFAULT_TRIAL_LIMIT;
     const offsetRaw = query.offset ?? 0;
     const limit = Math.min(
@@ -1891,11 +2558,15 @@ export function listStrategySearchTrialsApi(
       trials = trials.filter((t) => t.passed);
     }
     const total = trials.length;
-    const strategies = listStrategies();
+    const ownerUserId = job.ownerUserId?.trim() || null;
+    const strategies = listStrategies().filter(
+      (strategy) => (strategy.ownerUserId?.trim() || null) === ownerUserId,
+    );
     const byHash = new Map(
       strategies.filter((s) => !s.locked).map((s) => [s.paramsHash, s.id]),
     );
     const jitterEnabled = job.config.jitter?.enabled ?? null;
+    const expectedStressScenarios = getJobExecutionProfile(job.id, store)?.costStressScenarios;
     const page = trials.slice(offset, offset + limit).map((t) => {
       const primary = t.windowResults?.[0] as Record<string, unknown> | undefined;
       const identity =
@@ -1905,25 +2576,17 @@ export function listStrategySearchTrialsApi(
             })
           : null;
       const registeredId = byHash.get(t.paramsHash) ?? null;
-      const stressPassed =
-        Array.isArray(t.costStressResults) && t.costStressResults.length > 0
-          ? t.costStressResults.every(
-              (r) => (r as { passed?: boolean }).passed !== false,
-            )
-          : null;
+      const stressPassed = getPersistedCostStressPassStatus({
+        rows: t.costStressResults,
+        expectedScenarios: expectedStressScenarios,
+      });
       const jitterPassed =
-        jitterEnabled === false
-          ? null
-          : Array.isArray(t.jitterResults) && t.jitterResults.length > 0
-            ? t.jitterResults.every(
-                (r) => (r as { passed?: boolean }).passed !== false,
-              )
-            : null;
+        jitterEnabled === false ? null : getPersistedJitterPassStatus(t);
       return {
         iteration: t.iteration,
         candidateId: t.candidateId,
         paramsHash: t.paramsHash,
-        score: t.score,
+        score: multiMarket ? null : t.score,
         passed: t.passed,
         generatorType: t.generatorType,
         durationMs: t.durationMs,
@@ -1932,24 +2595,61 @@ export function listStrategySearchTrialsApi(
         strategyFamilyLabelKo: identity
           ? identity.readableName.split(" · ")[0] ?? identity.strategyTypeLabelKo
           : null,
-        totalReturn:
+        marketResults: multiMarket
+          ? (t.windowResults ?? []).map((row) => ({
+              symbol: typeof row.symbol === "string" ? row.symbol : null,
+              windowId: typeof row.windowId === "string" ? row.windowId : null,
+              windowLabel: typeof row.windowLabel === "string" ? row.windowLabel : null,
+              requestedFrom:
+                typeof row.requestedFrom === "number" && Number.isFinite(row.requestedFrom)
+                  ? row.requestedFrom
+                  : null,
+              requestedTo:
+                typeof row.requestedTo === "number" && Number.isFinite(row.requestedTo)
+                  ? row.requestedTo
+                  : null,
+              requiredForPass:
+                typeof row.requiredForPass === "boolean" ? row.requiredForPass : null,
+              totalReturn:
+                typeof row.totalReturn === "number" && Number.isFinite(row.totalReturn)
+                  ? row.totalReturn
+                  : null,
+              mdd:
+                typeof row.mdd === "number" && Number.isFinite(row.mdd)
+                  ? row.mdd
+                  : null,
+              trades:
+                typeof row.trades === "number" && Number.isFinite(row.trades)
+                  ? row.trades
+                  : null,
+              winRate:
+                typeof row.winRate === "number" && Number.isFinite(row.winRate)
+                  ? row.winRate
+                  : null,
+              profitFactor:
+                typeof row.profitFactor === "number" && Number.isFinite(row.profitFactor)
+                  ? row.profitFactor
+                  : null,
+            }))
+          : undefined,
+        totalReturn: multiMarket ? null :
           typeof primary?.totalReturn === "number"
             ? (primary.totalReturn as number)
             : null,
-        mdd: typeof primary?.mdd === "number" ? (primary.mdd as number) : null,
-        trades:
+        mdd: multiMarket ? null : typeof primary?.mdd === "number" ? (primary.mdd as number) : null,
+        trades: multiMarket ? null :
           typeof primary?.trades === "number"
             ? (primary.trades as number)
             : null,
-        winRate:
+        winRate: multiMarket ? null :
           typeof primary?.winRate === "number"
             ? (primary.winRate as number)
             : null,
-        sharpe:
+        sharpe: multiMarket ? null :
           typeof primary?.sharpe === "number"
             ? (primary.sharpe as number)
             : null,
-        profitFactor:
+        profitFactor: multiMarket ? null :
           typeof primary?.profitFactor === "number"
             ? (primary.profitFactor as number)
             : null,
@@ -1958,6 +2658,7 @@ export function listStrategySearchTrialsApi(
         jitterEnabled,
         params: t.params ? { ...t.params } : null,
         ...trialRankingEvidence(t),
+        ...(multiMarket ? { promotionEligible: false } : {}),
         registeredStrategyId: registeredId,
         registrationState: registeredId
           ? ("registered" as const)
@@ -1980,9 +2681,15 @@ export function getStrategySearchBestApi(
     const best = job.checkpoint.bestCandidate
       ? { ...job.checkpoint.bestCandidate }
       : null;
-    const bestPassed = job.checkpoint.bestPassedCandidate
-      ? { ...job.checkpoint.bestPassedCandidate }
-      : null;
+    const ranking = buildRankingReadModel(job, store);
+    const bestPassed =
+      ranking.rankingGroups
+        ?.map((group) => group.bestPassedCandidate)
+        .find((ref) => ref != null) ?? null;
+    const bestFinalRecommendable =
+      ranking.rankingGroups
+        ?.map((group) => group.bestFinalRecommendableCandidate)
+        .find((ref) => ref != null) ?? null;
 
     const bestTrial =
       best != null ? getSearchTrial(jobId, best.iteration, store) : null;
@@ -1990,11 +2697,27 @@ export function getStrategySearchBestApi(
       bestPassed != null
         ? getSearchTrial(jobId, bestPassed.iteration, store)
         : null;
+    const finalPassForReference = (
+      ref: StrategySearchBestCandidateReference | null,
+      trial: StrategySearchTrial | null,
+    ): boolean | null => {
+      if (!ref) return null;
+      if (
+        !trial ||
+        trial.iteration !== ref.iteration ||
+        trial.paramsHash !== ref.paramsHash
+      ) return false;
+      return isVerifiedFinalPassTrial(
+        trial,
+        job.config.jitter?.enabled !== false,
+        getJobExecutionProfile(job.id, store)?.costStressScenarios ?? [],
+      );
+    };
 
-    const ranking = buildRankingReadModel(job, store);
     return {
       bestCandidate: best,
       bestPassedCandidate: bestPassed,
+      bestFinalRecommendableCandidate: bestFinalRecommendable,
       ...ranking,
       rankingAuthority: hasAuthoritativeRankingGroups(ranking)
         ? "rankingGroups"
@@ -2032,10 +2755,13 @@ export function getStrategySearchBestApi(
           }
         : null,
       gateNotes: {
-        bestCandidatePassedFinal: best?.passed ?? null,
-        bestPassedCandidatePassedFinal: bestPassed?.passed ?? null,
+        bestCandidatePassedFinal: finalPassForReference(best, bestTrial),
+        bestPassedCandidatePassedFinal: finalPassForReference(
+          bestPassed,
+          bestPassedTrial,
+        ),
         finalPassMeaning:
-          "trial.passed / bestPassedCandidate means final PASS (base ∧ cost-stress ∧ jitter)",
+          "trial.passed / bestPassedCandidate means the configured Search gate. Final PASS additionally requires persisted passing cost-stress evidence and, when enabled, verified persisted jitter evidence; use bestFinalRecommendableCandidate for the final candidate.",
       },
     };
   } catch (err) {

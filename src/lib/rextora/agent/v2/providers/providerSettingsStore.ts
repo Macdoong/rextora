@@ -2,7 +2,9 @@
  * Non-secret AI provider preferences — SERVER-SIDE ONLY.
  */
 
-import { readJsonStore, writeJsonStore } from "../../../storage/jsonStore";
+import { invalidateJsonStoreCache, readJsonStore, writeJsonStoreAtomic } from "../../../storage/jsonStore";
+import { rextoraDataRoot } from "../../../storage/runtimePaths";
+import { withAgentSessionWriteLock } from "../session/sessionPersistence";
 import type { AiProviderId, AiProviderSettingsRecord } from "./providerTypes";
 import { OPENAI_RECOMMENDED_MODEL, GEMINI_FALLBACK_STABLE } from "./providerTypes";
 
@@ -57,38 +59,40 @@ export type AiProviderSettingsPatch = {
 export function saveAiProviderSettings(
   patch: AiProviderSettingsPatch,
 ): AiProviderSettingsRecord {
-  const current = loadAiProviderSettings();
-  const next: AiProviderSettingsRecord = {
-    ...current,
-    ...patch,
-    openai: { ...current.openai, ...(patch.openai ?? {}) },
-    gemini: { ...current.gemini, ...(patch.gemini ?? {}) },
-    schemaVersion: 1,
-    updatedAt: new Date().toISOString(),
-  };
-  if (
-    next.defaultProvider &&
-    next.defaultProvider !== "openai" &&
-    next.defaultProvider !== "gemini"
-  ) {
-    next.defaultProvider = null;
-  }
-  writeJsonStore(FILENAME, next);
-  return next;
+  return withAgentSessionWriteLock("agent_provider_settings", () => {
+    // Store cache is process-local; invalidate it so the locked transaction
+    // merges from the latest file written by another application process.
+    invalidateJsonStoreCache(FILENAME);
+    const current = loadAiProviderSettings();
+    const next: AiProviderSettingsRecord = {
+      ...current,
+      ...patch,
+      openai: { ...current.openai, ...(patch.openai ?? {}) },
+      gemini: { ...current.gemini, ...(patch.gemini ?? {}) },
+      schemaVersion: 1,
+      updatedAt: new Date().toISOString(),
+    };
+    if (
+      next.defaultProvider &&
+      next.defaultProvider !== "openai" &&
+      next.defaultProvider !== "gemini"
+    ) {
+      next.defaultProvider = null;
+    }
+    writeJsonStoreAtomic(FILENAME, next);
+    return next;
+  }, rextoraDataRoot());
 }
 
 export function recordProviderTestResult(
   provider: AiProviderId,
   result: { ok: boolean; errorKo: string | null; model?: string | null },
 ): AiProviderSettingsRecord {
-  const current = loadAiProviderSettings();
-  const slot = {
-    ...current[provider],
+  const slot: Partial<AiProviderSettingsRecord[typeof provider]> = {
     lastTestAt: new Date().toISOString(),
     lastTestOk: result.ok,
     lastErrorKo: result.ok ? null : result.errorKo,
-    selectedModel:
-      result.ok && result.model ? result.model : current[provider].selectedModel,
   };
+  if (result.ok && result.model) slot.selectedModel = result.model;
   return saveAiProviderSettings({ [provider]: slot });
 }

@@ -32,6 +32,7 @@ export function GlobalAgentAssistant() {
   const { open, setOpen } = useGlobalAgentPresentation();
   const fabRef = useRef<HTMLButtonElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
   const pendingCount = session.missionTimeline.pendingApprovals.length;
   const showResume =
     session.canResume && session.turns.length > 0 && !session.isThinking;
@@ -52,13 +53,17 @@ export function GlobalAgentAssistant() {
   useEffect(() => {
     const onOpen = (event: Event) => {
       const detail = (
-        event as CustomEvent<{ resume?: boolean; query?: string | null }>
+        event as CustomEvent<{
+          resume?: boolean;
+          query?: string | null;
+          context?: Parameters<typeof session.sendQuery>[1];
+        }>
       ).detail;
       setOpen(true);
       if (detail?.resume) {
         void session.resumeWhereLeftOff();
       } else if (detail?.query) {
-        void session.sendQuery(detail.query);
+        void session.sendQuery(detail.query, detail.context ?? undefined);
       }
     };
     window.addEventListener(OPEN_EVENT, onOpen as EventListener);
@@ -74,11 +79,39 @@ export function GlobalAgentAssistant() {
         requestAnimationFrame(() => {
           fabRef.current?.focus();
         });
+        return;
+      }
+      if (e.key !== "Tab" || surface === "desktop") return;
+
+      const dialog = dialogRef.current;
+      if (!dialog) return;
+      const focusable = Array.from(dialog.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), a[href], input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      )).filter((element) =>
+        element.tabIndex >= 0 &&
+        element.getAttribute("aria-hidden") !== "true" &&
+        element.getClientRects().length > 0,
+      );
+      if (focusable.length === 0) {
+        e.preventDefault();
+        dialog.focus();
+        return;
+      }
+
+      const first = focusable[0]!;
+      const last = focusable.at(-1)!;
+      const active = document.activeElement;
+      if (e.shiftKey && (active === first || !dialog.contains(active))) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && (active === last || !dialog.contains(active))) {
+        e.preventDefault();
+        first.focus();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, setOpen]);
+  }, [open, setOpen, surface]);
 
   useEffect(() => {
     if (!open) return;
@@ -140,6 +173,7 @@ export function GlobalAgentAssistant() {
 
       {open ? (
         <div
+          ref={dialogRef}
           className={`rextora-agent-host rextora-agent-host--open rextora-agent-host--${surface}`}
           data-testid="global-agent-overlay"
           role="dialog"

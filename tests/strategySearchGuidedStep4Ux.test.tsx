@@ -122,6 +122,60 @@ describe("Guided Step 4 semantic UX", () => {
     expect(directCustom?.textContent).toBe("직접 설정");
   });
 
+  it("shows independent validation as an opt-in, separate from search scoring", () => {
+    render(<Step4Harness form={createDefaultOperatorFormState()} />);
+    for (let i = 0; i < 3; i += 1) {
+      fireEvent.click(screen.getByTestId("ss-guided-next"));
+    }
+    expect(screen.getByTestId("ss-heldout-reservation")).toBeTruthy();
+    expect(screen.queryByTestId("ss-heldout-date-fields")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("ss-heldout-enabled"));
+    fireEvent.change(screen.getByTestId("ss-heldout-from"), {
+      target: { value: "2025-02-01" },
+    });
+    fireEvent.change(screen.getByTestId("ss-heldout-to"), {
+      target: { value: "2025-02-07" },
+    });
+
+    expect(screen.getByTestId("ss-heldout-date-fields")).toBeTruthy();
+    expect(screen.getByTestId("ss-heldout-guidance").textContent).toContain(
+      "추천을 보장하지 않으며",
+    );
+    expect((screen.getByTestId("ss-heldout-from") as HTMLInputElement).value).toBe(
+      "2025-02-01",
+    );
+  });
+
+  it("offers bounded CSCV partitions with explicit interpretation limits", () => {
+    render(<Step4Harness form={createDefaultOperatorFormState()} />);
+    for (let i = 0; i < 3; i += 1) {
+      fireEvent.click(screen.getByTestId("ss-guided-next"));
+    }
+    const selector = screen.getByTestId("ss-cscv-partition-count") as HTMLSelectElement;
+    expect(selector.value).toBe("off");
+    expect(Array.from(selector.options).map((option) => option.value)).toEqual([
+      "off", "4", "6", "8",
+    ]);
+    fireEvent.change(selector, { target: { value: "4" } });
+    expect(selector.value).toBe("4");
+    expect(screen.getByTestId("ss-cscv-settings").textContent).toContain(
+      "단일 탐색 공간",
+    );
+  });
+
+  it("offers a distinct walk-forward opt-in and keeps both test windows visible", () => {
+    render(<Step4Harness form={createDefaultOperatorFormState()} />);
+    for (let i = 0; i < 3; i += 1) fireEvent.click(screen.getByTestId("ss-guided-next"));
+    fireEvent.click(screen.getByTestId("ss-walk-forward-enabled"));
+    expect(screen.getByTestId("ss-walk-forward-settings")).toBeTruthy();
+    expect(screen.getByTestId("ss-walk-forward-ranking-group")).toBeTruthy();
+    expect(screen.getByTestId("ss-heldout-from")).toBeTruthy();
+    expect(screen.getByTestId("ss-heldout-second-from")).toBeTruthy();
+    expect(screen.queryByTestId("ss-heldout-multiple-enabled")).toBeNull();
+    expect(screen.getByTestId("ss-heldout-guidance").textContent).toContain("확장됩니다");
+  });
+
   it("comparison profile changes score weights without changing target thresholds", () => {
     const before = targetForm();
     const after = { ...before, qualificationProfile: "conservative" as const };
@@ -206,6 +260,43 @@ describe("Guided Step 4 semantic UX", () => {
     );
   });
 
+  it("includes the reserved held-out range and its non-recommendation caveat in final review", () => {
+    const form = {
+      ...createDefaultOperatorFormState(),
+      heldOutValidationEnabled: true,
+      heldOutFromDate: "2025-02-01",
+      heldOutToDate: "2025-02-07",
+    };
+    render(<StrategySearchFinalReview form={form} onEditStep={() => {}} />);
+    fireEvent.click(screen.getByText("상세 보기"));
+    expect(screen.getByTestId("ss-guided-final-review").textContent).toContain(
+      "독립 검증 예약 · 2025-02-01 ~ 2025-02-07",
+    );
+    expect(screen.getByTestId("ss-guided-final-review").textContent).toContain(
+      "추천 적합성이 자동 승인되지는 않습니다",
+    );
+  });
+
+  it("shows the frozen folds, ranking basis, and explicit limits in final review", () => {
+    const form = {
+      ...createDefaultOperatorFormState(),
+      walkForwardEnabled: true,
+      availableFromDate: "2025-01-01",
+      availableToDate: "2025-01-31",
+      heldOutFromDate: "2025-02-01",
+      heldOutToDate: "2025-02-07",
+      heldOutSecondFromDate: "2025-02-08",
+      heldOutSecondToDate: "2025-02-14",
+    };
+    render(<StrategySearchFinalReview form={form} onEditStep={() => {}} />);
+    fireEvent.click(screen.getByText("상세 보기"));
+    const review = screen.getByTestId("ss-guided-final-review").textContent ?? "";
+    expect(review).toContain("확장 학습 2회");
+    expect(review).toContain("기본 가격 체결 기준");
+    expect(review).toContain("모든 구간 통과 필요");
+    expect(review).toContain("실험 200회");
+  });
+
   it("qualified-target Step 4 custom comparison option keeps value custom with extended label", () => {
     const form = targetForm();
     form.qualificationProfile = "balanced";
@@ -255,8 +346,8 @@ describe("Guided Step 4 semantic UX", () => {
     expect(body.costStressScenarios[0]?.requiredForPass).toBe(false);
     expect(body.costStressScenarios[0]?.feeMultiplier).toBeCloseTo(1.5);
     expect(body.jitterConfig.enabled).toBe(true);
-    expect(body.jitterConfig.minimumPassRate).toBe(0);
-    expect(body.jitterConfig.maximumScoreDropRatio).toBe(1);
+    expect(body.jitterConfig.minimumPassRate).toBe(0.5);
+    expect(body.jitterConfig.maximumScoreDropRatio).toBe(0.35);
     expect(body.passPolicy.thresholds.maxMdd).toBeCloseTo(-0.25);
   });
 });

@@ -336,12 +336,12 @@ export function buildSearchJobExport(input: {
   const groups = (input.summary.rankingGroups ?? []).map((group) => {
     const recommendedCard = cardByIteration(
       cards,
-      group.bestPassedCandidate?.iteration,
+      group.bestFinalRecommendableCandidate?.iteration,
     );
     const rawCard = cardByIteration(cards, group.bestCandidate?.iteration);
     const recommended = buildCandidate(
       "최종 추천 후보",
-      group.bestPassedCandidate,
+      group.bestFinalRecommendableCandidate,
       recommendedCard,
       true,
     );
@@ -394,7 +394,8 @@ export function buildSearchJobExport(input: {
       ),
       funnel: [
         { label: "평가 후보", value: formatCount(counts.evaluatedStrategies) },
-        { label: "통과 후보", value: formatCount(counts.qualifiedStrategies) },
+        { label: "검증 통과 후보", value: formatCount(counts.uniqueQualifiedStrategies) },
+        { label: "탐색 적격 후보", value: formatCount(counts.qualifiedStrategies) },
         {
           label: "최종 적격",
           value: formatCount(counts.stageFinalRecommendable),
@@ -402,11 +403,15 @@ export function buildSearchJobExport(input: {
         { label: "저장 후보", value: formatCount(counts.top10Saved) },
         { label: "등록 전략", value: formatCount(counts.registeredStrategies) },
         {
-          label: "통과율",
+          label: "검증 통과율",
           value: safeRate(
-            counts.qualifiedStrategies,
+            counts.uniqueQualifiedStrategies,
             counts.evaluatedStrategies,
           ),
+        },
+        {
+          label: "탐색 적격률",
+          value: safeRate(counts.qualifiedStrategies, counts.evaluatedStrategies),
         },
         {
           label: "최종 적격률",

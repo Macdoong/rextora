@@ -3,7 +3,8 @@
  * active Paper session exists. Never creates session truth or toggles paperActive.
  */
 
-import { stopBotRuntime, startBotRuntime } from "../botRuntime";
+import { stopPaperBotRuntime, startBotRuntime } from "../botRuntime";
+import { getRuntimeState } from "../runtimeState";
 import type { EngineResult } from "../types";
 import {
   getActivePaperSessionService,
@@ -14,7 +15,8 @@ import type { PaperSession, PaperSessionStatus } from "./paperSessionStore";
 export type BotRestartRejectCode =
   | "NO_PAPER_SESSION"
   | "SESSION_NOT_EXECUTABLE"
-  | "STRATEGY_MISMATCH";
+  | "STRATEGY_MISMATCH"
+  | "PAPER_RUNTIME_LIVE_CONFLICT";
 
 export type BotRestartGateResult = EngineResult & {
   errorCode?: BotRestartRejectCode;
@@ -92,7 +94,23 @@ export async function restartPaperBotWithSessionGate(input?: {
     );
   }
 
-  await stopBotRuntime();
+  const runtime = getRuntimeState();
+  if (runtime.running && runtime.mode === "LIVE") {
+    return reject(
+      "PAPER_RUNTIME_LIVE_CONFLICT",
+      "실전 실행기가 활성화되어 있어 Paper 재시작 요청을 차단했습니다.",
+      current,
+    );
+  }
+
+  const stopped = await stopPaperBotRuntime();
+  if (!stopped.ok) {
+    return reject(
+      "PAPER_RUNTIME_LIVE_CONFLICT",
+      stopped.message,
+      current,
+    );
+  }
   const started = await startBotRuntime();
   if (!started.ok) {
     return {

@@ -104,6 +104,14 @@ export class HistoricalCandleLoadError extends Error {
   }
 }
 
+/** Internal signal for cooperative interruption of an in-flight read-only load. */
+export class HistoricalCandleLoadAbortedError extends Error {
+  constructor() {
+    super("Historical candle loading was aborted by the owning research job.");
+    this.name = "HistoricalCandleLoadAbortedError";
+  }
+}
+
 function isFinitePositive(n: number): boolean {
   return Number.isFinite(n) && n > 0;
 }
@@ -144,6 +152,8 @@ export interface LoadHistoricalCandlesInput {
   maxCandles?: number;
   /** Injected fetch for unit tests */
   fetchPage?: typeof getKlinesRange;
+  /** Optional job-lifecycle signal; does not change existing callers. */
+  signal?: AbortSignal;
 }
 
 export interface LoadHistoricalCandlesResult {
@@ -228,6 +238,7 @@ export async function loadHistoricalCandles(
   let terminatedBy: PaginationTerminatedBy = "range_end";
 
   while (cursor <= input.toOpenTime && pages < budget.safetyPages) {
+    if (input.signal?.aborted) throw new HistoricalCandleLoadAbortedError();
     if (
       explicitMaxCandles != null &&
       collected.length >= explicitMaxCandles
@@ -251,9 +262,11 @@ export async function loadHistoricalCandles(
       pageLimit,
       cursor,
       input.toOpenTime,
+      input.signal,
     );
 
     if (!result.ok || !Array.isArray(result.data)) {
+      if (input.signal?.aborted) throw new HistoricalCandleLoadAbortedError();
       throw new HistoricalCandleLoadError({
         code: "BINANCE_FETCH_FAILED",
         userMessage:

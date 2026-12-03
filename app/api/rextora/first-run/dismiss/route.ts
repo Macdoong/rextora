@@ -4,7 +4,7 @@ import {
   markFirstRunSetupComplete,
 } from "@/src/lib/rextora/firstRun/demoFixture";
 import { classifyFirstRunStatus } from "@/src/lib/rextora/firstRun/firstRunStatus";
-import { denyUnlessPermitted } from "@/src/lib/rextora/auth/requireUser";
+import { denyUnlessPermitted, requireAuthenticatedUser } from "@/src/lib/rextora/auth/requireUser";
 
 /**
  * Dismiss onboarding or mark setup complete. Does not create or delete data.
@@ -12,6 +12,8 @@ import { denyUnlessPermitted } from "@/src/lib/rextora/auth/requireUser";
 export async function POST(request: Request) {
   const denied = await denyUnlessPermitted(request, "settings:write");
   if (denied) return denied;
+  const auth = requireAuthenticatedUser(request);
+  if (!auth.ok) return auth.response;
   const start = Date.now();
   try {
     const body = (await request.json().catch(() => ({}))) as {
@@ -22,7 +24,7 @@ export async function POST(request: Request) {
     } else {
       dismissFirstRunSetup();
     }
-    const status = classifyFirstRunStatus();
+    const status = classifyFirstRunStatus(auth.user);
     return apiJsonResponse(
       { status },
       { source: "first-run-dismiss", cached: false, durationMs: Date.now() - start },

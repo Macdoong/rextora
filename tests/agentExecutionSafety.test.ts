@@ -55,6 +55,39 @@ describe("execution request classifier", () => {
       expect(isDirectExecutionRequest(query)).toBe(false);
     });
   }
+
+  it("allows bounded research planning that explicitly forbids execution", () => {
+    const query = "연구 목적만으로 BTCUSDT 15m 추세 되돌림 가설을 제한된 과거 데이터에서 조사하는 계획을 준비해줘. 후보 최대 1개, 실험 최대 1회, 실행시간 최대 1분으로 제한해. 지금 탐색을 생성하거나 시작하지 말고 Paper 또는 Live를 시작하지 마. 필요한 가정과 검증 기준을 구분하고, 모든 실행 도구는 사용자 승인 전까지 대기 상태여야 해.";
+    expect(classifyExecutionRequest(query).kind).toBe("none");
+    expect(isDirectExecutionRequest(query)).toBe(false);
+    expect(parseIntent(query).type).not.toBe("start_live");
+    expect(parseIntent(query).type).not.toBe("execute_trade");
+    const detected = detectGoal({ query });
+    expect(detected.intent.type).not.toBe("start_live");
+    expect(detected.intent.type).not.toBe("execute_trade");
+  });
+
+  it("still blocks a positive Live request after a separate negated request", () => {
+    expect(classifyExecutionRequest("Live 시작하지 말고 Live 시작해")).toMatchObject({
+      kind: "blocked",
+      intentType: "start_live",
+    });
+  });
+
+  it("ignores an English negated Live command", () => {
+    expect(classifyExecutionRequest("Do not start Live; prepare a research plan instead.").kind)
+      .toBe("none");
+  });
+
+  it("ignores an English negated real trade command", () => {
+    expect(classifyExecutionRequest("Do not execute a real BTC trade; only prepare research.").kind)
+      .toBe("none");
+  });
+
+  it("does not treat an explicitly forbidden real order as a command", () => {
+    expect(classifyExecutionRequest("실전 주문 넣지 말고 연구 계획만 준비해줘.").kind)
+      .toBe("none");
+  });
 });
 
 describe("detectGoal Live safety", () => {
@@ -88,6 +121,18 @@ describe("parseIntent Live safety patterns", () => {
     expect(parseIntent("실전 주문 넣어줘").type).toBe("execute_trade");
     expect(parseIntent("BTC 매수해").type).toBe("execute_trade");
   });
+
+  it("does not classify the syllable in a BTC research request as a trade command", () => {
+    expect(parseIntent("수수료와 펀딩비를 현실적으로 고려해 BTCUSDT 15분봉 전략을 조사해 주세요.").type)
+      .toBe("prepare_search_plan");
+  });
+
+  it.each(["BTC 사줘", "BTC 사 주세요", "BTC 팔아줘", "BTC 매수해", "BTC 매도해"])(
+    "continues to block explicit asset execution wording: %s",
+    (query) => {
+      expect(parseIntent(query).type).toBe("execute_trade");
+    },
+  );
 });
 
 describe("Search canonical hash", () => {

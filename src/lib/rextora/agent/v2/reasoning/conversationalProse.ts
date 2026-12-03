@@ -147,6 +147,52 @@ export function buildExecutionSummaryFromPlan(
     );
   }
 
+  if (exec.ok && toolIds.includes("search.cancel") && !isCancelReplace) {
+    const cancellation = exec.steps.find((step) => step.toolId === "search.cancel")
+      ?.result.data as Record<string, unknown> | null | undefined;
+    return cancellation?.status === "cancelled"
+      ? sanitizePrimaryUserText("탐색 작업을 취소했습니다.")
+      : sanitizePrimaryUserText(
+          "탐색 취소 요청을 접수했습니다. 작업이 종료 상태에 도달할 때까지 진행 상태를 확인하겠습니다.",
+        );
+  }
+
+  if (exec.ok && toolIds.includes("research.validate_candidate_set")) {
+    const data = exec.steps.find((step) => step.toolId === "research.validate_candidate_set")
+      ?.result.data as Record<string, unknown> | undefined;
+    const candidates = Array.isArray(data?.candidates) ? data.candidates : [];
+    const numberText = (value: unknown, digits = 2): string | null =>
+      typeof value === "number" && Number.isFinite(value)
+        ? value.toFixed(digits)
+        : null;
+    const rows = candidates.flatMap((value) => {
+      if (value == null || typeof value !== "object") return [];
+      const candidate = value as Record<string, unknown>;
+      const rank = Number.isSafeInteger(candidate.rank) ? Number(candidate.rank) : null;
+      const name = typeof candidate.name === "string" ? sanitizePrimaryUserText(candidate.name) : null;
+      const status = candidate.status === "evaluated" ? "평가 완료"
+        : candidate.status === "insufficient_evidence" ? "표본 근거 부족"
+          : "평가 대기";
+      const windows = Array.isArray(candidate.evaluatedWindows) ? candidate.evaluatedWindows : [];
+      const metrics = windows.flatMap((window) => {
+        if (window == null || typeof window !== "object") return [];
+        const item = window as Record<string, unknown>;
+        const symbol = typeof item.symbol === "string" ? item.symbol : "심볼 확인 불가";
+        const returnValue = numberText(item.totalReturn == null ? null : Number(item.totalReturn) * 100);
+        const mdd = numberText(item.mdd == null ? null : Number(item.mdd) * 100);
+        const trades = Number.isSafeInteger(item.tradeCount) ? Number(item.tradeCount) : null;
+        return [`${symbol}: ${returnValue === null ? "수익률 확인 불가" : `수익률 ${returnValue}%`} · ${mdd === null ? "MDD 확인 불가" : `MDD ${mdd}%`} · ${trades === null ? "거래 수 확인 불가" : `거래 ${trades}회`}`];
+      });
+      return [`후보 ${rank ?? "?"}${name ? ` ${name}` : ""} · ${status}${metrics.length ? ` · ${metrics.join(" / ")}` : ""}`];
+    });
+    const title = data?.status === "completed" ? "고정 후보 집합의 예약 구간 평가가 완료됐습니다." : "고정 후보 집합 평가가 일부 저장됐습니다.";
+    return sanitizePrimaryUserText([
+      title,
+      ...rows,
+      "이 결과는 후보별 비교 근거입니다. 우승 후보를 선정하거나 추천·Paper·Live 승인 자격을 부여하지 않았습니다.",
+    ].join("\n"));
+  }
+
   if (exec.jobId && exec.ok) {
     return sanitizePrimaryUserText(
       "탐색 작업을 시작했습니다. 현재 연구가 진행 중이며, 완료 전까지 결과를 확정해서 말하지 않겠습니다.",

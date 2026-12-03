@@ -17,6 +17,10 @@ import { CONTEXT_FALLBACK_PARAMS } from "../src/lib/rextora/strategy/safeV44Para
 import { resetUnifiedTradeResultsForTests, appendUnifiedTradeResult, getTodayTradeResults } from "../src/lib/rextora/metrics/tradeResultStore";
 import { getUnifiedMetrics, computeRiskUsagePct } from "../src/lib/rextora/metrics/metricsEngine";
 import { getUnifiedRiskView } from "../src/lib/rextora/metrics/riskService";
+import { getAccountState, resetAccountStateForTests } from "../src/lib/rextora/accountStateStore";
+import { getRuntimeState, setRuntimeState } from "../src/lib/rextora/runtimeState";
+import { savePaperPositions } from "../src/lib/rextora/storage/tradeStore";
+import { isolateA834 } from "./helpers/paperRuntimeContinuityAndWarmupForensics";
 
 describe("unified cost engine", () => {
   it("uses Binance taker fee * 2 for round trip", () => {
@@ -108,6 +112,102 @@ describe("unified metrics + risk", () => {
     expect(m.todayTradeCount).toBeGreaterThanOrEqual(1);
     expect(m.todayFeeUsdt).toBeGreaterThanOrEqual(0);
     expect(m.todayRealizedPnlUsdt).toBeCloseTo(trade.realizedUsdt, 4);
+  });
+
+  it("persists a completed trade ID only once and preserves the first settlement", () => {
+    const original = buildUnifiedTradeResult({
+      id: "paper-close-idempotency-fixture",
+      symbol: "BTCUSDT",
+      side: "LONG",
+      strategyId: "isolated-paper-fixture",
+      entryPrice: 100,
+      exitPrice: 101,
+      quantity: 1,
+      leverage: 1,
+      exitReason: "익절",
+      mode: "PAPER",
+    });
+    const duplicateWithConflictingPayload = {
+      ...original,
+      exitPrice: 99,
+      netPnl: -123,
+      realizedUsdt: -123,
+    };
+
+    appendUnifiedTradeResult(original);
+    const duplicateResult = appendUnifiedTradeResult(
+      duplicateWithConflictingPayload,
+    );
+
+    expect(duplicateResult).toEqual(original);
+    expect(getTodayTradeResults().filter((trade) => trade.id === original.id)).toEqual([
+      original,
+    ]);
+  });
+
+  it("does not use exchange positions as Paper metrics when the Paper ledger is empty", () => {
+    const previousDataDir = process.env.REXTORA_DATA_DIR;
+    const previousPaperSessionsDir = process.env.REXTORA_PAPER_SESSIONS_DIR;
+    const isolated = isolateA834();
+    const previousAccount = getAccountState();
+    const previousRuntime = getRuntimeState();
+    try {
+      savePaperPositions([]);
+      resetAccountStateForTests({
+        mode: "LIVE",
+        source: "polling",
+        positions: [{
+          symbol: "BTCUSDT",
+          side: "LONG",
+          quantity: 1,
+          entryPrice: 100,
+          markPrice: 110,
+          unrealizedPnl: 10,
+          leverage: 1,
+          updatedAt: "2026-10-20T00:00:00.000Z",
+        }],
+      });
+      setRuntimeState({ mode: "PAPER", running: false });
+      appendUnifiedTradeResult(buildUnifiedTradeResult({
+        id: "live-trade-must-not-leak-into-paper-metrics",
+        symbol: "BTCUSDT",
+        side: "LONG",
+        strategyId: "isolated-live-fixture",
+        entryPrice: 100,
+        exitPrice: 110,
+        quantity: 1,
+        leverage: 1,
+        exitReason: "fixture",
+        mode: "LIVE",
+      }));
+
+      const metrics = getUnifiedMetrics();
+      expect(metrics.positions).toEqual([]);
+      expect(metrics.openPositionCount).toBe(0);
+      expect(metrics.todayUnrealizedPnlUsdt).toBe(0);
+      expect(metrics.todayRealizedPnlUsdt).toBe(0);
+      expect(metrics.todayTradeCount).toBe(0);
+      expect(metrics.todayFeeUsdt).toBe(0);
+      expect(metrics.todaySlippageUsdt).toBe(0);
+
+      setRuntimeState({ mode: "LIVE", running: false });
+      const liveMetrics = getUnifiedMetrics();
+      expect(liveMetrics.positions).toMatchObject([
+        { symbol: "BTCUSDT", mode: "LIVE", unrealizedPnl: 10 },
+      ]);
+      expect(liveMetrics.todayRealizedPnlUsdt).toBeGreaterThan(0);
+      expect(liveMetrics.todayTradeCount).toBe(1);
+      expect(liveMetrics.todayFeeUsdt).toBeGreaterThan(0);
+      expect(liveMetrics.todaySlippageUsdt).toBeGreaterThan(0);
+    } finally {
+      isolated.cleanup();
+      if (previousDataDir == null) delete process.env.REXTORA_DATA_DIR;
+      else process.env.REXTORA_DATA_DIR = previousDataDir;
+      if (previousPaperSessionsDir == null) delete process.env.REXTORA_PAPER_SESSIONS_DIR;
+      else process.env.REXTORA_PAPER_SESSIONS_DIR = previousPaperSessionsDir;
+      resetAccountStateForTests(previousAccount);
+      setRuntimeState(previousRuntime);
+    }
   });
 
   it("risk usage formula is abs(current/limit)*100", () => {

@@ -399,6 +399,25 @@ describe("P3-A7.2 research evaluation identity", () => {
     );
   });
 
+  it("binds non-default ranking objectives into evaluation identity without changing legacy hashes", () => {
+    const legacy = stampResearchEvaluation(stampInput());
+    const explicitBalanced = stampResearchEvaluation(
+      stampInput({ rankingObjective: "balanced_composite" }),
+    );
+    const returnObjective = stampResearchEvaluation(
+      stampInput({ rankingObjective: "maximize_total_return" }),
+    );
+
+    expect(explicitBalanced.researchEvaluationHash).toBe(legacy.researchEvaluationHash);
+    expect(legacy.researchEvaluationIdentity?.evaluationPolicy)
+      .not.toHaveProperty("rankingObjective");
+    expect(returnObjective.researchEvaluationIdentity?.evaluationPolicy)
+      .toHaveProperty("rankingObjective", "maximize_total_return");
+    expect(returnObjective.researchEvaluationHash).not.toBe(legacy.researchEvaluationHash);
+    expect(returnObjective.researchEvaluationIdentity?.paramsHash)
+      .toBe(legacy.researchEvaluationIdentity?.paramsHash);
+  });
+
   it("uses research_evaluation_identity_v1 and a stable hash", () => {
     const a = buildResearchEvaluationIdentity(identityInput());
     const b = buildResearchEvaluationIdentity(identityInput());
@@ -553,6 +572,41 @@ describe("P3-A7.2 cost provenance truthfulness", () => {
 });
 
 describe("P3-A7.2 group ranking", () => {
+  it("keeps Search-gate and final-recommendation champions separate", () => {
+    const failedRobustness = makeTrial({
+      iteration: 1,
+      paramsHash: "higher-score-but-stress-failed",
+      score: 0.95,
+      passed: true,
+      params: SAFE_PARAMS,
+      engineCostModel: ENGINE_COST_MODEL_SAFE,
+      rankingCompatibilityGroup: GROUP_SAFE,
+      rankingEligible: true,
+      costStressResults: [{ passed: false } as StrategySearchTrial["costStressResults"][number]],
+    });
+    const verified = makeTrial({
+      iteration: 2,
+      paramsHash: "lower-score-verified",
+      score: 0.65,
+      passed: true,
+      params: SAFE_PARAMS,
+      engineCostModel: ENGINE_COST_MODEL_SAFE,
+      rankingCompatibilityGroup: GROUP_SAFE,
+      rankingEligible: true,
+      costStressResults: [{ passed: true } as StrategySearchTrial["costStressResults"][number]],
+    });
+
+    const [group] = reconstructGroupBestFromTrials(
+      [failedRobustness, verified],
+      "balanced_composite",
+      { jitterRequired: false },
+    );
+
+    expect(group?.bestCandidate?.paramsHash).toBe("higher-score-but-stress-failed");
+    expect(group?.bestPassedCandidate?.paramsHash).toBe("higher-score-but-stress-failed");
+    expect(group?.bestFinalRecommendableCandidate?.paramsHash).toBe("lower-score-verified");
+  });
+
   it("keeps independent CHAMP-A winners and ignores UNKNOWN 999", () => {
     let groups = emptyBestByCompatibilityGroup();
     groups = applyGroupChampA(groups, GROUP_SAFE, {
@@ -786,6 +840,42 @@ describe("P3-A7.2 checkpoint reconstruction", () => {
 });
 
 describe("P3-A7.2 qualifiedHashes and display formulas", () => {
+  it("uses persisted raw objective values for objective-specific group champions", () => {
+    const trials = [
+      makeTrial({
+        iteration: 0,
+        paramsHash: "higher-return-lower-score",
+        score: 0.2,
+        rankingObjective: "maximize_total_return",
+        rankingValue: 0.45,
+        passed: true,
+        params: SAFE_PARAMS,
+        engineCostModel: ENGINE_COST_MODEL_SAFE,
+        rankingCompatibilityGroup: GROUP_SAFE,
+        rankingEligible: true,
+      }),
+      makeTrial({
+        iteration: 1,
+        paramsHash: "lower-return-higher-score",
+        score: 0.9,
+        rankingObjective: "maximize_total_return",
+        rankingValue: 0.25,
+        passed: true,
+        params: SAFE_PARAMS,
+        engineCostModel: ENGINE_COST_MODEL_SAFE,
+        rankingCompatibilityGroup: GROUP_SAFE,
+        rankingEligible: true,
+      }),
+    ];
+
+    const objectiveGroups = reconstructGroupBestFromTrials(trials, "maximize_total_return");
+    const defaultGroups = reconstructGroupBestFromTrials(trials);
+    expect(objectiveGroups[0]?.bestPassedCandidate?.paramsHash)
+      .toBe("higher-return-lower-score");
+    expect(defaultGroups[0]?.bestPassedCandidate?.paramsHash)
+      .toBe("lower-return-higher-score");
+  });
+
   it("does not treat last qualified hash as a group champion", () => {
     const src = fs.readFileSync(
       path.join(
@@ -888,7 +978,7 @@ describe("P3-A7.2 promotion provenance", () => {
   }
 
   it("allows new SAFE and Pattern Final PASS with complete evidence", () => {
-    vi.spyOn(strategyStore, "listStrategies").mockReturnValue([]);
+    const listStrategiesSpy = vi.spyOn(strategyStore, "listStrategies").mockReturnValue([]);
     vi.spyOn(strategyStore, "createStrategy").mockImplementation((input) => ({
       id: `promoted_${input.sourceParamsHash ?? "x"}`,
       name: input.name,
@@ -943,7 +1033,10 @@ describe("P3-A7.2 promotion provenance", () => {
       }),
     );
 
-    const patternJob = createSearchJob(sampleConfig({ maxIterations: 1 }), store);
+    const patternJob = createSearchJob(
+      sampleConfig({ maxIterations: 1 }),
+      { ...store, ownerUserId: "research-owner-a" },
+    );
     saveJobExecutionProfile(patternJob.id, profile(), store);
     const patternStamp = stampResearchEvaluation(
       stampInput({
@@ -972,12 +1065,21 @@ describe("P3-A7.2 promotion provenance", () => {
       }),
       store,
     );
+    listStrategiesSpy.mockReturnValue([{
+      id: "foreign_pattern_strategy",
+      ownerUserId: "strategy-owner-b",
+      locked: false,
+      paramsHash: "foreign-shell-hash",
+      description: "candidateParamsHash=pattern_new",
+    } as ReturnType<typeof strategyStore.createStrategy>]);
     const patternCreated = promoteSearchCandidateToStrategy({
       jobId: patternJob.id,
       iteration: 0,
       storeOptions: store,
+      ownerUserId: "research-owner-a",
     });
     expect(patternCreated.registrationState).toBe("registered");
+    expect(patternCreated.strategyId).not.toBe("foreign_pattern_strategy");
   });
 
   it("blocks missing evaluation hash, UNKNOWN, and incomplete historical evidence", () => {
@@ -1046,6 +1148,74 @@ describe("P3-A7.2 promotion provenance", () => {
         storeOptions: store,
       }),
     ).toThrow(/reconstructed|evidence/i);
+  });
+
+  it("does not promote a high-return trial rejected by final robustness gates", () => {
+    const store = tempStore();
+    const job = createSearchJob(sampleConfig({ maxIterations: 1 }), store);
+    const createStrategySpy = vi.spyOn(strategyStore, "createStrategy");
+    saveSearchTrial(makeTrial({
+      jobId: job.id,
+      iteration: 0,
+      params: SAFE_PARAMS,
+      paramsHash: computeParamsHash(SAFE_PARAMS),
+      score: 0.99,
+      passed: false,
+      failureReasons: [{ code: "COST_STRESS_FAILED", message: "robustness gate failed" }],
+      windowResults: [{
+        windowId: "w1",
+        symbol: "BTCUSDT",
+        totalReturn: 0.95,
+        mdd: -0.02,
+        trades: 100,
+        winRate: 0.9,
+        profitFactor: 3,
+      }],
+      costStressResults: [{ passed: false, requiredForPass: true }],
+      jitterResults: [{ passed: false }],
+    }), store);
+
+    expect(() => promoteSearchCandidateToStrategy({
+      jobId: job.id,
+      iteration: 0,
+      storeOptions: store,
+    })).toThrow("only Final PASS candidates can be promoted");
+    expect(createStrategySpy).not.toHaveBeenCalled();
+  });
+
+  it("blocks promotion when a jitter-enabled legacy trial lacks frozen jitter evidence", () => {
+    const store = tempStore();
+    vi.spyOn(strategyStore, "listStrategies").mockReturnValue([]);
+    const createStrategySpy = vi.spyOn(strategyStore, "createStrategy");
+    const job = createSearchJob(sampleConfig({
+      maxIterations: 1,
+      jitter: { enabled: true, samples: 2, relativeAmplitude: 0.1 },
+    }), store);
+    const baseProfile = profile();
+    saveJobExecutionProfile(job.id, {
+      ...baseProfile,
+      jitterConfig: { ...baseProfile.jitterConfig, enabled: true, sampleCount: 2 },
+    }, store);
+    saveSearchTrial(makeTrial({
+      jobId: job.id,
+      iteration: 0,
+      params: SAFE_PARAMS,
+      paramsHash: computeParamsHash(SAFE_PARAMS),
+      score: 0.7,
+      passed: true,
+      costStressResults: [{ passed: true } as never],
+      jitterResults: [
+        { passed: true, score: 0.7 } as never,
+        { passed: true, score: 0.7 } as never,
+      ],
+    }), store);
+
+    expect(() => promoteSearchCandidateToStrategy({
+      jobId: job.id,
+      iteration: 0,
+      storeOptions: store,
+    })).toThrow("promotion requires verified parameter-jitter evidence");
+    expect(createStrategySpy).not.toHaveBeenCalled();
   });
 
   it("allows historical reconstructed promotion when the profile exists", () => {

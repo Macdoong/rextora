@@ -133,9 +133,11 @@ export function AdminUsersConsole() {
 
   useEffect(() => {
     let cancelled = false;
-    setLoading(true);
-    void loadUsers().finally(() => {
-      if (!cancelled) setLoading(false);
+    queueMicrotask(() => {
+      if (cancelled) return;
+      void loadUsers().finally(() => {
+        if (!cancelled) setLoading(false);
+      });
     });
     return () => {
       cancelled = true;
@@ -153,17 +155,13 @@ export function AdminUsersConsole() {
   }, [users]);
 
   const editingUser = useMemo(
-    () => users.find((row) => row.userId === editingUserId) ?? null,
-    [users, editingUserId],
+    () => {
+      if (!editingUserId || !actor) return null;
+      const target = users.find((row) => row.userId === editingUserId);
+      return target && canCallerMutateAdminTarget(actor, target) ? target : null;
+    },
+    [actor, users, editingUserId],
   );
-
-  useEffect(() => {
-    if (!editingUserId || !actor) return;
-    const target = users.find((row) => row.userId === editingUserId);
-    if (!target || !canCallerMutateAdminTarget(actor, target)) {
-      setEditingUserId(null);
-    }
-  }, [actor, editingUserId, users]);
 
   function resetCreateForm() {
     setCreateUsername("");
@@ -493,6 +491,12 @@ export function AdminUsersConsole() {
         >
           {editingUser && actor && canCallerMutateAdminTarget(actor, editingUser) ? (
             <AccountEditor
+              key={JSON.stringify([
+                editingUser.userId,
+                editingUser.username,
+                editingUser.displayName,
+                editingUser.role,
+              ])}
               actor={actor}
               user={editingUser}
               busy={busyUserId === editingUser.userId}
@@ -595,13 +599,6 @@ function AccountEditor({
   const [role, setRole] = useState<RextoraRole>(user.role);
   const [password, setPassword] = useState("");
   const roles = assignableRolesForAdminUi(actor, user);
-
-  useEffect(() => {
-    setUsername(user.username);
-    setDisplayName(user.displayName);
-    setRole(user.role);
-    setPassword("");
-  }, [user.displayName, user.role, user.userId, user.username]);
 
   return (
     <div

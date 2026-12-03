@@ -97,7 +97,7 @@ export const SEARCHABLE_STRATEGY_FAMILIES: PatternSupportEntry[] = [
 ];
 
 const PATTERN_PARTIAL_PAPER_LIVE =
-  "이벤트 시퀀스 신호 평가(Paper/Live dry-run)는 가능하나 실주문은 게이트·승인 없이 실행되지 않습니다.";
+  "부분 지원은 유효한 이벤트 시퀀스 패턴 신호 평가 경로만 포함합니다. 실전 활성화와 주문에는 별도 권한, 위험 게이트, 승인이 필요합니다.";
 
 /**
  * Pattern types with Search→event-sequence→Backtest→promote path.
@@ -109,10 +109,10 @@ export const PATTERN_SEARCH_SUPPORT: PatternSupportEntry[] = [
     support: "backtest_only",
     searchable: true,
     reasonKo:
-      "Search→이벤트 시퀀스→승격 경로는 구현되어 있으나, 폐기 가능 연구→백테스트 브라우저 증명 전까지 Verification Required입니다.",
+      "격리된 실제 탐색에서 소유자 연결 입력 증거와 이벤트 시퀀스 백테스트 결과 표시를 확인했습니다. 단일 탐색 실행은 전략 적합성이나 승격 자격을 증명하지 않습니다.",
     searchSpaceId: "order_block",
-    search: "verification_required",
-    backtest: "verification_required",
+    search: "supported",
+    backtest: "supported",
     paper: "partial",
     live: "partial",
   },
@@ -122,10 +122,10 @@ export const PATTERN_SEARCH_SUPPORT: PatternSupportEntry[] = [
     support: "backtest_only",
     searchable: true,
     reasonKo:
-      "FVG 시퀀스 템플릿은 구현되어 있으나, 폐기 가능 연구→백테스트 브라우저 증명 전까지 Verification Required입니다.",
+      "격리된 실제 FVG 탐색에서 소유자 연결 입력 증거와 이벤트 시퀀스 백테스트 결과 표시를 확인했습니다. 단일 탐색 실행은 전략 적합성이나 승격 자격을 증명하지 않습니다.",
     searchSpaceId: "fvg",
-    search: "verification_required",
-    backtest: "verification_required",
+    search: "supported",
+    backtest: "supported",
     paper: "partial",
     live: "partial",
   },
@@ -135,10 +135,10 @@ export const PATTERN_SEARCH_SUPPORT: PatternSupportEntry[] = [
     support: "backtest_only",
     searchable: true,
     reasonKo:
-      "Trendline 시퀀스 템플릿은 구현되어 있으나, 폐기 가능 연구→백테스트 브라우저 증명 전까지 Verification Required입니다.",
+      "격리된 실제 Trendline 탐색에서 소유자 연결 입력 증거와 이벤트 시퀀스 백테스트 결과 표시를 확인했습니다. 단일 탐색 실행은 전략 적합성이나 승격 자격을 증명하지 않습니다.",
     searchSpaceId: "trendline",
-    search: "verification_required",
-    backtest: "verification_required",
+    search: "supported",
+    backtest: "supported",
     paper: "partial",
     live: "partial",
   },
@@ -148,10 +148,10 @@ export const PATTERN_SEARCH_SUPPORT: PatternSupportEntry[] = [
     support: "backtest_only",
     searchable: true,
     reasonKo:
-      "S/R 시퀀스 템플릿은 구현되어 있으나, 폐기 가능 연구→백테스트 브라우저 증명 전까지 Verification Required입니다.",
+      "격리된 실제 Support/Resistance 탐색에서 소유자 연결 입력 증거와 이벤트 시퀀스 백테스트 결과 표시를 확인했습니다. 단일 탐색 실행은 전략 적합성이나 승격 자격을 증명하지 않습니다.",
     searchSpaceId: "support_resistance",
-    search: "verification_required",
-    backtest: "verification_required",
+    search: "supported",
+    backtest: "supported",
     paper: "partial",
     live: "partial",
   },
@@ -161,10 +161,10 @@ export const PATTERN_SEARCH_SUPPORT: PatternSupportEntry[] = [
     support: "backtest_only",
     searchable: true,
     reasonKo:
-      "Supply/Demand 완료 봉 감지기와 이벤트 시퀀스 경로가 구현되어 있으나 브라우저 증명 전까지 Verification Required입니다.",
+      "격리된 실제 Supply/Demand 탐색에서 소유자 연결 입력 증거와 이벤트 시퀀스 백테스트 결과 표시를 확인했습니다. 단일 탐색 실행은 전략 적합성이나 승격 자격을 증명하지 않습니다.",
     searchSpaceId: "supply_demand",
-    search: "verification_required",
-    backtest: "verification_required",
+    search: "supported",
+    backtest: "supported",
     paper: "partial",
     live: "partial",
   },

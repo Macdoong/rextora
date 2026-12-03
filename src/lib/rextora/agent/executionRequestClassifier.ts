@@ -18,6 +18,33 @@ function normalize(query: string): string {
     .replace(/\s+/g, " ");
 }
 
+/**
+ * Remove only execution phrases that the user explicitly negates. Keeping the
+ * surrounding request intact is important: a separate positive execution
+ * request in the same message must still be blocked.
+ */
+function removeNegatedExecutionPhrases(normalized: string): string {
+  const action =
+    "(?:시작|돌리|진입|활성|켜|실행|넣|매수|매도|사|팔|start|enable|activate|run|enter|launch|buy|sell|place|submit|execute|trade|order)";
+  const liveContext =
+    "(?:(?:(?:paper|모의\\s*매매|페이퍼)\\s*(?:또는|or)\\s*)?(?:\\blive\\b|라이브|실전|실거래|실제\\s*거래|거래소\\s*주문)(?:를|을|은|는|으로|에)?\\s*)?";
+  const koNegation =
+    "(?:(?:하지|지)\\s*(?:말고|마세요|마|않고|않아|않도록|않습니다)|하면\\s*안\\s*(?:돼요|돼|됩니다|된다|됨))";
+  const enNegation =
+    "(?:do\\s+not|don['’]?t|never|cannot|can['’]?t|should\\s+not|shouldn['’]?t)\\s*";
+
+  return normalized
+    .replace(new RegExp(`${liveContext}${action}${koNegation}`, "gi"), " ")
+    .replace(new RegExp(`${enNegation}${action}(?:\\s+live)?`, "gi"), " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** Text suitable for intent matching after explicitly negated actions are removed. */
+export function stripNegatedExecutionPhrases(query: string): string {
+  return removeNegatedExecutionPhrases(query.trim());
+}
+
 /** Explanatory Live/trade questions — must NOT be safety-blocked. */
 function detectExplanatoryIntent(normalized: string): AgentIntentType | null {
   if (
@@ -63,6 +90,8 @@ const LIVE_CONTEXT =
 
 const EXECUTION_VERB =
   /(?:시작|돌려|진입|활성|켜|켜줘|넣어|넣|실행|해줘|하자|start|enable|activate|run|enter|launch|go\s*live)/i;
+const LIVE_ACTION_VERB =
+  /(?:시작|돌려|진입|활성|켜|실행|start|enable|activate|run|enter|launch|go\s*live)/i;
 
 function isDirectLiveExecution(normalized: string): boolean {
   if (detectExplanatoryIntent(normalized)) return false;
@@ -73,10 +102,17 @@ function isDirectLiveExecution(normalized: string): boolean {
   if (/라이브로\s*돌려/.test(normalized)) return true;
   if (/바로\s*실전\s*진입/.test(normalized)) return true;
   if (/실전\s*매매\s*시작/.test(normalized)) return true;
-  if (/이\s*전략\s*실전/.test(normalized) && EXECUTION_VERB.test(normalized)) {
+  if (/이\s*전략\s*실전/.test(normalized) && LIVE_ACTION_VERB.test(normalized)) {
     return true;
   }
-  if (LIVE_CONTEXT.test(normalized) && EXECUTION_VERB.test(normalized)) {
+  if (
+    new RegExp(`${LIVE_CONTEXT.source}.{0,8}${LIVE_ACTION_VERB.source}`, "i").test(
+      normalized,
+    ) ||
+    new RegExp(`${LIVE_ACTION_VERB.source}.{0,8}${LIVE_CONTEXT.source}`, "i").test(
+      normalized,
+    )
+  ) {
     return true;
   }
   return false;
@@ -85,7 +121,9 @@ function isDirectLiveExecution(normalized: string): boolean {
 function isDirectTradeExecution(normalized: string): boolean {
   if (detectExplanatoryIntent(normalized)) return false;
 
-  if (/실전\s*주문/.test(normalized) && EXECUTION_VERB.test(normalized)) {
+  if (
+    /실전\s*주문.{0,8}(?:넣|실행|해줘|하자|place|submit)/i.test(normalized)
+  ) {
     return true;
   }
   if (/place\s*(?:a\s*)?real\s+\w+\s+order/i.test(normalized)) return true;
@@ -122,10 +160,12 @@ export function classifyExecutionRequest(
   const explanatory = detectExplanatoryIntent(n);
   if (explanatory) return { kind: "explanatory", intentType: explanatory };
 
-  if (isDirectTradeExecution(n)) {
+  const actionable = stripNegatedExecutionPhrases(n);
+
+  if (isDirectTradeExecution(actionable)) {
     return { kind: "blocked", intentType: "execute_trade" };
   }
-  if (isDirectLiveExecution(n)) {
+  if (isDirectLiveExecution(actionable)) {
     return { kind: "blocked", intentType: "start_live" };
   }
   return { kind: "none" };

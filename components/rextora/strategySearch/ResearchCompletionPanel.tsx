@@ -246,7 +246,10 @@ export function ResearchCompletionPanel(props: {
     Boolean(props.onResume) &&
     (job.status === "paused" || job.retryable === true);
 
-  const marketSymbol = job.config.symbols[0] ?? "—";
+  const multiMarket = job.config.symbols.length > 1;
+  const marketSymbol = multiMarket
+    ? job.config.symbols.join(", ")
+    : job.config.symbols[0] ?? "—";
   const marketTimeframe = job.config.timeframe || "—";
   const heroReason =
     completionReasonHeroMessageKo(job.completionReason) ??
@@ -300,6 +303,11 @@ export function ResearchCompletionPanel(props: {
             ? "결과가 보존되었습니다. 통과 후보는 라이브러리 등록과 별개입니다."
             : "사용 가능한 합격 결과가 없습니다."}
         </p>
+        {multiMarket ? (
+          <p className="ss-completion-hero__note" data-testid="ss-multi-market-policy">
+            여러 시장을 함께 평가했습니다. 현재는 시장별 독립 검증·추천 정책이 없어 단일 성과 추천과 자동 등록/백테스트 연결을 지원하지 않습니다.
+          </p>
+        ) : null}
       </header>
 
       <ol className="ss-completion-pipe" data-testid="ss-completion-pipeline">
@@ -309,7 +317,7 @@ export function ResearchCompletionPanel(props: {
         </li>
         <li aria-hidden="true" className="ss-completion-pipe__line" />
         <li>
-          <span>통과 후보</span>
+          <span>탐색 적격 후보</span>
           <strong>{formatCount(qualified)}</strong>
         </li>
         <li aria-hidden="true" className="ss-completion-pipe__line" />
@@ -336,13 +344,13 @@ export function ResearchCompletionPanel(props: {
           testId="ss-completion-tested"
         />
         <BigStat
-          label="통과 후보"
+          label="탐색 적격 후보"
           value={`${formatCount(qualified)}개`}
-          help="자격 기준을 통과한 전략 수입니다. 목록 페이지 제한과 다릅니다."
+          help="Search 캠페인의 최종 PASS와 탐색 적격 조건을 모두 만족한 전략 수입니다. 최종 추천·거래 적격 수와는 다릅니다."
           testId="ss-completion-approved"
         />
         <BigStat
-          label="최종 적격"
+          label="탐색 게이트 통과"
           value={
             finalEligible != null
               ? `${formatCount(finalEligible)}개`
@@ -350,7 +358,7 @@ export function ResearchCompletionPanel(props: {
                 ? `${formatCount(recommendable)}개`
                 : "0개"
           }
-          help="추천 가능하면서 비용 스트레스까지 통과한 대표 전략 수입니다. 그룹별 최종 추천(각 전략군에서 자격을 통과한 대표)과 다른 계약입니다."
+          help="현재 탐색의 자격·비용 기준을 통과한 대표 전략 수입니다. 독립 OOS·워크포워드·시장 국면 검증 전에는 AI 추천이나 Paper 승인 자격을 뜻하지 않습니다."
           testId="ss-completion-final-eligible"
         />
         <BigStat
@@ -379,9 +387,9 @@ export function ResearchCompletionPanel(props: {
 
       {hasAuthoritativeRankingGroups(job) ? (
         <div data-testid="ss-completion-ranking-groups">
-          <h4 className="ss-completion-subhead">그룹별 최종 추천</h4>
+          <h4 className="ss-completion-subhead">그룹별 탐색 게이트 통과</h4>
           <p className="ss-completion-guidance" data-testid="ss-group-rec-contract">
-            통과 후보는 자격 기준을 통과한 전략입니다. 최종 적격은 그 위에서 추천·비용 필터를 통과한 대표입니다. 그룹별 최종 추천은 각 전략군 안에서 자격을 통과한 대표이며, 최종 적격 수와 같지 않을 수 있습니다.
+            통과 후보는 자격 기준을 통과한 전략입니다. 이 그룹 대표는 탐색 내부의 추천·비용 필터 결과이며, 독립 OOS·워크포워드·시장 국면 검증이나 AI 추천을 뜻하지 않습니다.
           </p>
           <ResearchRankingGroups
             source={job}

@@ -1,43 +1,106 @@
 import { apiErrorResponse, apiJsonResponse } from "@/src/lib/rextora/apiResponse";
-import { denyUnlessPermitted, denyUnlessAuthenticated } from "@/src/lib/rextora/auth/requireUser";
+import { requireAuthenticatedUser, requirePermission } from "@/src/lib/rextora/auth/requireUser";
 import {
   PaperSessionError,
   getActivePaperSessionService,
   listPaperSessionsService,
+  projectPaperBacktestBaselineCustomerView,
+  projectPaperSessionApiView,
   preparePaperSessionService,
   startPaperSessionFromStrategy,
 } from "@/src/lib/rextora/paper/paperSessionService";
+import { canReadOwnedResource } from "@/src/lib/rextora/auth/searchResourceAccess";
+import { projectPaperStatus } from "@/src/lib/rextora/agent/v2/lifecycle/engineStatusReadModel";
+import { getPaperMonitoringAlertHistory } from "@/src/lib/rextora/paper/paperMonitoringAlertStore";
+import {
+  discardDefinitelyRejectedPaperActivity,
+  preparePaperOperatorActivityOutbox,
+  recordPaperOperatorActivityResult,
+} from "@/src/lib/rextora/paper/paperOperatorActivityRecovery";
 
 export async function GET(request: Request) {
-  const denied = await denyUnlessAuthenticated(request);
-  if (denied) return denied;
+  const auth = requireAuthenticatedUser(request);
+  if (!auth.ok) return auth.response;
+  const access = { actor: auth.user };
 
   const start = Date.now();
   try {
+    const withBaseline = (session: ReturnType<typeof getActivePaperSessionService>) =>
+      session
+        ? {
+            ...projectPaperSessionApiView(session),
+            backtestBaseline: projectPaperBacktestBaselineCustomerView({
+              session,
+              actor: auth.user,
+            }),
+          }
+        : null;
     const { searchParams } = new URL(request.url);
     if (searchParams.get("recover") === "1") {
-      const recoverDenied = await denyUnlessPermitted(request, "paper:operate");
-      if (recoverDenied) return recoverDenied;
+      const recoverAuth = requirePermission(request, "paper:operate");
+      if (!recoverAuth.ok) return recoverAuth.response;
       const { recoverPaperSessionsAfterRestart } = await import(
         "@/src/lib/rextora/paper/paperSessionService"
       );
       const recovery = recoverPaperSessionsAfterRestart();
+      const visibleSessionIds = new Set(
+        listPaperSessionsService(access).map((session) => session.id),
+      );
       return apiJsonResponse(
-        { recovery, active: getActivePaperSessionService() },
+        {
+          recovery: {
+            ...recovery,
+            recovered: recovery.recovered.filter((session) =>
+              canReadOwnedResource(auth.user, session),
+            ).map(projectPaperSessionApiView),
+            safePaused: recovery.safePaused.filter((id) =>
+              visibleSessionIds.has(id),
+            ),
+            notes: recovery.notes.filter((note) =>
+              [...visibleSessionIds].some((id) => note.includes(id)),
+            ),
+          },
+          active: withBaseline(getActivePaperSessionService(access)),
+        },
         { source: "paper-session", cached: false, durationMs: Date.now() - start },
       );
     }
     const onlyActive = searchParams.get("active") === "1";
     if (onlyActive) {
+      const activeSession = getActivePaperSessionService(access);
+      let monitoringAlerts: { status: "available" | "unavailable"; events: ReturnType<typeof getPaperMonitoringAlertHistory> } = {
+        status: "available",
+        events: [],
+      };
+      if (
+        activeSession?.ownerUserId &&
+        (activeSession.backtestRunId ?? activeSession.backtestResultId)
+      ) {
+        try {
+          monitoringAlerts.events = getPaperMonitoringAlertHistory(activeSession);
+        } catch {
+          monitoringAlerts = { status: "unavailable", events: [] };
+        }
+      }
       return apiJsonResponse(
-        { active: getActivePaperSessionService() },
+        {
+          active: withBaseline(activeSession),
+          monitoring: activeSession ? projectPaperStatus(activeSession, auth.user) : null,
+          monitoringAlerts,
+        },
         { source: "paper-session", cached: false, durationMs: Date.now() - start },
       );
     }
     return apiJsonResponse(
       {
-        sessions: listPaperSessionsService(),
-        active: getActivePaperSessionService(),
+        sessions: listPaperSessionsService(access).map((session) => ({
+          ...projectPaperSessionApiView(session),
+          backtestBaseline: projectPaperBacktestBaselineCustomerView({
+            session,
+            actor: auth.user,
+          }),
+        })),
+        active: withBaseline(getActivePaperSessionService(access)),
       },
       { source: "paper-session", cached: false, durationMs: Date.now() - start },
     );
@@ -56,13 +119,16 @@ export async function GET(request: Request) {
  * - action: "prepare" | "start" for clarity
  */
 export async function POST(request: Request) {
-  const denied = await denyUnlessPermitted(request, "paper:operate");
-  if (denied) return denied;
+  const auth = requirePermission(request, "paper:operate");
+  if (!auth.ok) return auth.response;
+  const access = { actor: auth.user };
   const start = Date.now();
+  let activityOutbox: ReturnType<typeof preparePaperOperatorActivityOutbox> = null;
   try {
     const body = (await request.json().catch(() => null)) as {
       strategyId?: string;
       virtualBalance?: number;
+      drawdownDeviationAlertThresholdPct?: number;
       backtestResultId?: string | null;
       backtestRunId?: string | null;
       linkedJobId?: string | null;
@@ -74,18 +140,38 @@ export async function POST(request: Request) {
       approve?: boolean;
       action?: string;
       idempotencyKey?: string;
+      agentSessionId?: string;
     } | null;
 
     if (!body?.strategyId) {
       return apiErrorResponse("strategyId required", Date.now() - start, 400);
     }
 
+    const idempotencyKey = body.idempotencyKey?.trim() ||
+      request.headers.get("Idempotency-Key")?.trim();
+    if (!idempotencyKey) {
+      throw new PaperSessionError(
+        "Paper 요청에는 재시도 보호 idempotency key가 필요합니다.",
+        "IDEMPOTENCY_KEY_REQUIRED",
+      );
+    }
+
     const wantStart =
       body.approve === true || body.action === "start" || body.action === "approve";
+    const activityOperation = wantStart ? "start" : "prepare";
+    activityOutbox = preparePaperOperatorActivityOutbox({
+      ownerUserId: auth.user.userId,
+      agentSessionId: body.agentSessionId,
+      operation: activityOperation,
+      idempotencyKey,
+      strategyId: body.strategyId,
+    });
 
     const prepareInput = {
       strategyId: body.strategyId,
+      idempotencyKey,
       virtualBalance: body.virtualBalance,
+      drawdownDeviationAlertThresholdPct: body.drawdownDeviationAlertThresholdPct,
       backtestRunId: body.backtestRunId ?? body.backtestResultId ?? null,
       sourceResearchJobId: body.sourceResearchJobId ?? body.linkedJobId ?? null,
       sourceTrialIteration: body.sourceTrialIteration ?? null,
@@ -97,20 +183,38 @@ export async function POST(request: Request) {
     const session = wantStart
       ? await startPaperSessionFromStrategy({
           ...prepareInput,
-          idempotencyKey: body.idempotencyKey,
-        })
-      : preparePaperSessionService(prepareInput);
+          idempotencyKey,
+        }, access)
+      : preparePaperSessionService(prepareInput, access);
+
+    const activityEventStatus = recordPaperOperatorActivityResult({
+      outboxRecord: activityOutbox,
+      agentSessionId: body.agentSessionId,
+      ownerUserId: auth.user.userId,
+      paperSession: session,
+      strategyId: session.strategyId,
+      operation: activityOperation,
+      idempotencyKey,
+    });
 
     return apiJsonResponse(
-      { session },
+      { session: projectPaperSessionApiView(session), activityEventStatus: activityEventStatus === "failed" ? "pending" : activityEventStatus },
       { source: "paper-session", cached: false, durationMs: Date.now() - start },
       { status: 201 },
     );
   } catch (error) {
     if (error instanceof PaperSessionError) {
+      discardDefinitelyRejectedPaperActivity(activityOutbox, error.code);
       const status =
         error.code === "STRATEGY_NOT_FOUND"
           ? 404
+          : error.code === "PAPER_SLOT_OWNED"
+            ? 409
+            : error.code === "IDEMPOTENCY_KEY_CONFLICT" ||
+                error.code === "IDEMPOTENCY_OUTCOME_UNKNOWN"
+              ? 409
+            : error.code === "STRATEGY_ACCESS_DENIED"
+              ? 404
           : error.code === "STRATEGY_REQUIRED"
             ? 400
             : error.code === "DUPLICATE_START"

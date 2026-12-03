@@ -184,7 +184,7 @@ describe("P3-A7.1 Research cost-model parity diagnosis", () => {
   });
 
   it("19. condition END cost behavior", () => {
-    expect(condition.end.omitsLedgerSlip).toBe(true);
+    expect(condition.end.omitsLedgerSlip).toBe(false);
     expect(condition.end.exitReason).toBe("end");
   });
 

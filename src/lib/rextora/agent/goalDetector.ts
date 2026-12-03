@@ -315,6 +315,17 @@ export function detectGoal(input: {
   const scores = scoreBags(normalize(query));
   applyContextBoosts(scores, entities);
 
+  const explicitSearchCancellation = parseIntent(query);
+  if (explicitSearchCancellation.type === "search_cancel_request") {
+    return {
+      goal: "search_status",
+      intent: explicitSearchCancellation,
+      confidence: explicitSearchCancellation.confidence,
+      method: "regex",
+      scores,
+    };
+  }
+
   // 1) Explicit follow-ups (session-aware)
   const follow = detectFollowUpKind(query);
   if (follow === "cancel") {

@@ -12,6 +12,8 @@ export type StrategySearchTerminationReason =
   | "CONFIGURATION_INVALID"
   | "RESOURCE_SAFETY_LIMIT"
   | "DATA_UNAVAILABLE"
+  | "INPUT_DATA_CHANGED"
+  | "INPUT_DATA_UNVERIFIED"
   | "ENGINE_ERROR"
   | "RECOVERY_FAILED"
   | "QUALIFIED_TARGET_REACHED"
@@ -30,30 +32,33 @@ export function terminationReasonLabelKo(
   switch (reason) {
     case "DEADLINE_REACHED":
     case "MAX_RUNTIME":
-      return "연구 시간 종료";
+      return "탐색 시간 종료";
+    case "USER_CANCELLED":
     case "USER_STOPPED":
       return "사용자가 중지함";
-    case "USER_CANCELLED":
-      return "사용자가 취소함";
     case "CONFIGURATION_INVALID":
       return "탐색 설정 오류";
     case "RESOURCE_SAFETY_LIMIT":
     case "HARD_SAFETY_LIMIT":
-      return "자원 안전 한도 도달";
+      return "시스템 안전 한도 도달";
     case "DATA_UNAVAILABLE":
       return "시장 데이터 없음";
+    case "INPUT_DATA_CHANGED":
+      return "입력 데이터 변경으로 재개 중단";
+    case "INPUT_DATA_UNVERIFIED":
+      return "이전 입력 데이터 확인 불가";
     case "ENGINE_ERROR":
     case "FATAL_ERROR":
       return "엔진 오류";
     case "RECOVERY_FAILED":
       return "복구 실패";
     case "QUALIFIED_TARGET_REACHED":
-      return "합격 목표 달성";
+      return "내부 탐색 목표 도달";
     case "SEARCH_SPACE_EXHAUSTED":
-      return "연구 범위 소진";
+      return "탐색 범위 소진";
     case "MAX_CANDIDATE_BUDGET":
     case "MAX_ITERATIONS":
-      return "자원 안전 한도 소진";
+      return "실험 한도 도달";
     case "PAUSED":
       return "일시정지";
     default:

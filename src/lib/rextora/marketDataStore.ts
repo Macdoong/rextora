@@ -1,8 +1,12 @@
+import fs from "node:fs";
+import path from "node:path";
 import { getConfig } from "./config";
 import { FUTURES_SYMBOLS, marketCoinsSeed } from "./seedData";
 import type { MarketCoin } from "./types";
 import { getAllMarketTickers, getAllPremiumIndexes } from "./binance/binanceReadOnlyService";
 import { computeCoinMetrics, detectCoinStateFromMetrics } from "./marketMetrics";
+import { isPathInsideProductionRextoraStore } from "./storage/testStoreGuard";
+import { rextoraDataRoot } from "./storage/runtimePaths";
 
 export type MarketDataSource = "real" | "mock" | "stale";
 
@@ -74,11 +78,14 @@ async function doRefresh(): Promise<MarketDataSnapshot> {
     });
   }
 
+  const hasSufficientRealUniverse =
+    coins.length >= getConfig().market.minWatchedSymbols;
+  const publishedCoins = hasSufficientRealUniverse ? coins : buildMockCoins();
   snapshot = {
-    coins: coins.length >= getConfig().market.minWatchedSymbols ? coins : buildMockCoins(),
-    source: coins.length > 0 ? "real" : "mock",
+    coins: publishedCoins,
+    source: hasSufficientRealUniverse ? "real" : "mock",
     updatedAt: Date.now(),
-    symbolCount: coins.length || buildMockCoins().length
+    symbolCount: publishedCoins.length
   };
   return snapshot;
 }
@@ -128,6 +135,78 @@ export function isMarketDataStale(): boolean {
 export function getMarketDataSnapshot(): MarketDataSnapshot & { stale: boolean } {
   const snap = getMarketSnapshot();
   return { ...snap, stale: isMarketDataStale() };
+}
+
+export type PaperMarkPriceProvenance =
+  | "real_market_snapshot"
+  | "isolated_price_fixture"
+  | "unavailable";
+
+const ISOLATED_MARKET_PRICE_FIXTURE_KIND = "isolated-market-price-fixture-v1";
+
+function positiveCoinPrices(coins: readonly MarketCoin[]): Map<string, number> {
+  return new Map(coins.flatMap((coin) =>
+    typeof coin.price === "number" && Number.isFinite(coin.price) && coin.price > 0
+      ? [[coin.symbol, coin.price] as const]
+      : [],
+  ));
+}
+
+/** Current marks that are safe to use for Paper PnL: real, fresh, positive per-symbol prices only. */
+export function getFreshMarketPrices(): Map<string, number> {
+  const market = getMarketDataSnapshot();
+  if (market.source !== "real" || market.stale) return new Map();
+  return positiveCoinPrices(market.coins);
+}
+
+function isolatedMarketPriceFixtureFile(): string | null {
+  const root = rextoraDataRoot();
+  if (!root || isPathInsideProductionRextoraStore(root)) return null;
+  const file = path.resolve(root, "isolated-market-price-fixture.json");
+  if (isPathInsideProductionRextoraStore(file)) return null;
+  const prefix = root.endsWith(path.sep) ? root : `${root}${path.sep}`;
+  if (!file.startsWith(prefix)) return null;
+  return file;
+}
+
+function readIsolatedMarketPriceFixture(): Map<string, number> | null {
+  const file = isolatedMarketPriceFixtureFile();
+  if (!file || !fs.existsSync(file)) return null;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(file, "utf8")) as {
+      kind?: unknown;
+      symbols?: unknown;
+    };
+    if (parsed.kind !== ISOLATED_MARKET_PRICE_FIXTURE_KIND || !Array.isArray(parsed.symbols)) return null;
+    const prices = new Map<string, number>();
+    for (const row of parsed.symbols) {
+      if (!row || typeof row !== "object") return null;
+      const symbol = (row as { symbol?: unknown }).symbol;
+      const price = (row as { price?: unknown }).price;
+      if (typeof symbol !== "string" || !/^[A-Z0-9]{5,20}$/.test(symbol)) return null;
+      if (typeof price !== "number" || !Number.isFinite(price) || price <= 0) return null;
+      if (prices.has(symbol)) return null;
+      prices.set(symbol, price);
+    }
+    return prices.size > 0 ? prices : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Paper mark check. A real fresh snapshot wins. An isolated fixture is a
+ * labeled software input, never a live exchange print, and never an execution price.
+ */
+export function readPaperMarkPrices(): {
+  provenance: PaperMarkPriceProvenance;
+  prices: Map<string, number>;
+} {
+  const live = getFreshMarketPrices();
+  if (live.size > 0) return { provenance: "real_market_snapshot", prices: live };
+  const fixture = readIsolatedMarketPriceFixture();
+  if (fixture) return { provenance: "isolated_price_fixture", prices: fixture };
+  return { provenance: "unavailable", prices: new Map() };
 }
 
 export function getMarketStaleBlockReason(): string | null {

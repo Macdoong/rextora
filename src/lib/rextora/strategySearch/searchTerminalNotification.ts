@@ -100,10 +100,10 @@ function completedMetricsLine(job: SearchTerminalJobView): string | null {
       : null;
   if (passed == null && qualified == null) return null;
   if (passed != null && qualified != null) {
-    return `통과 후보 ${formatCount(passed)}개 · 최종 적격 ${formatCount(qualified)}개`;
+    return `통과 후보 ${formatCount(passed)}개 · 탐색 적격 ${formatCount(qualified)}개`;
   }
   if (passed != null) return `통과 후보 ${formatCount(passed)}개`;
-  return `최종 적격 ${formatCount(qualified!)}개`;
+  return `탐색 적격 ${formatCount(qualified!)}개`;
 }
 
 export function buildSearchTerminalNotification(

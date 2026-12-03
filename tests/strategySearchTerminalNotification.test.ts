@@ -119,7 +119,8 @@ describe("Strategy Search terminal customer notifications", () => {
     const text = `${notice!.title}\n${notice!.description}`;
     expect(text).toContain("BTCUSDT · 15분");
     expect(text).toContain("통과 후보 1,141개");
-    expect(text).toContain("최종 적격 730개");
+    expect(text).toContain("탐색 적격 730개");
+    expect(text).not.toContain("최종 적격 730개");
     expect(text).not.toContain("search_secret_h");
     expect(text).not.toContain("lease");
     expect(text).not.toContain("jobRunner");

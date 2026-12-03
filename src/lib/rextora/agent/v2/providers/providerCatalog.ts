@@ -4,7 +4,11 @@
 
 import { resolveProviderApiKey } from "./providerCredentialStore";
 import type { AiProviderId, ProviderModelInfo } from "./providerTypes";
-import { OPENAI_RECOMMENDED_MODEL, GEMINI_FALLBACK_STABLE } from "./providerTypes";
+import {
+  OPENAI_DEPRECATED_MODEL_SHUTDOWN_DATE,
+  OPENAI_RECOMMENDED_MODEL,
+  GEMINI_FALLBACK_STABLE,
+} from "./providerTypes";
 import { readUpstreamJson } from "./safeUpstreamJson";
 
 type CatalogCache = {
@@ -26,13 +30,16 @@ export function invalidateProviderModelCache(provider?: AiProviderId): void {
 }
 
 function openaiLabel(id: string): string {
-  if (id === OPENAI_RECOMMENDED_MODEL) return "GPT-5 mini (권장)";
+  if (id === OPENAI_RECOMMENDED_MODEL) return "GPT-5.6 Terra (권장)";
+  if (id === "gpt-5-mini" || id === "gpt-5-mini-2025-08-07") {
+    return `${id} (종료 예정: ${OPENAI_DEPRECATED_MODEL_SHUTDOWN_DATE})`;
+  }
   if (id.includes("nano")) return `${id} (경량)`;
   return id;
 }
 
 function geminiLabel(id: string): string {
-  if (id === GEMINI_FALLBACK_STABLE) return "Gemini 2.5 Flash (안정)";
+  if (id === GEMINI_FALLBACK_STABLE) return "Gemini 3.5 Flash-Lite (권장)";
   if (/preview|exp|experimental|latest/i.test(id)) return `${id} (미리보기)`;
   return id;
 }

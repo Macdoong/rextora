@@ -39,6 +39,7 @@ export type DashPosition = {
   symbol?: string;
   side?: string;
   unrealizedPnl?: number;
+  markFresh?: boolean;
   pnlPct?: number;
   leverage?: number;
   entryPrice?: number;
@@ -52,6 +53,10 @@ export type DashRecentTrade = {
 };
 
 export type DashStatus = {
+  dataProvenance?: {
+    accountEquity?: "paper_session" | "exchange" | "unavailable";
+    positions?: "persisted_paper" | "sample" | "exchange" | "unavailable";
+  };
   liveAllowed?: boolean;
   canStartLive?: boolean;
   liveBlockReason?: string | null;
@@ -65,6 +70,7 @@ export type DashStatus = {
   todayStats?: {
     realizedPnlUsdt?: number;
     unrealizedPnlUsdt?: number;
+    unrealizedPnlAvailable?: boolean;
     trades?: number;
     winRate?: number;
     accountEquity?: number;
@@ -75,6 +81,7 @@ export type DashStatus = {
   metrics?: {
     todayRealizedPnlUsdt?: number;
     todayUnrealizedPnlUsdt?: number;
+    todayUnrealizedPnlAvailable?: boolean;
     accountEquity?: number;
     winRate?: number;
   };

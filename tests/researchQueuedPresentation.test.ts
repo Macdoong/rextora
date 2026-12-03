@@ -80,6 +80,17 @@ describe("Research queued presentation semantics (P2-C)", () => {
     expect(researchStatusLabelKo("running")).toBe("연구 중");
   });
 
+  it("running history requests a status check when the server registry is inactive", () => {
+    expect(historyStatusLabelKo("running", { executionActive: false })).toBe(
+      "실행 상태 확인 필요",
+    );
+    expect(historyStatusLabelKo("running", { executionActive: true })).toBe(
+      "연구 중",
+    );
+    // Older summaries without registry evidence keep their existing label.
+    expect(historyStatusLabelKo("running", {})).toBe("연구 중");
+  });
+
   it("5. pause_requested unchanged", () => {
     expect(presentStrategySearchOutcome({ status: "pause_requested" })).toBe(
       "running",
@@ -119,6 +130,12 @@ describe("Research queued presentation semantics (P2-C)", () => {
     expect(historyStatusLabelKo("completed")).toBe("정상 완료");
     expect(historyStatusLabelKo("cancelled")).toBe("사용자 중지");
     expect(historyStatusLabelKo("failed")).toBe("실패");
+    expect(
+      historyStatusLabelKo("failed", { preservedCandidateCount: 0 }),
+    ).toBe("실패");
+    expect(
+      historyStatusLabelKo("failed", { preservedCandidateCount: 2 }),
+    ).toBe("부분 완료");
   });
 
   it("9. Research detail queued 준비 remains consistent", () => {

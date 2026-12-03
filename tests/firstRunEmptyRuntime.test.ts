@@ -20,7 +20,12 @@ import {
   dismissFirstRunSetup,
 } from "../src/lib/rextora/firstRun/demoFixture";
 import { classifyFirstRunStatus } from "../src/lib/rextora/firstRun/firstRunStatus";
-import { listSearchJobs, getSearchJob } from "../src/lib/rextora/strategySearch/jobStore";
+import {
+  createSearchJob,
+  getSearchJob,
+  listSearchJobs,
+  type StrategySearchConfig,
+} from "../src/lib/rextora/strategySearch/jobStore";
 import {
   createStrategy,
   ensureStrategyStore,
@@ -29,10 +34,12 @@ import {
   setLiveActiveStrategy,
 } from "../src/lib/rextora/strategy/strategyStore";
 import { listSavedBacktests } from "../src/lib/rextora/backtest/backtestStore";
-import { listPaperSessions } from "../src/lib/rextora/paper/paperSessionStore";
+import { listPaperSessions, preparePaperSession } from "../src/lib/rextora/paper/paperSessionStore";
 
 import { parseIntent } from "../src/lib/rextora/agent/intentParser";
-import { fetchFactsForIntent } from "../src/lib/rextora/agent/agentDataFetcher";
+import { fetchFactsForIntent, fetchFirstRunFacts } from "../src/lib/rextora/agent/agentDataFetcher";
+import { GET as getFirstRunStatusApi } from "../app/api/rextora/first-run/route";
+import { authedRequest, ensureTestUser } from "./helpers/authSession";
 import {
   buildAgentResponse,
   buildLocalInterpretation,
@@ -248,5 +255,162 @@ describe("first-run empty-runtime lifecycle", () => {
     expect(b.mode).toBe("DEMO_ACTIVE");
     expect(b.demoJobId).toBe(DEMO_JOB_ID);
     expect(b.demoStrategyId).toBe(DEMO_STRATEGY_ID);
+  });
+
+  it("recommends explicit demo review for a demo-only workspace", async () => {
+    initializeDemoWorkspace();
+
+    const viewer = { userId: "fixture-owner", role: "operator" as const };
+    const facts = await fetchFactsForIntent("recommend_next", {}, null, viewer);
+    const nextAction = facts.find((item) => item.labelKo === "권장 다음 작업")?.value;
+    const reason = facts.find((item) => item.labelKo === "권장 사유")?.value ?? "";
+
+    expect(nextAction).toBe("데모 결과 검토");
+    expect(reason).toMatch(/데모|예시/);
+    expect(facts.find((item) => item.labelKo === "최초 실행 모드")?.value).toBe("DEMO_ACTIVE");
+  });
+
+  it("does not expose demo-only search evidence through a customer-scoped research read", async () => {
+    initializeDemoWorkspace();
+
+    const facts = await fetchFactsForIntent(
+      "research_analysis",
+      {},
+      null,
+      { userId: "fixture-owner", role: "operator" },
+    );
+
+    expect(facts).toContainEqual(expect.objectContaining({
+      labelKo: "연구 분석",
+      value: "분석할 저장 탐색이 없습니다.",
+    }));
+    expect(facts.some((item) => item.value.includes("저장된 상위 결과 1개"))).toBe(false);
+  });
+
+  it("classifies first-run research counts only from the requesting user's owned records", () => {
+    createStrategy({
+      name: "Owner A Strategy",
+      ownerUserId: "owner-a",
+      description: "private to owner a",
+    });
+    createStrategy({
+      name: "Owner B Strategy",
+      ownerUserId: "owner-b",
+      description: "private to owner b",
+    });
+    const backtestsDir = process.env.REXTORA_BACKTESTS_DIR!;
+    fs.mkdirSync(backtestsDir, { recursive: true });
+    const backtestRows = ["owner-a", "owner-b"].map((ownerUserId) => {
+      const id = `bt_${ownerUserId}_first_run_scope`;
+      fs.writeFileSync(path.join(backtestsDir, `${id}.json`), JSON.stringify({
+        id,
+        createdAt: "2026-10-22T00:00:00.000Z",
+        ownerUserId,
+        strategyId: `strategy_${ownerUserId}`,
+        report: { strategyName: `Private ${ownerUserId} Backtest` },
+        config: {},
+        trades: [],
+      }));
+      return { id, strategyId: `strategy_${ownerUserId}`, createdAt: "2026-10-22T00:00:00.000Z" };
+    });
+    fs.writeFileSync(path.join(backtestsDir, "index.json"), JSON.stringify(backtestRows));
+
+    const ownerA = classifyFirstRunStatus({ userId: "owner-a", role: "operator" });
+    const ownerB = classifyFirstRunStatus({ userId: "owner-b", role: "operator" });
+    const unrelated = classifyFirstRunStatus({ userId: "owner-c", role: "operator" });
+    const legacyGlobal = classifyFirstRunStatus();
+
+    expect(ownerA.hasRealStrategies).toBe(true);
+    expect(ownerB.hasRealStrategies).toBe(true);
+    expect(ownerA.hasRealBacktests).toBe(true);
+    expect(ownerB.hasRealBacktests).toBe(true);
+    expect(unrelated.hasRealStrategies).toBe(false);
+    expect(unrelated.counts.strategies).toBe(0);
+    expect(unrelated.hasRealBacktests).toBe(false);
+    expect(unrelated.counts.backtests).toBe(0);
+    expect(legacyGlobal.counts.strategies).toBe(2);
+
+    return fetchFirstRunFacts("first_run_help", {
+      viewer: { userId: "owner-c", role: "operator" },
+    }).then((facts) => {
+      expect(facts).toContainEqual(expect.objectContaining({
+        labelKo: "실제 전략",
+        value: "없음",
+      }));
+    });
+  });
+
+  it("scopes persisted Search jobs to their owner in first-run counts", () => {
+    const config: StrategySearchConfig = {
+      searchVersion: "1",
+      strategyTemplateId: "owner_scope_fixture",
+      symbols: ["BTCUSDT"],
+      timeframe: "15m",
+      dataVersion: "isolated-test-v1",
+      seed: 1,
+      generatorType: "random",
+      maxIterations: 1,
+      parameterRanges: [],
+      evaluationWindows: [{ id: "full", label: "full", fromOpenTime: 0, toOpenTime: 1 }],
+      passCriteria: {},
+      costStress: { enabled: false, multipliers: [] },
+      jitter: { enabled: false, samples: 0, relativeAmplitude: 0 },
+    };
+    createSearchJob(config, { ownerUserId: "owner-a" });
+    createSearchJob(config, { ownerUserId: "owner-b" });
+
+    const ownerA = classifyFirstRunStatus({ userId: "owner-a", role: "operator" });
+    const ownerB = classifyFirstRunStatus({ userId: "owner-b", role: "operator" });
+    const unrelated = classifyFirstRunStatus({ userId: "owner-c", role: "operator" });
+
+    expect(ownerA.counts.searchJobs).toBe(1);
+    expect(ownerB.counts.searchJobs).toBe(1);
+    expect(unrelated.counts.searchJobs).toBe(0);
+    expect(unrelated.hasRealSearchJobs).toBe(false);
+  });
+
+  it("scopes a prepared, non-executing Paper session to its owner", () => {
+    const strategy = createStrategy({
+      name: "Paper owner A",
+      ownerUserId: "owner-a",
+      strategyType: "safe_params",
+    });
+    const prepared = preparePaperSession({
+      strategyId: strategy.id,
+      ownerUserId: "owner-a",
+      requireApproval: true,
+      requireEmptySlot: true,
+    });
+
+    const ownerA = classifyFirstRunStatus({ userId: "owner-a", role: "operator" });
+    const ownerB = classifyFirstRunStatus({ userId: "owner-b", role: "operator" });
+
+    expect(prepared.status).toBe("pending_approval");
+    expect(prepared.exchangeCalled).toBe(false);
+    expect(ownerA.hasPaperSessions).toBe(true);
+    expect(ownerB.hasPaperSessions).toBe(false);
+    expect(ownerA.counts.paperSessions).toBe(1);
+    expect(ownerB.counts.paperSessions).toBe(0);
+  });
+
+  it("returns first-run status scoped to the authenticated API user", async () => {
+    const ownerA = await ensureTestUser("operator");
+    const ownerB = await ensureTestUser("viewer");
+    createStrategy({ name: "API owner A", ownerUserId: ownerA.user.userId });
+    createStrategy({ name: "API owner B", ownerUserId: ownerB.user.userId });
+
+    const responseA = await getFirstRunStatusApi(
+      await authedRequest("http://localhost/api/rextora/first-run", {}, "operator"),
+    );
+    const responseB = await getFirstRunStatusApi(
+      await authedRequest("http://localhost/api/rextora/first-run", {}, "viewer"),
+    );
+    const bodyA = await responseA.json();
+    const bodyB = await responseB.json();
+
+    expect(responseA.status).toBe(200);
+    expect(responseB.status).toBe(200);
+    expect(bodyA.data.status.counts.strategies).toBe(1);
+    expect(bodyB.data.status.counts.strategies).toBe(1);
   });
 });

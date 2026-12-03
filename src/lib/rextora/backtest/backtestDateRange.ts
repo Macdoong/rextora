@@ -4,6 +4,8 @@
  * must apply identical rules.
  */
 
+import { resolveTimeframe } from "../data/timeframes";
+
 export type BacktestDayPreset = {
   id: string;
   label: string;
@@ -19,6 +21,23 @@ export const BACKTEST_PERIOD_PRESETS: readonly BacktestDayPreset[] = [
   { id: "1y", label: "최근 1년", days: 365 },
   { id: "all", label: "전체 기간", days: null },
 ] as const;
+
+/**
+ * Exact default execution bounds for callers that omit an explicit period.
+ * Candle stores and coverage checks operate on timeframe open-time boundaries.
+ * The current interval is still forming, so the default upper bound is the
+ * previous interval's open time (the newest candle that can be complete).
+ */
+export function defaultBacktestOpenTimeRange(
+  timeframe: string,
+  nowMs = Date.now(),
+): { fromOpenTime: number; toOpenTime: number } {
+  const intervalMs = resolveTimeframe(timeframe).intervalMs;
+  const toOpenTime = Math.floor(nowMs / intervalMs) * intervalMs - intervalMs;
+  const nominalStart = nowMs - 90 * 86_400_000;
+  const fromOpenTime = Math.floor(nominalStart / intervalMs) * intervalMs;
+  return { fromOpenTime, toOpenTime };
+}
 
 export function toDateInput(d: Date): string {
   return d.toISOString().slice(0, 10);

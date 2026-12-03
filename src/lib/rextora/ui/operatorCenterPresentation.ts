@@ -3,21 +3,21 @@
  * Display-only: no execution, Live-gate, or stored-value mutation.
  */
 
-export function isIdleNewSearchPrimaryAction(action: {
+export function isIdleAiDeskResearchPrimaryAction(action: {
   href?: string | null;
   label?: string | null;
 }): boolean {
-  return action.href === "/strategy-search" && action.label === "새 탐색 시작";
+  return action.href === "/ai-desk" && action.label === "AI Desk에서 새 연구 시작";
 }
 
-/** Hide the idle new-search primary when the strategy card already shows that CTA. */
+/** Hide the idle AI Desk primary when the strategy card already shows that CTA. */
 export function shouldShowOperatorPrimaryAction(input: {
   hasSelectedStrategy: boolean;
   primaryAction: { href?: string | null; label?: string | null };
 }): boolean {
   if (
     !input.hasSelectedStrategy &&
-    isIdleNewSearchPrimaryAction(input.primaryAction)
+    isIdleAiDeskResearchPrimaryAction(input.primaryAction)
   ) {
     return false;
   }

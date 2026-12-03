@@ -37,7 +37,7 @@ const toneClass: Record<Tone, string> = {
 
 const buttonVariantClass: Record<ButtonVariant, string> = {
   primary:
-    "border-sky-500/40 bg-sky-600 text-white hover:bg-sky-500 shadow-sm shadow-sky-900/30",
+    "border-sky-500/40 bg-sky-700 text-white hover:bg-sky-800 shadow-sm shadow-sky-900/30",
   secondary:
     "border-slate-600/80 bg-slate-800/90 text-slate-100 hover:bg-slate-700/90",
   danger:
@@ -465,6 +465,7 @@ export function Metric({
         <span>{label}</span>
         {(help || recommended) && (
           <Tooltip
+            ariaLabel={`${label} 도움말`}
             content={
               <div className="space-y-1">
                 {help && <p>{help}</p>}
@@ -476,7 +477,7 @@ export function Metric({
           >
             <span
               className="inline-grid h-4 w-4 cursor-help place-items-center text-slate-400 hover:text-slate-200"
-              aria-label={`${label} 도움말`}
+              aria-hidden="true"
             >
               <HelpCircle className="h-3.5 w-3.5" />
             </span>
@@ -497,9 +498,11 @@ export function Metric({
 export function Tooltip({
   content,
   children,
+  ariaLabel,
 }: {
   content: ReactNode;
   children: ReactNode;
+  ariaLabel: string;
 }) {
   const [open, setOpen] = useState(false);
   const id = useId();
@@ -512,7 +515,12 @@ export function Tooltip({
       onFocus={() => setOpen(true)}
       onBlur={() => setOpen(false)}
     >
-      <span tabIndex={0} aria-describedby={open ? id : undefined}>
+      <span
+        role="img"
+        tabIndex={0}
+        aria-label={ariaLabel}
+        aria-describedby={open ? id : undefined}
+      >
         {children}
       </span>
       {open && (

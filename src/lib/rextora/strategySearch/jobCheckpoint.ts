@@ -23,6 +23,7 @@ export const RUNNER_CHECKPOINT_VERSION = 1 as const;
 /** Optional stop reason — additive; old checkpoints omit it. */
 export type StrategySearchRunnerStopReason =
   | "max_iterations"
+  | "max_runtime"
   | "search_space_exhausted"
   | "cancelled"
   | "paused"
@@ -303,6 +304,7 @@ export function decodeRunnerCheckpointPayload(
   const stopReasonRaw = parsed.stopReason;
   const stopReason =
     stopReasonRaw === "max_iterations" ||
+    stopReasonRaw === "max_runtime" ||
     stopReasonRaw === "search_space_exhausted" ||
     stopReasonRaw === "cancelled" ||
     stopReasonRaw === "paused" ||

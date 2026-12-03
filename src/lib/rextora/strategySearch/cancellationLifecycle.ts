@@ -12,8 +12,8 @@ import {
   listSearchTrials,
   markSearchJobCancelled,
   markSearchJobCancelling,
+  patchSearchJob,
   requestCancelSearchJob,
-  saveSearchJob,
   type StrategySearchStoreOptions,
 } from "./jobStore";
 import {
@@ -62,11 +62,9 @@ function stampCancelRequested(
   options?: StrategySearchStoreOptions,
 ): StrategySearchJob {
   if (job.cancelRequestedAt) return job;
-  return saveSearchJob(
-    {
-      ...job,
-      cancelRequestedAt: nowIso(),
-    },
+  return patchSearchJob(
+    job.id,
+    (current) => ({ cancelRequestedAt: current.cancelRequestedAt ?? nowIso() }),
     options,
   );
 }
@@ -280,14 +278,14 @@ export function finalizeCancellation(
 
   const cancelled = markSearchJobCancelled(jobId, options);
   const acknowledgedAt = nowIso();
-  const finalJob = saveSearchJob(
-    {
-      ...cancelled,
-      cancelRequestedAt: cancelled.cancelRequestedAt ?? before.cancelRequestedAt,
+  const finalJob = patchSearchJob(
+    jobId,
+    (current) => ({
+      cancelRequestedAt: current.cancelRequestedAt ?? before.cancelRequestedAt,
       cancellationAcknowledgedAt: acknowledgedAt,
       resultsPreserved: true,
-      finishedAt: cancelled.finishedAt ?? acknowledgedAt,
-    },
+      finishedAt: current.finishedAt ?? acknowledgedAt,
+    }),
     options,
   );
 

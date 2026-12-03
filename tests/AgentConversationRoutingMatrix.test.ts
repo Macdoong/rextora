@@ -520,6 +520,69 @@ describe("conversation-first semantic routing matrix", () => {
     expect(route.requestedWriteTools).toEqual([]);
   });
 
+  it("routes hypothesis-family evaluation and gate-count questions to persisted research evidence", () => {
+    const route = routeConversationTurn({
+      query: "방금 완료된 탐색의 가설별 평가 수, 내부 통과 수와 판정 한계를 알려줘.",
+      history: [],
+      entities: {
+        ...emptyEntityMemory(),
+        jobId: "search_family_evidence",
+        pipelineStage: "results_review",
+        lifecycleStage: "results_review",
+      },
+      lifecycleStage: "results_review",
+      pendingApprovals: [],
+    });
+
+    expect(route).toMatchObject({
+      mode: "READ_AND_ANSWER",
+      requestedReadTools: ["research.summary"],
+      requestedWriteTools: [],
+      requiresApproval: false,
+      legacyIntent: "research_analysis",
+    });
+  });
+
+  it("does not let active Search context override an explicit candidate-promotion request", () => {
+    const route = routeConversationTurn({
+      query: "현재 선택한 탐색의 최상위 후보를 전략으로 등록해줘",
+      history: [],
+      entities: {
+        ...emptyEntityMemory(),
+        jobId: "search_candidate_promotion",
+        pipelineStage: "search_running",
+        lifecycleStage: "search_running",
+      },
+      lifecycleStage: "search_running",
+      pendingApprovals: [],
+    });
+
+    expect(route).toMatchObject({
+      mode: "PLAN_AND_APPROVE",
+      topic: "workflow_action",
+      requestedReadTools: ["research.summary"],
+      requestedWriteTools: ["results.promote"],
+      requiresApproval: true,
+      legacyIntent: "results_promote_request",
+    });
+  });
+
+  it("routes a cost-themed strategy investigation to its approval-gated Search plan", () => {
+    const query = "수수료와 펀딩비를 현실적으로 고려해 BTCUSDT 15분봉 전략을 조사해 주세요.";
+    const route = routeConversationTurn({
+      query,
+      history: [],
+      entities: emptyEntityMemory(),
+      lifecycleStage: null,
+      pendingApprovals: [],
+    });
+
+    expect(route.mode).toBe("PLAN_AND_APPROVE");
+    expect(route.legacyIntent).toBe("prepare_search_plan");
+    expect(route.requestedWriteTools).toEqual(["search.create", "search.start"]);
+    expect(route.requiresApproval).toBe(true);
+  });
+
   it("does not let Results-page keywords override memory recall", () => {
     for (const query of [
       "우리가 무엇을 배웠어?",
@@ -539,6 +602,26 @@ describe("conversation-first semantic routing matrix", () => {
       expect(route.requiresApproval, query).toBe(false);
       expect(route.topic, query).not.toBe("feature_results");
     }
+  });
+
+  it("uses the selected Search Compare pair for a read-only Research comparison", () => {
+    const route = routeConversationTurn({
+      query: "이 두 탐색 결과를 비교해줘",
+      history: [],
+      entities: emptyEntityMemory(),
+      lifecycleStage: "results_review",
+      pendingApprovals: [],
+      lifecycleContext: {
+        route: "/strategy-search/compare",
+        compareLeftJobId: "left_job",
+        compareRightJobId: "right_job",
+      },
+    });
+    expect(route.mode).toBe("READ_AND_ANSWER");
+    expect(route.legacyIntent).toBe("compare_strategies");
+    expect(route.requestedReadTools).toEqual(["research.compare_jobs"]);
+    expect(route.requestedWriteTools).toEqual([]);
+    expect(route.requiresApproval).toBe(false);
   });
 
   it("refuses Live activation and SAFE mutation before conversational short-circuit", () => {

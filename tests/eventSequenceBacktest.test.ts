@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { OhlcvCandle } from "../src/lib/rextora/data/ohlcvTypes";
 import {
   buildOrderBlockLongSequence,
+  buildSupplyDemandSequence,
   validateEventSequence,
   type StrategyEventSequence,
 } from "../src/lib/rextora/strategy/definition/eventSequence";
@@ -101,6 +102,150 @@ function makeDef(seq: StrategyEventSequence) {
 }
 
 describe("eventSequenceBacktest", () => {
+  it("rejects an explicitly unsupported Supply/Demand kind instead of interpreting it as demand", () => {
+    const sequence = buildSupplyDemandSequence({
+      penetrationPct: 0.5,
+      stopAtrMult: 1,
+      tpAtrMult: 2,
+      maxHoldBars: 48,
+      zoneLookback: 20,
+      baseCandleCount: 2,
+      maxBaseRangeAtrMult: 1,
+      minDepartureAtrMult: 1,
+      minDeparturePct: 0.5,
+      zoneBodyOnly: false,
+      firstTouchOnly: true,
+      requireRejectionClose: false,
+      invalidateOnCloseBeyond: true,
+    });
+    const creation = sequence.steps.find((step) => step.kind === "pattern_creation");
+    expect(creation).toBeDefined();
+    creation!.params.kind = "mystery-zone";
+
+    expect(validateEventSequence(sequence)).toMatchObject({ ok: false });
+    const result = runEventSequenceBacktest({
+      def: makeDef(sequence),
+      symbol: "BTCUSDT",
+      candles: buildObLongCandles(),
+      balance: 10_000,
+      feeRate: 0,
+      slippageRate: 0,
+    });
+    expect(result.trades).toEqual([]);
+    expect(result.rejectedSetups[0]?.reasonCode).toBe("invalid_event_sequence");
+  });
+
+  it("accepts canonical Supply/Demand kinds and preserves legacy omitted kind", () => {
+    const base = buildSupplyDemandSequence({
+      penetrationPct: 0.5,
+      stopAtrMult: 1,
+      tpAtrMult: 2,
+      maxHoldBars: 48,
+      zoneLookback: 20,
+      baseCandleCount: 2,
+      maxBaseRangeAtrMult: 1,
+      minDepartureAtrMult: 1,
+      minDeparturePct: 0.5,
+      zoneBodyOnly: false,
+      firstTouchOnly: true,
+      requireRejectionClose: false,
+      invalidateOnCloseBeyond: true,
+    });
+    const creation = base.steps.find((step) => step.kind === "pattern_creation")!;
+    for (const kind of ["supply", "demand"]) {
+      expect(validateEventSequence({
+        ...base,
+        steps: base.steps.map((step) => step === creation
+          ? { ...step, params: { ...step.params, kind } }
+          : step),
+      }).ok).toBe(true);
+    }
+    const legacy = {
+      ...base,
+      steps: base.steps.map((step) => step === creation
+        ? { ...step, params: Object.fromEntries(Object.entries(step.params).filter(([key]) => key !== "kind")) }
+        : step),
+    };
+    expect(validateEventSequence(legacy).ok).toBe(true);
+  });
+
+  it("rejects an unsupported Supply/Demand kind in a combination block", () => {
+    const sequence = buildSupplyDemandSequence({
+      penetrationPct: 0.5,
+      stopAtrMult: 1,
+      tpAtrMult: 2,
+      maxHoldBars: 48,
+      zoneLookback: 20,
+      baseCandleCount: 2,
+      maxBaseRangeAtrMult: 1,
+      minDepartureAtrMult: 1,
+      minDeparturePct: 0.5,
+      zoneBodyOnly: false,
+      firstTouchOnly: true,
+      requireRejectionClose: false,
+      invalidateOnCloseBeyond: true,
+    });
+    sequence.combination = {
+      version: 1,
+      templateId: "supply-demand-kind-regression",
+      operator: "and",
+      failurePolicy: "any",
+      invalidationMode: "any",
+      blocks: [{
+        id: "supply-demand-entry",
+        family: "supply_demand",
+        role: "entry_zone",
+        order: 0,
+        required: true,
+        weight: 1,
+        priority: 0,
+        params: { kind: "future-kind" },
+      }, {
+        id: "fvg-confirmation",
+        family: "fvg",
+        role: "confirmation",
+        order: 1,
+        required: false,
+        weight: 1,
+        priority: 1,
+        params: {},
+      }],
+    };
+
+    expect(validateEventSequence(sequence).errors).toContain(
+      "unsupported supply_demand kind: expected supply or demand",
+    );
+  });
+
+  it("honors an explicit structure-break rule even when institutional-quality filters are disabled", () => {
+    const candles = buildObLongCandles();
+    candles[8] = candle(8, 100, 115, 99, 100.05);
+
+    const runWithLookback = (structureBreakLookback: number) => {
+      const seq = buildOrderBlockLongSequence({
+        penetrationPct: 0.5,
+        stopAtrMult: 0.5,
+        tpAtrMult: 2,
+        maxHoldBars: 48,
+        zoneLookback: 40,
+      });
+      seq.steps[0]!.params.institutionalQuality = false;
+      seq.steps[0]!.params.requireStructureBreak = true;
+      seq.steps[0]!.params.structureBreakLookback = structureBreakLookback;
+      return runEventSequenceBacktest({
+        def: makeDef(seq),
+        symbol: "BTCUSDT",
+        candles,
+        balance: 10_000,
+        feeRate: 0,
+        slippageRate: 0,
+      });
+    };
+
+    expect(runWithLookback(5).trades).toHaveLength(1);
+    expect(runWithLookback(20).trades).toHaveLength(0);
+  });
+
   it("buildOrderBlockLongSequence validates", () => {
     const seq = buildOrderBlockLongSequence({
       penetrationPct: 0.5,

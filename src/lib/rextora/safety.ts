@@ -44,7 +44,7 @@ export function canStartLiveTrading(
   return getLiveBlockReasons(checklist, strategy, riskStatus, apiStatus).length === 0;
 }
 
-export function canUsePaperMode(strategy: Strategy, riskStatus: RiskStatus): boolean {
+export function canUsePaperMode(strategy: Pick<Strategy, "type"> | { type: string }, riskStatus: RiskStatus): boolean {
   return !isRiskLimitBreached(riskStatus) && strategy.type !== "탐색 중";
 }
 

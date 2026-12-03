@@ -186,17 +186,43 @@ describe("safety unchanged", () => {
 
 describe("agent context strip contract", () => {
   it("is mounted on lifecycle pages", () => {
-    const pages = [
+    for (const rel of [
       "app/strategy-search/page.tsx",
-      "app/results/page.tsx",
       "app/backtest/page.tsx",
       "app/paper-trading/page.tsx",
       "app/live-trading/page.tsx",
-    ];
-    for (const rel of pages) {
+    ]) {
       const src = fs.readFileSync(path.join(process.cwd(), rel), "utf8");
       expect(src).toContain("AgentContextStrip");
     }
+
+    const resultsPage = fs.readFileSync(
+      path.join(process.cwd(), "app/results/page.tsx"),
+      "utf8",
+    );
+    expect(resultsPage).not.toContain("AgentContextStrip");
+    expect(resultsPage).toContain("ResultsWorkbench");
+
+    const workbench = fs.readFileSync(
+      path.join(
+        process.cwd(),
+        "components/rextora/results/ResultsWorkbench.tsx",
+      ),
+      "utf8",
+    );
+    expect(workbench).toContain("ResultsDecisionGuide");
+
+    const guide = fs.readFileSync(
+      path.join(
+        process.cwd(),
+        "components/rextora/results/ResultsDecisionGuide.tsx",
+      ),
+      "utf8",
+    );
+    expect(guide).toContain('data-testid="agent-context-strip"');
+    expect(guide).toContain('data-testid="agent-context-strip-open"');
+    expect(guide).toContain("requestOpenAssistant");
+
     const strip = fs.readFileSync(
       path.join(
         process.cwd(),

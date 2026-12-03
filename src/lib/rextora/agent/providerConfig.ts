@@ -9,6 +9,8 @@
 import {
   resolveProviderApiKey,
   resolveProviderRuntime,
+  OPENAI_RECOMMENDED_MODEL,
+  GEMINI_FALLBACK_STABLE,
   type SessionProviderSelection,
 } from "./v2/providers";
 
@@ -38,11 +40,11 @@ export function getProviderConfig(
     openaiModel:
       runtime.provider === "openai" && runtime.model
         ? runtime.model
-        : process.env.AI_AGENT_OPENAI_MODEL?.trim() || "gpt-5-mini",
+        : process.env.AI_AGENT_OPENAI_MODEL?.trim() || OPENAI_RECOMMENDED_MODEL,
     geminiModel:
       runtime.provider === "gemini" && runtime.model
         ? runtime.model
-        : process.env.AI_AGENT_GEMINI_MODEL?.trim() || "gemini-2.5-flash",
+        : process.env.AI_AGENT_GEMINI_MODEL?.trim() || GEMINI_FALLBACK_STABLE,
   };
 }
 

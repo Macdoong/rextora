@@ -228,7 +228,7 @@ export function dashboardResearchLifecycleHref(
 ): string {
   const job =
     selection.currentResearch ?? selection.visibleAttentionResearch[0] ?? null;
-  return job ? researchJobHref(job.id) : "/strategy-search";
+  return job ? researchJobHref(job.id) : "/ai-desk";
 }
 
 export function dashboardResearchBriefingSituation(
@@ -314,9 +314,9 @@ export function buildDashboardPrimaryAction(
     };
   }
   return {
-    href: "/strategy-search",
-    label: "새 탐색 시작",
-    description: "새로운 전략 탐색을 시작합니다.",
+    href: "/ai-desk",
+    label: "AI Desk에서 새 연구 시작",
+    description: "연구 목표와 제약을 설명하고, 승인 후 실제 탐색을 시작합니다.",
   };
 }
 

@@ -18,37 +18,137 @@ export type EntryTriggerMode =
 /** Only mode executed by the eventSequence walker for schema v1 definitions. */
 export const ENGINE_SUPPORTED_TRIGGER_MODE = "PENETRATION" as const;
 
-export type EntryTriggerValidationCode = "UNSUPPORTED_TRIGGER_MODE";
+export type EntryTriggerValidationCode =
+  | "UNSUPPORTED_TRIGGER_MODE"
+  | "UNSUPPORTED_SCHEMA_VERSION"
+  | "INVALID_TRIGGER_PARAMETER";
+
+export type EntryTriggerValidationResult =
+  | { ok: true }
+  | {
+      ok: false;
+      code: EntryTriggerValidationCode;
+      triggerMode: string;
+      parameter?: string;
+      value?: unknown;
+      schemaVersion?: unknown;
+    };
 
 export class EntryTriggerValidationError extends Error {
-  readonly code: EntryTriggerValidationCode = "UNSUPPORTED_TRIGGER_MODE";
+  readonly code: EntryTriggerValidationCode;
 
-  constructor(
-    public readonly triggerMode: string,
-    message?: string,
-  ) {
-    super(
-      message ??
-        `triggerMode "${triggerMode}" is not supported; only ${ENGINE_SUPPORTED_TRIGGER_MODE} is executable`,
-    );
+  readonly triggerMode: string;
+  readonly parameter?: string;
+  readonly schemaVersion?: unknown;
+
+  constructor(validation: Extract<EntryTriggerValidationResult, { ok: false }>) {
+    const message = validation.code === "UNSUPPORTED_TRIGGER_MODE"
+      ? `triggerMode "${validation.triggerMode}" is not supported; only ${ENGINE_SUPPORTED_TRIGGER_MODE} is executable`
+      : validation.code === "UNSUPPORTED_SCHEMA_VERSION"
+        ? `entry trigger schema version "${String(validation.schemaVersion)}" is not supported`
+        : `entry trigger parameter "${validation.parameter ?? "unknown"}" is invalid`;
+    super(message);
     this.name = "EntryTriggerValidationError";
+    this.code = validation.code;
+    this.triggerMode = validation.triggerMode;
+    this.parameter = validation.parameter;
+    this.schemaVersion = validation.schemaVersion;
   }
 }
 
 export function validateEntryTriggerParams(
   entryParams: Record<string, unknown> | null | undefined,
-): { ok: true } | { ok: false; code: EntryTriggerValidationCode; triggerMode: string } {
-  if (!entryParams || entryParams.entryTriggerSchemaVersion !== 1) {
+): EntryTriggerValidationResult {
+  if (!entryParams || !Object.hasOwn(entryParams, "entryTriggerSchemaVersion")) {
     return { ok: true };
   }
+
+  const rawMode = entryParams.triggerMode;
+  const triggerMode =
+    typeof rawMode === "string" && rawMode.trim().length > 0
+      ? rawMode.trim()
+      : ENGINE_SUPPORTED_TRIGGER_MODE;
+  if (entryParams.entryTriggerSchemaVersion !== ENTRY_TRIGGER_SCHEMA_VERSION) {
+    return {
+      ok: false,
+      code: "UNSUPPORTED_SCHEMA_VERSION",
+      triggerMode,
+      schemaVersion: entryParams.entryTriggerSchemaVersion,
+    };
+  }
+
+  const invalidParameter = (parameter: string): EntryTriggerValidationResult => ({
+    ok: false,
+    code: "INVALID_TRIGGER_PARAMETER",
+    triggerMode: triggerMode,
+    parameter,
+    value: entryParams[parameter],
+  });
+
   const raw = entryParams.triggerMode;
+  if (raw != null && typeof raw !== "string") {
+    return invalidParameter("triggerMode");
+  }
   const mode =
-    typeof raw === "string" && raw.trim().length > 0
+    raw != null && raw.trim().length > 0
       ? raw.trim()
       : ENGINE_SUPPORTED_TRIGGER_MODE;
   if (mode !== ENGINE_SUPPORTED_TRIGGER_MODE) {
     return { ok: false, code: "UNSUPPORTED_TRIGGER_MODE", triggerMode: mode };
   }
+  const enumValues: Record<string, readonly string[]> = {
+    touchBasis: ["WICK", "BODY", "CLOSE", "ANY"],
+    penetrationMode: ["FIRST_TOUCH", "PERCENT_OF_ZONE", "MIDPOINT", "FULL_FILL", "CUSTOM_RANGE"],
+    confirmationMode: ["NONE", "SINGLE_CLOSE", "CONSECUTIVE_CLOSES", "THRESHOLD_COUNT", "REVERSAL_CANDLE", "STRUCTURE_CONFIRMATION"],
+    entryExecution: ["TOUCH_PRICE", "CONFIRMATION_CLOSE", "NEXT_BAR_OPEN", "LIMIT_AT_ZONE_LEVEL"],
+    invalidationBasis: ["WICK_BEYOND_ZONE", "CLOSE_BEYOND_ZONE", "BODY_BEYOND_ZONE", "CUSTOM_EXTENSION"],
+  };
+  for (const [parameter, values] of Object.entries(enumValues)) {
+    const value = entryParams[parameter];
+    if (value != null && (typeof value !== "string" || !values.includes(value))) {
+      return invalidParameter(parameter);
+    }
+  }
+
+  const booleanParameters = [
+    "requireCloseInsideZone",
+    "requireCloseBackOutsideZone",
+    "revalidateAtEntry",
+    "invalidateWhenZoneBroken",
+  ] as const;
+  for (const parameter of booleanParameters) {
+    const value = entryParams[parameter];
+    if (value != null && typeof value !== "boolean") return invalidParameter(parameter);
+  }
+
+  const finiteNumber = (parameter: string, value: unknown): value is number =>
+    value == null || (typeof value === "number" && Number.isFinite(value));
+  for (const parameter of ["penetrationValue", "entryPriceTolerancePct"] as const) {
+    const value = entryParams[parameter];
+    if (!finiteNumber(parameter, value) || (typeof value === "number" && value < 0)) {
+      return invalidParameter(parameter);
+    }
+  }
+
+  const positiveIntegerParameters = ["confirmationBars"] as const;
+  for (const parameter of positiveIntegerParameters) {
+    const value = entryParams[parameter];
+    if (value != null && (
+      typeof value !== "number" || !Number.isInteger(value) || value < 1
+    )) return invalidParameter(parameter);
+  }
+
+  const nullableNonNegativeIntegerParameters = [
+    "maxBarsAfterTouch",
+    "maxBarsAfterConfirmation",
+  ] as const;
+  for (const parameter of nullableNonNegativeIntegerParameters) {
+    const value = entryParams[parameter];
+    if (value != null && (
+      typeof value !== "number" || !Number.isInteger(value) || value < 0
+    )) return invalidParameter(parameter);
+  }
+
   return { ok: true };
 }
 
@@ -193,11 +293,15 @@ export function resolveEntryTrigger(
   entryParams: Record<string, unknown> | null | undefined,
 ): { trigger: PatternEntryTrigger; legacy: boolean } {
   if (!entryParams || entryParams.entryTriggerSchemaVersion !== 1) {
+    if (entryParams && Object.hasOwn(entryParams, "entryTriggerSchemaVersion")) {
+      const validation = validateEntryTriggerParams(entryParams);
+      if (!validation.ok) throw new EntryTriggerValidationError(validation);
+    }
     return { trigger: { ...LEGACY_ENTRY_TRIGGER }, legacy: true };
   }
   const validated = validateEntryTriggerParams(entryParams);
   if (!validated.ok) {
-    throw new EntryTriggerValidationError(validated.triggerMode);
+    throw new EntryTriggerValidationError(validated);
   }
   const d = NEW_STRATEGY_ENTRY_TRIGGER_DEFAULTS;
   return {

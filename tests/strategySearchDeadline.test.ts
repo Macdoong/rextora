@@ -79,10 +79,62 @@ describe("deadline-primary stopping helpers", () => {
     expect(replenishDeadlineBudget(plan)).toBeNull();
   });
 
+  it("enforces an explicit maxExperiments cap below the deadline", () => {
+    const plan = {
+      ...createEmptySearchPlan({
+        searchName: "explicit-cap",
+        depthProfile: "fast",
+        qualificationProfile: "balanced",
+        qualifiedTarget: 1,
+        candidateBudget: 1,
+        maxExperiments: 1,
+        stageBatchSize: 10,
+        maxRuntimeMs: 60_000,
+        spaces: [{ id: "ema_core", labelKo: "EMA" }],
+      }),
+      uniqueEvaluatedCount: 1,
+      candidateBudgetUsed: 1,
+    };
+    expect(plan.maxExperiments).toBe(1);
+    expect(plan.candidateBudget).toBe(1);
+    expect(replenishDeadlineBudget(plan)).toBeNull();
+  });
+
+  it("caps a direct plan's initial allocation at maxExperiments", () => {
+    const plan = createEmptySearchPlan({
+      searchName: "clamped-initial-allocation",
+      depthProfile: "standard",
+      qualificationProfile: "balanced",
+      qualifiedTarget: 1,
+      candidateBudget: 100,
+      maxExperiments: 1,
+      stageBatchSize: 20,
+      maxRuntimeMs: 60_000,
+      spaces: [{ id: "ema_core", labelKo: "EMA" }],
+    });
+    expect(plan.maxExperiments).toBe(1);
+    expect(plan.candidateBudget).toBe(1);
+    expect(plan.initialCandidateBudget).toBe(1);
+  });
+
+  it("keeps the system ceiling for callers without an explicit cap", () => {
+    const plan = createEmptySearchPlan({
+      searchName: "legacy-cap",
+      depthProfile: "fast",
+      qualificationProfile: "balanced",
+      qualifiedTarget: 1,
+      candidateBudget: 1,
+      stageBatchSize: 10,
+      maxRuntimeMs: 60_000,
+      spaces: [{ id: "ema_core", labelKo: "EMA" }],
+    });
+    expect(plan.maxExperiments).toBe(SAFETY_BUDGET_CEILING);
+  });
+
   it("maps DEADLINE_REACHED label for operator UI", () => {
-    expect(completionReasonLabelKo("DEADLINE_REACHED")).toBe("연구 시간 종료");
+    expect(completionReasonLabelKo("DEADLINE_REACHED")).toBe("탐색 시간 종료");
     // Legacy alias
-    expect(completionReasonLabelKo("MAX_RUNTIME")).toBe("연구 시간 종료");
+    expect(completionReasonLabelKo("MAX_RUNTIME")).toBe("탐색 시간 종료");
   });
 
   it("paused timing excludes wall-clock from active elapsed and survives resume", () => {

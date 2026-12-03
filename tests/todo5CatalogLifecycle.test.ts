@@ -149,7 +149,7 @@ describe("todo 5 UI and snapshot contracts", () => {
       "Sharpe",
       "견고성",
       "레버리지",
-      "위험",
+      "파라미터 민감도",
       "신뢰도",
       "미니 차트",
       "승격 근거",

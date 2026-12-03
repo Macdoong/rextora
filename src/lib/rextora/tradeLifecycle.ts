@@ -1,12 +1,31 @@
+import crypto from "node:crypto";
 import { recordTradeOutcome as recordLearningTradeOutcome } from "./learningEngine";
-import { recordTradeOutcome, loadRiskState } from "./riskStateStore";
-import { appendPaperOrder, closePositionBySymbol, upsertPosition } from "./positionManager";
+import { recordTradeOutcome } from "./riskStateStore";
+import {
+  appendPaperOrder,
+  closePositionById,
+  getOpenPositions,
+  upsertPosition,
+} from "./positionManager";
 import { notifyTradeEntry, notifyTradeClosed } from "./telegramOperation";
 import { generateAiTradeReport } from "./report/aiTradeReport";
 import { buildUnifiedTradeResult } from "./metrics/tradeResult";
-import { appendUnifiedTradeResult } from "./metrics/tradeResultStore";
-import { applySafePaperSessionCloseAccounting } from "./paper/paperSessionStore";
+import {
+  appendUnifiedTradeResult,
+  loadUnifiedTradeResults,
+} from "./metrics/tradeResultStore";
+import {
+  applySafePaperSessionCloseAccounting,
+  assertPaperStrategyExecutionSupported,
+  getPaperSession,
+} from "./paper/paperSessionStore";
 import type { AiCandidate, OrderRecord, Position, SignalType, TradeDirection } from "./types";
+import {
+  conditionBuilderPaperCostSnapshotsMatch,
+  parseConditionBuilderPaperCostSnapshot,
+  settleConditionBuilderPaperTrade,
+  type ConditionBuilderPaperCostSnapshot,
+} from "./paper/conditionBuilderPaperCostModel";
 
 export interface SafePaperEntryPayload {
   symbol: string;
@@ -28,6 +47,8 @@ export interface SafePaperEntryPayload {
   paperStrategyId?: string;
   entrySignalCandleOpenTime?: number;
   entrySignalIntervalMs?: number;
+  paperStrategyExecutionKind?: "safe_params" | "condition_builder";
+  conditionBuilderCostSnapshot?: ConditionBuilderPaperCostSnapshot;
 }
 
 export interface TradeLifecycleEvent {
@@ -39,9 +60,66 @@ export interface TradeLifecycleEvent {
   signalType: SignalType;
 }
 
+function paperExitOrder(input: {
+  id: string;
+  timestamp: string;
+  symbol: string;
+  side: "Long" | "Short";
+  price: number;
+}): OrderRecord {
+  return {
+    id: input.id,
+    time: input.timestamp,
+    symbol: input.symbol,
+    side: input.side,
+    type: "청산",
+    price: input.price,
+    status: "paper",
+    mode: "PAPER",
+    serviceState: "paper",
+  };
+}
+
+/**
+ * Finish financial close writes after a process loss between trade persistence
+ * and position flattening. A persisted stable trade ID is the close commit
+ * marker; session accounting and exit-order writes are independently idempotent.
+ */
+export function recoverPendingPaperPositionClosures(): number {
+  const trades = loadUnifiedTradeResults();
+  let recovered = 0;
+  for (const position of getOpenPositions()) {
+    const trade = trades.find(
+      (item) =>
+        item.id === `safe-close-${position.id}` &&
+        item.mode === "PAPER" &&
+        item.symbol === position.symbol,
+    );
+    if (!trade) continue;
+
+    applySafePaperSessionCloseAccounting({
+      paperSessionId: position.paperSessionId,
+      paperStrategyId: position.paperStrategyId,
+      closeId: trade.id,
+      realizedNetUsdt: trade.realizedUsdt,
+    });
+    appendPaperOrder(
+      paperExitOrder({
+        id: `paper-exit-${position.id}`,
+        timestamp: trade.timestamp,
+        symbol: position.symbol,
+        side: position.side === "Long" ? "Long" : "Short",
+        price: trade.exitPrice,
+      }),
+    );
+    if (closePositionById(position.id)) recovered += 1;
+  }
+  return recovered;
+}
+
 export function recordPaperEntryFromSafe(payload: SafePaperEntryPayload): { position: Position; order: OrderRecord } {
   const position: Position = {
-    id: `paper-safe-${payload.symbol}-${Date.now()}`,
+    id: `paper-safe-${payload.symbol}-${crypto.randomUUID()}`,
     symbol: payload.symbol,
     side: payload.side === "LONG" ? "Long" : "Short",
     entryPrice: payload.entryPrice,
@@ -51,6 +129,8 @@ export function recordPaperEntryFromSafe(payload: SafePaperEntryPayload): { posi
     unrealizedPnl: 0,
     margin: payload.margin,
     stopLoss: payload.stopLoss,
+    initialStopLoss: payload.stopLoss,
+    bestFavorablePrice: payload.entryPrice,
     takeProfit: payload.takeProfit,
     mode: "PAPER",
     serviceState: "paper",
@@ -68,10 +148,12 @@ export function recordPaperEntryFromSafe(payload: SafePaperEntryPayload): { posi
     paperStrategyId: payload.paperStrategyId,
     entrySignalCandleOpenTime: payload.entrySignalCandleOpenTime,
     entrySignalIntervalMs: payload.entrySignalIntervalMs,
+    paperStrategyExecutionKind: payload.paperStrategyExecutionKind,
+    conditionBuilderCostSnapshot: payload.conditionBuilderCostSnapshot,
     lastManagedFinalizedCandleOpenTime: payload.entrySignalCandleOpenTime,
   };
   const order: OrderRecord = {
-    id: `paper-order-${Date.now()}`,
+    id: `paper-order-${crypto.randomUUID()}`,
     time: new Date().toISOString(),
     symbol: payload.symbol,
     side: payload.side === "LONG" ? "Long" : "Short",
@@ -96,7 +178,7 @@ export function recordPaperEntryFromSafe(payload: SafePaperEntryPayload): { posi
 export function recordPaperEntry(candidate: AiCandidate, price: number): { position: Position; order: OrderRecord } {
   const leverage = candidate.leverage ?? 2;
   const position: Position = {
-    id: `paper-${candidate.symbol}-${Date.now()}`,
+    id: `paper-${candidate.symbol}-${crypto.randomUUID()}`,
     symbol: candidate.symbol,
     side: candidate.direction === "롱" ? "Long" : "Short",
     entryPrice: price,
@@ -115,7 +197,7 @@ export function recordPaperEntry(candidate: AiCandidate, price: number): { posit
     openedAt: new Date().toISOString()
   };
   const order: OrderRecord = {
-    id: `paper-order-${Date.now()}`,
+    id: `paper-order-${crypto.randomUUID()}`,
     time: new Date().toISOString(),
     symbol: candidate.symbol,
     side: candidate.direction === "롱" ? "Long" : "Short",
@@ -138,12 +220,50 @@ export function recordPaperEntry(candidate: AiCandidate, price: number): { posit
 }
 
 export function recordPaperExit(symbol: string, exitPrice: number, exitReason: string): TradeLifecycleEvent | null {
-  const closed = closePositionBySymbol(symbol);
+  const closed = getOpenPositions().find((position) => position.symbol === symbol);
   if (!closed) return null;
   const direction: TradeDirection = closed.side === "Short" ? "숏" : "롱";
   const tradeSide = closed.side === "Short" ? "SHORT" : "LONG";
 
-  const unified = buildUnifiedTradeResult({
+  const hasConditionBuilderSnapshot = closed.conditionBuilderCostSnapshot != null;
+  const conditionBuilderSnapshot = hasConditionBuilderSnapshot
+    ? parseConditionBuilderPaperCostSnapshot(closed.conditionBuilderCostSnapshot)
+    : null;
+  if (hasConditionBuilderSnapshot && !conditionBuilderSnapshot) {
+    throw new Error("CONDITION_BUILDER_PAPER_COST_SNAPSHOT_INVALID");
+  }
+  if (closed.paperStrategyExecutionKind === "condition_builder" && conditionBuilderSnapshot) {
+    const session = closed.paperSessionId
+      ? getPaperSession(closed.paperSessionId)
+      : null;
+    try {
+      if (!session || !closed.paperStrategyId) {
+        throw new Error("CONDITION_BUILDER_PAPER_SESSION_MISSING");
+      }
+      assertPaperStrategyExecutionSupported(closed.paperStrategyId, session);
+    } catch {
+      throw new Error("CONDITION_BUILDER_PAPER_COST_EVIDENCE_UNAVAILABLE");
+    }
+    if (
+      session.strategyId !== closed.paperStrategyId ||
+      session.strategyHash !== conditionBuilderSnapshot.strategyHash ||
+      !conditionBuilderPaperCostSnapshotsMatch(
+        session.conditionBuilderCostSnapshot,
+        conditionBuilderSnapshot,
+      )
+    ) {
+      throw new Error("CONDITION_BUILDER_PAPER_POSITION_COST_SNAPSHOT_MISMATCH");
+    }
+  }
+  const candidateResult =
+    closed.paperStrategyExecutionKind === "condition_builder" && conditionBuilderSnapshot
+      ? settleConditionBuilderPaperTrade({
+          position: closed,
+          exitPrice,
+          exitReason,
+          snapshot: conditionBuilderSnapshot,
+        })
+      : buildUnifiedTradeResult({
     id: `safe-close-${closed.id}`,
     symbol,
     side: tradeSide,
@@ -154,9 +274,16 @@ export function recordPaperExit(symbol: string, exitPrice: number, exitReason: s
     leverage: closed.leverage || 1,
     exitReason,
     mode: "PAPER",
-    openedAt: closed.openedAt
+    openedAt: closed.openedAt,
+    paperSessionId: closed.paperSessionId,
+    stopLossPrice: Number.isFinite(closed.initialStopLoss)
+      ? closed.initialStopLoss
+      : closed.stopLoss,
+    takeProfitPrice: closed.takeProfit
   });
-  appendUnifiedTradeResult(unified);
+  // Persist the deterministic settlement before mutating the open position.
+  // If a later write is interrupted, the next Paper pass can repair the rest.
+  const unified = appendUnifiedTradeResult(candidateResult);
 
   applySafePaperSessionCloseAccounting({
     paperSessionId: closed.paperSessionId,
@@ -167,17 +294,16 @@ export function recordPaperExit(symbol: string, exitPrice: number, exitReason: s
 
   const pnlPct = unified.netPct;
 
-  appendPaperOrder({
-    id: `paper-exit-${Date.now()}`,
-    time: new Date().toISOString(),
-    symbol,
-    side: closed.side === "Long" ? "Long" : "Short",
-    type: "청산",
-    price: exitPrice,
-    status: "paper",
-    mode: "PAPER",
-    serviceState: "paper"
-  });
+  appendPaperOrder(
+    paperExitOrder({
+      id: `paper-exit-${closed.id}`,
+      timestamp: unified.timestamp,
+      symbol,
+      side: closed.side === "Long" ? "Long" : "Short",
+      price: unified.exitPrice,
+    }),
+  );
+  closePositionById(closed.id);
 
   recordLearningTradeOutcome({
     mode: "PAPER",
@@ -195,7 +321,7 @@ export function recordPaperExit(symbol: string, exitPrice: number, exitReason: s
     exitReason: exitReason.includes("손절") ? "stop_loss" : exitReason.includes("익절") ? "take_profit" : "manual",
     timestamp: unified.timestamp
   });
-  recordTradeOutcome(loadRiskState(), pnlPct);
+  recordTradeOutcome(pnlPct);
 
   void notifyTradeClosed({
     symbol,

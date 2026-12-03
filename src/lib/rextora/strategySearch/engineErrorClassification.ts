@@ -10,6 +10,7 @@ import { StrategySearchGenerationError } from "./candidateGenerator";
 import { StrategySearchJitterError } from "./jitterEvaluator";
 
 const RESEARCH_DATA_ADAPTER_CODES = new Set([
+  "PRELOADED_CANDLE_SET_INCOMPLETE",
   "EMPTY_CANDLES",
   "UNSORTED_CANDLES",
   "DUPLICATE_CANDLE_TIME",

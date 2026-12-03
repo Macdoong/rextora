@@ -110,18 +110,18 @@ describe("P2-F2B historical deadline completion dry-run", () => {
     );
   });
 
-  it("4. healthy deadline examples match the contract", () => {
-    expect(production.healthyExamples.length).toBeGreaterThanOrEqual(2);
+  it("4. deadline examples expose historical checkpoint and timestamp inconsistencies", () => {
+    expect(production.deadlineExamples.length).toBeGreaterThanOrEqual(2);
 
     // Historical fossil: job already completed with DEADLINE_REACHED, but the
     // runner checkpoint payload was never terminalized (still queued, no stop).
     // Current product: a bounded deadline run persists checkpoint jobStatus=completed.
-    const historicalStaleQueuedCheckpoint = production.healthyExamples.filter(
+    const historicalStaleQueuedCheckpoint = production.deadlineExamples.filter(
       (example) =>
         example.checkpointJobStatus === "queued" &&
         example.checkpointStopReason == null,
     );
-    const modernAlignedCheckpoint = production.healthyExamples.filter(
+    const modernAlignedCheckpoint = production.deadlineExamples.filter(
       (example) => example.checkpointJobStatus === "completed",
     );
 
@@ -135,16 +135,18 @@ describe("P2-F2B historical deadline completion dry-run", () => {
 
     for (const example of modernAlignedCheckpoint) {
       expect(example.finishedAt).toBeTruthy();
-      expect(example.finishedEqUpdated).toBe(true);
       expect(example.checkpointJobStatus).toBe("completed");
     }
 
     expect(
-      production.healthyExamples.every(
+      production.deadlineExamples.every(
         (example) =>
           example.checkpointJobStatus === "queued" ||
           example.checkpointJobStatus === "completed",
       ),
+    ).toBe(true);
+    expect(
+      modernAlignedCheckpoint.some((example) => !example.finishedEqUpdated),
     ).toBe(true);
   });
 

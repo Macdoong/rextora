@@ -119,6 +119,128 @@ describe("job record recovery", () => {
     expect(listSearchTrials(job.id, store)).toHaveLength(1);
   });
 
+  it("reconstructs market identity from persisted trial evidence when the old plan conflicts", () => {
+    const store = tempStore();
+    const job = createSearchJob({
+      ...minimalConfig(),
+      symbols: ["ETHUSDT"],
+      timeframe: "1h",
+    }, store);
+    saveSearchPlan(
+      job.id,
+      createEmptySearchPlan({
+        searchName: "legacy-symbol-mismatch",
+        depthProfile: "standard",
+        qualificationProfile: "balanced",
+        qualifiedTarget: 1,
+        candidateBudget: 10,
+        stageBatchSize: 5,
+        maxRuntimeMs: 60_000,
+        spaces: [{ id: "trend", labelKo: "추세" }],
+        symbolSelection: {
+          mode: "recommended",
+          selectedSymbol: "BTCUSDT",
+          reasonKo: "legacy stale recommendation",
+          liquidityStatus: "unknown",
+          volatilityStatus: "unknown",
+          dataAvailability: "unknown",
+          excludedAlternatives: [{ symbol: "ETHUSDT", reasonKo: "legacy" }],
+        },
+      }),
+      store,
+    );
+    saveSearchTrial({
+      jobId: job.id,
+      iteration: 0,
+      candidateId: `${job.id}_c0`,
+      generatorType: "random",
+      parentCandidateIds: [],
+      params: { ...CONTEXT_FALLBACK_PARAMS },
+      paramsHash: "eth-trial-identity",
+      createdAt: new Date().toISOString(),
+      score: 1,
+      passed: true,
+      windowResults: [],
+      costStressResults: [],
+      jitterResults: [],
+      durationMs: 1,
+      failureReasons: [],
+      researchEvaluationIdentity: {
+        version: "research_evaluation_identity_v1",
+        symbols: ["ETHUSDT"],
+        timeframe: "1h",
+      },
+    }, store);
+
+    fs.unlinkSync(path.join(store.rootDir!, "jobs", `${job.id}.json`));
+    const recovery = recoverMissingJobRecord(job.id, store);
+
+    expect(recovery.recovered).toBe(true);
+    expect(getSearchJob(job.id, store)?.config).toMatchObject({
+      symbols: ["ETHUSDT"],
+      timeframe: "1h",
+    });
+  });
+
+  it("refuses missing-job recovery when persisted trials disagree about market identity", () => {
+    const store = tempStore();
+    const job = createSearchJob(minimalConfig(), store);
+    saveSearchPlan(
+      job.id,
+      createEmptySearchPlan({
+        searchName: "conflicting-market-identity",
+        depthProfile: "standard",
+        qualificationProfile: "balanced",
+        qualifiedTarget: 1,
+        candidateBudget: 10,
+        stageBatchSize: 5,
+        maxRuntimeMs: 60_000,
+        spaces: [{ id: "trend", labelKo: "추세" }],
+      }),
+      store,
+    );
+    for (const [iteration, symbols, timeframe] of [
+      [0, ["BTCUSDT"], "15m"],
+      [1, ["ETHUSDT"], "1h"],
+    ] as const) {
+      saveSearchTrial({
+        jobId: job.id,
+        iteration,
+        candidateId: `${job.id}_c${iteration}`,
+        generatorType: "random",
+        parentCandidateIds: [],
+        params: { ...CONTEXT_FALLBACK_PARAMS },
+        paramsHash: `market-identity-${iteration}`,
+        createdAt: new Date().toISOString(),
+        score: 1,
+        passed: true,
+        windowResults: [],
+        costStressResults: [],
+        jitterResults: [],
+        durationMs: 1,
+        failureReasons: [],
+        researchEvaluationIdentity: {
+          version: "research_evaluation_identity_v1",
+          symbols: [...symbols],
+          timeframe,
+        },
+      }, store);
+    }
+
+    const jobPath = path.join(store.rootDir!, "jobs", `${job.id}.json`);
+    fs.unlinkSync(jobPath);
+    const recovery = recoverMissingJobRecord(job.id, store);
+
+    expect(recovery).toMatchObject({
+      recovered: false,
+      reason: "persisted_trial_market_identity_conflict",
+      trialCount: 2,
+    });
+    expect(fs.existsSync(jobPath)).toBe(false);
+    expect(getSearchJob(job.id, store)).toBeNull();
+    expect(listSearchTrials(job.id, store)).toHaveLength(2);
+  });
+
   it("create API read-back succeeds and returns persisted id", () => {
     const store = tempStore();
     const from = Date.UTC(2024, 0, 1);

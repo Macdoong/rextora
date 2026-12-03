@@ -57,8 +57,8 @@ export type SearchJobCompareGroup = {
   groupId: string;
   groupLabel: string;
   comparable: boolean;
-  leftRecommended: SearchJobCompareCandidate;
-  rightRecommended: SearchJobCompareCandidate;
+  leftFinalEligible: SearchJobCompareCandidate;
+  rightFinalEligible: SearchJobCompareCandidate;
   leftRawBest: SearchJobCompareCandidate;
   rightRawBest: SearchJobCompareCandidate;
 };
@@ -252,13 +252,13 @@ function pairRankingGroups(
       groupId,
       groupLabel: compareGroupLabel(groupId),
       comparable,
-      leftRecommended: candidateView(
-        "최종 추천 후보",
-        leftGroup?.bestPassedCandidate ?? null,
+      leftFinalEligible: candidateView(
+        "탐색 내 최종 적격 후보",
+        leftGroup?.bestFinalRecommendableCandidate ?? null,
       ),
-      rightRecommended: candidateView(
-        "최종 추천 후보",
-        rightGroup?.bestPassedCandidate ?? null,
+      rightFinalEligible: candidateView(
+        "탐색 내 최종 적격 후보",
+        rightGroup?.bestFinalRecommendableCandidate ?? null,
       ),
       leftRawBest: candidateView(
         "최고 점수 후보",
@@ -354,8 +354,14 @@ export function buildSearchJobComparison(input: {
           formatCount(rightCounts.evaluatedStrategies),
         ),
         row(
+          "funnel-passed",
+          "검증 통과 후보",
+          formatCount(leftCounts.uniqueQualifiedStrategies),
+          formatCount(rightCounts.uniqueQualifiedStrategies),
+        ),
+        row(
           "funnel-qualified",
-          "통과 후보",
+          "탐색 적격 후보",
           formatCount(leftCounts.qualifiedStrategies),
           formatCount(rightCounts.qualifiedStrategies),
         ),
@@ -379,19 +385,25 @@ export function buildSearchJobComparison(input: {
         ),
         row(
           "funnel-pass-rate",
-          "통과율",
+          "검증 통과율",
           formatRate(
             safeRate(
-              leftCounts.qualifiedStrategies,
+              leftCounts.uniqueQualifiedStrategies,
               leftCounts.evaluatedStrategies,
             ),
           ),
           formatRate(
             safeRate(
-              rightCounts.qualifiedStrategies,
+              rightCounts.uniqueQualifiedStrategies,
               rightCounts.evaluatedStrategies,
             ),
           ),
+        ),
+        row(
+          "funnel-qualified-rate",
+          "탐색 적격률",
+          formatRate(safeRate(leftCounts.qualifiedStrategies, leftCounts.evaluatedStrategies)),
+          formatRate(safeRate(rightCounts.qualifiedStrategies, rightCounts.evaluatedStrategies)),
         ),
         row(
           "funnel-final-rate",

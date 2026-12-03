@@ -17,6 +17,7 @@ export type TypedCommandType = (typeof TYPED_COMMAND_TYPES)[number];
 export type CommandApprovalStatus =
   | "draft"
   | "pending_approval"
+  | "cancelled"
   | "approved"
   | "rejected"
   | "expired"
@@ -137,6 +138,16 @@ export function validateCommandSchema(command: TypedCommand): {
   }
   if (command.commandType === "prepare_paper_session" && !command.strategyId) {
     issues.push("Paper 준비는 strategyId가 필요합니다");
+  }
+  if (command.commandType === "prepare_paper_session") {
+    const parameterStrategyHash = command.parameters.strategyHash;
+    if (
+      !command.strategyHash ||
+      typeof parameterStrategyHash !== "string" ||
+      parameterStrategyHash !== command.strategyHash
+    ) {
+      issues.push("Paper 준비는 승인 시점의 strategyHash가 필요합니다");
+    }
   }
   if (command.commandType === "create_strategy_search_job" && !command.parameters) {
     issues.push("탐색 파라미터가 필요합니다");

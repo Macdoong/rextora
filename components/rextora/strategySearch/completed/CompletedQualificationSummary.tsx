@@ -68,7 +68,7 @@ export function CompletedQualificationSummary(props: {
           →
         </li>
         <FlowStep
-          label="개 최종 적격"
+          label="개 탐색 적격"
           value={qualified}
           testId="ss-qual-flow-qualified"
           animate={animate}

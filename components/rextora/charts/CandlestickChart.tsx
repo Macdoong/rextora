@@ -127,6 +127,9 @@ export function CandlestickChart({
   timeframeLabel,
   strategyName,
   focusTimeRange = null,
+  selectedCandleTimes = [],
+  onSelectCandle,
+  onSelectPricePoint,
 }: {
   title?: string;
   help?: string;
@@ -146,6 +149,10 @@ export function CandlestickChart({
   strategyName?: string;
   /** Absolute ms range to focus; derived from trade entry/exit times. */
   focusTimeRange?: { fromMs: number; toMs: number } | null;
+  /** Optional drawing-mode affordance; inert for every existing chart caller. */
+  selectedCandleTimes?: number[];
+  onSelectCandle?: (index: number, candle: CandlePoint) => void;
+  onSelectPricePoint?: (index: number, candle: CandlePoint, price: number) => void;
 }) {
   const empty = candles.length === 0;
   const [groups, setGroups] = useState<Record<MarkerGroup, boolean>>({
@@ -232,6 +239,9 @@ export function CandlestickChart({
           <CandlePlot
             ctx={ctx}
             candles={candles}
+            selectedCandleTimes={selectedCandleTimes}
+            onSelectCandle={onSelectCandle}
+            onSelectPricePoint={onSelectPricePoint}
             markers={filteredMarkers}
             levels={levels}
             zones={zones}
@@ -272,6 +282,9 @@ function nearestIndex(times: number[], t: number): number {
 function CandlePlot({
   ctx,
   candles,
+  selectedCandleTimes,
+  onSelectCandle,
+  onSelectPricePoint,
   markers,
   levels,
   zones = [],
@@ -288,6 +301,9 @@ function CandlePlot({
 }: {
   ctx: ChartRenderContext;
   candles: CandlePoint[];
+  selectedCandleTimes: number[];
+  onSelectCandle?: (index: number, candle: CandlePoint) => void;
+  onSelectPricePoint?: (index: number, candle: CandlePoint, price: number) => void;
   markers: TradeMarker[];
   levels: LevelLine[];
   zones?: ZoneRect[];
@@ -306,6 +322,7 @@ function CandlePlot({
   const start = Math.floor(zoom.start * candles.length);
   const end = Math.max(start + 1, Math.ceil(zoom.end * candles.length));
   const view = candles.slice(start, end);
+  const selectedTimes = useMemo(() => new Set(selectedCandleTimes), [selectedCandleTimes]);
 
   const showLabels = showMarkerLabels;
   const [hoveredTradeId, setHoveredTradeId] = useState<string | null>(null);
@@ -615,7 +632,7 @@ function CandlePlot({
       })}
 
       {levels.map((lv) => (
-        <g key={lv.label + lv.price + (lv.endPrice ?? "")}>
+        <g key={lv.label + lv.price + (lv.endPrice ?? "")} pointerEvents="none">
           <line
             x1={pad.left}
             x2={pad.left + plotW}
@@ -713,6 +730,20 @@ function CandlePlot({
         const bodyX = snapPx(x - candleW / 2);
         return (
           <g key={c.time} data-testid="candle-body-group">
+            {selectedTimes.has(c.time) ? (
+              <rect
+                x={bodyX - 2}
+                y={yHigh}
+                width={candleW + 4}
+                height={Math.max(2, yLow - yHigh)}
+                fill={CHART_THEME.accentAlt}
+                fillOpacity={0.16}
+                stroke={CHART_THEME.accentAlt}
+                strokeWidth={1}
+                pointerEvents="none"
+                data-testid="selected-drawing-candle"
+              />
+            ) : null}
             <line
               x1={x}
               x2={x}
@@ -762,6 +793,29 @@ function CandlePlot({
         height={candleH}
         fill="transparent"
         data-testid="candle-plot-hit"
+        onClick={(event) => {
+          if ((!onSelectCandle && !onSelectPricePoint) || view.length === 0) return;
+          const svgRect = event.currentTarget.ownerSVGElement?.getBoundingClientRect();
+          if (!svgRect) return;
+          const relativeX = event.clientX - svgRect.left - pad.left;
+          const relativeY = event.clientY - svgRect.top - pad.top;
+          const fraction = clamp01(relativeX / Math.max(1, plotW));
+          const clickedIndex = Math.max(
+            0,
+            Math.min(view.length - 1, Math.round(fraction * (view.length - 1))),
+          );
+          const candle = view[clickedIndex]!;
+          if (onSelectPricePoint) {
+            const verticalFraction = clamp01(relativeY / Math.max(1, candleH));
+            const price = yDom[1] - verticalFraction * (yDom[1] - yDom[0]);
+            onSelectPricePoint(start + clickedIndex, candle, price);
+          } else {
+            onSelectCandle?.(start + clickedIndex, candle);
+          }
+        }}
+        aria-label={onSelectPricePoint ? "차트 가격 규칙의 기준 봉과 가격을 선택" : onSelectCandle ? "선택한 차트 캔들을 시퀀스에 추가" : undefined}
+        style={onSelectCandle || onSelectPricePoint ? { cursor: "crosshair" } : undefined}
+        data-drawing-enabled={onSelectCandle || onSelectPricePoint ? "true" : "false"}
         onMouseMove={() => {
           if (!snap) return;
           const tip = buildHoverTooltip(snap, snapIdx);

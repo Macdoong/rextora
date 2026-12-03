@@ -12,6 +12,7 @@ import {
   paperOperatorCapitalDelta,
   paperOperatorChartEmptyCopy,
   paperOperatorCloseReasonPresentation,
+  paperOperatorConditionBuilderSettlementNotice,
   paperOperatorCostModelLabel,
   paperOperatorCumulativeRealizedPnl,
   paperOperatorDisplayNumeric,
@@ -24,6 +25,7 @@ import {
   paperOperatorNewestFirstToChronological,
   paperOperatorOhlcAudit,
   paperOperatorPositionOwnership,
+  paperOperatorRealizedDrawdown,
   paperOperatorSessionCapitalUsdt,
   paperOperatorShellContext,
   paperOperatorSidePresentation,
@@ -63,6 +65,21 @@ describe("Paper operator presentation", () => {
     expect(mapped.raw).toBe("pattern_paper_validation_complete");
   });
 
+  it("warns only for legacy condition-builder positions missing immutable settlement evidence", () => {
+    expect(paperOperatorConditionBuilderSettlementNotice({
+      executionKind: "condition_builder",
+      costSnapshot: null,
+    })).toContain("추가 진입은 차단됩니다");
+    expect(paperOperatorConditionBuilderSettlementNotice({
+      executionKind: "condition_builder",
+      costSnapshot: { version: "recorded" },
+    })).toBeNull();
+    expect(paperOperatorConditionBuilderSettlementNotice({
+      executionKind: "safe_params",
+      costSnapshot: null,
+    })).toBeNull();
+  });
+
   it("6-7. session capital is virtualBalance + realizedPnl, not a mock balance", () => {
     expect(
       paperOperatorSessionCapitalUsdt({
@@ -80,6 +97,38 @@ describe("Paper operator presentation", () => {
     expect(paperOperatorMetricText(10254.32, " USDT")).not.toBe(
       paperOperatorMetricText(2.148084, " USDT"),
     );
+  });
+
+  it("labels realized-only drawdown and does not fabricate legacy coverage", () => {
+    expect(
+      paperOperatorRealizedDrawdown({
+        maxDrawdownPct: 12.345,
+        trackingStartedAt: "2026-01-01T00:00:00.000Z",
+        sessionCreatedAt: "2026-01-01T00:00:00.000Z",
+      }),
+    ).toEqual({
+      value: "12.35%",
+      scope: "완료 거래 기준 · 미실현 손익 제외",
+      available: true,
+    });
+    expect(
+      paperOperatorRealizedDrawdown({
+        maxDrawdownPct: null,
+        trackingStartedAt: null,
+        sessionCreatedAt: "2026-01-01T00:00:00.000Z",
+      }),
+    ).toEqual({
+      value: "기록 부족",
+      scope: "완료 거래 기준 · 미실현 손익 제외",
+      available: false,
+    });
+    expect(
+      paperOperatorRealizedDrawdown({
+        maxDrawdownPct: 0,
+        trackingStartedAt: "2026-02-01T00:00:00.000Z",
+        sessionCreatedAt: "2026-01-01T00:00:00.000Z",
+      }).scope,
+    ).toContain("추적 시작 이후");
   });
 
   it("8-9. SAFE and Pattern identities stay truthful", () => {

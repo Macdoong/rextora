@@ -49,7 +49,7 @@ export function CompletedResultVisuals(props: {
             testId="ss-funnel-passed"
           />
           <FunnelStep
-            label="최종 적격"
+            label="탐색 적격"
             value={model.funnel.qualified}
             testId="ss-funnel-qualified"
           />

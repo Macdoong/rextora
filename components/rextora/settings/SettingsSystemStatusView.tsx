@@ -310,7 +310,7 @@ export function SettingsSystemStatusView(props: SettingsSystemStatusViewProps) {
         <div className="v3-st-toolbar">
           <button
             type="button"
-            className="rextora-btn-text rounded bg-slate-700 px-4 py-2 text-white"
+            className="rextora-btn-text rounded border border-slate-300 bg-white px-4 py-2 text-slate-900 hover:bg-slate-50"
             disabled={props.diagnosticsLoading}
             data-testid="binance-diagnostics-refresh"
             onClick={props.onRefreshDiagnostics}

@@ -11,14 +11,7 @@ export function useCountUpDisplay(
   const [display, setDisplay] = useState(0);
 
   useEffect(() => {
-    if (target == null || !Number.isFinite(target)) {
-      setDisplay(0);
-      return;
-    }
-    if (!enabled) {
-      setDisplay(target);
-      return;
-    }
+    if (target == null || !Number.isFinite(target) || !enabled) return;
     let frame = 0;
     const start = performance.now();
     const tick = (now: number) => {
@@ -33,5 +26,5 @@ export function useCountUpDisplay(
   }, [target, durationMs, enabled]);
 
   if (target == null || !Number.isFinite(target)) return "—";
-  return String(display);
+  return String(enabled ? display : target);
 }

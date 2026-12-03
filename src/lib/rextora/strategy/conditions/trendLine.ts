@@ -47,8 +47,17 @@ export function detectTrendLine(
   params: TrendLineParams
 ): { hit: boolean; line: TrendLine | null; broken: boolean } {
   if (bar < 10) return { hit: false, line: null, broken: false };
-  const slice = candles.slice(0, bar + 1);
-  const pivots = findPivots(slice, 3);
+  // A line older than maxAgeBars is rejected below, so pivots before that
+  // boundary cannot affect the result. Keep the detector's three-bar left
+  // context so pivots exactly at the valid boundary are still identified.
+  const pivotLookback = 3;
+  const oldestRelevantPivot = Math.max(0, bar - Math.max(0, params.maxAgeBars));
+  const windowStart = Math.max(0, oldestRelevantPivot - pivotLookback);
+  const slice = candles.slice(windowStart, bar + 1);
+  const pivots = findPivots(slice, pivotLookback).map((pivot) => ({
+    ...pivot,
+    index: pivot.index + windowStart,
+  }));
   const lows = pivots.filter((p) => p.kind === "low");
   const highs = pivots.filter((p) => p.kind === "high");
 
@@ -109,11 +118,15 @@ export function detectTrendLine(
 
   const near = Math.abs((isSupport ? c.low : c.high) - lp) / Math.max(lp, 1e-9) <= params.tolerancePct / 100;
   let hit = near && !broken;
-  if (params.retestRequired && broken) {
+  if (params.retestRequired) {
     // simple retest: previous bar broke, current near line from other side
     const prev = candles[bar - 1];
     const prevLp = linePrice(line, bar - 1);
-    const prevBroke = isSupport ? prev.close < prevLp : prev.close > prevLp;
+    const prevBroke =
+      (params.breakoutByClose &&
+        (isSupport ? prev.close < prevLp : prev.close > prevLp)) ||
+      (params.breakoutByWick &&
+        (isSupport ? prev.low < prevLp : prev.high > prevLp));
     hit = prevBroke && near;
   }
 

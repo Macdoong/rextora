@@ -138,7 +138,8 @@ export async function getKlinesRange(
   interval = "1h",
   limit = 100,
   startTime?: number,
-  endTime?: number
+  endTime?: number,
+  signal?: AbortSignal,
 ): Promise<ReadOnlyResult<BinanceKline[]>> {
   try {
     const params: Record<string, string | number | boolean | undefined> = {
@@ -148,7 +149,7 @@ export async function getKlinesRange(
     };
     if (startTime != null && Number.isFinite(startTime)) params.startTime = Math.floor(startTime);
     if (endTime != null && Number.isFinite(endTime)) params.endTime = Math.floor(endTime);
-    const data = await publicGet<BinanceKline[]>("/fapi/v1/klines", params);
+    const data = await publicGet<BinanceKline[]>("/fapi/v1/klines", params, signal);
     return {
       ok: true,
       configured: hasBinanceCredentials(),

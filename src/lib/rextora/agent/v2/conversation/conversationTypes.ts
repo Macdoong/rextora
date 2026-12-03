@@ -1,4 +1,4 @@
-import type { AgentIntentType, AgentTurn } from "../../types";
+import type { AgentIntentType, AgentLifecycleContext, AgentTurn } from "../../types";
 import type { ConversationEntityMemory } from "../../conversationContext";
 import type { PipelineLifecycleStage } from "../../lifecycleStage";
 import type { ProposedAction } from "../../proposedAction";
@@ -116,5 +116,6 @@ export interface ConversationRouterInput {
   pendingApprovals: ProposedAction[];
   selectedUiObject?: SelectedUiObject | null;
   priorConversationTopic?: ConversationTopic | null;
+  lifecycleContext?: AgentLifecycleContext | null;
 }
 

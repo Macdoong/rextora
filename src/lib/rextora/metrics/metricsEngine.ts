@@ -3,6 +3,8 @@ import { getOpenPositions } from "../positionManager";
 import { getRuntimeState } from "../runtimeState";
 import { loadRiskState, resolveRiskStateFromStatus } from "../riskStateStore";
 import { getPaperActiveStrategy } from "../strategy/strategyStore";
+import { getFreshMarketPrices } from "../marketDataStore";
+import { arePaperPositionMarksFresh } from "../paper/paperPositionMark";
 import { computeUnrealizedMetrics, formatHoldingTime } from "./tradeResult";
 import { getTodayTradeResults, loadUnifiedTradeResults } from "./tradeResultStore";
 import { computeRiskUsagePct } from "./riskFormulas";
@@ -82,19 +84,24 @@ function computeDrawdownPct(equity: number, peakEquity: number): number {
  */
 export function getUnifiedMetrics(): UnifiedMetricsSnapshot {
   const runtime = getRuntimeState();
+  const metricsMode = runtime.mode === "LIVE" ? "LIVE" : "PAPER";
   const account = getAccountState();
   const risk = loadRiskState();
-  const todayTrades = getTodayTradeResults();
+  const todayTrades = getTodayTradeResults().filter(
+    (trade) => trade.mode === metricsMode,
+  );
   const allTrades = loadUnifiedTradeResults();
 
   const paperPositions = buildPaperPositions();
   const livePositions = buildLivePositions();
-  const positions =
-    runtime.mode === "LIVE"
-      ? livePositions
-      : paperPositions.length > 0
-        ? paperPositions
-        : livePositions;
+  const paperMarksFresh = arePaperPositionMarksFresh(
+    paperPositions,
+    new Set(getFreshMarketPrices().keys()),
+  );
+  // A live account snapshot must never be used as a Paper fallback. In
+  // particular, an empty Paper ledger is an empty Paper exposure, not a cue to
+  // surface exchange positions under the Paper runtime's metrics.
+  const positions = runtime.mode === "LIVE" ? livePositions : paperPositions;
 
   const todayRealizedPnlUsdt = Number(
     todayTrades.reduce((s, t) => s + t.realizedUsdt, 0).toFixed(4)
@@ -105,6 +112,9 @@ export function getUnifiedMetrics(): UnifiedMetricsSnapshot {
   const todayUnrealizedPnlUsdt = Number(
     positions.reduce((s, p) => s + p.unrealizedPnl, 0).toFixed(4)
   );
+  // This freshness contract is for Paper's persisted market marks. Preserve
+  // the existing exchange/account display contract for Live separately.
+  const todayUnrealizedPnlAvailable = runtime.mode === "LIVE" || paperMarksFresh;
 
   const equityBase = account.balanceUsdt || 10_000;
   const accountEquity = Number((equityBase + todayUnrealizedPnlUsdt).toFixed(4));
@@ -140,6 +150,10 @@ export function getUnifiedMetrics(): UnifiedMetricsSnapshot {
     todayRealizedPnlPct,
     todayUnrealizedPnlUsdt,
     todayUnrealizedPnlPct,
+    todayUnrealizedPnlAvailable,
+    todayUnrealizedPnlStatus: todayUnrealizedPnlAvailable
+      ? "available"
+      : "market_data_unavailable",
     accountEquity,
     accountReturnPct,
     todayTradeCount: todayTrades.length,

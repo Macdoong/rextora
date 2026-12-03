@@ -9,6 +9,7 @@ import {
   formatErrorStatusKo,
   formatMs,
   formatPct,
+  parameterSensitivityStatusKo,
   isEarlyFinishReason,
   mapEngineStageToPipelineId,
   pipelineStageLabelKo,
@@ -115,6 +116,8 @@ function toneClass(ui: PipelineUiStatus): string {
   switch (ui) {
     case "completed":
       return "border-emerald-500/50 bg-emerald-500/15 text-emerald-100";
+    case "cancelled":
+      return "border-amber-500/35 bg-amber-500/10 text-amber-100";
     case "running":
       return "border-sky-400/60 bg-sky-500/20 text-sky-50 ring-1 ring-sky-400/40";
     case "failed":
@@ -199,7 +202,7 @@ function buildAiWorkNarrative(input: {
   return sections;
 }
 
-function deriveEvaluationPipelineStages(job: StrategySearchJobDetail): Array<{
+export function deriveEvaluationPipelineStages(job: StrategySearchJobDetail): Array<{
   id: string;
   label: string;
   ui: PipelineUiStatus;
@@ -216,23 +219,32 @@ function deriveEvaluationPipelineStages(job: StrategySearchJobDetail): Array<{
   const lastOkId = mapEngineStageToPipelineId(job.lastSuccessfulStage);
 
   let activeIndex = 0;
-  if (failedPipelineId) {
-    activeIndex = EVALUATION_PIPELINE_STAGES.findIndex(
-      (s) => s.id === failedPipelineId,
-    );
-  } else if (lastOkId) {
-    activeIndex =
-      EVALUATION_PIPELINE_STAGES.findIndex((s) => s.id === lastOkId) + 1;
+  const failedStageIndex = EVALUATION_PIPELINE_STAGES.findIndex(
+    (stage) => stage.id === failedPipelineId,
+  );
+  const lastSuccessfulStageIndex = EVALUATION_PIPELINE_STAGES.findIndex(
+    (stage) => stage.id === lastOkId,
+  );
+  if (failedStageIndex >= 0) {
+    activeIndex = failedStageIndex;
+  } else if (lastSuccessfulStageIndex >= 0) {
+    activeIndex = lastSuccessfulStageIndex + 1;
+  } else if (job.status === "cancelled") {
+    // Do not infer that market data loaded just because the job left queued.
+    // A completed trial proves the first three stages; otherwise stop at data.
+    activeIndex = evaluated > 0 ? 3 : 0;
   } else if (job.symbolSelection?.selectedSymbol || job.status !== "queued") {
     activeIndex = evaluated > 0 ? 2 : 1;
   }
 
   return EVALUATION_PIPELINE_STAGES.map((stage, idx) => {
     let ui: PipelineUiStatus = "waiting";
-    if (job.status === "failed" && failedPipelineId === stage.id) {
+    if (job.status === "failed" && failedStageIndex === idx) {
       ui = "failed";
     } else if (idx < activeIndex) {
       ui = "completed";
+    } else if (job.status === "cancelled") {
+      ui = idx === activeIndex ? "cancelled" : "skipped";
     } else if (
       idx === activeIndex &&
       (job.executionActive ||
@@ -242,7 +254,6 @@ function deriveEvaluationPipelineStages(job: StrategySearchJobDetail): Array<{
       ui = "running";
     } else if (
       job.status === "completed" ||
-      job.status === "cancelled" ||
       (job.status === "failed" && idx < activeIndex)
     ) {
       ui = idx <= activeIndex ? "completed" : "skipped";
@@ -761,7 +772,7 @@ export function SearchStatusCard(props: {
                     <th scope="col" className="px-2 py-1.5 font-medium">Sharpe</th>
                     <th scope="col" className="px-2 py-1.5 font-medium">견고성</th>
                     <th scope="col" className="px-2 py-1.5 font-medium">레버리지</th>
-                    <th scope="col" className="px-2 py-1.5 font-medium">위험</th>
+                    <th scope="col" className="px-2 py-1.5 font-medium">파라미터 민감도</th>
                     <th scope="col" className="px-2 py-1.5 font-medium">신뢰도</th>
                     <th scope="col" className="px-2 py-1.5 font-medium">미니 차트</th>
                     <th scope="col" className="px-2 py-1.5 font-medium">승격 근거</th>
@@ -834,7 +845,7 @@ export function SearchStatusCard(props: {
                           {row.leverageLabel || "—"}
                         </td>
                         <td className="px-2 py-2 text-[var(--text-muted)]">
-                          {row.risk || row.overfittingRisk || "—"}
+                          {parameterSensitivityStatusKo(row.risk || row.overfittingRisk)}
                         </td>
                         <td className="px-2 py-2 text-[var(--text-muted)]">
                           {row.confidence || row.sampleConfidence || "—"}
@@ -1067,7 +1078,7 @@ export function SearchStatusCard(props: {
               }
               hint={
                 symbolSel
-                  ? `${symbolSel.reasonKo} · 유동성 ${symbolSel.liquidityStatus} · 데이터 ${symbolSel.dataAvailability}`
+                  ? `${symbolSel.reasonKo} · 유동성 ${symbolSel.liquidityStatus} · 변동성 ${symbolSel.volatilityStatus} · 데이터 ${symbolSel.dataAvailability}`
                   : null
               }
               testId="ss-actual-symbols"
@@ -1184,11 +1195,14 @@ export function SearchStatusCard(props: {
                 value={job.status}
               />
               {budget != null ? (
-                <Metric label="최대 탐색 전략 한도" value={formatCount(budget)} />
+                <Metric label="현재 평가 배정" value={formatCount(budget)} />
+              ) : null}
+              {job.maxExperiments != null ? (
+                <Metric label="전체 실험 상한" value={formatCount(job.maxExperiments)} />
               ) : null}
               {job.remainingBudget != null ? (
                 <Metric
-                  label="남은 탐색 전략 한도"
+                  label="현재 배정 잔여"
                   value={formatCount(job.remainingBudget)}
                 />
               ) : null}

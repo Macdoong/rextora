@@ -8,11 +8,15 @@ import type {
   ReasoningEngineResult,
   ReasoningInput,
   ReasoningArtifact,
+  ReasoningProviderErrorCategory,
 } from "./reasoningTypes";
 import { getReasoningConfig, isReasoningPrimary } from "./reasoningConfig";
 import { buildFallbackReasoning } from "./reasoningFallback";
 import { callReasoningProvider } from "./reasoningProvider";
-import { validateReasoningArtifact } from "./reasoningValidator";
+import {
+  safeReasoningValidationIssueCodes,
+  validateReasoningArtifact,
+} from "./reasoningValidator";
 import { isSafetyBlockIntent } from "./reasoningPolicy";
 import { compareShadowReasoning, writeShadowAudit } from "./reasoningAudit";
 import {
@@ -23,6 +27,7 @@ import {
 } from "./toolPlanBuilder";
 import { patternIdsFromFacts } from "./reasoningFallback";
 import { normalizeSearchCreateBody } from "../tools/execHandlers";
+import { normalizeResearchObjectiveKo } from "@/src/lib/rextora/strategySearch/searchPlan";
 import type { AgentIntentType } from "../../types";
 import type { AgentGoal } from "../../goalDetector";
 import {
@@ -38,6 +43,12 @@ import {
 import type { ToolPlanItem } from "./reasoningTypes";
 import { sanitizePrimaryUserText } from "./userVisibleSanitizer";
 import { writeReasoningLifecycleAudit } from "./reasoningLifecycleAudit";
+import { recordProviderUsage } from "../providers/providerUsageLedger";
+import { resolveExecutableStrategyHash } from "../../strategyCommandIdentity";
+import {
+  extractExplicitSearchSymbol,
+  extractExplicitSearchTimeframe,
+} from "../../intentParser";
 import type { SessionProviderSelection } from "../providers/providerTypes";
 import {
   resolveReasoningTaskProfile,
@@ -51,6 +62,7 @@ export function buildReasoningInput(input: {
   intentType: AgentIntentType;
   goal: AgentGoal | null;
   facts: ReasoningInput["facts"];
+  userId?: string | null;
   history: ReasoningInput["history"];
   context: ReasoningInput["context"];
   entities: ReasoningInput["entities"];
@@ -62,6 +74,7 @@ export function buildReasoningInput(input: {
   allowedToolIds?: string[];
   conversationMode?: string | null;
   taskProfile?: ReasoningTaskProfile;
+  researchBudgetScopeEligible?: boolean;
 }): ReasoningInput {
   const config = getReasoningConfig();
   const allowed =
@@ -71,6 +84,7 @@ export function buildReasoningInput(input: {
   const tools = listTools().filter((tool) => !allowed || allowed.has(tool.id));
   return {
     query: input.query,
+    userId: input.userId ?? null,
     sessionId: input.sessionId,
     intentType: input.intentType,
     goal: input.goal,
@@ -105,6 +119,7 @@ export function buildReasoningInput(input: {
         factCount: input.facts.length,
         readToolCount: input.allowedToolIds?.length ?? 0,
       }),
+    researchBudgetScopeEligible: input.researchBudgetScopeEligible === true,
   };
 }
 
@@ -112,13 +127,19 @@ export async function runReasoningEngine(
   input: ReasoningInput,
   options?: {
     turnId?: string | null;
+    requestAttemptId?: string | null;
     skipProvider?: boolean;
     sessionSelection?: SessionProviderSelection | null;
+    researchSpendScopeId?: string | null;
+    researchPlanId?: string | null;
   },
 ): Promise<ReasoningEngineResult> {
   const turnId = options?.turnId ?? null;
   return dedupeReasoningRun({
+    ownerUserId: input.userId,
+    sessionId: input.sessionId,
     turnId,
+    requestAttemptId: options?.requestAttemptId,
     run: async () => {
       const reasoningRequestId = createReasoningRequestId();
       const taskProfile = input.taskProfile ?? "DIRECT_ANSWER";
@@ -127,6 +148,7 @@ export async function runReasoningEngine(
         options?.skipProvider === true ||
         input.intentType === "approve_pending" ||
         input.intentType === "search_pause_request" ||
+        input.intentType === "search_cancel_request" ||
         input.intentType === "search_resume_request" ||
         // Status must use deterministic monitor tools (search.status). Provider
         // prose without tools falsely leaves approval UI and empty toolIds.
@@ -141,6 +163,9 @@ export async function runReasoningEngine(
         input.intentType === "strategy_restore_request" ||
         input.intentType === "strategy_delete_request" ||
         input.intentType === "results_promote_request" ||
+        input.intentType === "research_validation_request" ||
+        input.intentType === "research_candidate_set_validation_request" ||
+        input.intentType === "research_walk_forward_request" ||
         input.intentType === "compare_plans" ||
         (!providerBackedRead && input.intentType === "memory_recall");
       const deterministicResearch =
@@ -151,7 +176,8 @@ export async function runReasoningEngine(
         phase: "started",
         reasoningRequestId,
         turnId,
-        providerAttempt: effectiveSkipProvider ? 0 : 1,
+        // The request has not crossed the provider boundary yet.
+        providerAttempt: 0,
         provider: null,
         model: null,
         fallbackUsed: null,
@@ -163,19 +189,57 @@ export async function runReasoningEngine(
           input,
           effectiveSkipProvider,
           options?.sessionSelection ?? null,
+          reasoningRequestId,
+          turnId,
+          options?.researchSpendScopeId ?? (
+            input.researchBudgetScopeEligible ? reasoningRequestId : null
+          ),
+          options?.researchPlanId ?? null,
         );
+        if (result.artifact.toolPlan.some((step) => step.toolId === "search.create")) {
+          const origin = result.providerAttempted && !result.usedFallback
+            ? "provider_model"
+            : "local_fallback";
+          result.artifact = stampResearchHypothesisOrigin(result.artifact, origin);
+          result.validation = result.validation.ok
+            ? { ...result.validation, artifact: result.artifact }
+            : result.validation;
+        }
         result.artifact.reasoningId = reasoningRequestId;
+        result.usageRecordStatus = "not_applicable";
+        if (result.providerAttempted && input.userId && result.providerUsed && result.providerModel) {
+          try {
+            recordProviderUsage({
+              ownerUserId: input.userId,
+              reasoningRequestId,
+              turnId,
+              sessionId: input.sessionId,
+              provider: result.providerUsed as "openai" | "gemini",
+              model: result.providerModel,
+              inputTokens: result.providerUsage?.inputTokens ?? null,
+              outputTokens: result.providerUsage?.outputTokens ?? null,
+              totalTokens: result.providerUsage?.totalTokens ?? null,
+              cachedInputTokens: result.providerUsage?.cachedInputTokens,
+            });
+            result.usageRecordStatus = "recorded";
+          } catch {
+            result.usageRecordStatus = "failed";
+          }
+        }
         writeReasoningLifecycleAudit({
           at: new Date().toISOString(),
           phase: "completed",
           reasoningRequestId,
           turnId,
-          providerAttempt: effectiveSkipProvider ? 0 : 1,
+          providerAttempt: result.providerAttempted ? 1 : 0,
           provider: result.artifact.provider,
           model: result.artifact.model,
           fallbackUsed: result.usedFallback,
           latencyMs: result.providerLatencyMs,
-          errorCategory: result.providerErrorKo ? "provider_or_validation" : null,
+          errorCategory: result.providerErrorCategory,
+          httpStatus: result.providerHttpStatus,
+          schemaIssueCodes: result.providerSchemaIssueCodes,
+          validationIssueCodes: result.providerValidationIssueCodes,
         });
         return result;
       } catch (error) {
@@ -184,7 +248,9 @@ export async function runReasoningEngine(
           phase: "failed",
           reasoningRequestId,
           turnId,
-          providerAttempt: effectiveSkipProvider ? 0 : 1,
+          // An exception may occur before or after the network boundary; do not
+          // claim an attempt count that the completed provider result cannot prove.
+          providerAttempt: null,
           provider: null,
           model: null,
           fallbackUsed: null,
@@ -195,6 +261,36 @@ export async function runReasoningEngine(
       }
     },
   });
+}
+
+/** Stamp persisted Search hypothesis provenance from the trusted server execution path. */
+export function stampResearchHypothesisOrigin(
+  artifact: ReasoningArtifact,
+  origin: "provider_model" | "local_fallback",
+): ReasoningArtifact {
+  const stampHypotheses = (hypotheses: unknown[]) => hypotheses.map((hypothesis) =>
+    hypothesis && typeof hypothesis === "object" && !Array.isArray(hypothesis)
+      ? { ...hypothesis, origin }
+      : hypothesis,
+  );
+  return {
+    ...artifact,
+    researchHypotheses: artifact.researchHypotheses
+      ? stampHypotheses(artifact.researchHypotheses) as ReasoningArtifact["researchHypotheses"]
+      : artifact.researchHypotheses,
+    toolPlan: artifact.toolPlan.map((step) => {
+      if (step.toolId !== "search.create" || !Array.isArray(step.arguments.researchHypotheses)) {
+        return step;
+      }
+      return {
+        ...step,
+        arguments: {
+          ...step.arguments,
+          researchHypotheses: stampHypotheses(step.arguments.researchHypotheses),
+        },
+      };
+    }),
+  };
 }
 
 function buildSkippedProviderArtifact(input: ReasoningInput): ReasoningArtifact {
@@ -252,6 +348,10 @@ async function runReasoningEngineInner(
   input: ReasoningInput,
   skipProvider: boolean,
   sessionSelection: SessionProviderSelection | null = null,
+  reasoningRequestId?: string,
+  turnId?: string | null,
+  researchSpendScopeId?: string | null,
+  researchPlanId?: string | null,
 ): Promise<ReasoningEngineResult> {
   if (isSafetyBlockIntent(input.intentType)) {
     const artifact = buildFallbackReasoning(input);
@@ -266,7 +366,14 @@ async function runReasoningEngineInner(
       },
       usedFallback: true,
       providerErrorKo: null,
+      providerErrorCategory: null,
+      providerHttpStatus: null,
       providerLatencyMs: null,
+      providerAttempted: false,
+      providerUsed: null,
+      providerModel: null,
+      providerUsage: null,
+      usageRecordStatus: "not_applicable",
     };
   }
 
@@ -284,17 +391,33 @@ async function runReasoningEngineInner(
       validation: { ok: true, artifact, issues: [], blocked: false, blockedReason: null },
       usedFallback: input.intentType !== "approve_pending",
       providerErrorKo: null,
+      providerErrorCategory: null,
+      providerHttpStatus: null,
       providerLatencyMs: null,
+      providerAttempted: false,
+      providerUsed: null,
+      providerModel: null,
+      providerUsage: null,
+      usageRecordStatus: "not_applicable",
     };
   }
 
   const providerResult = await callReasoningProvider(input, {
     sessionSelection,
+    reasoningRequestId,
+    turnId,
+    researchSpendScopeId,
+    researchPlanId,
   });
 
   let artifact: ReasoningArtifact | null = providerResult.parsed.artifact;
+  if (providerResult.ok && artifact) {
+    artifact = normalizeProviderToolPlan(artifact, input);
+  }
   let usedFallback = false;
   let providerErrorKo = providerResult.errorKo;
+  let providerErrorCategory: ReasoningProviderErrorCategory | null = providerResult.errorCategory ?? null;
+  let providerValidationIssueCodes: ReasoningEngineResult["providerValidationIssueCodes"] = [];
 
   if (!providerResult.ok || !artifact) {
     artifact = buildFallbackReasoning(input);
@@ -303,10 +426,11 @@ async function runReasoningEngineInner(
   } else {
     const validation = validateReasoningArtifact(artifact, input);
     if (!validation.ok || !validation.artifact) {
+      providerValidationIssueCodes = safeReasoningValidationIssueCodes(validation.issues);
       artifact = buildFallbackReasoning(input);
       usedFallback = true;
-      providerErrorKo =
-        validation.issues.join("; ") || providerErrorKo;
+      providerErrorCategory = "provider_output_validation_failed";
+      providerErrorKo = "AI 응답을 검증하지 못해 안전한 로컬 응답으로 전환했습니다.";
     } else {
       artifact = validation.artifact;
       artifact.fallbackUsed = false;
@@ -335,7 +459,19 @@ async function runReasoningEngineInner(
         },
     usedFallback,
     providerErrorKo,
+    providerErrorCategory,
+    providerHttpStatus: providerResult.httpStatus ?? null,
     providerLatencyMs: providerResult.latencyMs ?? null,
+    providerAttempted: providerResult.attempted,
+    providerUsed: providerResult.attempted ? providerResult.provider : null,
+    providerModel: providerResult.attempted ? providerResult.model : null,
+    providerUsage: providerResult.usage ?? null,
+    ...(providerResult.spendBudgetEstimate
+      ? { providerSpendBudgetEstimate: providerResult.spendBudgetEstimate }
+      : {}),
+    providerSchemaIssueCodes: providerResult.schemaIssueCodes ?? [],
+    ...(providerValidationIssueCodes.length ? { providerValidationIssueCodes } : {}),
+    usageRecordStatus: "not_applicable",
   };
 }
 
@@ -376,6 +512,13 @@ function resolveKnownStrategyId(input: ReasoningInput): string | null {
 function injectMissingSearchStart(artifact: ReasoningArtifact): ReasoningArtifact {
   const createStep = artifact.toolPlan.find((step) => step.toolId === "search.create");
   if (!createStep) return artifact;
+  // Walk-Forward plans start through their reserved protocol tool. Adding the
+  // ordinary Search runner here would create a second, incompatible execution
+  // path for the same queued source job.
+  if (artifact.toolPlan.some((step) =>
+    step.toolId === "research.reserve_walk_forward" ||
+    step.toolId === "research.start_walk_forward"
+  )) return artifact;
   if (artifact.toolPlan.some((step) => step.toolId === "search.start")) return artifact;
 
   const createStepId = createStep.stepId || "create_search";
@@ -466,22 +609,93 @@ function ensurePrepareSearchPlanSteps(
   input: ReasoningInput,
 ): ReasoningArtifact {
   if (input.intentType !== "prepare_search_plan") return artifact;
-  if (artifact.toolPlan.some((step) => step.toolId === "search.create")) {
-    return injectMissingSearchStart(artifact);
-  }
-  if (artifact.fallbackUsed || artifact.provider === "local") return artifact;
-
-  const { steps, requestHash, planId } = buildNewSearchPlan({
-    symbol: input.entities.symbol ?? input.context?.symbol,
-    timeframe: input.entities.timeframe ?? input.context?.timeframe,
-    patternSpaceIds: patternIdsFromFacts(input.facts),
+  if (artifact.riskLevel === "blocked") return artifact;
+  const requestedSymbol =
+    extractExplicitSearchSymbol(input.query) ??
+    input.entities.symbol ??
+    input.context?.symbol;
+  const requestedTimeframe =
+    extractExplicitSearchTimeframe(input.query) ??
+    input.entities.timeframe ??
+    input.context?.timeframe;
+  const researchObjectiveKo = normalizeResearchObjectiveKo(input.query);
+  const hypotheses = artifact.researchHypotheses ?? [];
+  const pendingCreateBody = input.pendingPlan?.typedCommand?.commandType === "create_strategy_search_job"
+    ? input.pendingPlan.typedCommand.parameters.createBody
+    : null;
+  const pendingOperatorPlan = pendingCreateBody && typeof pendingCreateBody === "object" && !Array.isArray(pendingCreateBody)
+    ? (pendingCreateBody as Record<string, unknown>).operatorPlan
+    : null;
+  const pendingSelectedSpaceIds = pendingOperatorPlan && typeof pendingOperatorPlan === "object" && !Array.isArray(pendingOperatorPlan)
+    ? (pendingOperatorPlan as Record<string, unknown>).selectedSpaceIds
+    : null;
+  const canonicalPendingSpaceIds = Array.isArray(pendingSelectedSpaceIds) &&
+    pendingSelectedSpaceIds.length > 0 &&
+    pendingSelectedSpaceIds.every((id) => typeof id === "string")
+    ? pendingSelectedSpaceIds as string[]
+    : null;
+  const distinctMappedSpaceIds = hypotheses
+    .map((hypothesis) => hypothesis.patternSpaceId)
+    .filter((id): id is string => Boolean(id));
+  const duplicateMappedSpaceIds = new Set(
+    distinctMappedSpaceIds.filter((id, index) => distinctMappedSpaceIds.indexOf(id) !== index),
+  );
+  const hypothesesMappedToDistinctSpaces = distinctMappedSpaceIds.length > 0 &&
+    duplicateMappedSpaceIds.size === 0;
+  const mappedPatternSpaceIds = hypothesesMappedToDistinctSpaces ? distinctMappedSpaceIds : null;
+  const plan = buildNewSearchPlan({
+    symbol: requestedSymbol,
+    timeframe: requestedTimeframe,
+    researchObjectiveKo,
+    patternSpaceIds: canonicalPendingSpaceIds ?? mappedPatternSpaceIds ?? patternIdsFromFacts(input.facts),
   });
+  if (!plan.draft.validationOk) {
+    return {
+      ...artifact,
+      researchHypotheses: hypotheses.map(({ patternSpaceId: _unused, ...hypothesis }) => hypothesis),
+      toolPlan: [],
+      requiresApproval: false,
+      riskLevel: "blocked",
+      blockedReason: plan.draft.validationIssues.join(" · "),
+    };
+  }
+  const plannedSpaceIds = new Set(plan.draft.patternSpaceIds);
+  const mappedHypotheses = hypotheses.flatMap((hypothesis) =>
+    hypothesis.patternSpaceId &&
+    !duplicateMappedSpaceIds.has(hypothesis.patternSpaceId) &&
+    plannedSpaceIds.has(hypothesis.patternSpaceId)
+      ? [hypothesis]
+      : [],
+  );
   return {
     ...artifact,
-    toolPlan: steps,
-    requestHash,
-    planId,
+    researchHypotheses: hypotheses.map((hypothesis) => {
+      const { patternSpaceId, ...unmappedHypothesis } = hypothesis;
+      if (patternSpaceId === undefined) return unmappedHypothesis;
+      if (!patternSpaceId || duplicateMappedSpaceIds.has(patternSpaceId)) {
+        // Keep duplicate mappings visible to the authoritative validator so
+        // the provider artifact fails closed rather than being silently fixed.
+        return hypothesis;
+      }
+      return plannedSpaceIds.has(patternSpaceId)
+        ? { ...unmappedHypothesis, patternSpaceId }
+        : unmappedHypothesis;
+    }),
+    toolPlan: plan.steps.map((step) =>
+      step.toolId === "search.create" && mappedHypotheses.length > 0
+        ? {
+            ...step,
+            arguments: {
+              ...step.arguments,
+              researchHypotheses: mappedHypotheses,
+            },
+          }
+        : step,
+    ),
+    requestHash: plan.requestHash,
+    planId: plan.planId,
     requiresApproval: true,
+    blockedReason: null,
   };
 }
 
@@ -489,11 +703,110 @@ export function normalizeProviderToolPlan(
   artifact: ReasoningArtifact,
   input: ReasoningInput,
 ): ReasoningArtifact {
-  if (artifact.fallbackUsed || artifact.provider === "local") return artifact;
-  let normalized = ensurePrepareSearchPlanSteps(artifact, input);
+  if (artifact.fallbackUsed || artifact.provider === "local") {
+    return bindSelectedBacktestToSearchPlan(artifact, input);
+  }
+  let normalized = normalizePaperStrategyIdentity(artifact, input);
+  normalized = ensurePrepareSearchPlanSteps(normalized, input);
   normalized = normalizeBacktestStrategyPlan(normalized, input);
+  normalized = bindSelectedBacktestToSearchPlan(normalized, input);
   normalized = injectMissingSearchStart(normalized);
   return normalized;
+}
+
+function bindSelectedBacktestToSearchPlan(
+  artifact: ReasoningArtifact,
+  input: ReasoningInput,
+): ReasoningArtifact {
+  const route = input.context?.route;
+  const selectedRunId = input.context?.runId?.trim();
+  if (
+    !selectedRunId ||
+    !(route === "/backtest" || route?.startsWith("/backtest/"))
+  ) return artifact;
+
+  let blocked = false;
+  const toolPlan = artifact.toolPlan.map((step) => {
+    if (step.toolId !== "search.create") return step;
+    const raw = step.arguments.createBody;
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+      blocked = true;
+      return step;
+    }
+    const createBody = normalizeSearchCreateBody(raw as Record<string, unknown>);
+    const selectedSymbol = input.context?.symbol?.trim().toUpperCase();
+    const selectedTimeframe = input.context?.timeframe?.trim();
+    const symbols = Array.isArray(createBody.symbols)
+      ? createBody.symbols.filter((symbol): symbol is string => typeof symbol === "string")
+      : [];
+    if (
+      !selectedSymbol || !selectedTimeframe ||
+      symbols.length !== 1 || symbols[0]?.trim().toUpperCase() !== selectedSymbol ||
+      createBody.timeframe !== selectedTimeframe
+    ) {
+      blocked = true;
+      return step;
+    }
+    const strategyId = input.context?.strategyId ?? input.entities.strategyId;
+    return {
+      ...step,
+      arguments: {
+        ...step.arguments,
+        createBody: {
+          ...createBody,
+          // Provider/client metrics are not authoritative. The create boundary
+          // resolves this exact run again for the authenticated owner.
+          researchBasis: {
+            source: "backtest",
+            backtestRunId: selectedRunId,
+            ...(strategyId ? { strategyId } : {}),
+          },
+        },
+      },
+    };
+  });
+
+  if (!blocked) return { ...artifact, toolPlan };
+  return {
+    ...artifact,
+    toolPlan: [],
+    requiresApproval: false,
+    riskLevel: "blocked",
+    blockedReason:
+      "선택한 백테스트의 심볼·타임프레임과 일치하는 탐색 계획을 만들지 못해 후속 탐색을 준비하지 않았습니다.",
+  };
+}
+
+function normalizePaperStrategyIdentity(
+  artifact: ReasoningArtifact,
+  input: ReasoningInput,
+): ReasoningArtifact {
+  let changed = false;
+  const toolPlan = artifact.toolPlan.map((step) => {
+    if (step.toolId !== "paper.prepare") return step;
+    const strategyId = typeof step.arguments.strategyId === "string"
+      ? step.arguments.strategyId
+      : null;
+    const strategyHash = resolveExecutableStrategyHash(
+      strategyId,
+      input.userId ? { userId: input.userId } : null,
+    );
+    const backtestRunId =
+      input.entities.runId ?? input.context?.runId ?? null;
+    const arguments_ = { ...step.arguments };
+    if (strategyHash) arguments_.strategyHash = strategyHash;
+    else delete arguments_.strategyHash;
+    if (backtestRunId) arguments_.backtestRunId = backtestRunId;
+    else delete arguments_.backtestRunId;
+    // Do not let an untrusted provider use the compatibility alias to bypass
+    // the run ID restored from this authenticated conversation's context.
+    delete arguments_.backtestResultId;
+    if (arguments_.strategyHash !== step.arguments.strategyHash) changed = true;
+    if (arguments_.backtestRunId !== step.arguments.backtestRunId) changed = true;
+    if (Object.hasOwn(step.arguments, "backtestResultId")) changed = true;
+    return changed ? { ...step, arguments: arguments_ } : step;
+  });
+  return changed ? { ...artifact, toolPlan } : artifact;
 }
 
 function applyConversationalProse(
@@ -638,6 +951,7 @@ function enrichPartialProviderPlan(
         const rebuilt = buildNewSearchPlan({
           symbol,
           timeframe,
+          researchObjectiveKo: input.query,
           patternSpaceIds: nextPatterns,
           excludePatternIds: exclude,
         });
@@ -682,6 +996,7 @@ function enrichPartialProviderPlan(
   const { draft, requestHash, planId } = buildNewSearchPlan({
     symbol: input.entities.symbol ?? input.context?.symbol,
     timeframe: tfChange ?? "1h",
+    researchObjectiveKo: input.query,
     excludePatternIds: prevPatterns,
   });
   return {

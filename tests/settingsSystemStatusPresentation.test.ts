@@ -61,6 +61,7 @@ describe("Settings System Status presentation", () => {
     );
     expect(section).toContain("refreshDiagnostics");
     expect(view).toContain("binance-diagnostics-refresh");
+    expect(view).toMatch(/className="[^"]*bg-white[^"]*text-slate-900[^"]*"/);
     expect(view).toContain("실주문");
     expect(view).toContain("모듈 상태 (시드)");
     expect(view).not.toContain("재시작");

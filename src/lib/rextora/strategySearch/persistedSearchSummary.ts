@@ -6,6 +6,7 @@
 import { getSearchJob, type StrategySearchStoreOptions } from "./jobStore";
 import { getSearchPlan } from "./searchPlan";
 import { getJobExecutionProfile } from "./jobExecutionProfile";
+import { isSymbolSelectionConsistentWithActualSymbols } from "./symbolSelection";
 import {
   PATTERN_SEARCH_SUPPORT,
   SEARCHABLE_STRATEGY_FAMILIES,
@@ -68,6 +69,14 @@ export function buildPersistedSearchSummary(
   const job = getSearchJob(jobId, options);
   if (!job) return null;
   const plan = getSearchPlan(jobId, options);
+  const persistedSymbolSelection = plan?.symbolSelection ?? null;
+  const symbolSelection = isSymbolSelectionConsistentWithActualSymbols(
+    persistedSymbolSelection,
+    job.config.symbols,
+  )
+    ? persistedSymbolSelection
+    : null;
+  const symbolSelectionMismatch = Boolean(persistedSymbolSelection && !symbolSelection);
   const exec = (() => {
     try {
       return getJobExecutionProfile(jobId, options);
@@ -197,10 +206,10 @@ export function buildPersistedSearchSummary(
         {
           labelKo: "시장 모드",
           valueKo:
-            plan?.symbolSelection?.mode === "manual"
+            symbolSelection?.mode === "manual"
               ? "수동 선택"
-              : plan?.symbolSelection?.mode === "recommended"
-                ? "추천 심볼"
+              : symbolSelection?.mode === "recommended"
+                ? "기본 심볼 정책"
                 : "설정 당시 심볼",
         },
         {
@@ -209,7 +218,11 @@ export function buildPersistedSearchSummary(
         },
         {
           labelKo: "선택 이유",
-          valueKo: plan?.symbolSelection?.reasonKo ?? "—",
+          valueKo: symbolSelection?.reasonKo ?? (
+            symbolSelectionMismatch
+              ? "저장된 선택 근거를 검증할 수 없습니다."
+              : "—"
+          ),
         },
         { labelKo: "타임프레임", valueKo: job.config.timeframe },
       ],

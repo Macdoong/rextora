@@ -183,7 +183,7 @@ function job(id: string, extra: Partial<StrategySearchJobDetail> = {}): Strategy
           rows: [
             { labelKo: "심볼", valueKo: "BTCUSDT" },
             { labelKo: "타임프레임", valueKo: "15m" },
-            { labelKo: "시장 모드", valueKo: "추천 심볼" },
+            { labelKo: "시장 모드", valueKo: "기본 심볼 정책" },
           ],
         },
         {
@@ -341,7 +341,11 @@ describe("Strategy Search job comparison", () => {
     if (!built.ok) return;
     const passRate = built.model.funnel.find((row) => row.id === "funnel-pass-rate");
     expect(passRate?.left).toBe("—");
-    expect(passRate?.right).toBe("25.0%");
+    expect(passRate?.label).toBe("검증 통과율");
+    expect(passRate?.right).toBe("15.0%");
+    expect(built.model.funnel.find((row) => row.id === "funnel-passed")?.right).toBe("30");
+    expect(built.model.funnel.find((row) => row.id === "funnel-qualified")?.right).toBe("50");
+    expect(built.model.funnel.find((row) => row.id === "funnel-qualified-rate")?.right).toBe("25.0%");
     expect(built.model.funnel.find((row) => row.id === "funnel-final")?.right).toBe("10");
     expect(built.model.funnel.find((row) => row.id === "funnel-final-rate")?.right).toBe("5.0%");
     expect(
@@ -366,6 +370,13 @@ describe("Strategy Search job comparison", () => {
     expect(built.model.funnel.find((row) => row.id === "funnel-final-rate")?.right).toBe("4.5%");
   });
 
+  it("routes the comparison summary pass count to the verified-pass stage", () => {
+    const view = read("components/rextora/strategySearch/SearchJobCompareView.tsx");
+    expect(view).toContain('conditionPassedCount: value("funnel-passed")');
+    expect(view).toContain('conditionPassRate: value("funnel-pass-rate")');
+    expect(view).not.toContain('conditionPassedCount: value("funnel-qualified")');
+  });
+
   it("H/I: same settings are neutral and different settings are factual differences", () => {
     const right = job("job_b");
     right.appliedSearchSummary = {
@@ -378,7 +389,7 @@ describe("Strategy Search job comparison", () => {
           rows: [
             { labelKo: "심볼", valueKo: "ETHUSDT" },
             { labelKo: "타임프레임", valueKo: "1h" },
-            { labelKo: "시장 모드", valueKo: "추천 심볼" },
+            { labelKo: "시장 모드", valueKo: "기본 심볼 정책" },
           ],
         },
         {
@@ -466,24 +477,56 @@ describe("Strategy Search job comparison", () => {
     expect(src).not.toContain("sort((a, b) =>");
   });
 
-  it("L/M: raw best and recommended stay separate; failed raw best is not a recommendation", () => {
+  it("L/M: final eligibility uses only the authoritative final-recommendable candidate", () => {
+    const leftBase = summary();
+    const group = leftBase.rankingGroups[0]!;
+    const leftSummary = summary({
+      rankingGroups: [{
+        ...group,
+        bestPassedCandidate: {
+          candidateId: "passed-only",
+          iteration: 2,
+          paramsHash: "passed_only_hash",
+          score: 1.4,
+          passed: true,
+        },
+        bestFinalRecommendableCandidate: {
+          candidateId: "final-eligible",
+          iteration: 7,
+          paramsHash: "final_eligible_hash",
+          score: 0.8,
+          passed: true,
+        },
+      }],
+    });
+    const rightSummary = summary({
+      jobId: "job_b",
+      rankingGroups: [{ ...group, bestFinalRecommendableCandidate: null }],
+    });
     const built = buildSearchJobComparison({
       leftJob: job("job_a"),
       rightJob: job("job_b"),
-      leftSummary: summary(),
-      rightSummary: summary({ jobId: "job_b" }),
+      leftSummary,
+      rightSummary,
     });
     expect(built.ok).toBe(true);
     if (!built.ok) return;
-    const group = built.model.groups[0]!;
-    expect(group.leftRecommended.passed).toBe(true);
-    expect(group.leftRawBest.passed).toBe(false);
-    expect(group.leftRecommended.scoreLabel).not.toBe(group.leftRawBest.scoreLabel);
+    const comparedGroup = built.model.groups[0]!;
+    expect(comparedGroup.leftFinalEligible).toMatchObject({
+      present: true,
+      passed: true,
+      scoreLabel: "0.80",
+    });
+    expect(comparedGroup.rightFinalEligible.present).toBe(false);
+    expect(comparedGroup.leftRawBest.passed).toBe(false);
     const view = read("components/rextora/strategySearch/SearchJobCompareView.tsx");
-    expect(view).toContain("최종 추천 후보");
+    expect(view).toContain("탐색 내 최종 적격 후보");
+    expect(view).not.toContain("최종 추천 후보");
     expect(view).toContain("최고 점수 후보");
     expect(view).toContain("미통과");
-    expect(view).toContain("추천 아님");
+    const modelSource = read("components/rextora/strategySearch/searchJobComparison.ts");
+    expect(modelSource).toContain("leftGroup?.bestFinalRecommendableCandidate ?? null");
+    expect(modelSource).not.toContain("leftGroup?.bestPassedCandidate ?? null");
   });
 
   it("N: cost/risk assumptions render alongside results", () => {
@@ -587,7 +630,8 @@ describe("Strategy Search job comparison", () => {
     expect(diffs).not.toContain('<strong data-testid="ss-compare-risk-counts">');
     expect(view).toContain("openRawCompareDetails");
     expect(timelineView).toContain("일 공통");
-    expect(view).toContain('useState<DiffWorkspace | null>(null)');
+    expect(view).toContain("pairKey: string | null;");
+    expect(view).toContain("panel: DiffWorkspace | null;");
     expect(diffs).toContain("ss-compare-workspace");
     expect(diffs).toContain("<VisualRows rows={differentSettings} />");
     expect(diffs).toContain("<VisualRows rows={sameSettings} />");
@@ -1102,7 +1146,7 @@ describe("Strategy Search job comparison", () => {
     expect(compareView).toContain("{group.groupLabel}");
     expect(compareView).toContain("data-testid={`ss-compare-group-${group.groupId}`}");
     expect(safeGroup?.groupLabel).not.toContain(safeGroup.groupId);
-    expect(safeGroup?.leftRecommended.scoreLabel).not.toContain("raw_a");
+    expect(safeGroup?.leftFinalEligible.scoreLabel).not.toContain("raw_a");
     expect(formatCustomerSearchValue("SafeV44")).toBe("SafeV44");
     expect(formatCompareFamilyDisplay("통합 SafeV44 (전체 파라미터)")).toBe("통합 기술 전략");
     expect(formatCompareFamilyDisplay("EMA / 추세 추종, 통합 SafeV44 (전체 파라미터)"))
@@ -1146,5 +1190,19 @@ describe("Strategy Search job comparison", () => {
       right: "19.68%",
       tone: "different",
     });
+  });
+
+  it("AI: changing the selected pair hides the previous comparison immediately", () => {
+    const view = read(
+      "components/rextora/strategySearch/SearchJobCompareView.tsx",
+    );
+
+    expect(view).toContain("const comparisonKey =");
+    expect(view).toContain("comparisonState?.pairKey === comparisonKey");
+    expect(view).toContain(
+      "const loadingCompare = comparisonKey !== null && !hasCurrentComparison;",
+    );
+    expect(view).toContain("pairKey: comparisonKey");
+    expect(view).not.toContain("setModel(");
   });
 });

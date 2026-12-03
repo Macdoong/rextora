@@ -1499,3 +1499,42 @@
   border-color: #e2c58a;
   color: #1d2430;
 }
+
+/* Light first-run surfaces must not inherit dark-theme Tailwind text colors. */
+.v3-oc-firstrun [data-testid="first-run-mode-badge"] {
+  color: #174b63;
+  background: #e7f4fa;
+  border-color: #9ac4d6;
+}
+
+.v3-oc-firstrun [data-testid="first-run-onboarding"] > ul {
+  color: var(--v3-text-secondary);
+}
+
+.v3-oc-firstrun [data-testid="first-run-later"] {
+  color: var(--v3-text-primary);
+  background: var(--v3-surface);
+  border-color: var(--v3-border);
+}
+
+.v3-oc-firstrun [data-testid="first-run-later"]:hover {
+  background: var(--v3-surface-subtle);
+}
+
+.v3-oc-firstrun [data-testid="first-run-later"] .text-white {
+  color: var(--v3-text-primary);
+}
+
+.v3-oc-firstrun [data-testid="first-run-later"] .text-slate-300 {
+  color: var(--v3-text-secondary);
+}
+
+.v3-oc [data-testid="operator-data-provenance"] {
+  color: #633f00;
+  background: var(--v3-warning-soft);
+  border-color: #d8ae66;
+}
+
+.v3-oc [data-testid="operator-data-provenance"] p {
+  color: #633f00;
+}

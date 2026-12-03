@@ -3,6 +3,8 @@
  * Serializable JSON only — no functions, Map, Set, Date, BigInt, or class instances.
  */
 
+import type { StrategySearchRankingObjective } from "./rankingObjective";
+
 export type StrategySearchJobStatus =
   | "queued"
   | "running"
@@ -124,6 +126,8 @@ export interface StrategySearchWindowEvaluation {
   firstProcessedOpenTime: number | null;
   lastProcessedOpenTime: number | null;
   durationMs: number;
+  marketRegimeEvidence?: import("./marketRegimeEvidence").MarketRegimeWindowEvidence;
+  riskConcentrationEvidence?: import("./riskConcentrationEvidence").RiskConcentrationEvidence;
 }
 
 export interface StrategySearchCandidateEvaluation {
@@ -285,6 +289,9 @@ export interface StrategySearchJitterSampleResult {
   pass: StrategySearchPassResult;
   score: StrategySearchScoreResult;
   scoreDropRatio: number;
+  /** Present for non-default objectives; null means required evidence was unavailable. */
+  objectiveDropRatio?: number | null;
+  objectiveValue?: number | null;
   evaluationSummary: StrategySearchJitterSampleSummary;
 }
 
@@ -300,6 +307,10 @@ export interface StrategySearchJitterResult {
   maximumScore: number | null;
   averageScoreDropRatio: number | null;
   maximumObservedScoreDropRatio: number | null;
+  /** Objective-sensitive robustness fields; absent for legacy composite runs. */
+  rankingObjective?: StrategySearchRankingObjective;
+  averageObjectiveDropRatio?: number | null;
+  maximumObservedObjectiveDropRatio?: number | null;
   baseScore: number;
   samples: StrategySearchJitterSampleResult[];
 }
@@ -392,6 +403,8 @@ export interface StrategySearchBestCandidateReference {
   iteration: number;
   paramsHash: string;
   score: number | null;
+  /** Raw objective value, absent for historical balanced-composite references. */
+  rankingValue?: number | null;
   passed: boolean;
 }
 
@@ -403,6 +416,8 @@ export interface StrategySearchGroupBestState {
     | "event_sequence_ledger_v0";
   bestCandidate: StrategySearchBestCandidateReference | null;
   bestPassedCandidate: StrategySearchBestCandidateReference | null;
+  /** Stronger persisted evidence gate; absent on historical checkpoints. */
+  bestFinalRecommendableCandidate?: StrategySearchBestCandidateReference | null;
   bestScore: number | null;
 }
 
@@ -437,6 +452,8 @@ export interface StrategySearchJob {
   startedAt: string | null;
   finishedAt: string | null;
   failureMessage: string | null;
+  /** Number of explicit retries already granted after recoverable failure. Legacy jobs default to zero. */
+  failureRetryCount?: number;
   /** When the operator requested stop (cancel_requested). */
   cancelRequestedAt?: string | null;
   /** When cancellation was acknowledged / finalized. */
@@ -458,12 +475,17 @@ export interface StrategySearchFailureReason {
 export interface StrategySearchTrial {
   jobId: string;
   iteration: number;
+  /** Search-space stage that generated this candidate; absent on legacy trials. */
+  searchSpaceId?: string;
   candidateId: string;
   params: Record<string, number | boolean | string | null>;
   paramsHash: string;
   generatorType: StrategySearchGeneratorType;
   parentCandidateIds: string[];
   score: number | null;
+  /** Optional raw, objective-specific ordering evidence; legacy score remains diagnostic. */
+  rankingObjective?: import("./rankingObjective").StrategySearchRankingObjective;
+  rankingValue?: number | null;
   passed: boolean;
   failureReasons: StrategySearchFailureReason[];
   windowResults: StrategySearchMetricRecord[];
@@ -479,6 +501,12 @@ export interface StrategySearchTrial {
     | "event_sequence_execution_price_v1"
     | "event_sequence_ledger_v0"
     | null;
+  /** Versioned evidence that the persisted evaluator path uses causal inputs only. */
+  lookAheadAudit?: import("./lookAheadAudit").SearchLookAheadAudit | null;
+  /** Compact as-of regime attribution computed from canonical Backtest trades/candles. */
+  marketRegimeEvidence?: import("./marketRegimeEvidence").MarketRegimeWindowEvidence[] | null;
+  /** Calendar-month profit contribution diagnostic from canonical Backtest outputs. */
+  riskConcentrationEvidence?: import("./riskConcentrationEvidence").RiskConcentrationEvidence[] | null;
   rankingCompatibilityGroup?:
     | "safe_execution_price_v1"
     | "event_sequence_execution_price_v1"
@@ -488,8 +516,8 @@ export interface StrategySearchTrial {
   rankingEligible?: boolean;
   promotionEligible?: boolean;
   /**
-   * Allowlisted qualification reason codes from evaluateCandidatePass issues.
-   * Absent on historical trials. Does not replace failureReasons.
+   * Allowlisted customer-safe final gate reasons (base, required cost stress,
+   * and enabled jitter). Absent on historical trials; does not replace failureReasons.
    */
   customerFailureReasonCodes?: import("./activityTelemetry").StrategySearchCustomerFailureReasonCode[];
 }
@@ -497,6 +525,8 @@ export interface StrategySearchTrial {
 /** Index row synchronized with jobs on disk. */
 export interface StrategySearchJobIndexEntry {
   id: string;
+  /** Additive owner mirror for bounded per-owner admission after process loss. */
+  ownerUserId?: string | null;
   status: StrategySearchJobStatus;
   strategyTemplateId: string;
   generatorType: StrategySearchGeneratorType;

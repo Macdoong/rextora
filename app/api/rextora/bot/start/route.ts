@@ -16,7 +16,18 @@ export async function POST(request: Request) {
   const auth = requireAuthenticatedUser(request);
   if (!auth.ok) return auth.response;
   const body = await request.json().catch(() => ({}));
-  const mode = (body.mode ?? "PAPER") as TradingMode;
+  const requestedMode = body?.mode ?? "PAPER";
+  if (requestedMode !== "PAPER" && requestedMode !== "LIVE" && requestedMode !== "BACKTEST") {
+    return apiErrorResponse("지원하지 않는 실행 모드입니다.", Date.now() - start, 400);
+  }
+  if (requestedMode === "BACKTEST") {
+    return apiErrorResponse(
+      "백테스트는 전용 백테스트 실행 경로를 사용해야 합니다.",
+      Date.now() - start,
+      400,
+    );
+  }
+  const mode = requestedMode as TradingMode;
   if (!roleHasPermission(auth.user.role, permissionForBotStart(mode))) {
     return forbiddenResponse();
   }

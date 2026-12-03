@@ -51,6 +51,7 @@ describe("Strategy Search scope visualizer", () => {
   it("derives market scope from canonical symbol, timeframe, and period", () => {
     expect(timeframeBarLabel("15m")).toBe("15분봉");
     expect(periodScopeLabel("standard")).toBe("60일 검증");
+    expect(periodScopeLabel("extended")).toBe("365일 검증");
     const form = createDefaultOperatorFormState();
     expect(form.symbol).toBe("BTCUSDT");
     expect(form.timeframe).toBe("15m");

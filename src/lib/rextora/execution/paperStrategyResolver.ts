@@ -14,6 +14,7 @@ import {
   storedToDefinition,
   type StoredStrategyV1,
 } from "../strategy/definition/bridge";
+import { resolveStoredStrategyKind } from "../strategy/strategyTypes";
 import { computeStrategyHash } from "../strategy/strategyHash";
 import {
   getCurrentPaperSession,
@@ -62,9 +63,26 @@ export function resolvePaperExecutionStrategy(): ResolvedPaperStrategy {
   if (!strategy || isRetiredSafeId(strategy.id)) {
     throw new Error(NO_PAPER_STRATEGY);
   }
+  const strategyKind = resolveStoredStrategyKind(strategy);
+  if (!strategyKind) {
+    throw new Error("저장된 전략 유형이 지원되지 않거나 정의와 일치하지 않아 Paper 실행을 차단했습니다.");
+  }
+  if (executable) {
+    const resolvedDefinitionHash = computeStrategyHash(
+      storedToDefinition(strategy as StoredStrategyV1),
+    );
+    if (
+      executable.strategyId !== strategy.id ||
+      executable.strategyHash !== resolvedDefinitionHash
+    ) {
+      throw new Error(
+        "paper session strategy identity does not match its saved definition — execution blocked",
+      );
+    }
+  }
   const isProtectedSafe = false as const;
   let executionKind: ResolvedPaperStrategy["executionKind"] = "safe_params";
-  if (strategy.strategyType === "condition_builder") {
+  if (strategyKind === "condition_builder") {
     executionKind = "condition_builder";
   }
   if (strategy.definition?.eventSequence) {
@@ -105,6 +123,10 @@ export function resolveLiveDryRunExecutionStrategy(
     throw new Error("live dry-run strategy not found");
   }
   const strategy = selected as StoredStrategyV1;
+  const strategyKind = resolveStoredStrategyKind(strategy);
+  if (!strategyKind) {
+    throw new Error("저장된 전략 유형이 지원되지 않거나 정의와 일치하지 않아 실전 사전 점검을 차단했습니다.");
+  }
   const isProtectedSafe = false as const;
   return {
     strategy,
@@ -118,7 +140,7 @@ export function resolveLiveDryRunExecutionStrategy(
     isProtectedSafe,
     executionKind: strategy.definition?.eventSequence
       ? "event_sequence"
-      : strategy.strategyType === "condition_builder"
+      : strategyKind === "condition_builder"
         ? "condition_builder"
         : "safe_params",
     exchangeCalled: false,

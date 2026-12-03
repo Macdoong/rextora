@@ -49,6 +49,42 @@ export function paperOperatorSessionCapitalUsdt(input: {
   return Number((input.virtualBalance + input.realizedPnl).toFixed(8));
 }
 
+/** Read-only warning for historical condition-builder positions without the
+ * immutable cost evidence required by the current Paper settlement contract. */
+export function paperOperatorConditionBuilderSettlementNotice(input: {
+  executionKind?: unknown;
+  costSnapshot?: unknown;
+}): string | null {
+  if (input.executionKind !== "condition_builder" || input.costSnapshot != null) {
+    return null;
+  }
+  return "이전 조건 빌더 포지션입니다. 진입 당시 Backtest 비용 근거가 없어 새로운 비용 기준을 적용할 수 없습니다. 이 포지션은 기존 정산 방식으로 청산 기록을 남기며, 추가 진입은 차단됩니다.";
+}
+
+export function paperOperatorRealizedDrawdown(input: {
+  maxDrawdownPct: unknown;
+  trackingStartedAt?: string | null;
+  sessionCreatedAt?: string | null;
+}): { value: string; scope: string; available: boolean } {
+  const value =
+    typeof input.maxDrawdownPct === "number" &&
+    Number.isFinite(input.maxDrawdownPct) &&
+    input.maxDrawdownPct >= 0
+      ? `${input.maxDrawdownPct.toFixed(2)}%`
+      : "기록 부족";
+  const limitedHistory =
+    input.trackingStartedAt != null &&
+    input.sessionCreatedAt != null &&
+    input.trackingStartedAt !== input.sessionCreatedAt;
+  return {
+    value,
+    available: value !== "기록 부족",
+    scope: limitedHistory
+      ? "완료 거래 기준 · 미실현 손익 제외 · 추적 시작 이후"
+      : "완료 거래 기준 · 미실현 손익 제외",
+  };
+}
+
 export function paperOperatorStatusLabel(
   status: PaperOperatorUiStatus,
 ): string {

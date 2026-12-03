@@ -2,6 +2,8 @@
 
 **Project path:** `D:\Rextora`
 
+> **Historical module classification — verify before use.** This document classifies modules from an earlier pre-live/snapshot phase. In particular, its Backtest and Strategy Search classifications may not match the current implementation. Inspect the current source and tests before making maintenance or replacement decisions. This notice does not authorize Live activation or real-order execution.
+
 This document classifies current Rextora modules and actions by maintenance priority and approval requirements. It is documentation only and does not change runtime behavior.
 
 ---

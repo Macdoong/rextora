@@ -37,17 +37,17 @@ export function rankingGroupSummaryCounts(
   groups: ReadonlyArray<{ bestPassedCandidate?: unknown | null }>,
 ): {
   groupCount: number;
-  recommendableCount: number;
-  noneCount: number;
+  gatePassedCount: number;
+  gateNotPassedCount: number;
 } {
   const groupCount = groups.length;
-  const recommendableCount = groups.filter(
+  const gatePassedCount = groups.filter(
     (group) => group.bestPassedCandidate != null,
   ).length;
   return {
     groupCount,
-    recommendableCount,
-    noneCount: groupCount - recommendableCount,
+    gatePassedCount,
+    gateNotPassedCount: groupCount - gatePassedCount,
   };
 }
 

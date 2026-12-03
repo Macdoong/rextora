@@ -3,10 +3,15 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   BACKTEST_MAX_ALLOWED_MDD_ABS,
+  conditionBuilderPaperModelOnlyBlock,
   eligibilityBlocksPaperLive,
   evaluateBacktestEligibility,
 } from "../src/lib/rextora/backtest/backtestEligibility";
 import { computeCostRatios } from "../src/lib/rextora/backtest/costRatios";
+import {
+  normalizeCostAssumptions,
+  resolvePrimaryCostAssumptions,
+} from "../src/lib/rextora/backtest/costAssumptions";
 import {
   computeMaxTradeLossStats,
   MAX_TRADE_LOSS_LABEL_KO,
@@ -162,14 +167,18 @@ describe("backtest eligibility + UX semantics", () => {
       "utf8",
     );
     expect(wb).toContain("evaluateBacktestEligibility");
-    expect(wb).toContain("handoffBlocked");
+    expect(wb).toContain("paperHandoffBlocked");
+    expect(wb).toContain("liveHandoffBlocked");
     expect(wb).toContain("eligibilityBlocksPaperLive");
     expect(wb).toContain("backtest-decision-summary");
     expect(wb).toContain("저장된 백테스트");
     expect(wb).toContain("실행 ID");
     expect(wb).toContain('data-testid="backtest-paper-action"');
     expect(wb).toContain('data-testid="backtest-live-action"');
-    expect(wb).toMatch(/handoffBlocked/);
+    expect(wb).toContain('data-testid="backtest-sample-adequacy"');
+    expect(wb).toContain("SAMPLE_MIN_TRADES");
+    expect(wb).toContain("conditionBuilderPaperModelOnlyBlock");
+    expect(wb).toContain('data-testid="backtest-condition-builder-paper-cost-contract"');
     expect(wb).toContain("hydrateChart=1");
     expect(av).toContain("trade-overlay-toggles");
     expect(av).toContain("data-testid={`overlay-toggle-${p.kind}`}");
@@ -191,6 +200,54 @@ describe("backtest eligibility + UX semantics", () => {
     expect(gate.eligible).toBe(false);
     expect(eligibilityBlocksPaperLive(gate)).toBe(true);
     expect(gate.verdictLabel).toBe("부적격 - 최대 허용 낙폭 초과");
+  });
+
+  it("keeps a six-trade Backtest visibly sample-insufficient against the 30-trade minimum", () => {
+    const gate = evaluateBacktestEligibility({
+      status: "completed",
+      totalReturn: 0.382224,
+      mdd: -0.062505,
+      tradeCount: 6,
+      minTrades: 30,
+      slippageModelVersion: "execution_price_v1",
+      hasCostStress: true,
+    });
+
+    expect(gate.sampleAdequate).toBe(false);
+    expect(gate.reasons).toContainEqual(expect.objectContaining({
+      code: "insufficient_trade_sample",
+      observedValue: 6,
+      requiredThreshold: 30,
+    }));
+  });
+
+  it("allows only the dedicated condition-builder Paper cost contract past the legacy model-only UI blocker", () => {
+    const costAssumptions = normalizeCostAssumptions({
+      slippageModelVersion: "legacy_v0",
+    });
+    const gate = evaluateBacktestEligibility({
+      status: "completed",
+      totalReturn: 0.12,
+      mdd: -0.08,
+      tradeCount: 120,
+      slippageModelVersion: "legacy_v0",
+      costAssumptions,
+      primaryCostAssumptions: resolvePrimaryCostAssumptions(costAssumptions, 1),
+    });
+
+    expect(gate.reasons.map((reason) => reason.code)).toEqual(["legacy_slippage_model"]);
+    expect(conditionBuilderPaperModelOnlyBlock("condition_builder", gate)).toBe(true);
+    expect(conditionBuilderPaperModelOnlyBlock("safe_params", gate)).toBe(false);
+    expect(eligibilityBlocksPaperLive(gate)).toBe(true);
+    expect(conditionBuilderPaperModelOnlyBlock("condition_builder", {
+      ...gate,
+      reasons: [...gate.reasons, {
+        code: "maximum_drawdown_exceeded",
+        labelKo: "부적격 - 최대 허용 낙폭 초과",
+        observedValue: -0.5,
+        requiredThreshold: -0.25,
+      }],
+    })).toBe(false);
   });
 
   it("legacy verified run remains readable without pattern geometry", () => {

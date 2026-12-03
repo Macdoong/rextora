@@ -10,6 +10,74 @@ import type {
 import { StrategySearchClientError } from "./types";
 
 const BASE = "/api/rextora/strategy-search";
+const PENDING_CREATE_KEYS_STORAGE = "rextora.strategy-search.pending-create-keys.v1";
+const pendingCreateKeysInMemory = new Map<string, string>();
+
+function createPayloadFingerprint(payload: StrategySearchCreateJobBody): string {
+  const serialized = JSON.stringify(payload);
+  let hash = 2166136261;
+  for (let index = 0; index < serialized.length; index += 1) {
+    hash = Math.imul(hash ^ serialized.charCodeAt(index), 16777619);
+  }
+  return (hash >>> 0).toString(36);
+}
+
+function newIdempotencyKey(): string {
+  return globalThis.crypto?.randomUUID?.() ??
+    `search-create-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+}
+
+function readPendingCreateKeys(): Record<string, string> {
+  try {
+    const stored = window.sessionStorage.getItem(PENDING_CREATE_KEYS_STORAGE);
+    if (!stored) return {};
+    const parsed: unknown = JSON.parse(stored);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    return Object.fromEntries(
+      Object.entries(parsed).filter(
+        (entry): entry is [string, string] => typeof entry[1] === "string",
+      ),
+    );
+  } catch {
+    return {};
+  }
+}
+
+function getPendingCreateKey(fingerprint: string): string {
+  const pending = readPendingCreateKeys();
+  const storedKey = pending[fingerprint];
+  if (storedKey) {
+    pendingCreateKeysInMemory.set(fingerprint, storedKey);
+    return storedKey;
+  }
+  const key = pendingCreateKeysInMemory.get(fingerprint) ?? newIdempotencyKey();
+  pendingCreateKeysInMemory.set(fingerprint, key);
+  pending[fingerprint] = key;
+  try {
+    window.sessionStorage.setItem(PENDING_CREATE_KEYS_STORAGE, JSON.stringify(pending));
+  } catch {
+    // Keep the same key for in-tab retries when session storage is unavailable.
+  }
+  return key;
+}
+
+function clearPendingCreateKey(fingerprint: string, key: string): void {
+  if (pendingCreateKeysInMemory.get(fingerprint) === key) {
+    pendingCreateKeysInMemory.delete(fingerprint);
+  }
+  const pending = readPendingCreateKeys();
+  if (pending[fingerprint] !== key) return;
+  delete pending[fingerprint];
+  try {
+    if (Object.keys(pending).length === 0) {
+      window.sessionStorage.removeItem(PENDING_CREATE_KEYS_STORAGE);
+    } else {
+      window.sessionStorage.setItem(PENDING_CREATE_KEYS_STORAGE, JSON.stringify(pending));
+    }
+  } catch {
+    // A successfully acknowledged request no longer needs a persisted retry key.
+  }
+}
 
 async function parseEnvelope<T>(res: Response): Promise<T> {
   let body: StrategySearchApiEnvelope<T>;
@@ -36,11 +104,16 @@ async function parseEnvelope<T>(res: Response): Promise<T> {
 export async function listStrategySearchJobs(opts?: {
   limit?: number;
   offset?: number;
+  before?: { createdAt: string; id: string };
   signal?: AbortSignal;
 }): Promise<StrategySearchJobSummary[]> {
   const params = new URLSearchParams();
   if (opts?.limit != null) params.set("limit", String(opts.limit));
   if (opts?.offset != null) params.set("offset", String(opts.offset));
+  if (opts?.before) {
+    params.set("beforeCreatedAt", opts.before.createdAt);
+    params.set("beforeJobId", opts.before.id);
+  }
   const qs = params.toString();
   const res = await fetch(qs ? `${BASE}?${qs}` : BASE, {
     cache: "no-store",
@@ -51,7 +124,12 @@ export async function listStrategySearchJobs(opts?: {
 
 export async function deleteStrategySearchJob(
   jobId: string,
-): Promise<{ deleted: true; jobId: string }> {
+): Promise<{
+  deleted: true;
+  jobId: string;
+  auditStatus?: "completion_pending";
+  auditWarningKo?: string;
+}> {
   const res = await fetch(`${BASE}/${encodeURIComponent(jobId)}`, {
     method: "DELETE",
     cache: "no-store",
@@ -63,13 +141,20 @@ export async function createStrategySearchJob(
   body: StrategySearchCreateJobBody,
 ): Promise<StrategySearchJobDetail> {
   const payload = structuredClone(body);
+  const fingerprint = createPayloadFingerprint(payload);
+  const idempotencyKey = getPendingCreateKey(fingerprint);
   const res = await fetch(BASE, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: {
+      "content-type": "application/json",
+      "Idempotency-Key": idempotencyKey,
+    },
     body: JSON.stringify(payload),
     cache: "no-store",
   });
-  return parseEnvelope(res);
+  const created = await parseEnvelope<StrategySearchJobDetail>(res);
+  clearPendingCreateKey(fingerprint, idempotencyKey);
+  return created;
 }
 
 export async function getStrategySearchJob(
@@ -134,6 +219,42 @@ export async function startStrategySearchJob(
 ): Promise<StrategySearchJobDetail> {
   const res = await fetch(`${BASE}/${encodeURIComponent(jobId)}/start`, {
     method: "POST",
+    cache: "no-store",
+  });
+  return parseEnvelope(res);
+}
+
+export async function reserveWalkForwardProtocol(
+  jobId: string,
+  protocol: {
+    createdAt: string;
+    rankingCompatibilityGroup: "safe_execution_price_v1" | "event_sequence_execution_price_v1";
+    folds: Array<{
+      id: string;
+      training: { fromOpenTime: number; toOpenTime: number };
+      test: { fromOpenTime: number; toOpenTime: number };
+    }>;
+    acceptance: { minimumTradesPerSymbolPerFold: number; maximumDrawdown: number };
+    executionBudget: { maxExperimentsPerFold: number; maxRuntimeMsPerFold: number };
+  },
+): Promise<{ protocolId: string }> {
+  const res = await fetch(`${BASE}/${encodeURIComponent(jobId)}/walk-forward`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(protocol),
+    cache: "no-store",
+  });
+  return parseEnvelope(res);
+}
+
+export async function startWalkForwardResearch(
+  jobId: string,
+  protocolId: string,
+): Promise<unknown> {
+  const res = await fetch(`${BASE}/${encodeURIComponent(jobId)}/walk-forward`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ protocolId }),
     cache: "no-store",
   });
   return parseEnvelope(res);

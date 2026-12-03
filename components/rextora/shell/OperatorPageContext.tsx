@@ -11,12 +11,43 @@ import {
 import type { PaperOperatorPageContext } from "@/src/lib/rextora/paper/paperOperatorPresentation";
 import type { BacktestOperatorPageContext } from "@/src/lib/rextora/backtest/backtestOperatorPresentation";
 import type { LiveGateOperatorPageContext } from "@/src/lib/rextora/live/liveGateOperatorPresentation";
+import type { AgentLifecycleContext } from "@/src/lib/rextora/agent/types";
 
 export type OperatorPageContextValue =
   | PaperOperatorPageContext
   | BacktestOperatorPageContext
   | LiveGateOperatorPageContext
   | null;
+
+/** Merge the active operator read-model into the context sent with AI Desk messages. */
+export function operatorPageContextLifecycleContext(
+  value: OperatorPageContextValue,
+): Partial<AgentLifecycleContext> {
+  if (!value) return {};
+  const context: Partial<AgentLifecycleContext> = {
+    route:
+      value.source === "backtest"
+        ? "/backtest"
+        : value.source === "paper"
+          ? "/paper-trading"
+          : "/live-trading",
+    symbol: value.symbol,
+    timeframe: value.timeframe,
+  };
+  if (value.source === "backtest") {
+    context.strategyId = value.strategyId;
+    context.runId = value.runId;
+  } else if (value.source === "paper") {
+    context.strategyId = value.strategyId;
+    context.paperSessionId = value.paperSessionId;
+    context.jobId = value.researchJobId;
+  } else if (value.source === "live_gate") {
+    context.strategyId = value.strategyId;
+    context.runId = value.runId;
+    context.paperSessionId = value.paperSessionId;
+  }
+  return context;
+}
 
 type OperatorPageContextState = {
   value: OperatorPageContextValue;

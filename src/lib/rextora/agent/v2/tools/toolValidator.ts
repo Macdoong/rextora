@@ -90,10 +90,18 @@ function validateValue(
     }
   }
 
-  if (schema.type === "array" && Array.isArray(value) && schema.items) {
-    value.forEach((item, i) => {
-      validateValue(schema.items!, item, `${path}[${i}]`, issues);
-    });
+  if (schema.type === "array" && Array.isArray(value)) {
+    if (schema.minItems !== undefined && value.length < schema.minItems) {
+      issues.push({ path, message: `expected at least ${schema.minItems} items` });
+    }
+    if (schema.maxItems !== undefined && value.length > schema.maxItems) {
+      issues.push({ path, message: `expected at most ${schema.maxItems} items` });
+    }
+    if (schema.items) {
+      value.forEach((item, i) => {
+        validateValue(schema.items!, item, `${path}[${i}]`, issues);
+      });
+    }
   }
 }
 

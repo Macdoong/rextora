@@ -748,12 +748,13 @@ describe("P3-A8.3.5 durable Pattern Paper equity + Pattern warmup", () => {
   });
 
   it("46. Pattern Paper lifecycle arithmetic unchanged", () => {
-    expect(source("src/lib/rextora/paper/paperEventSequenceLifecycle.ts")).toContain(
+    const lifecycle = source("src/lib/rextora/paper/paperEventSequenceLifecycle.ts");
+    expect(lifecycle).toContain(
       "settleEventSequenceClose",
     );
-    expect(source("src/lib/rextora/paper/paperEventSequenceLifecycle.ts")).toContain(
-      "applyPaperRealizedPnl",
-    );
+    expect(lifecycle).toContain("pendingSettlement: trade");
+    expect(lifecycle).toContain("applySafePaperSessionCloseAccounting");
+    expect(lifecycle).toContain("reconcileEventSequencePaperAccountState");
   });
 
   it("47. Pattern cost model unchanged", () => {

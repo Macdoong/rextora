@@ -3,6 +3,7 @@ import {
   toDateInput,
   type AvailableCandleDateRange,
 } from "@/src/lib/rextora/backtest/backtestDateRange";
+import { resolveTimeframe } from "@/src/lib/rextora/data/timeframes";
 
 /**
  * Probe Binance for earliest + latest available kline open times.
@@ -32,7 +33,9 @@ export async function probeAvailableCandleDateRange(
   if (!Number.isFinite(fromOpenTime) || !Number.isFinite(toOpenTime)) {
     return null;
   }
-  toOpenTime = Math.min(toOpenTime, nowMs);
+  const intervalMs = resolveTimeframe(tf).intervalMs;
+  const latestCompletedOpenTime = Math.floor(nowMs / intervalMs) * intervalMs - intervalMs;
+  toOpenTime = Math.min(toOpenTime, latestCompletedOpenTime);
   if (fromOpenTime >= toOpenTime) return null;
 
   return {

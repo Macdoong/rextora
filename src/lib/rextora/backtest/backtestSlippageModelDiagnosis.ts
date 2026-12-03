@@ -892,7 +892,7 @@ export function getEngineParity() {
     eventSequence:
       "LEDGER_ONLY: entryPrice=c.close, exitPrice=raw stop/TP/close, slipPct=slippageRate*2 on every close including end",
     conditionBuilder:
-      "LEDGER_ONLY on intra-loop closes (slipPct*2); END omits slippagePct entirely (fee only) — internally inconsistent even vs its own TP/SL",
+      "LEDGER_ONLY: entryPrice=c.close and raw exit prices; settleConditionBuilderTrade applies feeRate*2 and slippageRate*2 on every exit, including end-of-series; funding/spread are conditional",
     researchPattern: "uses runEventSequenceBacktest — LEDGER_ONLY, fundingApplied hardcoded false",
     researchSafe: "uses runSafeV44Backtest — same DOUBLE/MIXED as SAFE primary",
     recommendedScope: "D" as const,
@@ -968,7 +968,7 @@ export function getRootDefects() {
     },
     END_EXIT_SLIPPAGE_MISSING: {
       status: endMissingExit ? "PROVEN" : "CLOSED",
-      engine: "SAFE (and condition-builder end also omits ledger slip)",
+      engine: "SAFE",
       pnlImpact: "forced flat at last.close",
       selectionImpact: "none",
       p3a52Blocker: "YES",

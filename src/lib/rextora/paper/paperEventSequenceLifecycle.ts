@@ -4,13 +4,13 @@
  * Does not change SAFE Paper, Research, Backtest, or Live arithmetic.
  */
 
-import { applyPaperRealizedPnl, getAccountState } from "../accountStateStore";
+import { getAccountState } from "../accountStateStore";
 import { reconcileEventSequencePaperAccountState } from "./paperEventSequenceAccountReconcile";
 import { computeAtrSeries } from "../indicator/indicatorEngine";
 import { appendUnifiedTradeResult } from "../metrics/tradeResultStore";
 import type { UnifiedTradeResult } from "../metrics/types";
 import { formatHoldingTime } from "../metrics/tradeResult";
-import { getOpenPositions, upsertPosition } from "../positionManager";
+import { getAllPaperPositions, getOpenPositions, upsertPosition } from "../positionManager";
 import { resolveEventSequenceLeverage } from "../strategySearch/leverageMode";
 import type { CanonicalStrategyDefinition } from "../strategy/definition/types";
 import type { StrategyEventSequence } from "../strategy/definition/eventSequence";
@@ -31,7 +31,7 @@ import {
   type EventSequencePaperPositionState,
   type Position,
 } from "../types";
-import { applyActivePaperSessionRealizedPnl } from "./paperSessionStore";
+import { applySafePaperSessionCloseAccounting } from "./paperSessionStore";
 import type { PaperEventSequenceCostAssumptions } from "./paperEventSequenceCostModel";
 
 export const EVENT_SEQUENCE_PAPER_MANUAL_CLOSE = "manual_close" as const;
@@ -41,10 +41,18 @@ export function isEventSequencePaperOwned(
   position?: Position | null,
 ): boolean {
   return (
+    isEventSequencePaperPosition(position) &&
+    !position?.eventSequencePaper?.settlementId
+  );
+}
+
+export function isEventSequencePaperPosition(
+  position?: Position | null,
+): boolean {
+  return (
     position?.paperLifecycleModel === EVENT_SEQUENCE_PAPER_LIFECYCLE_V1 &&
     position.eventSequencePaper?.paperLifecycleModel ===
-      EVENT_SEQUENCE_PAPER_LIFECYCLE_V1 &&
-    !position.eventSequencePaper.settlementId
+      EVENT_SEQUENCE_PAPER_LIFECYCLE_V1
   );
 }
 
@@ -298,20 +306,70 @@ export function settleEventSequencePaperClose(input: {
     timestamp,
     mode: "PAPER",
     openedAt: input.position.openedAt,
+    paperSessionId: input.position.paperSessionId,
+    stopLossPrice: state.stop,
+    takeProfitPrice: state.tp,
   };
-  const closed: Position = {
+  const pending: Position = {
     ...input.position,
+    eventSequencePaper: { ...state, settlementId, pendingSettlement: trade },
+  };
+  // Persist a recoverable close intent before any financial ledger is mutated.
+  upsertPosition(pending);
+  if (!completeEventSequencePaperSettlement(pending)) {
+    throw new Error(
+      `Event-Sequence Paper close ${settlementId} remains pending because its owning active session could not be updated.`,
+    );
+  }
+  return trade;
+}
+
+function completeEventSequencePaperSettlement(position: Position): boolean {
+  const state = position.eventSequencePaper;
+  const trade = state?.pendingSettlement;
+  if (!state?.settlementId || !trade || trade.id !== state.settlementId) {
+    return false;
+  }
+
+  appendUnifiedTradeResult(trade);
+  const session = applySafePaperSessionCloseAccounting({
+    paperSessionId: position.paperSessionId,
+    paperStrategyId: position.paperStrategyId,
+    closeId: trade.id,
+    realizedNetUsdt: trade.netPnl,
+  });
+  // Require the exact owning active Paper session. Leave the intent retryable
+  // if session ownership/accounting cannot be proven.
+  if (!session) return false;
+
+  reconcileEventSequencePaperAccountState();
+  upsertPosition({
+    ...position,
     side: "Flat",
     quantity: 0,
     unrealizedPnl: 0,
-    currentPrice: settlement.fillExitPrice,
-    eventSequencePaper: { ...state, settlementId },
-  };
-  upsertPosition(closed);
-  appendUnifiedTradeResult(trade);
-  applyPaperRealizedPnl(settlement.netPnlUsdt);
-  applyActivePaperSessionRealizedPnl(settlement.netPnlUsdt);
-  return trade;
+    currentPrice: trade.exitPrice,
+    eventSequencePaper: {
+      ...state,
+      pendingSettlement: null,
+    },
+  });
+  return true;
+}
+
+/** Complete durable Event-Sequence close intents after restart or a write failure. */
+export function recoverPendingEventSequencePaperSettlements(): {
+  recovered: number;
+  pending: number;
+} {
+  let recovered = 0;
+  let pending = 0;
+  for (const position of getAllPaperPositions()) {
+    if (!position.eventSequencePaper?.pendingSettlement) continue;
+    if (completeEventSequencePaperSettlement(position)) recovered += 1;
+    else pending += 1;
+  }
+  return { recovered, pending };
 }
 
 export function closeEventSequencePaperPosition(input: {
@@ -328,10 +386,22 @@ export function manageEventSequencePaperPositions(input?: {
   loadCandles?: (symbol: string) => Promise<OhlcvCandle[]>;
   candlesBySymbol?: Record<string, OhlcvCandle[]>;
   nowMs?: number;
+  paperSessionId?: string;
+  isExecutionCurrent?: () => boolean;
 }): Promise<{ checked: number; closed: number; advanced: number }> {
+  if (input?.isExecutionCurrent && !input.isExecutionCurrent()) {
+    return Promise.resolve({ checked: 0, closed: 0, advanced: 0 });
+  }
+  recoverPendingEventSequencePaperSettlements();
   reconcileEventSequencePaperAccountState();
   const nowMs = input?.nowMs ?? Date.now();
-  const open = getOpenPositions().filter(isEventSequencePaperOwned);
+  const open = getOpenPositions()
+    .filter(isEventSequencePaperOwned)
+    .filter(
+      (position) =>
+        !input?.paperSessionId ||
+        position.paperSessionId === input.paperSessionId,
+    );
   let closed = 0;
   let advanced = 0;
 
@@ -392,7 +462,6 @@ export function manageEventSequencePaperPositions(input?: {
       };
       advanced += 1;
       if (decided.exitPrice != null) {
-        upsertPosition(nextPosition);
         const trade = settleEventSequencePaperClose({
           position: nextPosition,
           rawExitPrice: decided.exitPrice,
@@ -406,10 +475,14 @@ export function manageEventSequencePaperPositions(input?: {
   };
 
   const jobs = open.map(async (position) => {
+    if (input?.isExecutionCurrent && !input.isExecutionCurrent()) return;
     const candles =
       input?.candlesBySymbol?.[position.symbol] ??
       (input?.loadCandles ? await input.loadCandles(position.symbol) : []);
-    if (candles.length > 0) runOne(position, candles);
+    if (
+      candles.length > 0 &&
+      (!input?.isExecutionCurrent || input.isExecutionCurrent())
+    ) runOne(position, candles);
   });
   return Promise.all(jobs).then(() => ({
     checked: open.length,

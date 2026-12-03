@@ -12,16 +12,27 @@ import { afterAll } from "vitest";
 
 const DATA_KEY = "REXTORA_DATA_DIR";
 const STRATEGIES_KEY = "REXTORA_STRATEGIES_DIR";
+const originalDataRoot = process.env[DATA_KEY];
+const originalStrategiesRoot = process.env[STRATEGIES_KEY];
+const explicitRootsAreForIsolatedTest =
+  process.env.REXTORA_TEST_USE_EXPLICIT_STORE_ROOT === "1";
 
 const workerKey =
   process.env.VITEST_POOL_ID ??
   process.env.VITEST_WORKER_ID ??
   `${process.pid}`;
 
-const dataRoot = fs.mkdtempSync(
-  path.join(os.tmpdir(), `rextora-data-w${workerKey}-`),
-);
-const strategiesRoot = path.join(dataRoot, "strategies");
+const explicitDataRoot = explicitRootsAreForIsolatedTest
+  ? process.env[DATA_KEY]?.trim() || null
+  : null;
+const explicitStrategiesRoot = explicitRootsAreForIsolatedTest
+  ? process.env[STRATEGIES_KEY]?.trim() || null
+  : null;
+const ownedDataRoot = explicitDataRoot
+  ? null
+  : fs.mkdtempSync(path.join(os.tmpdir(), `rextora-data-w${workerKey}-`));
+const dataRoot = explicitDataRoot ?? ownedDataRoot!;
+const strategiesRoot = explicitStrategiesRoot ?? path.join(dataRoot, "strategies");
 fs.mkdirSync(strategiesRoot, { recursive: true });
 
 process.env[DATA_KEY] = dataRoot;
@@ -30,12 +41,14 @@ process.env[STRATEGIES_KEY] = strategiesRoot;
 afterAll(() => {
   try {
     if (process.env[DATA_KEY] === dataRoot) {
-      delete process.env[DATA_KEY];
+      if (originalDataRoot === undefined) delete process.env[DATA_KEY];
+      else process.env[DATA_KEY] = originalDataRoot;
     }
     if (process.env[STRATEGIES_KEY] === strategiesRoot) {
-      delete process.env[STRATEGIES_KEY];
+      if (originalStrategiesRoot === undefined) delete process.env[STRATEGIES_KEY];
+      else process.env[STRATEGIES_KEY] = originalStrategiesRoot;
     }
   } finally {
-    fs.rmSync(dataRoot, { recursive: true, force: true });
+    if (ownedDataRoot) fs.rmSync(ownedDataRoot, { recursive: true, force: true });
   }
 });

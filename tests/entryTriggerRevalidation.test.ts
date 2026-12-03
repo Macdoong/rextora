@@ -45,6 +45,13 @@ describe("entryTrigger resolve + spatial revalidation", () => {
     expect(legacy).toBe(false);
   });
 
+  it("keeps incomplete supported schema-v1 parameters on documented current defaults", () => {
+    const resolved = resolveEntryTrigger({ entryTriggerSchemaVersion: 1 });
+
+    expect(resolved.legacy).toBe(false);
+    expect(resolved.trigger).toEqual(NEW_STRATEGY_ENTRY_TRIGGER_DEFAULTS);
+  });
+
   it("legacyEntry builder preserves confirmation_close only", () => {
     const seq = buildOrderBlockLongSequence({
       penetrationPct: 0.5,
@@ -161,6 +168,48 @@ describe("triggerMode commercial contract", () => {
     ).toThrow(EntryTriggerValidationError);
   });
 
+  it.each([
+    ["touchBasis", "MAGIC"],
+    ["triggerMode", 17],
+    ["penetrationMode", "QUARTER_FILL"],
+    ["confirmationMode", "AFTER_CLOSE"],
+    ["entryExecution", "MARKET_NOW"],
+    ["invalidationBasis", "MID_PRICE"],
+    ["penetrationValue", -0.1],
+    ["confirmationBars", 1.5],
+    ["maxBarsAfterTouch", -1],
+    ["entryPriceTolerancePct", Number.POSITIVE_INFINITY],
+    ["revalidateAtEntry", "true"],
+  ])("rejects an invalid persisted entry-trigger field %s", (field, value) => {
+    const entry = {
+      ...entryTriggerToStepParams(NEW_STRATEGY_ENTRY_TRIGGER_DEFAULTS),
+      [field]: value,
+    };
+    const validation = validateEntryTriggerParams(entry);
+
+    expect(validation.ok).toBe(false);
+    if (!validation.ok) {
+      expect(validation.code).toBe("INVALID_TRIGGER_PARAMETER");
+      expect(validation.parameter).toBe(field);
+    }
+    expect(() => resolveEntryTrigger(entry)).toThrow(EntryTriggerValidationError);
+  });
+
+  it("rejects an explicitly unknown entry-trigger schema version instead of treating it as legacy", () => {
+    const entry = {
+      ...entryTriggerToStepParams(NEW_STRATEGY_ENTRY_TRIGGER_DEFAULTS),
+      entryTriggerSchemaVersion: 2,
+    };
+
+    const validation = validateEntryTriggerParams(entry);
+    expect(validation.ok).toBe(false);
+    if (!validation.ok) {
+      expect(validation.code).toBe("UNSUPPORTED_SCHEMA_VERSION");
+      expect(validation.schemaVersion).toBe(2);
+    }
+    expect(() => resolveEntryTrigger(entry)).toThrow(EntryTriggerValidationError);
+  });
+
   it("validateEventSequence rejects unsupported triggerMode on entry step", () => {
     const seq = buildOrderBlockLongSequence({
       penetrationPct: 0.25,
@@ -178,6 +227,24 @@ describe("triggerMode commercial contract", () => {
     expect(validation.errors.some((error) => error.includes("triggerMode"))).toBe(
       true,
     );
+  });
+
+  it("canonical event-sequence validation rejects an invalid stored trigger field", () => {
+    const seq = buildOrderBlockLongSequence({
+      penetrationPct: 0.25,
+      stopAtrMult: 1.2,
+      tpAtrMult: 2,
+      maxHoldBars: 48,
+      zoneLookback: 40,
+    });
+    const entry = seq.steps.find((step) => step.kind === "entry");
+    if (entry?.params && typeof entry.params === "object") {
+      (entry.params as Record<string, unknown>).touchBasis = "MAGIC";
+    }
+
+    const validation = validateEventSequence(seq);
+    expect(validation.ok).toBe(false);
+    expect(validation.errors.some((error) => error.includes("touchBasis"))).toBe(true);
   });
 
   it("imported unsupported strategy fails canonical validation", () => {
@@ -235,6 +302,46 @@ describe("triggerMode commercial contract", () => {
     });
     expect(result.trades).toHaveLength(0);
     expect(result.rejectedSetups[0]?.reasonCode).toBe("unsupported_trigger_mode");
+  });
+
+  it("backtest refuses invalid persisted trigger parameters without defaulting them", () => {
+    const seq = buildOrderBlockLongSequence({
+      penetrationPct: 0.25,
+      stopAtrMult: 1.2,
+      tpAtrMult: 2,
+      maxHoldBars: 48,
+      zoneLookback: 40,
+    });
+    const entry = seq.steps.find((step) => step.kind === "entry");
+    if (entry?.params && typeof entry.params === "object") {
+      (entry.params as Record<string, unknown>).touchBasis = "MAGIC";
+    }
+    const def = defaultDefinition({
+      strategyId: "trigger_param_bt_test",
+      strategyName: "Invalid Trigger Parameter Backtest Test",
+      eventSequence: seq,
+    });
+    const candles = generateSyntheticCandles(120, 100, 0.0015, {
+      startOpenTime: Date.UTC(2024, 0, 1),
+      intervalMs: 900_000,
+    });
+
+    const result = runEventSequenceBacktest({
+      def,
+      symbol: "BTCUSDT",
+      candles,
+      balance: 10_000,
+      feeRate: 0.0004,
+      slippageRate: 0.0002,
+    });
+
+    expect(validateCanonicalDefinition(def).ok).toBe(false);
+    expect(result.trades).toHaveLength(0);
+    expect(result.rejectedSetups[0]?.reasonCode).toBe("invalid_entry_trigger_parameter");
+    expect(result.rejectedSetups[0]?.measuredValues).toMatchObject({
+      parameter: "touchBasis",
+      triggerValidationCode: "INVALID_TRIGGER_PARAMETER",
+    });
   });
 
   it("legacy schema without entryTriggerSchemaVersion remains executable", () => {

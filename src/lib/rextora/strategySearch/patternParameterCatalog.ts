@@ -77,7 +77,7 @@ const OB: readonly PatternParameterCatalogEntry[] = [
   field("minVolumeMult", "float", { min: 0, default: 0.5, max: 3, step: 0.1, labelKo: "최소 거래량 배수", detectorField: "orderBlock.minVolumeMult", mutationEligible: true, explanationLabel: "생성 거래량" }),
   field("mitigationPct", "float", { min: 1, default: 50, max: 100, step: 5, labelKo: "완화 비율", detectorField: "orderBlock.mitigationPct", mutationEligible: true, explanationLabel: "존 소진 기준" }),
   field("firstTouchOnly", "bool", { min: false, default: false, max: true, step: null, labelKo: "첫 접촉만", detectorField: "orderBlock.firstTouchOnly", mutationEligible: true, explanationLabel: "재접촉 제한" }),
-  field("retestAllowed", "bool", { min: false, default: true, max: true, step: null, labelKo: "재시험 허용", detectorField: "orderBlock.retestAllowed", mutationEligible: true, explanationLabel: "반복 접촉 허용" }),
+  field("retestAllowed", "bool", { min: false, default: true, max: true, step: null, labelKo: "첫 접촉 제한 예외", detectorField: "orderBlock.retestAllowed", mutationEligible: true, explanationLabel: "첫 접촉만 설정 시 재접촉 허용" }),
   field("entryInsideBlock", "bool", { min: false, default: false, max: true, step: null, labelKo: "블록 내부 종가", detectorField: "orderBlock.entryInsideBlock", mutationEligible: true, explanationLabel: "진입 위치" }),
   field("invalidateOnCloseBeyond", "bool", { min: false, default: true, max: true, step: null, labelKo: "종가 이탈 무효", detectorField: "orderBlock.invalidateOnCloseBeyond", mutationEligible: true, explanationLabel: "무효화 기준" }),
 ];

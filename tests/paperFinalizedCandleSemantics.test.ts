@@ -23,6 +23,12 @@ describe("Pattern Paper finalized-candle production semantics", () => {
     expect(isCandleFinalized(candle, CLOSE + 1, INTERVAL)).toBe(true);
   });
 
+  it("does not finalize early when a supplied exchange closeTime precedes the canonical interval boundary", () => {
+    const candle = { openTime: OPEN, closeTime: OPEN + 1_000 };
+    expect(isCandleFinalized(candle, CLOSE, INTERVAL)).toBe(false);
+    expect(isCandleFinalized(candle, CLOSE + 1, INTERVAL)).toBe(true);
+  });
+
   it("Binance kline row[6] is closeTime", () => {
     const mapped = candlesFromBinanceKlines([
       [OPEN, "1", "2", "0.5", "1.5", "10", CLOSE],

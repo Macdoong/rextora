@@ -1,5 +1,6 @@
 import type { StrategySearchJobStatus } from "./types";
 import { presentSearchFamilyLabelKo } from "./visual/searchScopeVisual";
+import { terminationReasonLabelKo } from "@/src/lib/rextora/strategySearch/terminationReason";
 
 export type StrategySearchCompletionReason =
   | "QUALIFIED_TARGET_REACHED"
@@ -14,6 +15,8 @@ export type StrategySearchCompletionReason =
   | "PAUSED"
   | "CONFIGURATION_INVALID"
   | "DATA_UNAVAILABLE"
+  | "INPUT_DATA_CHANGED"
+  | "INPUT_DATA_UNVERIFIED"
   | "RECOVERY_FAILED"
   | "RESOURCE_SAFETY_LIMIT"
   | "USER_STOPPED"
@@ -31,38 +34,7 @@ export function isEarlyFinishReason(
 export function completionReasonLabelKo(
   reason: StrategySearchCompletionReason | null | undefined,
 ): string | null {
-  if (reason == null || reason === "") return null;
-  switch (reason) {
-    case "QUALIFIED_TARGET_REACHED":
-      return "합격 목표 달성";
-    case "MAX_CANDIDATE_BUDGET":
-    case "MAX_ITERATIONS":
-      return "자원 안전 한도 소진";
-    case "DEADLINE_REACHED":
-    case "MAX_RUNTIME":
-      return "연구 시간 종료";
-    case "HARD_SAFETY_LIMIT":
-    case "RESOURCE_SAFETY_LIMIT":
-      return "자원 안전 한도 도달";
-    case "SEARCH_SPACE_EXHAUSTED":
-      return "연구 범위 소진";
-    case "USER_CANCELLED":
-    case "USER_STOPPED":
-      return "사용자가 중지함";
-    case "CONFIGURATION_INVALID":
-      return "탐색 설정 오류";
-    case "DATA_UNAVAILABLE":
-      return "시장 데이터 없음";
-    case "RECOVERY_FAILED":
-      return "복구 실패";
-    case "FATAL_ERROR":
-    case "ENGINE_ERROR":
-      return "엔진 오류";
-    case "PAUSED":
-      return "일시정지";
-    default:
-      return null;
-  }
+  return terminationReasonLabelKo(reason);
 }
 
 function inferFailedReasonFromMessage(
@@ -188,9 +160,16 @@ export function historyStatusLabelKo(
   status: StrategySearchJobStatus,
   opts?: {
     completionReason?: StrategySearchCompletionReason | null;
+    /** Authoritative preserved-count evidence from the job summary. */
+    preservedCandidateCount?: number | null;
+    /** Server execution-registry evidence; omitted for older responses. */
+    executionActive?: boolean;
   },
 ): string {
   if (status === "running" || status === "pause_requested") {
+    if (status === "running" && opts?.executionActive === false) {
+      return "실행 상태 확인 필요";
+    }
     return "연구 중";
   }
   if (status === "queued") {
@@ -201,7 +180,9 @@ export function historyStatusLabelKo(
   if (status === "cancel_requested") return "중지 요청 중";
   if (status === "cancelling") return "결과 정리 중";
   if (status === "cancelled") return "사용자 중지";
-  if (status === "failed") return "실패";
+  if (status === "failed") {
+    return (opts?.preservedCandidateCount ?? 0) > 0 ? "부분 완료" : "실패";
+  }
   if (status === "completed") {
     if (isEarlyFinishReason(opts?.completionReason)) return "조기 종료";
     return "정상 완료";
@@ -217,7 +198,7 @@ export const EVALUATION_PIPELINE_STAGES = [
   { id: "qualification_gate", labelKo: "조건 탈락 판정" },
   { id: "cost_stress", labelKo: "비용 검증" },
   { id: "trade_stability", labelKo: "안정성 검증" },
-  { id: "overfitting", labelKo: "과거 데이터 편중 검사" },
+  { id: "overfitting", labelKo: "파라미터 민감도 점검" },
   { id: "weakness_analysis", labelKo: "약점 분석" },
   { id: "search_improvement", labelKo: "탐색 범위 개선" },
   { id: "clustering", labelKo: "유사 전략 정리" },
@@ -345,6 +326,7 @@ export function statusLabelKo(
 
 export type PipelineUiStatus =
   | "completed"
+  | "cancelled"
   | "running"
   | "waiting"
   | "skipped"
@@ -366,7 +348,7 @@ export function pipelineStageUiStatus(input: {
       return "failed";
     }
     if (input.jobStatus === "completed" || input.jobStatus === "cancelled") {
-      return "completed";
+      return input.jobStatus === "cancelled" ? "cancelled" : "completed";
     }
     if (input.jobStatus === "interrupted") return "waiting";
     return "running";
@@ -399,6 +381,8 @@ export function pipelineStageLabelKo(
   switch (ui) {
     case "completed":
       return "완료";
+    case "cancelled":
+      return "중지됨";
     case "running":
       return "진행 중";
     case "waiting":
@@ -475,4 +459,20 @@ export function formatMetricOrUnavailable(
 export function passLabel(passed: boolean | null | undefined): string | null {
   if (passed == null) return null;
   return passed ? "승인" : "미승인";
+}
+
+/** Legacy Top 10 risk values represent parameter-jitter status, not full historical overfitting evidence. */
+export function parameterSensitivityStatusKo(
+  value: string | null | undefined,
+): string {
+  switch (value) {
+    case "낮음":
+      return "검증 통과";
+    case "높음":
+      return "검증 미통과";
+    case "검증 대기":
+      return "검증 대기";
+    default:
+      return "확인 불가";
+  }
 }

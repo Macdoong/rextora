@@ -1584,6 +1584,7 @@ export function BacktestAnalysisView({
                     data-testid="trade-search"
                   />
                   <select
+                    aria-label="거래 정렬"
                     className="min-h-11 rounded border border-slate-700 bg-slate-950 px-2 py-2 text-sm"
                     value={tradeSort}
                     onChange={(e) => setTradeSort(e.target.value as TradeSort)}
@@ -1634,7 +1635,12 @@ export function BacktestAnalysisView({
                     </Button>
                   </div>
                 ) : <>
-                <div className="hidden overflow-auto md:block v3-bt-trade-table-wrap">
+                <div
+                  className="hidden overflow-auto md:block v3-bt-trade-table-wrap"
+                  role="region"
+                  aria-label="거래 목록 표. 가로로 스크롤할 수 있습니다."
+                  tabIndex={0}
+                >
                   <table
                     className={`v3-bt-trade-table w-full text-left text-sm ${compactTradeSummary ? "v3-bt-trade-table--summary min-w-[680px]" : "min-w-[880px]"}`}
                     data-testid="trade-table"
@@ -2546,9 +2552,9 @@ function SelectedTradeInspector({
           <div className="rounded border border-slate-800 p-2">
             <dt className="text-xs rx-text-muted">슬리피지</dt>
             <dd className="font-medium text-slate-100">{formatUsdt(trade.slippageCostUsdt)}</dd>
-            <p className="mt-1 text-xs rx-text-secondary">체결 가격에 반영된 영향이며 순손익에서 별도로 다시 차감하지 않습니다.</p>
           </div>
         </dl>
+        <p className="mt-1 text-xs rx-text-secondary">체결 가격에 반영된 영향이며 순손익에서 별도로 다시 차감하지 않습니다.</p>
       </div>
 
       <div data-testid="trade-inspector-risk-management">

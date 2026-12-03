@@ -24,6 +24,7 @@ import {
   isProviderRuntimeEmergencyDisabled,
   resolveProviderRuntime,
 } from "./providerRuntimeConfig";
+import { isReasoningPrimary } from "../reasoning/reasoningConfig";
 import {
   loadAiProviderSettings,
   recordProviderTestResult,
@@ -48,7 +49,7 @@ function healthFor(provider: AiProviderId) {
     selectedModel: slot.selectedModel,
     lastTestAt: slot.lastTestAt,
     lastTestOk: slot.lastTestOk,
-    lastErrorKo: slot.lastErrorKo ?? credentialIssue,
+    lastErrorKo: credentialIssue ?? slot.lastErrorKo,
     catalogCount: 0,
     envFallback: isEnvCredentialFallback(provider),
     stored: hasStoredCredential(provider),
@@ -56,6 +57,7 @@ function healthFor(provider: AiProviderId) {
 }
 
 export function getAiProvidersPublic(): AiProviderSettingsPublic & {
+  toolPlanExecutionAvailable: boolean;
   openai: ReturnType<typeof healthFor>;
   gemini: ReturnType<typeof healthFor>;
   runtime: ReturnType<typeof resolveProviderRuntime>;
@@ -69,6 +71,7 @@ export function getAiProvidersPublic(): AiProviderSettingsPublic & {
     openai: healthFor("openai"),
     gemini: healthFor("gemini"),
     reasoningActive: isProviderRuntimeActive(),
+    toolPlanExecutionAvailable: isReasoningPrimary(),
     runtime: resolveProviderRuntime(null),
   };
 }
@@ -136,6 +139,7 @@ export async function patchAiProviders(input: {
 
 export async function testAndOptionallySaveProvider(input: {
   provider: AiProviderId;
+  ownerUserId?: string;
   apiKey: string;
   model?: string | null;
   saveOnSuccess?: boolean;
@@ -153,7 +157,7 @@ export async function testAndOptionallySaveProvider(input: {
     }).catch(() => [] as ProviderModelInfo[]);
     model = preferDefaultModel(provider, models);
     if (provider === "openai" && model !== OPENAI_RECOMMENDED_MODEL) {
-      // Do not silently substitute when gpt-5-mini is unavailable.
+      // Do not silently substitute when the recommended model is unavailable.
       if (!models.some((m) => m.id === OPENAI_RECOMMENDED_MODEL)) {
         return {
           test: {
@@ -164,7 +168,7 @@ export async function testAndOptionallySaveProvider(input: {
             structuredOutputValid: false,
             writeToolAuditCount: 0,
             errorKo:
-              "권장 모델 gpt-5-mini를 이 계정에서 사용할 수 없습니다. 다른 호환 모델을 선택하세요.",
+              `권장 모델 ${OPENAI_RECOMMENDED_MODEL}을 이 계정에서 사용할 수 없습니다. 다른 호환 모델을 선택하세요.`,
             responseFingerprint: null,
           },
           public: getAiProvidersPublic(),
@@ -192,6 +196,7 @@ export async function testAndOptionallySaveProvider(input: {
 
   const test = await runProviderConnectionTest({
     provider,
+    ownerUserId: input.ownerUserId,
     apiKey: input.apiKey,
     model,
   });

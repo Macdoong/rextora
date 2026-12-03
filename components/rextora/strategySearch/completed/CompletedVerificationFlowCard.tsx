@@ -12,7 +12,7 @@ const FLOW_STAGES: Array<{
   { key: "generated", suffix: "생성", testId: "ss-verification-flow-generated" },
   { key: "evaluated", suffix: "평가", testId: "ss-verification-flow-evaluated" },
   { key: "passed", suffix: "검증 통과", testId: "ss-verification-flow-passed" },
-  { key: "qualified", suffix: "최종 적격", testId: "ss-verification-flow-qualified" },
+  { key: "qualified", suffix: "탐색 적격", testId: "ss-verification-flow-qualified" },
 ];
 
 export function CompletedVerificationFlowCard(props: {

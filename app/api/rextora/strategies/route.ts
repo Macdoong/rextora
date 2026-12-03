@@ -1,12 +1,21 @@
 import { NextResponse } from "next/server";
 import {
-  copyStrategy,
+  copyStrategyIdempotently,
   createStrategy,
+  createStrategyIdempotently,
+  StrategyCreateIdempotencyConflictError,
+  StrategyCreateIdempotencyOutcomeUnknownError,
+  StrategySaveConflictError,
+  StrategyWriteOutcomeUnknownError,
+  computeStrategyRevision,
   ensureStrategyStore,
   getStrategyById,
   listStrategies,
+  registerLiveCandidate,
+  regenerateStrategyAutoName,
   restoreCloneFromSource,
   saveStrategy,
+  setStrategyLibraryArchived,
   setLiveActiveStrategy,
   updateStrategyDisplayMeta,
   validateStrategyById
@@ -15,15 +24,17 @@ import {
   deleteStrategyWithSafety,
   detachResearchProvenance,
   previewStrategyDeletion,
+  StrategyDeletionAuditOutcomeError,
+  StrategyDeletionNotFoundError,
+  StrategyDeletionRequestConflictError,
+  StrategyProvenanceDetachAuditOutcomeError,
 } from "@/src/lib/rextora/strategySearch/strategyDeletionSafety";
 import { listProductionStrategies } from "@/src/lib/rextora/strategy/strategyMetadata";
-import type { SafeV44Params, StrategyTimeframe } from "@/src/lib/rextora/strategy/strategyTypes";
-import type { CanonicalStrategyDefinition } from "@/src/lib/rextora/strategy/definition/types";
+import type { SafeV44Params, StoredStrategy, StrategyTimeframe } from "@/src/lib/rextora/strategy/strategyTypes";
+import { emptyGroup, type CanonicalStrategyDefinition } from "@/src/lib/rextora/strategy/definition/types";
 import { getSafeParamCatalog } from "@/src/lib/rextora/strategy/definition/safeParamCatalog";
 import { StrategyValidationError } from "@/src/lib/rextora/strategy/definition/validator";
 import { defaultDefinition } from "@/src/lib/rextora/strategy/definition/validator";
-import { buildComboAwareStrategyName } from "@/src/lib/rextora/strategySearch/readableStrategyName";
-import { applyLibraryArchiveTag } from "@/src/lib/rextora/strategy/libraryArchive";
 import { PaperSessionError } from "@/src/lib/rextora/paper/paperSessionStore";
 import { preparePaperFromResults } from "@/src/lib/rextora/paper/paperSessionService";
 import { roleHasPermission } from "@/src/lib/rextora/auth/permissions";
@@ -51,11 +62,30 @@ function koreanError(error: unknown): string {
   return "요청을 처리할 수 없습니다.";
 }
 
+function withStrategyRevision<T extends StoredStrategy>(strategy: T): T & { strategyRevision: string } {
+  return { ...strategy, strategyRevision: computeStrategyRevision(strategy) };
+}
+
+function requireExpectedStrategyRevision(value: string | undefined): string {
+  const revision = value?.trim();
+  if (!revision || !/^[a-f0-9]{64}$/.test(revision)) {
+    throw new StrategyValidationError("저장 기준 전략 버전이 없습니다. 최신 전략을 다시 불러오세요.");
+  }
+  return revision;
+}
+
 export async function GET(request: Request) {
   const auth = requireAuthenticatedUser(request);
   if (!auth.ok) return auth.response;
 
-  ensureStrategyStore();
+  try {
+    ensureStrategyStore();
+  } catch (error) {
+    return NextResponse.json(
+      { ok: false, error: koreanError(error) },
+      { status: 500 },
+    );
+  }
   const { searchParams } = new URL(request.url);
   const id = searchParams.get("id");
   const catalog = searchParams.get("catalog");
@@ -69,7 +99,7 @@ export async function GET(request: Request) {
       if (!strategy || !canReadStoredStrategy(auth.user, strategy)) {
         return NextResponse.json({ ok: false, error: "전략을 찾을 수 없습니다." }, { status: 404 });
       }
-      return NextResponse.json({ ok: true, data: strategy });
+      return NextResponse.json({ ok: true, data: withStrategyRevision(strategy) });
     } catch (error) {
       return NextResponse.json({ ok: false, error: koreanError(error) }, { status: 400 });
     }
@@ -77,7 +107,7 @@ export async function GET(request: Request) {
   const data = (includeTest ? listStrategies() : listProductionStrategies()).filter(
     (strategy) => canReadStoredStrategy(auth.user, strategy),
   );
-  return NextResponse.json({ ok: true, data });
+  return NextResponse.json({ ok: true, data: data.map(withStrategyRevision) });
 }
 
 export async function POST(request: Request) {
@@ -87,6 +117,7 @@ export async function POST(request: Request) {
   const body = (await request.json()) as {
     action: string;
     id?: string;
+    expectedStrategyRevision?: string;
     name?: string;
     description?: string;
     params?: SafeV44Params;
@@ -107,6 +138,7 @@ export async function POST(request: Request) {
     timeframe?: StrategyTimeframe;
     detachRefsFirst?: boolean;
     includeRelatedRecords?: boolean;
+    idempotencyKey?: string;
     backtestRunId?: string | null;
     backtestResultId?: string | null;
     symbol?: string | null;
@@ -140,39 +172,70 @@ export async function POST(request: Request) {
                 strategyId: "pending",
                 strategyName: body.name ?? "새 전략",
                 strategyType: "condition_builder",
-                timeframe: body.timeframe ?? "15m"
+                timeframe: body.timeframe ?? "15m",
+                entryConditions: {
+                  long: { ...emptyGroup("AND"), id: "grp_default_long_entry" },
+                  short: { ...emptyGroup("AND"), id: "grp_default_short_entry" },
+                },
+                exitConditions: {
+                  long: { ...emptyGroup("OR"), id: "grp_default_long_exit" },
+                  short: { ...emptyGroup("OR"), id: "grp_default_short_exit" },
+                },
               })
             : undefined);
+        const createInput = {
+          ownerUserId: auth.user.userId,
+          name: body.name ?? "새 전략",
+          description: body.description,
+          params: body.params,
+          strategyType: body.strategyType ?? "condition_builder",
+          timeframe: body.timeframe,
+          definition: def,
+        } as const;
+        const idempotencyKey = request.headers.get("Idempotency-Key");
+        const createRequestFingerprint = {
+          name: body.name ?? "새 전략",
+          description: body.description,
+          params: body.params,
+          strategyType: body.strategyType ?? "condition_builder",
+          timeframe: body.timeframe,
+          definition: body.definition ?? null,
+        };
+        const created = idempotencyKey
+          ? createStrategyIdempotently(createInput, idempotencyKey, createRequestFingerprint)
+          : createStrategy(createInput);
         return NextResponse.json({
           ok: true,
-          data: createStrategy({
-            ownerUserId: auth.user.userId,
-            name: body.name ?? "새 전략",
-            description: body.description,
-            params: body.params,
-            strategyType: body.strategyType ?? "condition_builder",
-            timeframe: body.timeframe,
-            definition: def
-          })
+          data: withStrategyRevision(created),
         });
       }
       case "copy":
       case "clone": {
         if (!body.id) throw new StrategyValidationError("전략 고유번호가 필요합니다.");
+        const idempotencyKey = request.headers.get("Idempotency-Key")?.trim();
+        if (!idempotencyKey) throw new StrategyValidationError("전략 복사 요청에는 재시도 보호 키가 필요합니다.");
         const blocked = assertReadable(body.id);
         if (blocked) return blocked;
         return NextResponse.json({
           ok: true,
-          data: copyStrategy(body.id, body.name, auth.user.userId),
+          data: withStrategyRevision(copyStrategyIdempotently(body.id, body.name, auth.user.userId, idempotencyKey)),
         });
       }
       case "save": {
         if (!body.id) throw new StrategyValidationError("전략 고유번호가 필요합니다.");
         const blocked = assertWritable(body.id);
         if (blocked) return blocked;
+        const expectedStrategyRevision = body.expectedStrategyRevision?.trim();
+        if (!expectedStrategyRevision || !/^[a-f0-9]{64}$/.test(expectedStrategyRevision)) {
+          throw new StrategyValidationError("저장 기준 전략 버전이 없습니다. 최신 전략을 다시 불러오세요.");
+        }
         return NextResponse.json({
           ok: true,
-          data: saveStrategy(body.id, body.patch ?? { params: body.params, definition: body.definition })
+          data: withStrategyRevision(saveStrategy(
+            body.id,
+            body.patch ?? { params: body.params, definition: body.definition },
+            expectedStrategyRevision,
+          ))
         });
       }
       case "library_archive":
@@ -180,24 +243,17 @@ export async function POST(request: Request) {
         if (!body.id) throw new StrategyValidationError("전략 고유번호가 필요합니다.");
         const blockedArchive = assertWritable(body.id);
         if (blockedArchive) return blockedArchive;
-        const current = getStrategyById(body.id);
-        if (!current) throw new StrategyValidationError("전략을 찾을 수 없습니다.");
         const archived = body.action === "library_archive";
-        const nextDescription = applyLibraryArchiveTag(
-          current.description,
-          archived,
-        );
         return NextResponse.json({
           ok: true,
-          data: updateStrategyDisplayMeta(body.id, {
-            description: nextDescription,
-          }),
+          data: setStrategyLibraryArchived(body.id, archived),
         });
       }
       case "rename_display": {
         if (!body.id) throw new StrategyValidationError("전략 고유번호가 필요합니다.");
         const blocked = assertWritable(body.id);
         if (blocked) return blocked;
+        const expectedStrategyRevision = requireExpectedStrategyRevision(body.expectedStrategyRevision);
         return NextResponse.json({
           ok: true,
           data: updateStrategyDisplayMeta(body.id, {
@@ -211,60 +267,37 @@ export async function POST(request: Request) {
                 : body.patch?.displayName,
             description: body.description ?? body.patch?.description,
             name: body.name ?? body.patch?.name,
-          }),
+          }, expectedStrategyRevision),
         });
       }
       case "restore_alias": {
         if (!body.id) throw new StrategyValidationError("전략 고유번호가 필요합니다.");
         const blocked = assertWritable(body.id);
         if (blocked) return blocked;
+        const expectedStrategyRevision = requireExpectedStrategyRevision(body.expectedStrategyRevision);
         return NextResponse.json({
           ok: true,
-          data: updateStrategyDisplayMeta(body.id, { displayAlias: null }),
+          data: updateStrategyDisplayMeta(body.id, { displayAlias: null }, expectedStrategyRevision),
         });
       }
       case "regenerate_auto_name": {
         if (!body.id) throw new StrategyValidationError("전략 고유번호가 필요합니다.");
         const blocked = assertWritable(body.id);
         if (blocked) return blocked;
-        const strategy = getStrategyById(body.id);
-        if (!strategy) throw new StrategyValidationError("전략을 찾을 수 없습니다.");
-        const automaticName = buildComboAwareStrategyName({
-          params: strategy.params as unknown as Record<string, unknown>,
-          symbol: strategy.symbols?.[0] ?? "BTCUSDT",
-          timeframe: strategy.timeframe,
-        });
         return NextResponse.json({
           ok: true,
           // Deliberately preserve editable displayName; regenerate alias only.
-          data: updateStrategyDisplayMeta(body.id, {
-            displayAlias: automaticName,
-          }),
+          data: regenerateStrategyAutoName(body.id),
         });
       }
       case "delete":
         if (!body.id) throw new StrategyValidationError("전략 고유번호가 필요합니다.");
-        {
-          const blocked = assertWritable(body.id);
-          if (blocked) return blocked;
-        }
-        if (body.detachRefsFirst === true || body.includeRelatedRecords === true) {
-          deleteStrategyWithSafety(body.id, {
-            detachRefsFirst: body.detachRefsFirst === true,
-            includeRelatedRecords: body.includeRelatedRecords === true,
-          });
-        } else {
-          const impact = previewStrategyDeletion(body.id);
-          if (impact.classification === "absolute_protect") {
-            throw new StrategyValidationError(impact.reasonsKo[0] ?? "삭제할 수 없습니다.");
-          }
-          if (impact.classification === "detach_then_delete") {
-            throw new StrategyValidationError(
-              `${impact.reasonsKo[0]} ${impact.nextActionKo}`,
-            );
-          }
-          deleteStrategyWithSafety(body.id);
-        }
+        deleteStrategyWithSafety(body.id, {
+          detachRefsFirst: body.detachRefsFirst === true,
+          includeRelatedRecords: body.includeRelatedRecords === true,
+          actor: auth.user,
+          idempotencyKey: body.idempotencyKey?.trim() || request.headers.get("Idempotency-Key")?.trim(),
+        });
         return NextResponse.json({ ok: true });
       case "deletion_impact":
         if (!body.id) throw new StrategyValidationError("전략 고유번호가 필요합니다.");
@@ -289,6 +322,13 @@ export async function POST(request: Request) {
       case "apply_paper":
         if (!body.id) throw new StrategyValidationError("전략 고유번호가 필요합니다.");
         {
+          const idempotencyKey = body.idempotencyKey?.trim() || request.headers.get("Idempotency-Key")?.trim();
+          if (!idempotencyKey) {
+            throw new StrategyValidationError("Paper 준비 요청에는 재시도 보호 키가 필요합니다.");
+          }
+          body.idempotencyKey = idempotencyKey;
+        }
+        {
           const blocked = assertWritable(body.id);
           if (blocked) return blocked;
         }
@@ -296,16 +336,23 @@ export async function POST(request: Request) {
           ok: true,
           data: preparePaperFromResults({
             strategyId: body.id,
+            idempotencyKey: body.idempotencyKey,
             backtestRunId: body.backtestRunId ?? body.backtestResultId ?? null,
             backtestResultId: body.backtestResultId ?? body.backtestRunId ?? null,
             symbol: body.symbol ?? null,
             timeframe: body.timeframe ?? null,
             sourceResearchJobId: body.sourceResearchJobId ?? null,
             sourceTrialIteration: body.sourceTrialIteration ?? null,
-          }),
+          }, { actor: auth.user }),
         });
-      case "apply_live":
       case "mark_live_candidate":
+        if (!body.id) throw new StrategyValidationError("전략 고유번호가 필요합니다.");
+        {
+          const blocked = assertWritable(body.id);
+          if (blocked) return blocked;
+        }
+        return NextResponse.json({ ok: true, data: registerLiveCandidate(body.id) });
+      case "apply_live":
         if (!body.id) throw new StrategyValidationError("전략 고유번호가 필요합니다.");
         {
           const blocked = assertWritable(body.id);
@@ -330,6 +377,26 @@ export async function POST(request: Request) {
         throw new StrategyValidationError("알 수 없는 요청입니다.");
     }
   } catch (error) {
-    return NextResponse.json({ ok: false, error: koreanError(error) }, { status: 400 });
+    return NextResponse.json(
+      { ok: false, error: koreanError(error) },
+      {
+        status: error instanceof StrategyCreateIdempotencyConflictError
+          ? 409
+          : error instanceof StrategySaveConflictError
+            ? 409
+          : error instanceof StrategyCreateIdempotencyOutcomeUnknownError
+            ? 503
+            : error instanceof StrategyWriteOutcomeUnknownError
+              ? 503
+            : error instanceof StrategyDeletionRequestConflictError
+              ? 409
+            : error instanceof StrategyDeletionNotFoundError
+              ? 404
+            : error instanceof StrategyDeletionAuditOutcomeError ||
+                error instanceof StrategyProvenanceDetachAuditOutcomeError
+              ? 503
+            : 400,
+      },
+    );
   }
 }

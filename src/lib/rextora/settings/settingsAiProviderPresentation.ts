@@ -3,6 +3,11 @@
  * Does not change routing, credentials, or model IDs.
  */
 
+import {
+  OPENAI_DEPRECATED_MODEL_SHUTDOWN_DATE,
+  OPENAI_RECOMMENDED_MODEL,
+} from "../agent/agentModelDefaults";
+
 export type SettingsAiProviderId = "openai" | "gemini";
 
 export const SETTINGS_AI_PROVIDER_IDS = ["openai", "gemini"] as const;
@@ -71,14 +76,38 @@ export function settingsAiModelOptionLabel(model: {
   id: string;
   recommendedDefault?: boolean;
 }): string {
+  if (model.id === "gpt-5-mini" || model.id === "gpt-5-mini-2025-08-07") {
+    return `${model.id} (종료 예정: ${OPENAI_DEPRECATED_MODEL_SHUTDOWN_DATE})`;
+  }
+  if (model.id === OPENAI_RECOMMENDED_MODEL && model.recommendedDefault) {
+    return "GPT-5.6 Terra (권장)";
+  }
   return model.id;
+}
+
+export function settingsAiModelLifecycleNotice(modelId: string): string | null {
+  if (modelId !== "gpt-5-mini" && modelId !== "gpt-5-mini-2025-08-07") {
+    return null;
+  }
+  const [year, month, day] = OPENAI_DEPRECATED_MODEL_SHUTDOWN_DATE.split("-");
+  return `현재 선택된 GPT-5 mini는 ${year}년 ${Number(month)}월 ${Number(day)}일 API 종료 예정입니다. 권장 대체 모델 ${OPENAI_RECOMMENDED_MODEL}로 바꾸고 연결 검증을 진행하세요.`;
 }
 
 export function settingsAiRecommendedModelNote(
   models: Array<{ id: string; recommendedDefault?: boolean }>,
 ): string | null {
-  const recommended = models.find((model) => model.recommendedDefault);
-  return recommended ? `권장 모델 ${recommended.id}` : null;
+  const recommended = models.find(
+    (model) =>
+      model.recommendedDefault &&
+      model.id !== "gpt-5-mini" &&
+      model.id !== "gpt-5-mini-2025-08-07",
+  );
+  if (!recommended) return null;
+  const label =
+    recommended.id === OPENAI_RECOMMENDED_MODEL
+      ? "GPT-5.6 Terra"
+      : recommended.id;
+  return `권장 모델 ${label}`;
 }
 
 export function settingsAiTechnicalKeyLabel(key: string): string {

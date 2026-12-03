@@ -11,6 +11,7 @@ import type { AgentLifecycleContext } from "../../types";
 import type {
   AgentSessionRecord,
   AgentWorkspaceSnapshot,
+  PersistedConversationTurn,
   SessionPatchRequest,
 } from "./sessionTypes";
 import { emptyWorkspaceSnapshot } from "./sessionTypes";
@@ -58,6 +59,61 @@ export interface MergeSessionResult {
 }
 
 /**
+ * Merge a bounded client snapshot into the durable transcript without
+ * dropping turns outside the client's recent context window. Reset is the
+ * only operation that intentionally removes a conversation's turns.
+ */
+function mergeConversationTurns(
+  stored: AgentSessionRecord["conversationTurns"],
+  incoming: AgentSessionRecord["conversationTurns"],
+): AgentSessionRecord["conversationTurns"] {
+  const order = stored.map((turn) => turn.id);
+  const byId = new Map(stored.map((turn) => [turn.id, turn]));
+  for (const turn of incoming) {
+    if (!byId.has(turn.id)) order.push(turn.id);
+    byId.set(turn.id, turn);
+  }
+  return order.flatMap((id) => {
+    const turn = byId.get(id);
+    return turn ? [turn] : [];
+  });
+}
+
+/** Keep server-persisted research snapshots immutable during client session sync. */
+export function preservePersistedResearchReportTurns(
+  incoming: PersistedConversationTurn[] | undefined,
+  stored: PersistedConversationTurn[],
+): PersistedConversationTurn[] | undefined {
+  if (!incoming) return incoming;
+  const storedReports = new Map(stored
+    .filter((turn) => Boolean(turn.response?.researchReport))
+    .map((turn) => [turn.id, turn]));
+  return incoming.map((turn) => storedReports.get(turn.id) ?? turn);
+}
+
+/** Earlier terminal reports stay immutable; only the newest snapshot per job is refreshed. */
+export function historicalResearchReportTurns(
+  turns: PersistedConversationTurn[],
+): PersistedConversationTurn[] {
+  const latestByJob = new Map<string, string>();
+  for (const turn of turns) {
+    const jobId = turn.response?.scope?.jobId;
+    if (turn.response?.researchReport && typeof jobId === "string" && jobId.trim()) {
+      latestByJob.set(jobId.trim(), turn.id);
+    }
+  }
+  return turns.filter((turn) => {
+    const jobId = turn.response?.scope?.jobId;
+    return Boolean(
+      turn.response?.researchReport &&
+      typeof jobId === "string" &&
+      jobId.trim() &&
+      latestByJob.get(jobId.trim()) !== turn.id,
+    );
+  });
+}
+
+/**
  * Conflict resolution:
  * - client.updatedAt > server.updatedAt → apply patch (merged)
  * - else → server wins (applied=false)
@@ -80,7 +136,7 @@ export function mergeSessionPatch(
     updatedAt: now,
     conversationTurns:
       patch.conversationTurns !== undefined
-        ? patch.conversationTurns.slice(-20)
+        ? mergeConversationTurns(server.conversationTurns, patch.conversationTurns)
         : server.conversationTurns,
     workspace: mergeWorkspaceSnapshot(server.workspace, patch.workspace, now),
     pendingPlan:

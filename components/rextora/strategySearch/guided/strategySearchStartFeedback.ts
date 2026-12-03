@@ -14,7 +14,7 @@ export function strategySearchStartedDetail(
 ): string {
   const name = searchName.trim() || "탐색";
   if (isAutomaticQualifiedTargetMode(form)) {
-    return `${name} · 목표 조건을 만족하는 후보를 찾으면 종료하고, 못 찾으면 최대 탐색 시간 또는 안전 한도에서 종료합니다.`;
+    return `${name} · 설정한 탐색 내부 목표 조건에 도달하면 종료합니다. 이는 최종 추천을 뜻하지 않으며, 추천은 별도 검증 후 판단합니다. 도달하지 못하면 최대 탐색 시간 또는 시스템 안전 한도에서 종료합니다.`;
   }
   const mode = resolvePatternSelectionMode({
     patternConfigLevel: form.patternConfigLevel,

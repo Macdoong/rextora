@@ -378,11 +378,17 @@ describe("no forced Results navigation + capability honesty", () => {
     expect(wb).not.toMatch(/router\.replace\([`'"]\/results/);
   });
 
-  it("matrix stays verification_required until browser proof", () => {
+  it("only marks browser-verified pattern Search/Backtest paths supported", () => {
     for (const row of PATTERN_SEARCH_SUPPORT) {
-      expect(row.search).toBe("verification_required");
-      expect(row.backtest).toBe("verification_required");
       expect(row.searchable).toBe(true);
+      if (["order_block", "fvg", "trendline", "support_resistance", "supply_demand"].includes(row.id)) {
+        expect(row.search).toBe("supported");
+        expect(row.backtest).toBe("supported");
+        expect(row.reasonKo).toContain("단일 탐색 실행은 전략 적합성");
+      } else {
+        expect(row.search).toBe("verification_required");
+        expect(row.backtest).toBe("verification_required");
+      }
     }
   });
 

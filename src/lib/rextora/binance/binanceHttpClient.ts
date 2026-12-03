@@ -1,5 +1,6 @@
 import { getConfig } from "../config";
 import { getEnv } from "../env";
+import { noteExchangeOrderAttempt } from "./exchangeOrderAttemptLedger";
 import { buildQueryString, buildSignedQuery } from "./binanceSigner";
 
 export class BinanceHttpError extends Error {
@@ -21,13 +22,22 @@ function requireCredentials(): { apiKey: string; apiSecret: string } {
   return { apiKey: env.BINANCE_API_KEY, apiSecret: env.BINANCE_API_SECRET };
 }
 
-async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: number): Promise<Response> {
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number,
+  externalSignal?: AbortSignal,
+): Promise<Response> {
   const controller = new AbortController();
+  const abortFromExternal = () => controller.abort(externalSignal?.reason);
+  if (externalSignal?.aborted) abortFromExternal();
+  else externalSignal?.addEventListener("abort", abortFromExternal, { once: true });
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     return await fetch(url, { ...init, signal: controller.signal, cache: "no-store" });
   } finally {
     clearTimeout(timer);
+    externalSignal?.removeEventListener("abort", abortFromExternal);
   }
 }
 
@@ -49,7 +59,11 @@ function sleep(ms: number): Promise<void> {
  * GET a public (unauthenticated) market-data endpoint. Retries on transient failures.
  * Never used for account or order data.
  */
-export async function publicGet<T>(path: string, params: Record<string, string | number | boolean | undefined> = {}): Promise<T> {
+export async function publicGet<T>(
+  path: string,
+  params: Record<string, string | number | boolean | undefined> = {},
+  signal?: AbortSignal,
+): Promise<T> {
   const config = getConfig();
   const query = buildQueryString(params);
   const url = `${config.binance.futuresBaseUrl}${path}${query ? `?${query}` : ""}`;
@@ -57,10 +71,11 @@ export async function publicGet<T>(path: string, params: Record<string, string |
   let lastError: unknown;
   for (let attempt = 0; attempt <= config.binance.maxRetries; attempt += 1) {
     try {
-      const response = await fetchWithTimeout(url, { method: "GET" }, config.binance.timeoutMs);
+      const response = await fetchWithTimeout(url, { method: "GET" }, config.binance.timeoutMs, signal);
       return await parseJson<T>(response);
     } catch (error) {
       lastError = error;
+      if (signal?.aborted) throw error;
       if (attempt < config.binance.maxRetries) await sleep(250 * (attempt + 1));
     }
   }
@@ -101,6 +116,7 @@ export async function signedRequest<T>(
   path: string,
   params: Record<string, string | number | boolean | undefined> = {}
 ): Promise<T> {
+  noteExchangeOrderAttempt(`signedRequest:${method}:${path}`);
   const { apiKey, apiSecret } = requireCredentials();
   const config = getConfig();
   const query = buildSignedQuery(params, apiSecret, config.binance.recvWindowMs);

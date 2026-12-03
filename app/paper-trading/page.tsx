@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useState, Suspense } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState, Suspense } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Badge, Button } from "@/components/ui/primitives";
@@ -14,6 +14,8 @@ import { DemoDataBadge } from "@/components/rextora/DemoDataBadge";
 import { AgentContextStrip } from "@/components/rextora/agent/AgentContextStrip";
 import { formatDataSourceMeta } from "@/src/lib/rextora/displayLabels";
 import { isDemoStrategyRecord } from "@/src/lib/rextora/firstRun/demoIdentity";
+import { projectActivePaperScanBlock } from "@/src/lib/rextora/paper/paperScanBlockPresentation";
+import { DEFAULT_PAPER_DRAWDOWN_DEVIATION_ALERT_THRESHOLD_PCT } from "@/src/lib/rextora/paper/paperRiskPolicy";
 import {
   executionProvenanceStatusOperatorLabel,
   type PaperEventSequenceCostModelStatus,
@@ -26,6 +28,7 @@ import {
   paperOperatorLiveLabel,
   paperOperatorOhlcAudit,
   paperOperatorPositionOwnership,
+  paperOperatorRealizedDrawdown,
   paperOperatorSelectDisplaySession,
   paperOperatorSessionCapitalUsdt,
   paperOperatorStatusLabel,
@@ -44,6 +47,13 @@ import {
   paperOperatorHoldTimeText,
 } from "@/src/lib/rextora/paper/paperOperatorPresentation";
 import { useSetOperatorPageContext } from "@/components/rextora/shell/OperatorPageContext";
+import { loadSessionId } from "@/components/rextora/agent/agentSessionSync";
+import {
+  clearPaperActivityRetry,
+  persistPaperActivityRetry,
+  readPaperActivityRetry,
+  type PaperActivityRetry,
+} from "@/src/lib/rextora/paper/paperActivityRetryStorage";
 
 type Metrics = UnifiedMetricsSnapshot;
 
@@ -63,6 +73,21 @@ type PaperStrategy = {
   stopAuthority?: string | null;
   targetAuthority?: string | null;
   maxHoldLabel?: string | null;
+};
+
+type PaperMonitoringAlertEvent = {
+  id: string;
+  transition: "triggered" | "resolved";
+  occurredAt: string;
+  differencePercentagePoints: number;
+  thresholdPercentagePoints: number;
+  paperMddPercentage: number;
+  backtestMddPercentage: number;
+};
+
+type PaperMonitoringAlertHistory = {
+  status: "available" | "unavailable";
+  events: PaperMonitoringAlertEvent[];
 };
 
 type PaperSession = {
@@ -92,9 +117,14 @@ type PaperSession = {
   virtualBalance: number;
   realizedPnl: number;
   unrealizedPnl: number;
+  realizedPeakEquity?: number | null;
+  realizedMaxDrawdownPct?: number | null;
+  realizedDrawdownTrackingStartedAt?: string | null;
+  drawdownDeviationAlertThresholdPct?: number;
   tradeCount: number;
   signalCount: number;
   heartbeatAt?: string | null;
+  createdAt?: string | null;
   updatedAt?: string;
   startedAt?: string | null;
   stoppedAt?: string | null;
@@ -104,6 +134,25 @@ type PaperSession = {
   timeframe?: string | null;
   eventSequenceCostModel?: string | null;
   eventSequenceCostModelStatus?: PaperEventSequenceCostModelStatus | null;
+  backtestBaseline?:
+    | { status: "not_linked" | "unavailable" }
+    | {
+        status: "verified";
+        symbol: string;
+        timeframe: string;
+        fromDate: string | null;
+        toDate: string | null;
+        actualFirstCandleTime: string | null;
+        actualLastCandleTime: string | null;
+        candleCount: number | null;
+        metrics: {
+          totalReturn: number | null;
+          mdd: number | null;
+          tradeCount: number | null;
+          winRate: number | null;
+          profitFactor: number | null;
+        };
+      };
 };
 
 type CanonicalPaperStatus =
@@ -207,16 +256,25 @@ export default function PaperTradingPage() {
 function PaperTradingPageInner() {
   const searchParams = useSearchParams();
   const deepLinkStrategyId = searchParams.get("strategyId");
+  const deepLinkSessionId = searchParams.get("sessionId");
   const isDemoDeepLink = searchParams.get("demo") === "1";
   const [status, setStatus] = useState<Record<string, unknown> | null>(null);
   const [message, setMessage] = useState("");
+  const [pendingActivityRetry, setPendingActivityRetry] = useState<PaperActivityRetry | null>(null);
+  const [pendingActivityRetryPersisted, setPendingActivityRetryPersisted] = useState(false);
+  const [activityRetryHydrated, setActivityRetryHydrated] = useState(false);
   const [strategy, setStrategy] = useState<PaperStrategy | null>(null);
   const [sessions, setSessions] = useState<PaperSession[]>([]);
   const [currentSession, setCurrentSession] = useState<PaperSession | null>(
     null,
   );
+  const [monitoringAlertHistory, setMonitoringAlertHistory] = useState<{
+    sessionId: string;
+    status: "loading" | "available" | "unavailable";
+    events: PaperMonitoringAlertEvent[];
+  } | null>(null);
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(
-    null,
+    () => deepLinkSessionId,
   );
   const [tradeScope, setTradeScope] = useState<"session" | "all">("session");
   const [hoveredTradeIndex, setHoveredTradeIndex] = useState<number | null>(
@@ -228,16 +286,83 @@ function PaperTradingPageInner() {
   const [liveTradingEnabled, setLiveTradingEnabled] = useState(false);
   const [allowLiveTrading, setAllowLiveTrading] = useState(false);
   const [riskView, setRiskView] = useState<UnifiedRiskView | null>(null);
+  const [paperScanBlock, setPaperScanBlock] = useState<{
+    code: string;
+    message: string;
+  } | null>(null);
   const [origin, setOrigin] = useState("");
   const [sessionBusy, setSessionBusy] = useState(false);
+  const [drawdownDeviationAlertThresholdPct, setDrawdownDeviationAlertThresholdPct] = useState(
+    String(DEFAULT_PAPER_DRAWDOWN_DEVIATION_ALERT_THRESHOLD_PCT),
+  );
   const [identityLoading, setIdentityLoading] = useState(true);
   const [identityError, setIdentityError] = useState<string | null>(null);
   const [pendingPhase, setPendingPhase] = useState<
     "starting" | "stopping" | null
   >(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const refreshRequestIdRef = useRef(0);
+  const paperActionKeysRef = useRef(new Map<string, string>());
+
+  function paperActionIdempotencyKey(identity: string): string {
+    const storageKey = `rextora-paper-operation:${identity}`;
+    try {
+      const saved = window.sessionStorage.getItem(storageKey);
+      if (saved) return saved;
+      const generated = `paper-ui-${window.crypto.randomUUID()}`;
+      window.sessionStorage.setItem(storageKey, generated);
+      paperActionKeysRef.current.set(storageKey, generated);
+      return generated;
+    } catch {
+      const existing = paperActionKeysRef.current.get(storageKey);
+      if (existing) return existing;
+      const generated = `paper-ui-${window.crypto.randomUUID()}`;
+      paperActionKeysRef.current.set(storageKey, generated);
+      return generated;
+    }
+  }
+
+  function clearPaperActionIdempotencyKeys(): void {
+    for (const key of paperActionKeysRef.current.keys()) {
+      paperActionKeysRef.current.delete(key);
+    }
+    try {
+      for (let index = window.sessionStorage.length - 1; index >= 0; index -= 1) {
+        const key = window.sessionStorage.key(index);
+        if (key?.startsWith("rextora-paper-operation:")) window.sessionStorage.removeItem(key);
+      }
+    } catch {
+      // Session storage is optional; in-memory retry identity remains available.
+    }
+  }
+
+  function retainPendingActivityRetry(retry: PaperActivityRetry): void {
+    setPendingActivityRetry(retry);
+    let persisted = false;
+    try {
+      persisted = persistPaperActivityRetry(
+        window.localStorage,
+        typeof retry.body.agentSessionId === "string" ? retry.body.agentSessionId : null,
+        retry,
+      );
+    } catch {
+      persisted = false;
+    }
+    setPendingActivityRetryPersisted(persisted);
+  }
+
+  function clearPendingActivityRetry(agentSessionId: string | null | undefined): void {
+    try {
+      clearPaperActivityRetry(window.localStorage, agentSessionId);
+    } catch {
+      // Local storage is optional; clearing the in-memory state still succeeds.
+    }
+    setPendingActivityRetry(null);
+    setPendingActivityRetryPersisted(false);
+  }
 
   const refresh = useCallback(async () => {
+    const requestId = ++refreshRequestIdRef.current;
     try {
       const [dash, strategies, bot, sessionRes, settingsRes] = await Promise.all([
         fetch("/api/rextora/trading/dashboard").then((r) => r.json()),
@@ -246,6 +371,7 @@ function PaperTradingPageInner() {
         fetch("/api/rextora/paper/session").then((r) => r.json()),
         fetch("/api/rextora/settings").then((r) => r.json()),
       ]);
+      if (requestId !== refreshRequestIdRef.current) return;
       setStatus(dash.data?.status ?? dash.status ?? null);
       if (dash.meta)
         setOrigin(
@@ -280,16 +406,25 @@ function PaperTradingPageInner() {
       const listedSessions = (sessionRes.data?.sessions ?? []) as PaperSession[];
       const currentSessionRecord = (sessionRes.data?.active ??
         null) as PaperSession | null;
+      setPaperScanBlock(
+        projectActivePaperScanBlock(
+          bot.data?.runtime,
+          currentSessionRecord?.id ?? null,
+        ),
+      );
       setSessions(listedSessions);
       setCurrentSession(currentSessionRecord);
+      const requestedSessionId = selectedSessionId ?? deepLinkSessionId;
+      const requestedSession = requestedSessionId
+        ? listedSessions.find((item) => item.id === requestedSessionId) ?? null
+        : null;
       const displaySession =
-        (selectedSessionId
-          ? listedSessions.find((item) => item.id === selectedSessionId)
-          : null) ??
-        paperOperatorSelectDisplaySession({
-          current: currentSessionRecord,
-          sessions: listedSessions,
-        });
+        requestedSessionId
+          ? requestedSession
+          : paperOperatorSelectDisplaySession({
+              current: currentSessionRecord,
+              sessions: listedSessions,
+            });
       const settingsRoot = settingsRes.data ?? {};
       const trading = (settingsRoot.settings ?? settingsRoot).trading as
         | { liveTradingEnabled?: boolean; allowLiveTrading?: boolean }
@@ -305,7 +440,9 @@ function PaperTradingPageInner() {
         ? list.find((s) => s.id === deepLinkStrategyId)
         : null;
       const paperRegistered = list.find((s) => s.paperActive);
-      const canonical = fromSession ?? fromDeepLink ?? paperRegistered ?? null;
+      const canonical = fromSession ?? (requestedSessionId
+        ? null
+        : fromDeepLink ?? paperRegistered ?? null);
       if (canonical || displaySession) {
         const params = canonical?.params ?? {};
         const sizingPct = canonical?.definition?.positionSizing?.baseBalancePct;
@@ -351,18 +488,26 @@ function PaperTradingPageInner() {
       } else {
         setStrategy(null);
       }
-      setIdentityError(null);
+      setIdentityError(
+        requestedSessionId && !requestedSession
+          ? "선택한 모의매매 기록을 찾을 수 없습니다."
+          : null,
+      );
       setLoadError(null);
     } catch (e) {
-      setIdentityError(
-        e instanceof Error ? e.message : "모의매매 데이터를 불러오지 못했습니다.",
-      );
-      setLoadError("모의매매 상태를 불러오지 못했습니다.");
+      if (requestId === refreshRequestIdRef.current) {
+        setIdentityError(
+          e instanceof Error ? e.message : "모의매매 데이터를 불러오지 못했습니다.",
+        );
+        setLoadError("모의매매 상태를 불러오지 못했습니다.");
+      }
     } finally {
-      setIdentityLoading(false);
-      setPendingPhase(null);
+      if (requestId === refreshRequestIdRef.current) {
+        setIdentityLoading(false);
+        setPendingPhase(null);
+      }
     }
-  }, [deepLinkStrategyId, selectedSessionId]);
+  }, [deepLinkSessionId, deepLinkStrategyId, selectedSessionId]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -370,19 +515,88 @@ function PaperTradingPageInner() {
     }, 0);
     const t = setInterval(() => void refresh(), 8000);
     return () => {
+      refreshRequestIdRef.current += 1;
       clearTimeout(timer);
       clearInterval(t);
     };
   }, [refresh]);
 
+  useEffect(() => {
+    const restoreTimeout = window.setTimeout(() => {
+      const agentSessionId = loadSessionId();
+      if (!agentSessionId) {
+        setActivityRetryHydrated(true);
+        return;
+      }
+      try {
+        const retry = readPaperActivityRetry(window.localStorage, agentSessionId);
+        if (retry) {
+          setPendingActivityRetry(retry);
+          setPendingActivityRetryPersisted(true);
+        }
+      } catch {
+        // Local storage is optional; a later failed operation remains retryable in-page.
+      } finally {
+        setActivityRetryHydrated(true);
+      }
+    }, 0);
+    return () => window.clearTimeout(restoreTimeout);
+  }, []);
+
   const session =
-    (selectedSessionId
-      ? sessions.find((item) => item.id === selectedSessionId)
-      : null) ??
-    paperOperatorSelectDisplaySession({
-      current: currentSession,
-      sessions,
-    });
+    selectedSessionId
+      ? sessions.find((item) => item.id === selectedSessionId) ?? null
+      : paperOperatorSelectDisplaySession({
+          current: currentSession,
+          sessions,
+        });
+  const selectedSessionMissing = Boolean(
+    selectedSessionId && !sessions.some((item) => item.id === selectedSessionId),
+  );
+
+  useEffect(() => {
+    if (!session?.id) return;
+    let disposed = false;
+    let inFlight = false;
+    const refreshMonitoringAlerts = async () => {
+      if (inFlight) return;
+      inFlight = true;
+      try {
+        const response = await fetch(`/api/rextora/paper/session/${encodeURIComponent(session.id)}`, {
+          cache: "no-store",
+        });
+        if (!response.ok) throw new Error("PAPER_SESSION_DETAIL_UNAVAILABLE");
+        const body = await response.json() as {
+          data?: { monitoringAlerts?: PaperMonitoringAlertHistory };
+        };
+        if (disposed) return;
+        const history = body.data?.monitoringAlerts;
+        if (!history ||
+          (history.status !== "available" && history.status !== "unavailable") ||
+          !Array.isArray(history.events)) {
+          setMonitoringAlertHistory({ sessionId: session.id, status: "unavailable", events: [] });
+          return;
+        }
+        setMonitoringAlertHistory({
+          sessionId: session.id,
+          status: history.status,
+          events: history.events,
+        });
+      } catch {
+        if (!disposed) {
+          setMonitoringAlertHistory({ sessionId: session.id, status: "unavailable", events: [] });
+        }
+      } finally {
+        inFlight = false;
+      }
+    };
+    void refreshMonitoringAlerts();
+    const timer = window.setInterval(() => void refreshMonitoringAlerts(), 8_000);
+    return () => {
+      disposed = true;
+      window.clearInterval(timer);
+    };
+  }, [session?.id]);
 
   const canonicalStatus: CanonicalPaperStatus = (() => {
     if (loadError && !session) return "error";
@@ -404,18 +618,50 @@ function PaperTradingPageInner() {
       setMessage("활성 모의 전략이 없습니다. 탐색 결과에서 등록하세요.");
       return;
     }
+    const drawdownThreshold = Number(drawdownDeviationAlertThresholdPct);
+    if (
+      !Number.isFinite(drawdownThreshold) || drawdownThreshold < 1 ||
+      drawdownThreshold > 25 || Math.round(drawdownThreshold * 2) !== drawdownThreshold * 2
+    ) {
+      setMessage("Backtest 대비 낙폭 검토 기준은 1~25%p 범위에서 0.5%p 단위로 설정하세요.");
+      return;
+    }
     setSessionBusy(true);
     setPendingPhase("starting");
     try {
-      // Explicit approve+start via canonical service (never URL auto-start).
-      const res = await fetch("/api/rextora/paper/session", {
+      const approvalSession = session &&
+        (session.status === "pending_approval" || session.status === "ready")
+        ? session
+        : null;
+      // A prepared session must be explicitly approved in place so its identity
+      // and research/Backtest provenance survive. Only a genuinely new session
+      // uses the prepare+start endpoint. URL navigation never auto-starts.
+      const endpoint = approvalSession
+        ? `/api/rextora/paper/session/${encodeURIComponent(approvalSession.id)}`
+        : "/api/rextora/paper/session";
+      const idempotencyIdentity = approvalSession
+        ? `approve:${approvalSession.id}`
+        : `start:${strategy.id}:${drawdownThreshold}:${strategy.paramsHash}`;
+      const idempotencyKey = paperActionIdempotencyKey(idempotencyIdentity);
+      const body: Record<string, unknown> = approvalSession
+        ? {
+            action: "approve",
+            strategyId: approvalSession.strategyId,
+            idempotencyKey,
+            agentSessionId: loadSessionId(),
+          }
+        : {
+            strategyId: strategy.id,
+            approve: true,
+            drawdownDeviationAlertThresholdPct: drawdownThreshold,
+            idempotencyKey,
+            agentSessionId: loadSessionId(),
+          };
+      retainPendingActivityRetry({ endpoint, body });
+      const res = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          strategyId: strategy.id,
-          approve: true,
-          idempotencyKey: `paper-start-${strategy.id}-${Date.now()}`,
-        }),
+        body: JSON.stringify(body),
       });
       const json = await res.json();
       if (!json.ok) {
@@ -423,13 +669,26 @@ function PaperTradingPageInner() {
         return;
       }
       const started = json.data?.session;
-      setMessage(
-        started
-          ? `모의매매 시작 · 세션 ${started.id} · 전략 ${started.strategyId} · 시뮬레이션 전용`
-          : "모의매매가 시작되었습니다.",
-      );
+      const activityEventStatus = json.data?.activityEventStatus;
+      if (activityEventStatus === "pending") {
+        setMessage("Paper 상태는 저장됐지만 AI 활동 기록은 아직 저장되지 않았습니다.");
+      } else if (activityEventStatus === "recorded" ||
+        activityEventStatus === "already_recorded" ||
+        activityEventStatus === "not_linked") {
+        clearPaperActionIdempotencyKeys();
+        clearPendingActivityRetry(typeof body.agentSessionId === "string" ? body.agentSessionId : null);
+        setMessage(
+          started
+            ? `모의매매 시작 · 세션 ${started.id} · 전략 ${started.strategyId} · 시뮬레이션 전용`
+            : "모의매매가 시작되었습니다.",
+        );
+      } else {
+        setMessage("Paper 시작 요청 결과와 AI 활동 기록을 확인하지 못했습니다. 같은 멱등 키로 결과를 확인할 수 있습니다.");
+      }
       setSelectedSessionId(null);
       await refresh();
+    } catch {
+      setMessage("Paper 시작 요청의 응답을 받지 못했습니다. 저장 여부는 불명확하지만, 같은 멱등 키로 안전하게 결과를 확인할 수 있습니다.");
     } finally {
       setSessionBusy(false);
       setPendingPhase(null);
@@ -444,27 +703,78 @@ function PaperTradingPageInner() {
     setSessionBusy(true);
     if (action === "stop") setPendingPhase("stopping");
     try {
+      const idempotencyKey = paperActionIdempotencyKey(`session:${session.id}:${action}`);
+      const endpoint = `/api/rextora/paper/session/${encodeURIComponent(session.id)}`;
+      const body: Record<string, unknown> = {
+        action,
+        strategyId: session.strategyId,
+        idempotencyKey,
+        agentSessionId: loadSessionId(),
+      };
+      retainPendingActivityRetry({ endpoint, body });
       const res = await fetch(
-        `/api/rextora/paper/session/${encodeURIComponent(session.id)}`,
+        endpoint,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            action,
-            strategyId: session.strategyId,
-          }),
+          body: JSON.stringify(body),
         },
       );
       const json = await res.json();
+      if (json.ok && json.data?.activityEventStatus === "pending") {
+        // Keep the durable request until its activity record can be confirmed.
+      } else if (json.ok && (json.data?.activityEventStatus === "recorded" ||
+        json.data?.activityEventStatus === "already_recorded" ||
+        json.data?.activityEventStatus === "not_linked")) {
+        clearPaperActionIdempotencyKeys();
+        clearPendingActivityRetry(typeof body.agentSessionId === "string" ? body.agentSessionId : null);
+      }
       setMessage(
-        json.ok
+        json.ok && json.data?.activityEventStatus === "pending"
+          ? "Paper 상태는 저장됐지만 AI 활동 기록은 아직 저장되지 않았습니다. 아래에서 기록 동기화를 재시도하세요."
+          : json.ok
           ? `세션 ${action}: ${json.data?.session?.status ?? ""}`
           : (json.error ?? "세션 작업 실패"),
       );
       await refresh();
+    } catch {
+      setMessage("Paper 요청의 응답을 받지 못했습니다. 저장 여부는 불명확하지만, 같은 멱등 키로 안전하게 결과를 확인할 수 있습니다.");
     } finally {
       setSessionBusy(false);
       setPendingPhase(null);
+    }
+  }
+
+  async function retryPaperActivityEvent() {
+    const retry = pendingActivityRetry;
+    if (!retry || sessionBusy) return;
+    setSessionBusy(true);
+    try {
+      const response = await fetch(retry.endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(retry.body),
+      });
+      const result = await response.json();
+      if (!result.ok) {
+        setMessage(result.error ?? "AI 활동 기록을 재시도하지 못했습니다.");
+        return;
+      }
+      if (result.data?.activityEventStatus === "pending") {
+        setMessage("AI 활동 기록 저장을 아직 확인하지 못했습니다. Paper 상태는 유지되며 다시 시도할 수 있습니다.");
+      } else if (result.data?.activityEventStatus === "recorded" ||
+        result.data?.activityEventStatus === "already_recorded") {
+        clearPaperActionIdempotencyKeys();
+        clearPendingActivityRetry(typeof retry.body.agentSessionId === "string" ? retry.body.agentSessionId : null);
+        setMessage("AI 활동 기록이 저장되었습니다.");
+      } else {
+        setMessage("활동 기록을 연결할 대화가 확인되지 않았습니다. 같은 계정의 기존 AI 대화를 복원한 뒤 다시 시도할 수 있습니다.");
+      }
+      await refresh();
+    } catch {
+      setMessage("AI 활동 기록 연결 상태를 확인하지 못했습니다. Paper 상태는 변경되지 않으며 다시 시도할 수 있습니다.");
+    } finally {
+      setSessionBusy(false);
     }
   }
 
@@ -476,6 +786,7 @@ function PaperTradingPageInner() {
       trades: number;
       realizedPnlUsdt?: number;
       unrealizedPnlUsdt?: number;
+      unrealizedPnlAvailable?: boolean;
       feeUsdt?: number;
       fundingUsdt?: number;
       slippageUsdt?: number;
@@ -499,6 +810,13 @@ function PaperTradingPageInner() {
     ? paperOperatorSessionCapitalUsdt({
         virtualBalance: session.virtualBalance,
         realizedPnl: session.realizedPnl,
+      })
+    : null;
+  const realizedDrawdownPresentation = session
+    ? paperOperatorRealizedDrawdown({
+        maxDrawdownPct: session.realizedMaxDrawdownPct,
+        trackingStartedAt: session.realizedDrawdownTrackingStartedAt,
+        sessionCreatedAt: session.createdAt,
       })
     : null;
   const executionKind = paperOperatorExecutionKind({
@@ -569,8 +887,10 @@ function PaperTradingPageInner() {
     strategyName: strategy?.displayAlias ?? strategy?.name,
   });
   const allTrades = (s?.recentTrades ?? []) as Array<Record<string, unknown>>;
-  const scopedTrades = session
-    ? allTrades.filter((t) => {
+  const scopedTrades = selectedSessionMissing
+    ? []
+    : session
+      ? allTrades.filter((t) => {
         const scope = paperOperatorTradeBelongsToSession({
           tradeStrategyId:
             typeof t.strategyId === "string" ? t.strategyId : null,
@@ -582,7 +902,7 @@ function PaperTradingPageInner() {
         });
         return tradeScope === "all" ? true : scope !== "global";
       })
-    : allTrades;
+      : allTrades;
   const strategyLabel =
     strategy?.displayAlias ??
     strategy?.displayName ??
@@ -671,6 +991,21 @@ function PaperTradingPageInner() {
       </div>
       <AgentContextStrip pageLabelKo="모의매매" />
 
+      {paperScanBlock ? (
+        <section
+          className="v3-pp-alert"
+          role="alert"
+          data-testid="paper-runtime-scan-block"
+          data-block-code={paperScanBlock.code}
+        >
+          <strong>Paper 신규 진입 검토가 차단되었습니다</strong>
+          <p className="mt-1">{paperScanBlock.message}</p>
+          <p className="mt-1 text-sm">
+            이 알림만으로 세션을 자동 일시정지하거나 종료하지 않습니다. 저장된 세션과 전략을 확인하고, 필요한 경우 아래에서 일시정지 또는 종료를 직접 선택하세요.
+          </p>
+        </section>
+      ) : null}
+
       <div className="v3-pp-workbench">
         {isDemoDeepLink || (strategy && isDemoStrategyRecord(strategy)) ? (
           <div className="v3-pp-banner" data-testid="paper-demo-deep-link">
@@ -722,12 +1057,15 @@ function PaperTradingPageInner() {
             <select
               data-testid="paper-session-select"
               aria-label="모의매매 세션"
-              value={session?.id ?? ""}
+              value={selectedSessionMissing ? "" : session?.id ?? ""}
               onChange={(event) => {
                 const next = event.target.value;
                 setSelectedSessionId(next || null);
               }}
             >
+              {selectedSessionMissing ? (
+                <option value="" disabled>선택한 모의매매 기록을 찾을 수 없습니다</option>
+              ) : null}
               {sessions.map((item) => {
                 const label = paperOperatorStatusLabel(
                   item.status === "failed" ? "error" : item.status,
@@ -747,6 +1085,30 @@ function PaperTradingPageInner() {
               })}
             </select>
           ) : null}
+          {!session || session.status === "stopped" ? (
+            <label className="v3-pp-risk-setting" data-testid="paper-drawdown-alert-setting">
+              <span>Backtest 대비 낙폭 검토 기준</span>
+              <span className="v3-pp-risk-setting-control">
+                <input
+                  type="number"
+                  min={1}
+                  max={25}
+                  step={0.5}
+                  value={drawdownDeviationAlertThresholdPct}
+                  disabled={sessionBusy || identityLoading || !strategy?.id}
+                  aria-label="Backtest 대비 낙폭 검토 기준 (%p)"
+                  data-testid="paper-drawdown-alert-threshold-input"
+                  onChange={(event) => setDrawdownDeviationAlertThresholdPct(event.target.value)}
+                />
+                <span>%p</span>
+              </span>
+              <small>Paper 실현 MDD가 연결 Backtest보다 설정값 이상 커지면 검토 알림을 표시합니다. 자동 중지 기준은 아닙니다.</small>
+            </label>
+          ) : (
+            <p className="v3-pp-risk-setting-readonly" data-testid="paper-drawdown-alert-setting">
+              이 세션의 낙폭 검토 기준: {(session.drawdownDeviationAlertThresholdPct ?? DEFAULT_PAPER_DRAWDOWN_DEVIATION_ALERT_THRESHOLD_PCT).toFixed(1)}%p · 자동 중지 기준 아님
+            </p>
+          )}
           <div className="v3-pp-sticky-actions">
             {canonicalStatus === "idle" ||
             canonicalStatus === "ready" ||
@@ -757,7 +1119,7 @@ function PaperTradingPageInner() {
                   tone="success"
                   loading={sessionBusy}
                   data-testid="paper-start"
-                  disabled={identityLoading || !strategy?.id}
+                  disabled={!activityRetryHydrated || identityLoading || !strategy?.id || Boolean(pendingActivityRetry)}
                   onClick={() => void startPaper()}
                 >
                   {canonicalStatus === "stopped" ? "새 세션 시작" : "모의매매 시작"}
@@ -783,6 +1145,7 @@ function PaperTradingPageInner() {
                 <Button
                   tone="warning"
                   loading={sessionBusy}
+                  disabled={!activityRetryHydrated || Boolean(pendingActivityRetry)}
                   data-testid="paper-session-pause"
                   onClick={() => void sessionAction("pause")}
                 >
@@ -791,6 +1154,7 @@ function PaperTradingPageInner() {
                 <Button
                   tone="danger"
                   loading={sessionBusy}
+                  disabled={!activityRetryHydrated || Boolean(pendingActivityRetry)}
                   data-testid="paper-session-stop"
                   onClick={() => void sessionAction("stop")}
                 >
@@ -812,6 +1176,7 @@ function PaperTradingPageInner() {
                 <Button
                   tone="success"
                   loading={sessionBusy}
+                  disabled={!activityRetryHydrated || Boolean(pendingActivityRetry)}
                   data-testid="paper-session-resume"
                   onClick={() => void sessionAction("resume")}
                 >
@@ -820,6 +1185,7 @@ function PaperTradingPageInner() {
                 <Button
                   tone="danger"
                   loading={sessionBusy}
+                  disabled={!activityRetryHydrated || Boolean(pendingActivityRetry)}
                   data-testid="paper-session-stop"
                   onClick={() => void sessionAction("stop")}
                 >
@@ -899,6 +1265,104 @@ function PaperTradingPageInner() {
           </div>
         </section>
 
+        {session ? (
+          <section
+            className="rounded-xl border border-slate-700/70 bg-slate-900/55 p-4"
+            aria-label="기준 백테스트"
+            data-testid="paper-backtest-baseline"
+          >
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-semibold text-slate-100">기준 백테스트</h2>
+                <p className="mt-1 text-xs text-slate-400">
+                  Paper 성과와 비교하기 위한 저장 결과이며 미래 성과를 보장하지 않습니다.
+                </p>
+              </div>
+              <span className="text-xs text-slate-400">
+                {session.backtestBaseline?.status === "verified"
+                  ? `${session.backtestBaseline.symbol} · ${session.backtestBaseline.timeframe} · Binance 과거 데이터`
+                  : session.backtestBaseline?.status === "not_linked"
+                    ? "연결된 결과 없음"
+                    : "근거 확인 불가"}
+              </span>
+            </div>
+            {session.backtestBaseline?.status === "verified" ? (
+              <>
+                <p className="mt-2 text-xs text-slate-400">
+                  저장 분석 기간 {session.backtestBaseline.fromDate ?? "확인 불가"} ~ {session.backtestBaseline.toDate ?? "확인 불가"}
+                </p>
+                <p className="mt-1 break-words text-xs text-slate-500">
+                  실제 캔들 (UTC) {session.backtestBaseline.actualFirstCandleTime ?? "확인 불가"} ~ {session.backtestBaseline.actualLastCandleTime ?? "확인 불가"}
+                  {session.backtestBaseline.candleCount != null
+                    ? ` · 캔들 ${session.backtestBaseline.candleCount.toLocaleString()}개`
+                    : " · 캔들 수 확인 불가"}
+                </p>
+                <dl className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  {([
+                    ["백테스트 수익률", session.backtestBaseline.metrics.totalReturn, "percent"],
+                    ["백테스트 MDD", session.backtestBaseline.metrics.mdd, "percent"],
+                    ["거래", session.backtestBaseline.metrics.tradeCount, "count"],
+                    ["수익계수", session.backtestBaseline.metrics.profitFactor, "number"],
+                  ] as const).map(([label, value, format]) => (
+                    <div key={label} className="rounded-lg bg-slate-950/45 px-3 py-2">
+                      <dt className="text-[11px] text-slate-500">{label}</dt>
+                      <dd className="mt-1 text-sm font-semibold tabular-nums text-slate-100">
+                        {typeof value !== "number" || !Number.isFinite(value)
+                          ? "확인 불가"
+                          : format === "percent"
+                            ? `${(value * 100).toFixed(2)}%`
+                            : format === "count"
+                              ? `${value.toLocaleString()}회`
+                              : value.toFixed(2)}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              </>
+            ) : (
+              <p className="mt-3 text-xs text-slate-400" data-testid="paper-backtest-baseline-unavailable">
+                {session.backtestBaseline?.status === "not_linked"
+                  ? "이 Paper 세션에 연결된 백테스트가 없어 기준 성과를 표시할 수 없습니다."
+                  : "연결된 백테스트를 계정과 전략 식별 기준으로 검증할 수 없어 수치를 표시하지 않습니다."}
+              </p>
+            )}
+          </section>
+        ) : null}
+
+        {session ? (
+          <section
+            className="rounded-xl border border-slate-700/70 bg-slate-900/55 p-4"
+            aria-label="저장된 Paper 검토 신호"
+            data-testid="paper-session-monitoring-alert-history"
+          >
+            <h2 className="text-sm font-semibold text-slate-100">저장된 검토 신호</h2>
+            {!monitoringAlertHistory || monitoringAlertHistory.sessionId !== session.id ||
+              monitoringAlertHistory.status === "loading" ? (
+              <p className="mt-2 text-xs text-slate-400" role="status">선택한 세션의 저장 신호를 확인하고 있습니다.</p>
+            ) : monitoringAlertHistory.status === "unavailable" ? (
+              <p className="mt-2 text-xs text-amber-200" role="status">
+                저장된 검토 신호 이력을 불러오지 못했습니다. 이 상태를 이력 없음으로 해석하지 마세요.
+              </p>
+            ) : monitoringAlertHistory.events.length === 0 ? (
+              <p className="mt-2 text-xs text-slate-400" role="status">저장된 낙폭 편차 신호가 없습니다.</p>
+            ) : (
+              <ol className="mt-3 space-y-2">
+                {monitoringAlertHistory.events.slice(0, 5).map((event) => (
+                  <li key={event.id} className="border-l-2 border-amber-500/50 pl-3 text-xs text-slate-300">
+                    <p className="font-medium text-slate-100">
+                      {event.transition === "triggered" ? "검토 신호 발생" : "검토 신호 해소"}
+                      {` · ${event.differencePercentagePoints > 0 ? "+" : ""}${event.differencePercentagePoints.toFixed(2)}%p`}
+                    </p>
+                    <p className="mt-1 text-slate-400">
+                      {paperOperatorFormatTime(event.occurredAt)} · 기준 {event.thresholdPercentagePoints.toFixed(2)}%p · Paper MDD {event.paperMddPercentage.toFixed(2)}% / Backtest MDD {event.backtestMddPercentage.toFixed(2)}%
+                    </p>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </section>
+        ) : null}
+
         {canonicalStatus === "pending_approval" ? (
           <p className="v3-pp-soft" data-testid="paper-approval-pending-copy">
             승인 후 모의매매를 시작할 수 있습니다.
@@ -931,6 +1395,26 @@ function PaperTradingPageInner() {
           </ul>
         ) : null}
         {message ? <p className="v3-pp-next">{message}</p> : null}
+        {pendingActivityRetry ? (
+          <section className="v3-pp-alert" role="alert" data-testid="paper-activity-event-pending">
+            <strong>Paper 요청 결과 확인 필요</strong>
+            <p className="mt-1">요청 결과나 AI 대화 활동 기록을 확인하지 못했습니다. 같은 멱등성 키로 재시도하면 이미 처리된 Paper 작업은 다시 실행되지 않습니다.</p>
+            <p className="mt-1" data-testid="paper-activity-event-retry-persistence">
+              {pendingActivityRetryPersisted
+                ? "확인 요청을 이 브라우저에 보관했습니다. 화면을 다시 열어도 이어서 확인할 수 있습니다."
+                : "브라우저 저장소를 사용할 수 없어 이 화면을 벗어나면 확인 요청이 사라질 수 있습니다."}
+            </p>
+            <Button
+              tone="warning"
+              loading={sessionBusy}
+              disabled={sessionBusy}
+              data-testid="paper-activity-event-retry"
+              onClick={() => void retryPaperActivityEvent()}
+            >
+              결과 확인 및 재시도
+            </Button>
+          </section>
+        ) : null}
 
         <div
           className={
@@ -985,6 +1469,16 @@ function PaperTradingPageInner() {
                           {String(p.symbol)} · {String(p.side)}
                         </strong>
                       </p>
+                      {typeof p.paperSettlementNotice === "string" &&
+                      p.paperSettlementNotice.trim() ? (
+                        <p
+                          className="v3-pp-soft"
+                          role="status"
+                          data-testid="paper-settlement-warning"
+                        >
+                          {p.paperSettlementNotice}
+                        </p>
+                      ) : null}
                       <div className="v3-pp-metrics" style={{ marginTop: 10 }}>
                         <div className="v3-pp-metric">
                           <span>진입가</span>
@@ -1004,8 +1498,10 @@ function PaperTradingPageInner() {
                         </div>
                       </div>
                       <p className="v3-pp-next" style={{ marginTop: 10 }}>
-                        현재 {String(p.currentPrice)}
-                        {p.unrealizedPnl != null
+                        {p.markFresh === false
+                          ? "현재 가격 확인 대기 · 미실현 손익 갱신 보류"
+                          : `현재 ${String(p.currentPrice)}`}
+                        {p.markFresh !== false && p.unrealizedPnl != null
                           ? ` · 미실현 ${String(p.unrealizedPnl)} USDT`
                           : ""}
                         {p.holdTimeLabel != null && String(p.holdTimeLabel) !== "-"
@@ -1208,6 +1704,20 @@ function PaperTradingPageInner() {
                 <div className="v3-pp-metric is-count">
                   <span>완료 거래</span>
                   <b>{String(session.tradeCount)}</b>
+                </div>
+                <div
+                  className="v3-pp-metric is-count"
+                  data-testid="paper-realized-drawdown-metric"
+                  aria-label="완료 거래의 실현 자본 기준 최대 낙폭"
+                >
+                  <span>최대 실현 낙폭</span>
+                  <b data-testid="paper-realized-drawdown-value">
+                    {realizedDrawdownPresentation?.value ?? "기록 부족"}
+                  </b>
+                  <small data-testid="paper-realized-drawdown-scope">
+                    {realizedDrawdownPresentation?.scope ??
+                      "완료 거래 기준 · 미실현 손익 제외"}
+                  </small>
                 </div>
                 {!sessionMetricsAvailable ? (
                   <p data-testid="paper-session-metrics-unavailable">
@@ -1777,7 +2287,10 @@ function PaperTradingPageInner() {
                     </p>
                     <p>
                       오늘 미실현 (전체){" "}
-                      {m?.todayUnrealizedPnlUsdt ?? ts?.unrealizedPnlUsdt ?? 0} USDT
+                      {m?.todayUnrealizedPnlAvailable === false ||
+                      ts?.unrealizedPnlAvailable === false
+                        ? "확인 대기"
+                        : `${m?.todayUnrealizedPnlUsdt ?? ts?.unrealizedPnlUsdt ?? 0} USDT`}
                     </p>
                     <p>오늘 거래 (전체) {ts?.trades ?? m?.todayTradeCount ?? 0}</p>
                   </div>

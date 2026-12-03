@@ -60,8 +60,8 @@ export function CompletedHero(props: { model: CompletedDashboardViewModel }) {
           {model.symbol} · {formatTimeframeCustomerKo(model.timeframe)}
           {elapsed ? ` · ${elapsed}` : ""}
           {model.qualifiedCount > 0
-            ? ` · 최종 적격 ${model.qualifiedCount}개`
-            : " · 합격 후보 없음"}
+            ? ` · 탐색 적격 ${model.qualifiedCount}개`
+            : " · 탐색 적격 후보 없음"}
         </p>
         {model.completionReasonLabel ? (
           <p

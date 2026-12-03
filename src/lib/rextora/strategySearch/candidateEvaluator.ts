@@ -35,6 +35,7 @@ import type {
   StrategySearchPassPolicy,
   StrategySearchScoreWeights,
 } from "./types";
+import type { StrategySearchRankingObjective } from "./rankingObjective";
 import type { EventSequenceCostModel } from "../strategy/eventSequenceCostModel";
 import {
   isEvaluationCancelledError,
@@ -77,9 +78,15 @@ export interface EvaluateCompleteCandidateInput {
   baseCostConfig: StrategySearchBacktestCostConfig;
   passPolicy: StrategySearchPassPolicy;
   scoreWeights: StrategySearchScoreWeights;
+  rankingObjective?: StrategySearchRankingObjective;
   costStressScenarios: StrategySearchCostStressScenario[];
   jitterConfig: StrategySearchJitterConfig;
   preloadedCandlesByKey?: Record<string, OhlcvCandle[]>;
+  preloadedRegimeContextCandlesByKey?: Record<string, OhlcvCandle[]>;
+  regimeContextEvidenceByKey?: Record<
+    string,
+    import("./jobDataEvidence").JobDataRegimeContextEvidence
+  >;
   eventSequenceCostModel?: EventSequenceCostModel | null;
   shouldCancel?: StrategySearchShouldCancel;
   shouldPause?: StrategySearchShouldCancel;
@@ -137,7 +144,10 @@ export async function evaluateCompleteCandidate(
       balance: input.balance,
       costConfig: input.baseCostConfig,
       preloadedCandlesByKey: input.preloadedCandlesByKey,
+      preloadedRegimeContextCandlesByKey: input.preloadedRegimeContextCandlesByKey,
+      regimeContextEvidenceByKey: input.regimeContextEvidenceByKey,
       eventSequenceCostModel: input.eventSequenceCostModel,
+      captureMarketRegimeEvidence: true,
       shouldCancel: input.shouldCancel,
       shouldPause: input.shouldPause,
       evaluationControl: input.evaluationControl,
@@ -202,6 +212,7 @@ export async function evaluateCompleteCandidate(
       baseCostConfig: input.baseCostConfig,
       passPolicy: input.passPolicy,
       scoreWeights: input.scoreWeights,
+      rankingObjective: input.rankingObjective,
       config: input.jitterConfig,
       preloadedCandlesByKey: input.preloadedCandlesByKey,
       eventSequenceCostModel: input.eventSequenceCostModel,

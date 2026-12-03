@@ -10,6 +10,7 @@ import type { ProposedAction } from "../../proposedAction";
 import type { ResearchWorkspaceSummary } from "../../researchWorkspace";
 import type { PipelineLifecycleStage } from "../../lifecycleStage";
 import type { AgentResponse } from "../../types";
+import type { AgentEngineStatusSnapshot } from "../lifecycle/engineStatusReadModel";
 
 export const AGENT_SESSION_SCHEMA_VERSION = 1;
 
@@ -27,6 +28,8 @@ export interface TaskQueueSummary {
   activeJobId: string | null;
   lastCommandId: string | null;
   summaryKo: string | null;
+  /** Fresh owner-authorized engine read model, computed on GET and not persisted. */
+  engineStatuses?: AgentEngineStatusSnapshot | null;
 }
 
 export interface ReasoningContext {
@@ -80,6 +83,21 @@ export interface AgentSessionMetadata {
   schemaVersion: number;
   createdAt: string;
   updatedAt: string;
+  /** Hash of turns/workspace/pending-plan payloads committed before this metadata record. */
+  snapshotSha256?: string;
+  /** Lightweight stat identity used to verify list-read snapshots without loading all payloads. */
+  snapshotPayloadStats?: {
+    workspace: { mtimeMs: number; sizeBytes: number };
+    pendingPlan: { mtimeMs: number; sizeBytes: number } | null;
+  };
+  /** Backward-compatible read-model for owner-scoped conversation lists. */
+  listSummary?: {
+    title: string;
+    turnCount: number;
+    researchJobIds: string[];
+    turnsMtimeMs: number;
+    turnsSizeBytes: number;
+  };
 }
 
 /** Full server session record. */
@@ -120,9 +138,17 @@ export interface SessionPatchRequest {
 export interface SessionSnapshotResponse {
   ok: true;
   session: AgentSessionRecord;
+  conversationHistory?: ConversationHistoryPage;
   /** True when the client patch was applied to the server record. */
   applied: boolean;
   source: "server" | "merged";
+}
+
+/** Page metadata for the complete, persisted conversation transcript. */
+export interface ConversationHistoryPage {
+  totalTurns: number;
+  hasOlder: boolean;
+  oldestTurnId: string | null;
 }
 
 export interface SessionEventRecord {

@@ -52,6 +52,11 @@ export interface UnifiedTradeResult {
   timestamp: string;
   mode: "PAPER" | "LIVE";
   openedAt?: string;
+  /** Exact owning Paper session; absent for legacy trades and non-Paper trades. */
+  paperSessionId?: string;
+  /** Stop/target references captured at entry for Paper outcome attribution. */
+  stopLossPrice?: number;
+  takeProfitPrice?: number;
 }
 
 export interface UnifiedPositionMetrics {
@@ -74,6 +79,8 @@ export interface UnifiedMetricsSnapshot {
   todayRealizedPnlPct: number;
   todayUnrealizedPnlUsdt: number;
   todayUnrealizedPnlPct: number;
+  todayUnrealizedPnlAvailable: boolean;
+  todayUnrealizedPnlStatus: "available" | "market_data_unavailable";
   accountEquity: number;
   accountReturnPct: number;
   todayTradeCount: number;
@@ -114,6 +121,8 @@ export interface UnifiedRiskView {
   maxLeverage: number;
   todayRealizedLossUsdt?: number;
   todayUnrealizedLossUsdt?: number;
+  todayUnrealizedLossAvailable?: boolean;
   todayTotalLossUsdt?: number;
+  todayTotalLossAvailable?: boolean;
   limitBreached?: boolean;
 }

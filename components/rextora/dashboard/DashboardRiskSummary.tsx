@@ -58,8 +58,11 @@ export function DashboardRiskSummary({
             <Metric
               label="미실현 손익"
               value={formatUsdt(
-                status?.todayStats?.unrealizedPnlUsdt ??
-                  status?.metrics?.todayUnrealizedPnlUsdt,
+                status?.todayStats?.unrealizedPnlAvailable === false ||
+                  status?.metrics?.todayUnrealizedPnlAvailable === false
+                  ? undefined
+                  : status?.todayStats?.unrealizedPnlUsdt ??
+                    status?.metrics?.todayUnrealizedPnlUsdt,
               )}
             />
           </div>

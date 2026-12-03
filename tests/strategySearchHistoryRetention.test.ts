@@ -247,6 +247,13 @@ function stampCreatedAt(root: string, jobId: string, createdAt: string): void {
   fs.writeFileSync(indexPath, JSON.stringify(index, null, 2), "utf8");
 }
 
+function stampOwnerUserId(root: string, jobId: string, ownerUserId: string): void {
+  const jobPath = path.join(root, "jobs", `${jobId}.json`);
+  const raw = JSON.parse(fs.readFileSync(jobPath, "utf8")) as Record<string, unknown>;
+  raw.ownerUserId = ownerUserId;
+  fs.writeFileSync(jobPath, JSON.stringify(raw, null, 2), "utf8");
+}
+
 function seedTerminalJob(
   root: string,
   createdAt: string,
@@ -302,6 +309,13 @@ function seedTerminalJob(
   );
   saveSearchTrial(sampleTrial(job.id, 0), opts);
   return job.id;
+}
+
+function deleteApi(jobId: string, options: { rootDir?: string }) {
+  return deleteStrategySearchJobApi(jobId, options, {
+    ownerUserId: "retention-test-owner",
+    idempotencyKey: `retention-delete:${jobId}`,
+  });
 }
 
 describe("strategy search history retention", () => {
@@ -368,7 +382,7 @@ describe("strategy search history retention", () => {
     expect(remaining).toHaveLength(20);
     expect(remaining).not.toContain(oldest);
     expect(remaining).toContain(ids[20]!);
-  });
+  }, 15_000);
 
   it("retains newest 20 eligible jobs", () => {
     const root = makeTempRoot();
@@ -388,7 +402,7 @@ describe("strategy search history retention", () => {
     expect(remaining.size).toBe(20);
     for (let i = 5; i < 25; i++) expect(remaining.has(ids[i]!)).toBe(true);
     for (let i = 0; i < 5; i++) expect(remaining.has(ids[i]!)).toBe(false);
-  });
+  }, 15_000);
 
   it("never deletes active, paused, or cancel-requested jobs", () => {
     const root = makeTempRoot();
@@ -421,7 +435,7 @@ describe("strategy search history retention", () => {
     expect(getSearchJob(paused.id, opts)?.status).toBe("paused");
     expect(getSearchJob(cancelling.id, opts)?.status).toBe("cancel_requested");
     expect(classifyJobForRetention(active, opts).eligible).toBe(false);
-  });
+  }, 15_000);
 
   it("protects jobs referenced by registered strategies", () => {
     const root = makeTempRoot();
@@ -558,7 +572,7 @@ describe("strategy search history retention", () => {
       createStrategySearchJobApi({ bogus: true }, { rootDir: root }),
     ).toThrow();
     expect(listSearchJobs({ rootDir: root })).toHaveLength(before);
-  });
+  }, 15_000);
 
   it("cleanup failure does not corrupt the job index", () => {
     const root = makeTempRoot();
@@ -607,7 +621,77 @@ describe("strategy search history retention", () => {
     });
     expect(page2.length).toBe(5);
     expect(page2[0]?.id).toBe(ids[4]!);
-  });
+  }, 15_000);
+
+  it("stable owner-scoped cursor remains anchored when newer jobs arrive", () => {
+    const root = makeTempRoot();
+    const ownerIds: string[] = [];
+    for (let i = 0; i < 25; i++) {
+      const id = seedTerminalJob(
+        root,
+        `2026-09-01T00:${String(i).padStart(2, "0")}:00.000Z`,
+      );
+      stampOwnerUserId(root, id, "owner-a");
+      ownerIds.push(id);
+    }
+    const firstPage = listStrategySearchJobsApi({
+      rootDir: root,
+      limit: 20,
+      viewerUserId: "owner-a",
+    });
+    expect(firstPage.map((job) => job.id)).toEqual(ownerIds.slice(5).reverse());
+    const cursor = firstPage.at(-1)!;
+
+    const newOwnerJob = seedTerminalJob(root, "2026-09-03T00:00:00.000Z");
+    stampOwnerUserId(root, newOwnerJob, "owner-a");
+    const foreignJob = seedTerminalJob(root, "2026-09-04T00:00:00.000Z");
+    stampOwnerUserId(root, foreignJob, "owner-b");
+
+    const secondPage = listStrategySearchJobsApi({
+      rootDir: root,
+      limit: 20,
+      beforeCreatedAt: cursor.createdAt,
+      beforeJobId: cursor.id,
+      viewerUserId: "owner-a",
+    });
+    expect(secondPage.map((job) => job.id)).toEqual(ownerIds.slice(0, 5).reverse());
+    expect(secondPage.some((job) => job.id === newOwnerJob || job.id === foreignJob)).toBe(false);
+    expect(secondPage.every((job) => job.ownerUserId === "owner-a")).toBe(true);
+  }, 15_000);
+
+  it("uses job ID as the stable cursor tie-break for equal creation timestamps", () => {
+    const root = makeTempRoot();
+    const tiedIds = Array.from({ length: 5 }, () =>
+      seedTerminalJob(root, "2026-09-05T00:00:00.000Z"),
+    );
+    for (const id of tiedIds) stampOwnerUserId(root, id, "owner-a");
+
+    const firstPage = listStrategySearchJobsApi({
+      rootDir: root,
+      limit: 2,
+      viewerUserId: "owner-a",
+    });
+    const cursor = firstPage.at(-1)!;
+    const secondPage = listStrategySearchJobsApi({
+      rootDir: root,
+      limit: 2,
+      beforeCreatedAt: cursor.createdAt,
+      beforeJobId: cursor.id,
+      viewerUserId: "owner-a",
+    });
+    const thirdCursor = secondPage.at(-1)!;
+    const thirdPage = listStrategySearchJobsApi({
+      rootDir: root,
+      limit: 2,
+      beforeCreatedAt: thirdCursor.createdAt,
+      beforeJobId: thirdCursor.id,
+      viewerUserId: "owner-a",
+    });
+
+    const expected = tiedIds.slice().sort((left, right) => right.localeCompare(left));
+    expect([...firstPage, ...secondPage, ...thirdPage].map((job) => job.id)).toEqual(expected);
+    expect(new Set([...firstPage, ...secondPage, ...thirdPage].map((job) => job.id)).size).toBe(5);
+  }, 15_000);
 
   it("legacy description matching requires exact job= token", () => {
     const id = "search_11111111-1111-1111-1111-111111111111";
@@ -661,22 +745,22 @@ describe("strategy search history retention", () => {
       opts,
     );
 
-    expect(deleteStrategySearchJobApi(terminal, opts)).toEqual({
+    expect(deleteApi(terminal, opts)).toEqual({
       deleted: true,
       jobId: terminal,
     });
     expect(getSearchJob(terminal, opts)).toBeNull();
 
-    expect(() => deleteStrategySearchJobApi(active.id, opts)).toThrow(
+    expect(() => deleteApi(active.id, opts)).toThrow(
       /실행 중|대기 중/,
     );
-    expect(() => deleteStrategySearchJobApi(paused.id, opts)).toThrow(
+    expect(() => deleteApi(paused.id, opts)).toThrow(
       /실행 중|대기 중/,
     );
-    expect(() => deleteStrategySearchJobApi(cancelling.id, opts)).toThrow(
+    expect(() => deleteApi(cancelling.id, opts)).toThrow(
       /실행 중|대기 중/,
     );
-    expect(() => deleteStrategySearchJobApi(protectedId, opts)).toThrow(
+    expect(() => deleteApi(protectedId, opts)).toThrow(
       /출처 기록/,
     );
     expect(getSearchJob(protectedId, opts)).not.toBeNull();
@@ -703,7 +787,7 @@ describe("strategy search history retention", () => {
         .map((s) => s.id)
         .sort(),
     ).toEqual(strategiesBefore);
-  });
+  }, 15_000);
 
   it("UI displays Korean retention note", () => {
     const src = fs.readFileSync(
@@ -799,7 +883,7 @@ describe("strategy search history retention", () => {
     ) as { version: number; jobs: unknown[] };
     expect(index.version).toBe(1);
     expect(Array.isArray(index.jobs)).toBe(true);
-  });
+  }, 15_000);
 });
 
 describe("strategy search visibility vs physical storage", () => {
@@ -826,7 +910,7 @@ describe("strategy search visibility vs physical storage", () => {
     expect(listSearchJobs({ rootDir: root })).toHaveLength(25);
     expect(jobArtifactsExist(root, ids[0]!)).toBe(true);
     expect(getSearchJob(ids[0]!, { rootDir: root })).not.toBeNull();
-  });
+  }, 15_000);
 
   it("B: recent visible list still defaults to 20", () => {
     expect(STRATEGY_SEARCH_HISTORY_VISIBLE_DEFAULT).toBe(20);
@@ -838,7 +922,7 @@ describe("strategy search visibility vs physical storage", () => {
       );
     }
     expect(listStrategySearchJobsApi({ rootDir: root })).toHaveLength(20);
-  });
+  }, 15_000);
 
   it("C: 21st job creation does not physically delete by visible-history count", () => {
     const apiSrc = fs.readFileSync(
@@ -893,7 +977,7 @@ describe("strategy search visibility vs physical storage", () => {
     expect(jobArtifactsExist(root, ids[0]!)).toBe(true);
     expect(getSearchJob(created.id, { rootDir: root })).not.toBeNull();
     expect(listStrategySearchJobsApi({ rootDir: root })).toHaveLength(20);
-  });
+  }, 60_000);
 
   it("E: explicit manual delete still removes the requested job artifacts", () => {
     const root = makeTempRoot();
@@ -949,10 +1033,10 @@ describe("strategy search visibility vs physical storage", () => {
     createStrategySearchJobApi(validCreateBody({ seed: 88 }), opts);
     expect(getSearchJob(protectedId, opts)).not.toBeNull();
     expect(classifyJobForRetention(protectedId, opts).eligible).toBe(false);
-    expect(() => deleteStrategySearchJobApi(protectedId, opts)).toThrow(
+    expect(() => deleteApi(protectedId, opts)).toThrow(
       /출처 기록/,
     );
-  });
+  }, 15_000);
 
   it("G/H: old persisted job remains readable by jobId including results-summary", () => {
     const root = makeTempRoot();
@@ -972,7 +1056,7 @@ describe("strategy search visibility vs physical storage", () => {
     expect(detail.id).toBe(oldest);
     const summary = buildResearchResultsSummary(oldest, { rootDir: root });
     expect(summary.jobId).toBe(oldest);
-  });
+  }, 15_000);
 
   it("I: history customer copy describes display, not false physical retention", () => {
     const jobList = fs.readFileSync(

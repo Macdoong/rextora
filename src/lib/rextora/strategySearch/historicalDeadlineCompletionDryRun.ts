@@ -291,7 +291,7 @@ export interface HistoricalDeadlineDryRunResult {
   targets: HistoricalDeadlineDryRunTarget[];
   proposedIndex: StrategySearchJobIndex;
   beforeHashes: Record<string, unknown>;
-  healthyExamples: Array<{
+  deadlineExamples: Array<{
     id: string;
     finishedAt: string | null;
     updatedAt: string;
@@ -441,7 +441,7 @@ export function loadHistoricalDeadlineDryRun(rootDir: string): HistoricalDeadlin
 
   const proposedIndex = projectIndexInPlace(index, proposedJobs, APPROVED_P2_F2B_IDS);
 
-  const healthyExamples: HistoricalDeadlineDryRunResult["healthyExamples"] = [];
+  const deadlineExamples: HistoricalDeadlineDryRunResult["deadlineExamples"] = [];
   for (const row of index.jobs) {
     const jobPath = path.join(root, "jobs", `${row.id}.json`);
     const planPath = path.join(root, "jobs", `${row.id}.plan.json`);
@@ -452,7 +452,7 @@ export function loadHistoricalDeadlineDryRun(rootDir: string): HistoricalDeadlin
       continue;
     }
     const ck = decodeRunnerCheckpoint(job);
-    healthyExamples.push({
+    deadlineExamples.push({
       id: job.id,
       finishedAt: job.finishedAt,
       updatedAt: job.updatedAt,
@@ -482,7 +482,7 @@ export function loadHistoricalDeadlineDryRun(rootDir: string): HistoricalDeadlin
       plans: planHashes,
       sidecars: sidecarHashes,
     },
-    healthyExamples,
+    deadlineExamples,
   };
 }
 
@@ -567,7 +567,7 @@ export function writeHistoricalDeadlineDryRunArtifacts(
       indexFieldsChanged: t.indexFieldsChanged,
       elapsedMinusMaxMs: t.finishedAtEvidence.elapsedMinusMaxMs,
     })),
-    healthyExamples: result.healthyExamples,
+    deadlineExamples: result.deadlineExamples,
   };
   fs.writeFileSync(
     path.join(outDir, "diff-summary.json"),

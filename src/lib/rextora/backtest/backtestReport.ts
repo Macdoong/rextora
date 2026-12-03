@@ -147,6 +147,24 @@ export function aggregateBacktestMetrics(input: {
   };
 }
 
+/** Derive the cost-stress metrics from the run's realized equity and trades. */
+export function summarizeStressMetrics(input: {
+  startingBalance: number;
+  endingBalance: number;
+  equityCurve: number[];
+  trades: BacktestTrade[];
+}): { mdd: number; negativeMonths: number } {
+  const { mdd } = aggregateBacktestMetrics(input);
+  const monthlyReturns = buildCalendarMonthlyReturns(
+    input.trades,
+    input.startingBalance,
+  );
+  return {
+    mdd,
+    negativeMonths: monthlyReturns.filter((month) => month.returnPct < 0).length,
+  };
+}
+
 function calendarMonthKey(ms: number): string {
   const d = new Date(ms);
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
@@ -242,6 +260,7 @@ export function buildBacktestReport(input: {
   paramsHashVerified?: boolean;
   costStress?: BacktestReport["costStress"];
   zeroTradeDiagnostics?: BacktestZeroTradeDiagnostics | null;
+  executionLimitations?: BacktestReport["executionLimitations"];
   rejectedSetups?: BacktestReport["rejectedSetups"];
   slippageModelVersion?: string | null;
   costAssumptions?: BacktestReport["costAssumptions"];
@@ -290,6 +309,9 @@ export function buildBacktestReport(input: {
     primaryCostAssumptions: input.primaryCostAssumptions,
     costStress: input.costStress,
     zeroTradeDiagnostics: input.zeroTradeDiagnostics ?? null,
+    executionLimitations: input.executionLimitations?.length
+      ? [...new Set(input.executionLimitations)]
+      : undefined,
     tradeEventTraces: buildTradeEventTraces(
       trades as Array<BacktestTrade & Record<string, unknown>>,
       { symbol: input.symbol, timeframe: input.timeframe },

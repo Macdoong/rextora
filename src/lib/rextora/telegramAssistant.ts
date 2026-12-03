@@ -1,5 +1,5 @@
 import { getTelegramStatus, sendTestMessage, sendTelegramMessage } from "./telegramService";
-import { recentAlertsSeed, telegramAlertSettingsSeed } from "./seedData";
+import { telegramAlertSettingsSeed } from "./seedData";
 import { readJsonStore, writeJsonStore } from "./storage/jsonStore";
 import {
   buildCandidateDetectedMessage,
@@ -54,7 +54,9 @@ export function saveAlertSettings(settings: TelegramAlertSettings): TelegramAler
 }
 
 export function getRecentAlerts(): AlertItem[] {
-  return readJsonStore(ALERTS_FILE, recentAlertsSeed);
+  // A missing runtime file means no recorded activity, not permission to show
+  // seeded/mock rows as if they were delivered customer alerts.
+  return readJsonStore<AlertItem[]>(ALERTS_FILE, []);
 }
 
 function appendAlert(item: AlertItem): void {

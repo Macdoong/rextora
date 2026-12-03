@@ -42,11 +42,14 @@ export function ResearchRankingGroupCard(props: {
   const operatorFacing = props.operatorFacing === true;
   const completedVariant =
     props.completedDashboardVariant === true && operatorFacing;
-  const champ = group.bestPassedCandidate;
+  const displayGroup = completedVariant
+    ? { ...group, bestPassedCandidate: group.bestFinalRecommendableCandidate ?? null }
+    : group;
+  const champ = displayGroup.bestPassedCandidate;
   const best = group.bestCandidate;
-  const recommendLabel = groupRecommendationLabel(group);
-  const flow = resolveRankingRecommendFlow(group);
-  const compactDefault = isCompactNoRecommendGroup(group);
+  const recommendLabel = groupRecommendationLabel(displayGroup);
+  const flow = resolveRankingRecommendFlow(displayGroup);
+  const compactDefault = isCompactNoRecommendGroup(displayGroup);
   const [detailsOpen, setDetailsOpen] = useState(!compactDefault);
   const [shortlistOpen, setShortlistOpen] = useState(false);
   const shortlist = topCandidatesForGroup(
@@ -66,13 +69,13 @@ export function ResearchRankingGroupCard(props: {
 
   if (completedVariant) {
     const hasRec = champ != null;
-    const statusLabel = hasRec ? "추천 후보 있음" : "추천 후보 없음";
+    const statusLabel = hasRec ? "최종 추천 가능 후보 있음" : "최종 추천 가능 후보 없음";
     const showBest =
       best != null && champ != null && !sameRankingCandidate(best, champ);
     const emptyCopy =
       flow === "empty"
         ? "이 전략군에 표시할 후보가 없습니다."
-        : "이 전략 유형에서는 검증 기준을 충족한 추천 후보가 없습니다.";
+        : "이 전략 유형에서는 비용·민감도 증거까지 충족한 추천 후보가 없습니다.";
 
     return (
       <article
@@ -109,7 +112,7 @@ export function ResearchRankingGroupCard(props: {
         {hasRec ? (
           <div className="ss-completed-rank-card__body">
             <div className="ss-completed-rank-card__row">
-              <span className="ss-completed-type-caption">최종 추천</span>
+              <span className="ss-completed-type-caption">그룹 대표 후보</span>
               <span className="ss-completed-type-metric">
                 {COMPLETED_COMPARE_SCORE_LABEL} {formatRankingScore(champ.score)}
               </span>
@@ -165,7 +168,7 @@ export function ResearchRankingGroupCard(props: {
                     {formatRankingScore(candidate.score)} ·{" "}
                     {candidate.passed ? "자격 통과" : "자격 미충족"}
                     {isCanonicalGroupRecommendation(group, candidate.paramsHash)
-                      ? " · 최종 추천"
+                      ? " · 그룹 대표"
                       : ""}
                   </li>
                 ))}
@@ -272,7 +275,7 @@ export function ResearchRankingGroupCard(props: {
             </li>
             <li className="ss-rank-flow__node" data-flow-step="recommend">
               <span className="ss-rank-flow__label">
-                {champ ? "최종 추천" : "추천 없음"}
+                {champ ? "그룹 대표" : "통과 후보 없음"}
               </span>
               <strong className="ss-rank-flow__score">
                 {formatRankingScore(champ?.score)}
@@ -295,7 +298,7 @@ export function ResearchRankingGroupCard(props: {
         <p
           data-testid={`research-group-final-recommend-score-${group.rankingCompatibilityGroup}`}
         >
-          최종 추천{" "}
+          그룹 대표{" "}
           {champ
             ? operatorFacing
               ? `${formatRankingScore(champ.score)} · ${
@@ -369,7 +372,7 @@ export function ResearchRankingGroupCard(props: {
                       candidate.score,
                     )} · ${candidate.passed ? "PASS" : "FAIL"}`}
                 {isCanonicalGroupRecommendation(group, candidate.paramsHash)
-                  ? " · 최종 추천"
+                  ? " · 그룹 대표"
                   : ""}
               </li>
             ))}

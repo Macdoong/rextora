@@ -257,7 +257,8 @@ describe("Strategy Search UX refinement", () => {
     expect(groups).toContain("각 전략군은 독립적으로 평가되며");
     expect(groups).toContain("research-no-global-champion");
     const card = readUi("ResearchRankingGroupCard.tsx");
-    expect(card).toContain("group.bestPassedCandidate");
+    expect(card).toContain("group.bestFinalRecommendableCandidate");
+    expect(card).toContain("displayGroup.bestPassedCandidate");
     expect(card).toContain("group.bestCandidate");
     expect(card).toContain('data-score-scope="intra-group"');
     expect(card).not.toMatch(/global best|cross-group score/);

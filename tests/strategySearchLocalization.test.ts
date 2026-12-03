@@ -3,6 +3,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { createDefaultOperatorFormState, operatorFormToCreateBody } from "../components/rextora/strategySearch/formDefaults";
 import { buildCreateBodyIfValid } from "../components/rextora/strategySearch/formValidation";
+import { parameterSensitivityStatusKo } from "../components/rextora/strategySearch/formatters";
 
 const UI_DIR = path.join(
   process.cwd(),
@@ -70,6 +71,18 @@ const FORBIDDEN_VISIBLE = [
 ];
 
 describe("strategy search Korean localization polish", () => {
+  it("labels persisted jitter-derived Top 10 values as parameter sensitivity and fails closed on unknown values", () => {
+    expect(parameterSensitivityStatusKo("낮음")).toBe("검증 통과");
+    expect(parameterSensitivityStatusKo("높음")).toBe("검증 미통과");
+    expect(parameterSensitivityStatusKo("검증 대기")).toBe("검증 대기");
+    expect(parameterSensitivityStatusKo("중간")).toBe("확인 불가");
+    expect(parameterSensitivityStatusKo(null)).toBe("확인 불가");
+    expect(read("SearchStatusCard.tsx")).toContain("파라미터 민감도");
+    expect(read("formDefaults.ts")).toContain("파라미터 민감도 검증 사용");
+    expect(read("formDefaults.ts")).not.toContain("과거 데이터 편중 위험 검사");
+    expect(read("formatters.ts")).toContain('labelKo: "파라미터 민감도 점검"');
+  });
+
   it("page title and research route come from shared navigation model", () => {
     expect(fs.readFileSync(PAGE, "utf8")).toContain("전략 탐색");
     const navigationModel = fs.readFileSync(NAV_MODEL, "utf8");
@@ -119,7 +132,7 @@ describe("strategy search Korean localization polish", () => {
     expect(labels).toContain("탐색 시간");
     expect(form).toContain("탐색 프리셋");
     expect(form).toContain("최대 허용 낙폭");
-    expect(form).toContain("탐색 출발점");
+    expect(form).not.toContain('data-testid="ss-research-basis"');
     expect(form).toContain("고급 설정");
     expect(form).toContain("추가 탐색 설정");
     expect(read("guided/GuidedAutomaticObjectivePanel.tsx")).toContain(
@@ -179,7 +192,7 @@ describe("strategy search Korean localization polish", () => {
     expect(src).toContain("연구 시간");
     expect(src).toContain("평가");
     expect(src).toContain("통과 후보");
-    expect(src).toContain("최종 적격");
+    expect(src).toContain("탐색 게이트 통과");
     expect(src).toContain("저장 후보 목록");
     expect(src).toContain("등록");
     expect(src).toContain("백테스트 추천");

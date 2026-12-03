@@ -39,7 +39,7 @@ export function CompletedKpiStrip(props: {
         testId="ss-completed-kpi-passed"
       />
       <KpiCell
-        label="최종 적격"
+        label="탐색 적격"
         value={funnel.qualified}
         testId="ss-completed-kpi-qualified"
       />

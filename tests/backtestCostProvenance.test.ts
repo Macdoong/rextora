@@ -780,7 +780,11 @@ describe("P3-A6.2 cost provenance + versioned identity", () => {
 
   it("58. condition arithmetic unchanged", () => {
     const src = source("src/lib/rextora/strategy/conditionBacktest.ts");
-    expect(src).toContain("const slipPct = input.slippageRate * 2");
+    const settlement = source(
+      "src/lib/rextora/strategy/conditionBuilderSettlement.ts",
+    );
+    expect(src).toContain("settleConditionBuilderTrade");
+    expect(settlement).toContain("const slippageFraction = input.slippageRate * 2");
     expect(src).not.toContain("applyAdverseSlippage");
   });
 
@@ -822,10 +826,31 @@ describe("P3-A6.2 cost provenance + versioned identity", () => {
     const text = formatCostAssumptionsDisclosure(v1Saved().report);
     expect(text).toContain("0.04%");
     expect(text).toContain("체결 가격에 반영");
+    expect(text).toContain("거래당 고정 가정");
+    expect(text).toContain("과거 실측 자료 아님");
+    expect(text).toContain("거래당 비율 가정");
     expect(text).toContain("비용 가정 기록됨");
     expect(text).not.toContain("execution_price_v1");
     expect(text).not.toContain("cost_assumptions_v1");
     expect(text).not.toContain("비용가드 k=");
+  });
+
+  it("explains legacy slippage as a return deduction, not execution-price modeling", () => {
+    const report = v1Saved().report;
+    const assumptions = report.costAssumptions!;
+    const legacyReport = {
+      ...report,
+      costAssumptions: {
+        ...assumptions,
+        slippage: {
+          ...assumptions.slippage,
+          modelVersion: SLIPPAGE_MODEL_LEGACY_V0,
+        },
+      },
+    };
+    const text = formatCostAssumptionsDisclosure(legacyReport);
+    expect(text).toContain("왕복 비율을 손익에서 차감");
+    expect(text).not.toContain("체결 가격에 반영");
   });
 });
 

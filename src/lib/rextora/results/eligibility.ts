@@ -54,8 +54,8 @@ const BLOCKER_KO: Record<HighlightEligibilityBlocker, string> = {
   zero_evidence: "검증 증거가 없습니다",
   mdd_exceeded: "최대 낙폭 한도 초과",
   missing_cost_evidence: "비용 증거 없음",
-  missing_robustness: "거래 안정성·과거 데이터 편중 증거 없음",
-  high_overfitting: "과거 데이터 편중 위험 높음",
+  missing_robustness: "파라미터·기간 안정성 근거를 확인하지 못했습니다",
+  high_overfitting: "복합 안정성 위험 기준 미통과",
   identity_incomplete: "전략 ID/해시 불완전",
 };
 
@@ -74,7 +74,11 @@ export function evaluateHighlightEligibility(
 
   if (ret == null || !Number.isFinite(ret)) blockers.push("non_finite_return");
   if (mdd == null || !Number.isFinite(mdd)) blockers.push("non_finite_mdd");
-  if (trades == null || !Number.isFinite(trades)) {
+  if (
+    trades == null ||
+    !Number.isSafeInteger(trades) ||
+    trades < 0
+  ) {
     blockers.push("invalid_metrics");
   } else if (trades < minTrades) {
     blockers.push("insufficient_trades");
@@ -139,7 +143,8 @@ export function metricStatusKo(input: {
   if (input.passed == null) return "검증 대기";
   if (
     (input.totalReturn != null && !Number.isFinite(input.totalReturn)) ||
-    (input.tradeCount != null && !Number.isFinite(input.tradeCount))
+    (input.tradeCount != null &&
+      (!Number.isSafeInteger(input.tradeCount) || input.tradeCount < 0))
   ) {
     return "계산 불가";
   }

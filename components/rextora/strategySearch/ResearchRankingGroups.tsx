@@ -20,6 +20,7 @@ function asGroup(
     rankingEligible?: boolean;
     bestCandidate?: ResearchRankingGroupView["bestCandidate"];
     bestPassedCandidate?: ResearchRankingGroupView["bestPassedCandidate"];
+    bestFinalRecommendableCandidate?: ResearchRankingGroupView["bestFinalRecommendableCandidate"];
     topCandidates?: ResearchRankingGroupView["topCandidates"];
   } | null | undefined,
 ): ResearchRankingGroupView | null {
@@ -43,6 +44,7 @@ function asGroup(
     rankingEligible: true,
     bestCandidate: group.bestCandidate ?? null,
     bestPassedCandidate: group.bestPassedCandidate ?? null,
+    bestFinalRecommendableCandidate: group.bestFinalRecommendableCandidate ?? null,
     topCandidates: group.topCandidates ?? [],
   };
 }
@@ -109,11 +111,11 @@ export function ResearchRankingGroups(props: {
               <>
                 <strong className="ss-completed-type-caption">평가 원칙</strong>{" "}
                 전략군끼리 점수를 직접 비교하지 않습니다. 각 전략군은 독립적으로
-                평가하며, 각 전략군 안에서 자격을 통과한 후보 중 최종 추천을
-                선택합니다.
+                평가하며, 각 전략군 안에서 탐색 내부 기준을 통과한 대표 후보를
+                표시합니다. 이는 독립 OOS·워크포워드 검증이나 AI 추천을 뜻하지 않습니다.
               </>
             ) : (
-              "전략군끼리 점수를 직접 비교하지 않습니다. 각 전략군은 독립적으로 평가되며, 각 전략군 안에서 자격을 통과한 후보 중 최종 추천을 선택합니다."
+              "전략군끼리 점수를 직접 비교하지 않습니다. 각 전략군은 독립적으로 평가되며, 각 전략군 안에서 탐색 내부 기준을 통과한 대표 후보를 표시합니다. 이는 독립 OOS·워크포워드 검증이나 AI 추천을 뜻하지 않습니다."
             )}
           </p>
         </div>
@@ -123,20 +125,20 @@ export function ResearchRankingGroups(props: {
           className="ss-rank-summary"
           data-testid="ss-ranking-group-summary"
           data-group-count={summary.groupCount}
-          data-recommendable-count={summary.recommendableCount}
-          data-none-count={summary.noneCount}
+          data-gate-passed-count={summary.gatePassedCount}
+          data-gate-not-passed-count={summary.gateNotPassedCount}
         >
           <li>
             <span>전략군</span>
             <strong>{summary.groupCount}</strong>
           </li>
-          <li data-summary="recommendable">
-            <span>추천 가능</span>
-            <strong>{summary.recommendableCount}</strong>
+          <li data-summary="gate-passed">
+            <span>탐색 게이트 통과 그룹</span>
+            <strong>{summary.gatePassedCount}</strong>
           </li>
-          <li data-summary="none">
-            <span>추천 없음</span>
-            <strong>{summary.noneCount}</strong>
+          <li data-summary="gate-not-passed">
+            <span>통과 후보 없는 그룹</span>
+            <strong>{summary.gateNotPassedCount}</strong>
           </li>
         </ul>
       )}

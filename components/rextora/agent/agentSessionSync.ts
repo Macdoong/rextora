@@ -12,6 +12,7 @@ import type { ResearchWorkspaceSummary } from "@/src/lib/rextora/agent/researchW
 import type { AgentLifecycleContext } from "@/src/lib/rextora/agent/types";
 import type {
   AgentSessionRecord,
+  ConversationHistoryPage,
   PersistedConversationTurn,
   SessionPatchRequest,
   SessionSnapshotResponse,
@@ -26,6 +27,29 @@ import {
 } from "./agentPersistence";
 
 export const SESSION_ID_KEY = "rextora.agent.v2.sessionId";
+
+export interface AgentConversationSummary {
+  sessionId: string;
+  createdAt: string;
+  updatedAt: string;
+  turnCount: number;
+  title: string;
+  /** Persisted owner-session links used to resume the conversation for a saved Search. */
+  researchJobIds?: string[];
+}
+
+export interface AgentConversationListPagination {
+  hasMore: boolean;
+  nextCursor: string | null;
+}
+
+export type AgentConversationListResult =
+  | {
+      ok: true;
+      sessions: AgentConversationSummary[];
+      pagination: AgentConversationListPagination;
+    }
+  | { ok: false; recoveryRequired?: boolean };
 
 export function loadSessionId(): string | null {
   if (typeof window === "undefined") return null;
@@ -102,16 +126,33 @@ export function recoverPendingAction(input: {
   return input.entityMemory?.pendingProposedAction ?? null;
 }
 
+/**
+ * A session write may return a server projection that includes an approval
+ * recovered from an authoritative task/plan. Adopt that projection only when
+ * the local approval has not changed since the request was submitted.
+ */
+export function reconcilePendingApprovalAfterSync(input: {
+  submitted: ProposedAction | null;
+  current: ProposedAction | null;
+  authoritative: ProposedAction | null;
+}): ProposedAction | null {
+  if (input.current !== input.submitted) return input.current;
+  if (JSON.stringify(input.current) === JSON.stringify(input.authoritative)) {
+    return input.current;
+  }
+  return input.authoritative;
+}
+
 export function applyServerRecordToCache(record: AgentSessionRecord): void {
-  persistTurns(persistedToTurns(record.conversationTurns));
-  persistEntityMemory(record.entityMemory);
+  persistTurns(persistedToTurns(record.conversationTurns), record.sessionId);
+  persistEntityMemory(record.entityMemory, record.sessionId);
   persistWorkspaceBundle({
     entityMemory: record.entityMemory,
     workspace: record.workspace.researchWorkspace,
     missionTimeline: record.missionTimeline,
     lastRoute: record.workspace.lastRoute ?? record.workspace.currentPage,
     updatedAt: record.updatedAt,
-  });
+  }, record.sessionId);
 }
 
 export function buildSessionPatch(input: {
@@ -170,16 +211,83 @@ export function buildSessionPatch(input: {
 
 export async function fetchAgentSession(
   sessionId: string,
-): Promise<{ ok: true; session: AgentSessionRecord } | { ok: false; status: number }> {
-  const res = await fetch(
-    `/api/rextora/agent/session?sessionId=${encodeURIComponent(sessionId)}`,
-    { method: "GET", cache: "no-store" },
-  );
-  if (res.status === 404) return { ok: false, status: 404 };
-  if (!res.ok) return { ok: false, status: res.status };
-  const data = (await res.json()) as { ok: boolean; session: AgentSessionRecord };
-  if (!data.ok || !data.session) return { ok: false, status: 500 };
-  return { ok: true, session: data.session };
+  beforeTurnId?: string | null,
+): Promise<{
+  ok: true;
+  session: AgentSessionRecord;
+  conversationHistory: ConversationHistoryPage;
+} | { ok: false; status: number; recoveryRequired?: boolean }> {
+  try {
+    const query = new URLSearchParams({ sessionId });
+    if (beforeTurnId) query.set("beforeTurnId", beforeTurnId);
+    const res = await fetch(
+      `/api/rextora/agent/session?${query.toString()}`,
+      { method: "GET", cache: "no-store" },
+    );
+    if (res.status === 404) return { ok: false, status: 404 };
+    if (!res.ok) {
+      if (res.status === 409) {
+        const failure = await res.json().catch(() => null) as { error?: string } | null;
+        if (failure?.error === "SESSION_RECOVERY_REQUIRED") {
+          return { ok: false, status: 409, recoveryRequired: true };
+        }
+      }
+      return { ok: false, status: res.status };
+    }
+    const data = (await res.json()) as {
+      ok: boolean;
+      session: AgentSessionRecord;
+      conversationHistory?: ConversationHistoryPage;
+    };
+    if (!data.ok || !data.session) return { ok: false, status: 500 };
+    return {
+      ok: true,
+      session: data.session,
+      conversationHistory: data.conversationHistory ?? {
+        totalTurns: data.session.conversationTurns.length,
+        hasOlder: false,
+        oldestTurnId: data.session.conversationTurns[0]?.id ?? null,
+      },
+    };
+  } catch {
+    return { ok: false, status: 0 };
+  }
+}
+
+export async function fetchAgentSessions(
+  beforeSessionId?: string | null,
+): Promise<AgentConversationListResult> {
+  try {
+    const query = new URLSearchParams({ limit: "30" });
+    if (beforeSessionId) query.set("beforeSessionId", beforeSessionId);
+    const res = await fetch(`/api/rextora/agent/sessions?${query.toString()}`, {
+      method: "GET",
+      cache: "no-store",
+    });
+    if (!res.ok) {
+      if (res.status === 409) {
+        const failure = await res.json().catch(() => null) as { error?: string } | null;
+        if (failure?.error === "SESSION_RECOVERY_REQUIRED") {
+          return { ok: false, recoveryRequired: true };
+        }
+      }
+      return { ok: false };
+    }
+    const data = (await res.json()) as {
+      ok: boolean;
+      sessions: AgentConversationSummary[];
+      pagination?: AgentConversationListPagination;
+    };
+    return data.ok && Array.isArray(data.sessions)
+      ? {
+          ok: true,
+          sessions: data.sessions,
+          pagination: data.pagination ?? { hasMore: false, nextCursor: null },
+        }
+      : { ok: false };
+  } catch {
+    return { ok: false };
+  }
 }
 
 export async function patchAgentSessionClient(

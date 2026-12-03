@@ -19,6 +19,9 @@ import {
   registerTrialForBacktest,
 } from "../src/lib/rextora/strategySearch/researchResultsSummary";
 import { resolveResearchOutcome } from "../src/lib/rextora/strategySearch/researchOutcome";
+import { buildCompletedAnalysisContextApi } from "../src/lib/rextora/strategySearch/completedAnalysisContext";
+import { completionReasonLabelKo as strategySearchReasonLabel } from "../components/rextora/strategySearch/formatters";
+import { terminationReasonLabelKo } from "../src/lib/rextora/strategySearch/terminationReason";
 import { saveJobExecutionProfile } from "../src/lib/rextora/strategySearch/jobExecutionProfile";
 import { listStrategies } from "../src/lib/rextora/strategy/strategyStore";
 
@@ -45,6 +48,84 @@ describe("research outcome presentation", () => {
     });
     expect(o.titleKo).toBe("AI 연구 완료");
     expect(o.isPresentedAsCompleted).toBe(true);
+  });
+
+  it.each(["interrupted", "cancelled", "failed"] as const)(
+    "does not present a %s Search as completed when only its stored reason says deadline reached",
+    (status) => {
+      const outcome = resolveResearchOutcome({
+        status,
+        completionReason: "DEADLINE_REACHED",
+        preservedResultCount: 3,
+      });
+
+      expect(outcome.isPresentedAsCompleted).toBe(false);
+      expect(outcome.titleKo).not.toBe("AI 연구 완료");
+      expect(outcome.usable).toBe(true);
+    },
+  );
+
+  it("explains persisted Search budget and exhaustion stop reasons without implying final recommendation", () => {
+    const cases = [
+      ["MAX_CANDIDATE_BUDGET", "실험 한도 도달", "한도", "최종 추천이 아닙니다."],
+      ["MAX_ITERATIONS", "실험 한도 도달", "한도", "최종 추천이 아닙니다."],
+      ["SEARCH_SPACE_EXHAUSTED", "탐색 범위 소진", "범위", "별도의 검증과 위험·비용 검토로 판단합니다."],
+      ["HARD_SAFETY_LIMIT", "시스템 안전 한도 도달", "안전 한도", "최종 추천 자격을 뜻하지 않습니다."],
+      ["RESOURCE_SAFETY_LIMIT", "시스템 안전 한도 도달", "안전 한도", "최종 추천 자격을 뜻하지 않습니다."],
+      ["MAX_RUNTIME", "AI 연구 완료", "탐색 시간이 끝나", "결과가 확정됐습니다."],
+      ["QUALIFIED_TARGET_REACHED", "내부 탐색 목표 도달", "내부 기준", "Paper·Live 자격을 뜻하지 않습니다."],
+    ] as const;
+
+    for (const [completionReason, title, reasonCopy, limitationCopy] of cases) {
+      const outcome = resolveResearchOutcome({
+        status: "completed",
+        completionReason,
+        preservedResultCount: 2,
+      });
+      expect(outcome.titleKo).toBe(title);
+      expect(outcome.detailKo).toContain(reasonCopy);
+      expect(outcome.detailKo).toContain(limitationCopy);
+      expect(outcome.usable).toBe(true);
+      expect(outcome.isPresentedAsCompleted).toBe(true);
+      expect(outcome.detailKo).not.toContain("정상적으로 완료됐습니다");
+    }
+  });
+
+  it("keeps Search UI, completed-analysis API, and AI Desk labels aligned to the persisted terminal reason", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "rextora-reason-labels-"));
+    tempRoots.push(root);
+    const cases = [
+      ["QUALIFIED_TARGET_REACHED", "내부 탐색 목표 도달"],
+      ["MAX_CANDIDATE_BUDGET", "실험 한도 도달"],
+      ["MAX_ITERATIONS", "실험 한도 도달"],
+      ["DEADLINE_REACHED", "탐색 시간 종료"],
+      ["MAX_RUNTIME", "탐색 시간 종료"],
+      ["HARD_SAFETY_LIMIT", "시스템 안전 한도 도달"],
+      ["RESOURCE_SAFETY_LIMIT", "시스템 안전 한도 도달"],
+      ["SEARCH_SPACE_EXHAUSTED", "탐색 범위 소진"],
+      ["USER_CANCELLED", "사용자가 중지함"],
+      ["USER_STOPPED", "사용자가 중지함"],
+    ] as const;
+    const job = {
+      id: "job-completion-labels",
+      status: "completed",
+      symbols: ["BTCUSDT"],
+      timeframe: "15m",
+      config: {
+        symbols: ["BTCUSDT"],
+        timeframe: "15m",
+        evaluationWindows: [{ id: "full", label: "전체", fromOpenTime: 0, toOpenTime: 1 }],
+        passCriteria: {},
+      },
+    } as never;
+
+    for (const [completionReason, expectedLabel] of cases) {
+      const plan = { completionReason } as never;
+      const apiContext = buildCompletedAnalysisContextApi(job, plan, { rootDir: root });
+      expect(terminationReasonLabelKo(completionReason)).toBe(expectedLabel);
+      expect(strategySearchReasonLabel(completionReason)).toBe(expectedLabel);
+      expect(apiContext?.completionReasonLabelKo).toBe(expectedLabel);
+    }
   });
 
   it("2. cancel_requested with preserved results displays partial results", () => {
@@ -75,6 +156,18 @@ describe("research outcome presentation", () => {
     });
     expect(o.titleKo).toBe("부분 결과");
     expect(o.detailKo).toContain("오류");
+  });
+
+  it("process-loss interruption is explicit and never presented as completed", () => {
+    const o = resolveResearchOutcome({
+      status: "interrupted",
+      preservedResultCount: 3,
+    });
+    expect(o.id).toBe("partial_results");
+    expect(o.titleKo).toContain("중단");
+    expect(o.detailKo).toContain("프로세스 중단");
+    expect(o.usable).toBe(true);
+    expect(o.isPresentedAsCompleted).toBe(false);
   });
 });
 
@@ -169,6 +262,196 @@ describe("register then backtest", () => {
     };
   }
 
+  it("reconstructs objective-ranked champions into the customer Results summary", () => {
+    const store = makeRoot();
+    const isolated = installIsolatedStrategyStore();
+    cleanups.push(isolated.cleanup);
+    const job = createSearchJob({
+      searchVersion: "1",
+      strategyTemplateId: "ranking-summary",
+      symbols: ["BTCUSDT"],
+      timeframe: "15m",
+      dataVersion: "v1",
+      seed: 1,
+      generatorType: "random",
+      maxIterations: 2,
+      parameterRanges: [
+        { key: "ema_fast", min: 8, max: 40, step: 1, valueType: "integer" },
+      ],
+      evaluationWindows: [{
+        id: "w1",
+        label: "required",
+        fromOpenTime: 0,
+        toOpenTime: 1,
+        requiredForPass: true,
+      }],
+      balance: 10_000,
+      baseCostConfig: {
+        feeRate: 0,
+        slippageRate: 0,
+        fundingRate: 0,
+        applyFunding: false,
+        applySpread: false,
+        spreadRate: 0,
+      },
+      passPolicy: { thresholds: {} },
+      scoreWeights: {
+        returnWeight: 1,
+        mddWeight: 0.5,
+        profitFactorWeight: 0.25,
+        winRateWeight: 0.25,
+        tradeAdequacyWeight: 0.25,
+        negativeMonthWeight: 0.1,
+        consistencyWeight: 0.1,
+      },
+      costStressScenarios: [],
+      jitter: {
+        enabled: false,
+        sampleCount: 1,
+        mutationScale: 0.1,
+        seed: 1,
+        minimumPassRate: 1,
+        maximumScoreDropRatio: 1,
+        parameterRanges: [],
+      },
+      dataRef: { source: "preloaded", availableFrom: 0, availableTo: 1 },
+    }, store);
+    saveJobExecutionProfile(job.id, {
+      version: 1,
+      balance: 10_000,
+      baseCostConfig: {
+        feeRate: 0,
+        slippageRate: 0,
+        fundingRate: 0,
+        applyFunding: false,
+        applySpread: false,
+        spreadRate: 0,
+      },
+      passPolicy: { thresholds: {} },
+      scoreWeights: {
+        returnWeight: 1,
+        mddWeight: 0.5,
+        profitFactorWeight: 0.25,
+        winRateWeight: 0.25,
+        tradeAdequacyWeight: 0.25,
+        negativeMonthWeight: 0.1,
+        consistencyWeight: 0.1,
+      },
+      rankingObjective: "maximize_total_return",
+      costStressScenarios: [],
+      jitterConfig: {
+        enabled: false,
+        sampleCount: 1,
+        mutationScale: 0.1,
+        seed: 1,
+        minimumPassRate: 1,
+        maximumScoreDropRatio: 1,
+        parameterRanges: [],
+      },
+      dataRef: { source: "preloaded", availableFrom: 0, availableTo: 1 },
+    }, store);
+    const plan = createEmptySearchPlan({
+      searchName: "objective summary",
+      depthProfile: "standard",
+      qualificationProfile: "balanced",
+      qualifiedTarget: 1,
+      candidateBudget: 2,
+      stageBatchSize: 2,
+      maxRuntimeMs: null,
+      spaces: [{ id: "ema_trend", labelKo: "추세" }],
+    });
+    plan.uniqueEvaluatedCount = 3;
+    plan.qualifiedHashes = ["objective_return_winner", "composite_score_winner", "other_cost_group"];
+    saveSearchPlan(job.id, plan, store);
+
+    const params = {
+      ema_fast: 22,
+      ema_mid: 48,
+      ema_slow: 96,
+      rsi_period: 14,
+      sl_atr_mult: 1.5,
+      tp_atr_mult: 2.5,
+      vol_ratio_min: 1.1,
+      pullback_max_dist: 0.02,
+      confirm_bull: false,
+    };
+    saveSearchTrial({
+      ...trial(job.id, 0, "objective_return_winner", params),
+      score: 0.2,
+      rankingObjective: "maximize_total_return",
+      rankingValue: 0.45,
+      engineCostModel: "safe_execution_price_v1",
+      rankingCompatibilityGroup: "safe_execution_price_v1",
+      rankingEligible: true,
+      windowResults: [{
+        totalReturn: 0.45,
+        mdd: -0.2,
+        trades: 40,
+        profitFactor: 1.5,
+        totalCost: 10,
+        winRate: 0.5,
+      }],
+    }, store);
+    saveSearchTrial({
+      ...trial(job.id, 1, "composite_score_winner", { ...params, ema_fast: 23 }),
+      score: 0.9,
+      rankingObjective: "maximize_total_return",
+      rankingValue: 0.25,
+      engineCostModel: "safe_execution_price_v1",
+      rankingCompatibilityGroup: "safe_execution_price_v1",
+      rankingEligible: true,
+      windowResults: [{
+        totalReturn: 0.25,
+        mdd: -0.1,
+        trades: 40,
+        profitFactor: 1.5,
+        totalCost: 10,
+        winRate: 0.5,
+      }],
+    }, store);
+    saveSearchTrial({
+      ...trial(job.id, 2, "other_cost_group", { ...params, ema_fast: 24 }),
+      score: 0.99,
+      rankingObjective: "maximize_total_return",
+      rankingValue: 0.9,
+      engineCostModel: "event_sequence_execution_price_v1",
+      rankingCompatibilityGroup: "event_sequence_execution_price_v1",
+      rankingEligible: true,
+      windowResults: [{
+        totalReturn: 0.9,
+        mdd: -0.2,
+        trades: 40,
+        profitFactor: 1.5,
+        totalCost: 10,
+        winRate: 0.5,
+      }],
+    }, store);
+
+    const summary = buildResearchResultsSummary(job.id, store);
+    expect(summary.rankingObjective).toBe("maximize_total_return");
+    expect(summary.rankingObjectiveLabelKo).toBe("총수익률 우선");
+    const safeExecutionGroup = summary.rankingGroups.find(
+      (group) => group.rankingCompatibilityGroup === "safe_execution_price_v1",
+    );
+    expect(safeExecutionGroup).toMatchObject({
+      rankingCompatibilityGroup: "safe_execution_price_v1",
+      bestCandidate: expect.objectContaining({ paramsHash: "objective_return_winner" }),
+    });
+    expect(safeExecutionGroup?.bestCandidate?.paramsHash)
+      .toBe("objective_return_winner");
+    expect(summary.rankingGroups).toHaveLength(3);
+    expect(new Set(summary.representatives.map((card) => card.rankingCompatibilityGroup)).size)
+      .toBe(2);
+    expect(summary.representatives.some((card) =>
+      card.rankingCompatibilityGroup === "safe_execution_price_v1" &&
+      card.rankingValue === 0.45
+    )).toBe(true);
+    expect(summary.topRecommend).toBeNull();
+    expect(summary.backtestRecommendations).toEqual([]);
+    expect(summary.top10).toEqual([]);
+    expect(summary.selectionSummary.whyTopSelected[0]).toContain("직접 비교할 수 없는 실행 그룹");
+  });
+
   it("5-13. register-for-backtest creates identity and preserves handoff fields", () => {
     const store = makeRoot();
     const isolated = installIsolatedStrategyStore();
@@ -217,8 +500,8 @@ describe("register then backtest", () => {
           consistencyWeight: 0.1,
         },
         costStressScenarios: [],
-        jitterConfig: {
-          enabled: true,
+        jitter: {
+          enabled: false,
           sampleCount: 1,
           mutationScale: 0.1,
           seed: 1,
@@ -259,7 +542,7 @@ describe("register then backtest", () => {
         },
         costStressScenarios: [],
         jitterConfig: {
-          enabled: true,
+          enabled: false,
           sampleCount: 1,
           mutationScale: 0.1,
           seed: 1,

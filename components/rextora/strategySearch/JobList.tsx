@@ -14,12 +14,19 @@ import {
   historyStatusLabelKo,
 } from "./formatters";
 import { buildSearchCompareHref } from "./searchJobComparison";
+import { isDemoJobId, isDemoSearchName } from "@/src/lib/rextora/firstRun/demoIdentity";
+
+function isDemoJob(job: Pick<StrategySearchJobSummary, "id" | "searchName">): boolean {
+  return isDemoJobId(job.id) || isDemoSearchName(job.searchName);
+}
 
 /** Mirrors server visible-history default (list display, not physical storage). */
 export const STRATEGY_SEARCH_HISTORY_RETENTION_NOTE = 20;
 
 function statusToneClass(status: string, historyLabel: string): string {
+  if (historyLabel === "실행 상태 확인 필요") return "text-amber-200";
   if (historyLabel === "조기 종료") return "text-amber-200";
+  if (historyLabel === "부분 완료") return "text-amber-200";
   if (status === "completed") return "text-emerald-300";
   if (
     status === "running" ||
@@ -153,6 +160,8 @@ export function JobList(props: {
           const bestReturn = formatPct(job.bestReturn);
           const status = historyStatusLabelKo(job.status, {
             completionReason: job.completionReason,
+            preservedCandidateCount: job.preservedCandidateCount,
+            executionActive: job.executionActive,
           });
           const canDelete = isTerminalHistoryStatus(job.status);
           return (
@@ -177,6 +186,11 @@ export function JobList(props: {
                       >
                         {displayJobSearchTitle(job)}
                       </div>
+                      {isDemoJob(job) ? (
+                        <span className="mt-1 inline-flex rounded-full border border-amber-400/40 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-100">
+                          데모 · 예시 데이터
+                        </span>
+                      ) : null}
                       <div className="mt-1 text-xs text-slate-400">
                         {job.symbols.join(", ")} · {job.timeframe}
                       </div>
@@ -270,6 +284,8 @@ export function JobList(props: {
               const bestReturn = formatPct(job.bestReturn);
               const status = historyStatusLabelKo(job.status, {
                 completionReason: job.completionReason,
+                preservedCandidateCount: job.preservedCandidateCount,
+                executionActive: job.executionActive,
               });
               const canDelete = isTerminalHistoryStatus(job.status);
               return (
@@ -287,6 +303,11 @@ export function JobList(props: {
                     <span className="block max-w-[18rem] truncate" title={jobSearchNameTooltip(job)}>
                       {displayJobSearchTitle(job)}
                     </span>
+                    {isDemoJob(job) ? (
+                      <span className="mt-1 inline-flex rounded-full border border-amber-400/40 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-100">
+                        데모 · 예시 데이터
+                      </span>
+                    ) : null}
                   </td>
                   <td
                     className="cursor-pointer px-4 py-3 text-slate-300"

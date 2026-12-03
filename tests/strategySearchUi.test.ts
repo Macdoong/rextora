@@ -129,6 +129,10 @@ describe("strategySearch operator UX", () => {
     const body = operatorFormToCreateBody(form);
     expect(body.maxIterations).toBe(80);
     expect(body.jitterConfig.enabled).toBe(true);
+    expect(body.jitterConfig).toMatchObject({
+      minimumPassRate: 0.5,
+      maximumScoreDropRatio: 0.35,
+    });
     expect(body.passPolicy.thresholds.minTradeCount).toBe(20);
   });
 
@@ -139,6 +143,15 @@ describe("strategySearch operator UX", () => {
     const errors = validateStrategySearchForm(form);
     expect(errors.some((e) => e.field === "symbols")).toBe(true);
     expect(errors.some((e) => e.field === "maxSearchCount")).toBe(true);
+  });
+
+  it("validates the explicit maximum experiment cap", () => {
+    const form = createDefaultOperatorFormState();
+    form.maxExperimentsOverride = "50001";
+    expect(validateStrategySearchForm(form).some((e) => e.field === "maxExperiments")).toBe(true);
+    form.maxExperimentsOverride = "1";
+    expect(validateStrategySearchForm(form).some((e) => e.field === "maxExperiments")).toBe(false);
+    expect(operatorFormToCreateBody(form).operatorPlan?.candidateBudget).toBe(1);
   });
 
   it("operator status labels avoid engineering jargon", () => {
@@ -185,6 +198,8 @@ describe("strategySearch operator UX", () => {
     expect(src).toContain("AI가 연구 중입니다");
     expect(src).toContain("탐색 파이프라인");
     expect(src).toContain("기술 정보");
+    expect(src).toContain("변동성 ${symbolSel.volatilityStatus}");
+    expect(src).not.toContain("충분한 거래량 · 데이터 정상 · 변동성 기준 충족");
     expect(src).toContain("ss-error-rate-warning");
     expect(src).toContain("계산 오류율이 경고 기준을 초과했습니다.");
     expect(src).toContain("<details");
@@ -198,7 +213,7 @@ describe("strategySearch operator UX", () => {
 
   it("qualified cards prefer readable metrics over score", () => {
     const src = readUi("QualifiedResultsPanel.tsx");
-    expect(src).toContain("전략 열기");
+    expect(src).toContain("백테스트 준비");
     expect(src).toContain("이미 등록됨");
     expect(src).toContain("등록");
     expect(src).toContain("최대 손실");
@@ -221,8 +236,20 @@ describe("strategySearch operator UX", () => {
     expect(workbench).toContain("iterations");
   });
 
+  it("fails closed on multi-market promotion and backtest handoff", () => {
+    const workbench = readUi("StrategySearchWorkbench.tsx");
+    const completion = readUi("ResearchCompletionPanel.tsx");
+    expect(workbench).toContain("detail.symbols.length > 1");
+    expect(workbench).toContain("단일 시장을 선택해 별도로 탐색하고 다시 검증하세요.");
+    expect(workbench).toContain("onRegisterForBacktest={multiMarketSearch ? null");
+    expect(workbench).toContain("onPromoteTop={multiMarketSearch ? null");
+    expect(completion).toContain('data-testid="ss-multi-market-policy"');
+    expect(completion).toContain("시장별 독립 검증·추천 정책");
+  });
+
   it("maps API error codes to Korean", () => {
     expect(mapStrategySearchErrorCode("INVALID_REQUEST")).toMatch(/요청/);
+    expect(mapStrategySearchErrorCode("EXECUTION_CAPACITY_REACHED")).toMatch(/잠시 후 다시 시도/);
     expect(formatErrorDetails("INVALID_REQUEST", ["x"])).toContain(
       "INVALID_REQUEST",
     );
@@ -256,9 +283,46 @@ describe("strategySearch operator UX", () => {
     for (const file of fs.readdirSync(UI_DIR)) {
       if (!file.endsWith(".ts") && !file.endsWith(".tsx")) continue;
       const src = readUi(file);
-      expect(src).not.toMatch(/from ["']@\/src\/lib\/rextora\/strategySearch/);
-      expect(src).not.toMatch(/from ["']\.\.\/\.\.\/src\/lib\/rextora\/strategySearch/);
+      expect(src).not.toMatch(
+        /from ["']@\/src\/lib\/rextora\/strategySearch\/(?!patternSupportMatrix(?:["'])|terminationReason(?:["']))/,
+      );
+      expect(src).not.toMatch(
+        /from ["']\.\.\/\.\.\/src\/lib\/rextora\/strategySearch\/(?!patternSupportMatrix(?:["'])|terminationReason(?:["']))/,
+      );
     }
+  });
+
+  it("keeps the shared pattern support matrix client-safe", () => {
+    const source = fs.readFileSync(
+      path.join(
+        process.cwd(),
+        "src",
+        "lib",
+        "rextora",
+        "strategySearch",
+        "patternSupportMatrix.ts",
+      ),
+      "utf8",
+    );
+    expect(source).not.toMatch(/^\s*(?:import\b|export\s+.*\s+from\b)/m);
+    expect(source).not.toMatch(/(?:node:|server-only|process\.env|\b(?:readFile|writeFile|mkdir)Sync\b)/);
+  });
+
+  it("keeps the shared termination-reason label leaf runtime-import-free for client UI", () => {
+    const source = fs.readFileSync(
+      path.join(
+        process.cwd(),
+        "src",
+        "lib",
+        "rextora",
+        "strategySearch",
+        "terminationReason.ts",
+      ),
+      "utf8",
+    );
+    expect(source).not.toMatch(/^\s*import\s+(?!type\b)/m);
+    expect(source).not.toMatch(/^\s*export\s+.*\s+from\b/m);
+    expect(source).not.toMatch(/(?:node:|server-only|process\.env|\b(?:readFile|writeFile|mkdir)Sync\b)/);
   });
 
   it("does not resurrect the retired SAFE file", () => {

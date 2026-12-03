@@ -41,70 +41,44 @@ export interface MissionTimeline {
   whyRecommendedKo: string | null;
   whyRejectedKo: string | null;
   whyWaitingKo: string | null;
-  progressPct: number;
+  /** Reserved for a measured progress ratio; null until authoritative counts exist. */
+  progressPct: number | null;
   updatedAt: string;
 }
 
-const STAGE_ORDER: PipelineLifecycleStage[] = [
-  "empty",
-  "demo",
-  "search_needed",
-  "search_running",
-  "search_failed",
-  "results_review",
-  "backtest_needed",
-  "backtest_review",
-  "paper_ready",
-  "paper_active",
-  "live_review",
-];
+function updatedAtFromEvidence(input: {
+  workspace?: ResearchWorkspaceSummary | null;
+  workingState?: ConversationWorkingState | null;
+}): string {
+  const timestamps = [input.workspace?.fetchedAt, input.workingState?.updatedAt]
+    .filter((value): value is string => typeof value === "string")
+    .map((value) => ({ value, time: Date.parse(value) }))
+    .filter((item) => Number.isFinite(item.time))
+    .sort((left, right) => right.time - left.time);
 
-function stageIndex(stage: PipelineLifecycleStage | null | undefined): number {
-  if (!stage || stage === "unknown") return 0;
-  const i = STAGE_ORDER.indexOf(stage);
-  return i < 0 ? 0 : i;
+  // Do not make a rebuilt projection look newly updated when its source
+  // evidence carries no trustworthy timestamp.
+  return timestamps[0]?.value ?? new Date(0).toISOString();
 }
 
-function progressForStage(stage: PipelineLifecycleStage | null): number {
-  if (!stage || stage === "unknown") return 5;
-  if (stage === "empty" || stage === "demo") return 8;
-  const idx = stageIndex(stage);
-  return Math.min(95, Math.round(((idx + 1) / STAGE_ORDER.length) * 100));
-}
-
-function completedForStage(stage: PipelineLifecycleStage | null): MissionTimelineItem[] {
+function completedFromEvidence(
+  workspace: ResearchWorkspaceSummary | null,
+): MissionTimelineItem[] {
   const items: MissionTimelineItem[] = [];
-  const idx = stageIndex(stage);
-  if (idx >= stageIndex("results_review")) {
+  if (workspace?.completedSearchJobId) {
     items.push({
-      id: "done-search",
-      labelKo: "전략 탐색 검토",
+      id: `done-search-${workspace.completedSearchJobId}`,
+      labelKo: "탐색 작업 완료",
       status: "completed",
-      href: "/strategy-search",
+      href: `/results?jobId=${encodeURIComponent(workspace.completedSearchJobId)}`,
     });
   }
-  if (idx >= stageIndex("backtest_review")) {
+  if (workspace?.completedBacktestRunId) {
     items.push({
-      id: "done-results",
-      labelKo: "탐색 결과 검토",
+      id: `done-backtest-${workspace.completedBacktestRunId}`,
+      labelKo: "백테스트 결과 저장",
       status: "completed",
-      href: "/results",
-    });
-  }
-  if (idx >= stageIndex("paper_ready")) {
-    items.push({
-      id: "done-backtest",
-      labelKo: "백테스트 증거 확보",
-      status: "completed",
-      href: "/backtest",
-    });
-  }
-  if (idx >= stageIndex("paper_active") || stage === "live_review") {
-    items.push({
-      id: "done-paper",
-      labelKo: "모의매매 준비/진행",
-      status: "completed",
-      href: "/paper-trading",
+      href: `/backtest?runId=${encodeURIComponent(workspace.completedBacktestRunId)}`,
     });
   }
   return items;
@@ -148,8 +122,8 @@ export function buildMissionTimeline(input: {
     null;
   const pendingPlan = input.pendingPlan ?? entities?.pendingPlan ?? null;
   const stage =
-    working?.lifecycleStage ??
     workspace?.stage ??
+    working?.lifecycleStage ??
     entities?.pipelineStage ??
     null;
 
@@ -160,7 +134,7 @@ export function buildMissionTimeline(input: {
     workspace?.nextMilestoneKo ??
     "현재 연구 상태를 확인하고 다음 단계를 준비합니다.";
 
-  const completed = completedForStage(stage);
+  const completed = completedFromEvidence(workspace);
   const pending = pendingForStage(stage);
 
   const pendingApprovals: MissionTimelineItem[] = [];
@@ -245,8 +219,8 @@ export function buildMissionTimeline(input: {
     whyRecommendedKo,
     whyRejectedKo,
     whyWaitingKo,
-    progressPct: progressForStage(stage),
-    updatedAt: new Date().toISOString(),
+    progressPct: null,
+    updatedAt: updatedAtFromEvidence(input),
   };
 }
 
@@ -275,7 +249,7 @@ export function emptyMissionTimeline(): MissionTimeline {
     whyRecommendedKo: null,
     whyRejectedKo: null,
     whyWaitingKo: null,
-    progressPct: 5,
+    progressPct: null,
     // Stable bootstrap value: this snapshot is rendered on both server and
     // client before persisted state is hydrated.
     updatedAt: new Date(0).toISOString(),

@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   analyzeCandidateWeaknesses,
+  resolveWeaknessAnalysisTrial,
   snapshotFromTrial,
 } from "../src/lib/rextora/strategySearch/weaknessAnalysis";
+import { applySearchSpaceMutation } from "../src/lib/rextora/strategySearch/searchSpaceMutation";
 import { createEmptySearchPlan } from "../src/lib/rextora/strategySearch/searchPlan";
 import { buildTradeEventTrace } from "../src/lib/rextora/backtest/tradeEventTrace";
 import { buildPaperFeedback } from "../src/lib/rextora/strategySearch/paperFeedback";
@@ -13,6 +15,7 @@ import {
 import { getLifecycleStageForRoute } from "@/components/rextora/shell/routeLifecycle";
 import fs from "node:fs";
 import path from "node:path";
+import { makePersistedJitterIdentity } from "./helpers/persistedJitterIdentity";
 
 describe("continuous research defaults", () => {
   it("new plans do not hard-stop on first qualified by default", () => {
@@ -47,6 +50,147 @@ describe("continuous research defaults", () => {
 });
 
 describe("weakness analysis", () => {
+  it("uses the best rejected trial as analysis evidence when no trial passed", () => {
+    const rejectedTrial = {
+      candidateId: "candidate-rejected",
+      iteration: 4,
+      paramsHash: "rejected12345",
+      passed: false,
+      score: 0.2,
+      windowResults: [{ totalReturn: -0.1, mdd: -0.18, trades: 300 }],
+      costStressResults: [],
+      jitterResults: [],
+    } as never;
+    const resolved = resolveWeaknessAnalysisTrial(
+      [rejectedTrial],
+      null,
+      {
+        candidateId: "candidate-rejected",
+        iteration: 4,
+        paramsHash: "rejected12345",
+        score: 0.2,
+        passed: false,
+      },
+    );
+
+    expect(resolved).toBe(rejectedTrial);
+    const analysis = analyzeCandidateWeaknesses(
+      snapshotFromTrial(resolved as NonNullable<typeof resolved>),
+    );
+    expect(analysis.sourceCandidateHash).toBe("rejected12345");
+    expect(analysis.findings).toContainEqual(
+      expect.objectContaining({
+        category: "poor_return",
+        available: true,
+        metricValue: -0.1,
+      }),
+    );
+  });
+
+  it("prefers passed-trial analysis and only uses a failed fallback if it cannot resolve", () => {
+    const passedTrial = {
+      candidateId: "candidate-passed",
+      iteration: 1,
+      paramsHash: "passed123456",
+    } as never;
+    const rejectedTrial = {
+      candidateId: "candidate-rejected",
+      iteration: 2,
+      paramsHash: "rejected12345",
+    } as never;
+    const passedRef = {
+      candidateId: "candidate-passed",
+      iteration: 1,
+      paramsHash: "passed123456",
+      score: 0.8,
+      passed: true,
+    };
+    const rejectedRef = {
+      candidateId: "candidate-rejected",
+      iteration: 2,
+      paramsHash: "rejected12345",
+      score: 0.4,
+      passed: false,
+    };
+
+    expect(resolveWeaknessAnalysisTrial(
+      [rejectedTrial, passedTrial], passedRef, rejectedRef,
+    )).toBe(passedTrial);
+    expect(resolveWeaknessAnalysisTrial(
+      [rejectedTrial], { ...passedRef, candidateId: "missing" }, rejectedRef,
+    )).toBe(rejectedTrial);
+    expect(resolveWeaknessAnalysisTrial([], null, rejectedRef)).toBeNull();
+  });
+
+  it("applies observed rejection categories to next-space ranges without changing pass policy", () => {
+    const analysis = analyzeCandidateWeaknesses({
+      paramsHash: "rejected12345",
+      totalReturn: -0.1,
+      mdd: -0.18,
+      trades: 300,
+      winRate: 0.32,
+      profitFactor: 0.45,
+      feeCost: null,
+      slippageCost: null,
+      passed: false,
+      stressPassed: null,
+      jitterPassed: false,
+      score: 0.2,
+    });
+    const weaknessCategories = [
+      ...analysis.findings.filter((finding) => finding.available).map((finding) => finding.category),
+      ...analysis.adjustment.actions.map((action) => action.type),
+    ];
+    const { ranges, record } = applySearchSpaceMutation(
+      [{ key: "ema_fast", min: 10, max: 50, step: 1, valueType: "integer" }],
+      analysis.adjustment,
+      weaknessCategories,
+    );
+
+    expect(record.weaknessCategories).toContain("jitter_failed");
+    expect(ranges[0]?.max).toBeLessThan(50);
+    expect(analysis.findings.some((finding) => finding.category === "poor_return" && finding.available)).toBe(true);
+    expect(analysis.adjustment.actions.some((action) => action.type === "advance_family")).toBe(true);
+  });
+
+  it("uses the frozen jitter aggregate instead of requiring every sample to pass", () => {
+    const jitterIdentity = makePersistedJitterIdentity({
+      paramsHash: "a1b2c3d4e5f6",
+      sampleCount: 2,
+      minimumPassRate: 0.5,
+      maximumScoreDropRatio: 0.35,
+    });
+    const snap = snapshotFromTrial({
+      paramsHash: "a1b2c3d4e5f6",
+      passed: true,
+      score: 0.8,
+      jitterResults: [
+        { sampleIndex: 0, paramsHash: "jitter-sample-0", passed: false, score: 0.6 },
+        { sampleIndex: 1, paramsHash: "jitter-sample-1", passed: true, score: 0.8 },
+      ],
+      ...jitterIdentity,
+    });
+    expect(snap.jitterPassed).toBe(true);
+  });
+
+  it("does not treat a cost-stress row without an explicit pass as passed", () => {
+    const omitted = snapshotFromTrial({
+      paramsHash: "abc123abc123",
+      passed: true,
+      score: 1,
+      costStressResults: [{ scenario: { id: "stress_1_5x", requiredForPass: true }, ok: true }],
+    });
+    const contradicted = snapshotFromTrial({
+      paramsHash: "abc123abc123",
+      passed: true,
+      score: 1,
+      costStressResults: [{ passed: false, ok: true }],
+    });
+
+    expect(omitted.stressPassed).toBe(false);
+    expect(contradicted.stressPassed).toBe(false);
+  });
+
   it("marks unavailable metrics without fabricating values", () => {
     const snap = snapshotFromTrial({
       paramsHash: "abc123abc123",

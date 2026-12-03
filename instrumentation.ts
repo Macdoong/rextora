@@ -3,13 +3,47 @@
  * then restore an eligible Paper executor after process death.
  * Never auto-starts Live. Never touches SAFE strategy files.
  */
+import { EXECUTION_OWNERSHIP_STALE_MS } from "@/src/lib/rextora/strategySearch/executionOwnershipTiming";
+
+const STALE_OWNER_RECHECK_DELAY_MS = EXECUTION_OWNERSHIP_STALE_MS + 2_000;
+
+export function scheduleStaleSearchRecoveryRecheck(
+  recheck: () => void | Promise<void>,
+): void {
+  const timer = setTimeout(() => {
+    void Promise.resolve()
+      .then(recheck)
+      .catch((err: unknown) => {
+        console.warn(
+          "[rextora] stale search ownership recheck skipped",
+          err instanceof Error ? err.message : String(err),
+        );
+      });
+  }, STALE_OWNER_RECHECK_DELAY_MS);
+  timer.unref?.();
+}
 
 export async function register() {
   if (process.env.NEXT_RUNTIME === "edge") return;
+  // Unit tests must never schedule recovery against the default runtime store.
+  if (process.env.NODE_ENV === "test") return;
   if (
     process.env.NEXT_PHASE === "phase-production-build" ||
     process.env.npm_lifecycle_event === "build"
   ) {
+    return;
+  }
+  // A dedicated Backtest worker must not also recover Search jobs or Paper
+  // runtimes when it starts its private Next server instance.
+  if (process.env.REXTORA_BACKTEST_WORKER_ONLY === "1") {
+    if (process.env.NODE_ENV !== "production") return;
+    setTimeout(() => {
+      void import("@/src/lib/rextora/backtest/backtestExecutionJobWorker")
+        .then(({ startBacktestExecutionJobWorker }) => startBacktestExecutionJobWorker())
+        .catch((err: unknown) => {
+          console.warn("[rextora] Backtest worker startup skipped", err instanceof Error ? err.message : String(err));
+        });
+    }, 1_000).unref?.();
     return;
   }
   // next-dev + Turbopack cannot compile Settings/Agent routes while boot-time
@@ -38,6 +72,20 @@ export async function register() {
           err instanceof Error ? err.message : err,
         );
       }
+      // A process can die shortly before restart while its last persisted
+      // heartbeat is still fresh. The first boot sweep must not steal that
+      // lease, so schedule one bounded recheck after the lease is stale.
+      // The recheck may reconcile interruption only; it cannot auto-resume
+      // jobs or reset the configured per-boot resume budget.
+      scheduleStaleSearchRecoveryRecheck(async () => {
+        const { recoverOrphanSearchJobs } = await import(
+          "@/src/lib/rextora/strategySearch/orphanJobRecovery"
+        );
+        const result = recoverOrphanSearchJobs(undefined, { allowAutoResume: false });
+        if ((result.interrupted?.length ?? 0) > 0 || (result.errors?.length ?? 0) > 0) {
+          console.info("[rextora] stale search ownership recheck", result);
+        }
+      });
       try {
         const { recoverPaperRuntimeAfterBoot } = await import(
           "@/src/lib/rextora/paper/paperRuntimeRecovery"
@@ -48,6 +96,36 @@ export async function register() {
           "[PAPER RECOVERY] failed reason=" +
             (err instanceof Error ? err.message : String(err)),
         );
+      }
+      // Keep recovery in the web process only in the backwards-compatible
+      // inline mode. An external-worker deployment delegates both new work
+      // and restart recovery to its dedicated worker-only Next process.
+      if (process.env.REXTORA_BACKTEST_EXECUTION_MODE !== "external_worker") {
+        setTimeout(() => {
+          void (async () => {
+            try {
+              const { recoverBacktestExecutionJobsAtStartup } = await import(
+                "@/src/lib/rextora/backtest/backtestExecutionJobRecovery"
+              );
+              const result = await recoverBacktestExecutionJobsAtStartup();
+              if (result.resumed.length || result.failed.length || result.unreadableCount) {
+                console.info("[rextora] Backtest job recovery", {
+                  scanned: result.scanned,
+                  resumedCount: result.resumed.length,
+                  completedCount: result.completed.length,
+                  failedCount: result.failed.length,
+                  skippedCount: result.skipped.length,
+                  unreadableCount: result.unreadableCount,
+                });
+              }
+            } catch (err) {
+              console.warn(
+                "[rextora] Backtest job recovery skipped",
+                err instanceof Error ? err.message : String(err),
+              );
+            }
+          })();
+        }, 4_000);
       }
     })();
   }, 1500);

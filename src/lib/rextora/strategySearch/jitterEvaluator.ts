@@ -34,6 +34,12 @@ import type {
   StrategySearchScoreResult,
   StrategySearchScoreWeights,
 } from "./types";
+import {
+  deriveStrategySearchRankingValue,
+  isStrategySearchRankingObjective,
+  STRATEGY_SEARCH_RANKING_DEFINITIONS,
+  type StrategySearchRankingObjective,
+} from "./rankingObjective";
 
 export class StrategySearchJitterError extends Error {
   readonly code:
@@ -83,6 +89,7 @@ export interface EvaluateCandidateJitterInput {
   baseCostConfig: StrategySearchBacktestCostConfig;
   passPolicy: StrategySearchPassPolicy;
   scoreWeights: StrategySearchScoreWeights;
+  rankingObjective?: StrategySearchRankingObjective;
   config: StrategySearchJitterConfig;
   preloadedCandlesByKey?: Record<string, OhlcvCandle[]>;
   eventSequenceCostModel?: EventSequenceCostModel | null;
@@ -113,6 +120,26 @@ export function calculateScoreDropRatio(
     return sampleScore >= 0 ? 0 : 1;
   }
   return Math.max(0, (baseScore - sampleScore) / Math.abs(baseScore));
+}
+
+/** Relative deterioration for the selected raw ranking objective. */
+export function calculateObjectiveDropRatio(
+  objective: Exclude<StrategySearchRankingObjective, "balanced_composite">,
+  baseValue: number,
+  sampleValue: number,
+): number {
+  if (!Number.isFinite(baseValue) || !Number.isFinite(sampleValue)) {
+    throw new StrategySearchJitterError(
+      "JITTER_EVALUATION_FAILED",
+      "objective drop requires finite values",
+    );
+  }
+  const direction = STRATEGY_SEARCH_RANKING_DEFINITIONS[objective].direction;
+  const adverseDelta = direction === "maximize"
+    ? baseValue - sampleValue
+    : sampleValue - baseValue;
+  if (baseValue === 0) return adverseDelta > 0 ? 1 : 0;
+  return Math.max(0, adverseDelta / Math.abs(baseValue));
 }
 
 export function validateJitterConfig(config: StrategySearchJitterConfig): void {
@@ -271,10 +298,32 @@ export async function evaluateCandidateJitter(
   input: EvaluateCandidateJitterInput,
 ): Promise<StrategySearchJitterResult> {
   validateJitterConfig(input.config);
+  const rankingObjective = input.rankingObjective ?? "balanced_composite";
+  if (!isStrategySearchRankingObjective(rankingObjective)) {
+    throw new StrategySearchJitterError(
+      "INVALID_JITTER_CONFIG",
+      "rankingObjective is invalid",
+    );
+  }
 
   if (!input.config.enabled) {
-    return emptyDisabledResult(input.baseScore.finalScore);
+    return {
+      ...emptyDisabledResult(input.baseScore.finalScore),
+      ...(rankingObjective !== "balanced_composite" ? { rankingObjective } : {}),
+    };
   }
+
+  const baseObjectiveValue = rankingObjective === "balanced_composite"
+    ? null
+    : deriveStrategySearchRankingValue(
+        rankingObjective,
+        input.baseEvaluation.windows.map((window) => ({
+          requiredForPass: window.window.requiredForPass,
+          totalReturn: window.metrics.totalReturn,
+          mdd: window.metrics.mdd,
+          winRate: window.metrics.winRate,
+        })),
+      );
 
   const random = createSeededRandom(input.config.seed);
   const existingHashes = new Set<string>([input.parentCandidate.paramsHash]);
@@ -322,6 +371,25 @@ export async function evaluateCandidateJitter(
         input.baseScore.finalScore,
         score.finalScore,
       );
+      const objectiveValue = rankingObjective === "balanced_composite"
+        ? null
+        : deriveStrategySearchRankingValue(
+            rankingObjective,
+            evaluation.windows.map((window) => ({
+              requiredForPass: window.window.requiredForPass,
+              totalReturn: window.metrics.totalReturn,
+              mdd: window.metrics.mdd,
+              winRate: window.metrics.winRate,
+            })),
+          );
+      const objectiveDropRatio = rankingObjective === "balanced_composite" ||
+        baseObjectiveValue == null || objectiveValue == null
+        ? null
+        : calculateObjectiveDropRatio(
+            rankingObjective,
+            baseObjectiveValue,
+            objectiveValue,
+          );
       const required = evaluation.windows.filter((w) => w.window.requiredForPass);
       const meanTotalReturn =
         required.length === 0
@@ -340,6 +408,9 @@ export async function evaluateCandidateJitter(
         pass,
         score,
         scoreDropRatio,
+        ...(rankingObjective !== "balanced_composite"
+          ? { objectiveValue, objectiveDropRatio }
+          : {}),
         evaluationSummary: {
           windowCount: evaluation.windows.length,
           symbolCount: evaluation.symbols.length,
@@ -381,9 +452,28 @@ export async function evaluateCandidateJitter(
   const maximumObservedScoreDropRatio =
     drops.length === 0 ? null : Math.max(...drops);
 
-  const jitterPassed =
-    passRate >= input.config.minimumPassRate &&
-    (maximumObservedScoreDropRatio ?? 0) <= input.config.maximumScoreDropRatio;
+  const objectiveDrops = rankingObjective === "balanced_composite"
+    ? []
+    : samples.map((sample) => sample.objectiveDropRatio ?? null);
+  const completeObjectiveDrops = objectiveDrops.filter(
+    (drop): drop is number => drop != null,
+  );
+  const objectiveEvidenceComplete = objectiveDrops.length > 0 &&
+    completeObjectiveDrops.length === objectiveDrops.length;
+  const averageObjectiveDropRatio = objectiveEvidenceComplete
+    ? completeObjectiveDrops.reduce((sum, drop) => sum + drop, 0) /
+      completeObjectiveDrops.length
+    : null;
+  const maximumObservedObjectiveDropRatio = objectiveEvidenceComplete
+    ? Math.max(...completeObjectiveDrops)
+    : null;
+
+  const jitterPassed = rankingObjective === "balanced_composite"
+    ? passRate >= input.config.minimumPassRate &&
+      (maximumObservedScoreDropRatio ?? 0) <= input.config.maximumScoreDropRatio
+    : passRate >= input.config.minimumPassRate &&
+      maximumObservedObjectiveDropRatio != null &&
+      maximumObservedObjectiveDropRatio <= input.config.maximumScoreDropRatio;
 
   return {
     enabled: true,
@@ -397,6 +487,13 @@ export async function evaluateCandidateJitter(
     maximumScore,
     averageScoreDropRatio,
     maximumObservedScoreDropRatio,
+    ...(rankingObjective !== "balanced_composite"
+      ? {
+          rankingObjective,
+          averageObjectiveDropRatio,
+          maximumObservedObjectiveDropRatio,
+        }
+      : {}),
     baseScore: input.baseScore.finalScore,
     samples,
   };

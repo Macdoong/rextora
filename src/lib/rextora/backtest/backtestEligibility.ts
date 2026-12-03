@@ -377,6 +377,21 @@ export function eligibilityBlocksPaperLive(
   return !result.eligible;
 }
 
+/**
+ * Condition-builder Paper has a separate, owner-bound flat-cost snapshot and
+ * settlement contract. The Workbench may route to that server-validated path
+ * only when the generic eligibility result is blocked solely by the SAFE
+ * execution-price model requirement; this never affects Live eligibility.
+ */
+export function conditionBuilderPaperModelOnlyBlock(
+  strategyType: string | null | undefined,
+  result: BacktestEligibilityResult | null | undefined,
+): boolean {
+  if (strategyType !== "condition_builder" || !result || result.eligible) return false;
+  const blockers = result.reasons.filter((reason) => reason.code !== "robustness_missing");
+  return blockers.length === 1 && blockers[0]?.code === "legacy_slippage_model";
+}
+
 export function eligibilityInputFromReport(
   report: BacktestReport,
   status?: string | null,

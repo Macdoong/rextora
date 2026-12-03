@@ -1,6 +1,9 @@
 import { readRunnerPayloadFromCheckpoint } from "./jobCheckpoint";
 import type { StaleJobExecutionOwnershipRecovery } from "./jobExecutionOwnership";
-import { isJobExecutionOwnedOnDisk } from "./jobExecutionOwnership";
+import {
+  isJobExecutionOwnedOnDisk,
+  type JobExecutionOwnershipAuditRecord,
+} from "./jobExecutionOwnership";
 import { getJobExecutionProfile } from "./jobExecutionProfile";
 import {
   getSearchJob,
@@ -226,6 +229,72 @@ export function interruptRunningJobFromStaleOwnership(
     );
   }
   return { interrupted: true, interruptionStartedAtMs };
+}
+
+/**
+ * Replay the durable stale-owner boundary after a crash between job and plan
+ * writes. The ownership audit stores pre-transition clocks so a retry cannot
+ * mistake the interrupted-status write for active research time.
+ */
+export function reconcileStaleOwnershipInterruption(
+  audit: JobExecutionOwnershipAuditRecord,
+  options?: StrategySearchStoreOptions,
+): { repaired: boolean; interruptionStartedAtMs: number | null } {
+  if (audit.event !== "recovered_stale") {
+    return { repaired: false, interruptionStartedAtMs: null };
+  }
+  const job = getSearchJob(audit.jobId, options);
+  if (
+    !job ||
+    (job.status !== "running" && job.status !== "interrupted") ||
+    isJobExecutionOwnedOnDisk(audit.jobId, options)
+  ) {
+    return { repaired: false, interruptionStartedAtMs: null };
+  }
+  const plan = getSearchPlan(audit.jobId, options);
+  if (!plan) return { repaired: false, interruptionStartedAtMs: null };
+  if (job.status === "interrupted" && plan.interruptedAtMs != null) {
+    return { repaired: false, interruptionStartedAtMs: null };
+  }
+  if (job.status === "running" && plan.interruptedAtMs == null) {
+    // The event may be historical: a successful resume closes the interval and
+    // leaves the latest ownership audit at `recovered_stale` until new work
+    // acquires/releases ownership. Never interrupt that resumed execution.
+    return { repaired: false, interruptionStartedAtMs: null };
+  }
+  if (job.status === "running" && plan.interruptedAtMs != null) {
+    transitionJobToInterrupted(audit.jobId, options);
+    return {
+      repaired: true,
+      interruptionStartedAtMs: plan.interruptedAtMs,
+    };
+  }
+  if (!audit.heartbeatAt || !audit.jobUpdatedAt || !audit.checkpointUpdatedAt) {
+    return { repaired: false, interruptionStartedAtMs: null };
+  }
+  const recoveredAtMs = finiteTimestamp(audit.at);
+  if (recoveredAtMs == null) {
+    return { repaired: false, interruptionStartedAtMs: null };
+  }
+  const durableClocks = [
+    finiteTimestamp(audit.heartbeatAt),
+    finiteTimestamp(audit.jobUpdatedAt),
+    finiteTimestamp(audit.checkpointUpdatedAt),
+  ].filter(
+    (value): value is number => value != null && value <= recoveredAtMs,
+  );
+  if (durableClocks.length === 0) {
+    return { repaired: false, interruptionStartedAtMs: null };
+  }
+  const interruptionStartedAtMs = Math.max(...durableClocks);
+  if (plan.interruptedAtMs == null) {
+    saveSearchPlan(
+      audit.jobId,
+      markPlanInterrupted(plan, interruptionStartedAtMs, recoveredAtMs),
+      options,
+    );
+  }
+  return { repaired: true, interruptionStartedAtMs };
 }
 
 export function inspectInterruptedRecovery(

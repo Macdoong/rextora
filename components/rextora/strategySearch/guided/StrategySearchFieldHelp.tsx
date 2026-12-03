@@ -28,6 +28,7 @@ export function StrategySearchFieldHelp(props: {
     null;
 
   const [open, setOpen] = useState(false);
+  const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(null);
   const [popoverStyle, setPopoverStyle] = useState<CSSProperties>({});
   const [placement, setPlacement] = useState<FieldHelpPopoverPlacement>("right");
   const [caretStyle, setCaretStyle] = useState<CSSProperties>({});
@@ -65,12 +66,8 @@ export function StrategySearchFieldHelp(props: {
     });
   };
 
-  const portalTarget =
-    open && typeof document !== "undefined"
-      ? (rootRef.current?.closest<HTMLElement>(".v3-strategy-search") ??
-        document.body)
-      : null;
-  const portalUsesBodyHost = portalTarget === document.body;
+  const portalUsesBodyHost =
+    typeof document !== "undefined" && portalTarget === document.body;
 
   useLayoutEffect(() => {
     if (!open || !portalTarget) return;
@@ -147,7 +144,18 @@ export function StrategySearchFieldHelp(props: {
         aria-expanded={open}
         aria-controls={id}
         data-testid={`ss-field-help-${props.fieldId}`}
-        onClick={() => setOpen((value) => !value)}
+        onClick={() => {
+          if (open) {
+            setOpen(false);
+            return;
+          }
+          if (typeof document === "undefined") return;
+          const host =
+            rootRef.current?.closest<HTMLElement>(".v3-strategy-search") ??
+            document.body;
+          setPortalTarget(host);
+          setOpen(true);
+        }}
       >
         <span aria-hidden="true">?</span>
       </button>

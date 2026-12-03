@@ -9,6 +9,7 @@ import type {
   ToolPlanItem,
   ToolPlanOnFailure,
   ToolPlanStepStatus,
+  ResearchHypothesis,
 } from "./reasoningTypes";
 
 const RISK_LEVELS = new Set<ReasoningRiskLevel>([
@@ -47,6 +48,140 @@ function asStringArray(v: unknown): string[] {
 function asRecord(v: unknown): Record<string, unknown> {
   if (!v || typeof v !== "object" || Array.isArray(v)) return {};
   return v as Record<string, unknown>;
+}
+
+export type ReasoningSchemaIssueCode =
+  | "root_not_object"
+  | "missing_goal"
+  | "missing_decision"
+  | "missing_decision_reason"
+  | "missing_recommended_action"
+  | "invalid_risk_level"
+  | "research_hypotheses_not_array"
+  | "research_hypotheses_over_limit"
+  | "research_hypothesis_not_object"
+  | "research_hypothesis_fields_invalid"
+  | "tool_plan_item_invalid"
+  | "other_schema_issue";
+
+const REASONING_SCHEMA_ISSUE_CODES = new Set<ReasoningSchemaIssueCode>([
+  "root_not_object",
+  "missing_goal",
+  "missing_decision",
+  "missing_decision_reason",
+  "missing_recommended_action",
+  "invalid_risk_level",
+  "research_hypotheses_not_array",
+  "research_hypotheses_over_limit",
+  "research_hypothesis_not_object",
+  "research_hypothesis_fields_invalid",
+  "tool_plan_item_invalid",
+  "other_schema_issue",
+]);
+
+/** Reduce parser diagnostics to a small fixed vocabulary; never persist provider text. */
+export function safeReasoningSchemaIssueCodes(
+  issues: readonly unknown[],
+): ReasoningSchemaIssueCode[] {
+  const codes = new Set<ReasoningSchemaIssueCode>();
+  for (const issue of issues.slice(0, 16)) {
+    const text = typeof issue === "string" ? issue : "";
+    const code: ReasoningSchemaIssueCode = text === "JSON 루트가 객체가 아닙니다."
+      ? "root_not_object"
+      : text === "goal 필수"
+        ? "missing_goal"
+        : text === "decision 필수"
+          ? "missing_decision"
+          : text === "decisionReason 필수"
+            ? "missing_decision_reason"
+            : text === "recommendedAction 필수"
+              ? "missing_recommended_action"
+              : text === "riskLevel 값이 유효하지 않음"
+                ? "invalid_risk_level"
+                : text === "researchHypotheses must be an array"
+                  ? "research_hypotheses_not_array"
+                  : text === "too_many_research_hypotheses"
+                    ? "research_hypotheses_over_limit"
+                    : /^researchHypotheses\[\d+\] must be an object$/.test(text)
+                      ? "research_hypothesis_not_object"
+                      : /^invalid_research_hypothesis:\d+$/.test(text)
+                        ? "research_hypothesis_fields_invalid"
+                        : /^toolPlan\[\d+\] 파싱 실패$/.test(text)
+                          ? "tool_plan_item_invalid"
+                          : "other_schema_issue";
+    if (REASONING_SCHEMA_ISSUE_CODES.has(code)) codes.add(code);
+    if (codes.size >= 8) break;
+  }
+  return [...codes];
+}
+
+export function isReasoningSchemaIssueCode(value: unknown): value is ReasoningSchemaIssueCode {
+  return typeof value === "string" && REASONING_SCHEMA_ISSUE_CODES.has(value as ReasoningSchemaIssueCode);
+}
+
+function parseResearchHypotheses(raw: unknown, issues: string[]): ResearchHypothesis[] {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw)) {
+    issues.push("researchHypotheses must be an array");
+    return [];
+  }
+  if (raw.length > 3) issues.push("too_many_research_hypotheses");
+  const parsed: ResearchHypothesis[] = [];
+  for (const [index, item] of raw.slice(0, 3).entries()) {
+    const value = asRecord(item);
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      issues.push(`researchHypotheses[${index}] must be an object`);
+      continue;
+    }
+    const rawFields = [
+      ["titleKo", 100],
+      ["hypothesisKo", 500],
+      ["rationaleKo", 400],
+      ["testablePredictionKo", 400],
+      ["falsificationCriteriaKo", 400],
+    ] as const;
+    const hasInvalidField = rawFields.some(([key, maxLength]) =>
+      typeof value[key] !== "string" ||
+      !(value[key] as string).trim() ||
+      (value[key] as string).trim().length > maxLength,
+    );
+    const assumptionsRaw = value.assumptionsKo;
+    const invalidAssumptions = assumptionsRaw !== undefined && (
+      !Array.isArray(assumptionsRaw) ||
+      assumptionsRaw.length > 3 ||
+      assumptionsRaw.some((item) =>
+        typeof item !== "string" || !item.trim() || item.trim().length > 240,
+      )
+    );
+    const patternSpaceRaw = value.patternSpaceId;
+    const invalidPatternSpace = patternSpaceRaw !== undefined && (
+      typeof patternSpaceRaw !== "string" ||
+      !patternSpaceRaw.trim() ||
+      patternSpaceRaw.trim().length > 80
+    );
+    if (hasInvalidField || invalidAssumptions || invalidPatternSpace) {
+      issues.push(`invalid_research_hypothesis:${index}`);
+      continue;
+    }
+    const titleKo = asString(value.titleKo);
+    const hypothesisKo = asString(value.hypothesisKo);
+    const rationaleKo = asString(value.rationaleKo);
+    const testablePredictionKo = asString(value.testablePredictionKo);
+    const falsificationCriteriaKo = asString(value.falsificationCriteriaKo);
+    parsed.push({
+      titleKo,
+      hypothesisKo,
+      rationaleKo,
+      testablePredictionKo,
+      falsificationCriteriaKo,
+      assumptionsKo: asStringArray(assumptionsRaw),
+      ...(typeof patternSpaceRaw === "string"
+        ? { patternSpaceId: asString(patternSpaceRaw) }
+        : {}),
+      status: "untested",
+    });
+  }
+  return parsed;
 }
 
 function parseToolPlanItem(raw: unknown, index: number): ToolPlanItem | null {
@@ -153,6 +288,7 @@ export function parseReasoningJson(
     decisionReason,
     recommendedAction,
     toolPlan,
+    researchHypotheses: parseResearchHypotheses(obj.researchHypotheses, issues),
     requiresApproval: Boolean(obj.requiresApproval),
     riskLevel,
     blockedReason: asString(obj.blockedReason) || null,

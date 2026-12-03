@@ -86,7 +86,6 @@ export function StrategySearchGuidedSetup(props: {
                 </span>
               ) : null}
               <h2
-                ref={guided.headingRef}
                 tabIndex={-1}
                 className="ss-guided-setup__heading"
                 id={`ss-guided-heading-${guided.currentStepId}`}

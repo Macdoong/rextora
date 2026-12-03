@@ -135,6 +135,56 @@ describe("pattern Search spaces catalog", () => {
 });
 
 describe("FVG Search → event-sequence evaluation", () => {
+  it("keeps full-fill invalidation distinct from close-through in the Search event sequence", () => {
+    const candles = buildFvgLongCandles();
+    candles[28] = { ...candles[28]!, low: 100.2, close: 102.5 };
+
+    const run = (fullFillInvalidates: boolean, invalidateOnCloseThrough: boolean) => {
+      const params = {
+        ...FVG_BASE_PARAMS,
+        penetrationPct: 0.4,
+        fullFillInvalidates,
+        invalidateOnCloseThrough,
+      };
+      const eventSequence = buildFvgSequence(params);
+      return runEventSequenceBacktest({
+        def: defaultDefinition({
+          strategyId: `fvg_full_fill_${fullFillInvalidates}`,
+          strategyName: "FVG full-fill semantics",
+          strategyType: "condition_builder",
+          timeframe: "15m",
+          eventSequence,
+          risk: {
+            stopLossAtrMult: params.stopAtrMult,
+            takeProfitAtrMult: params.tpAtrMult,
+            useTrailing: false,
+            trailAtrMult: 1,
+            maxHoldBars: params.maxHoldBars,
+            oppositeSignalExit: false,
+            structureInvalidationExit: false,
+            partialExitEnabled: false,
+          },
+          execution: {
+            costGuardEnabled: false,
+            costGuardK: 3,
+            cooldownBars: 0,
+            longEnabled: true,
+            shortEnabled: false,
+          },
+        }),
+        symbol: "BTCUSDT",
+        candles,
+        balance: 10_000,
+        feeRate: 0.0004,
+        slippageRate: 0.0002,
+      });
+    };
+
+    expect(run(false, false).trades.length).toBeGreaterThan(0);
+    expect(run(true, false).trades).toHaveLength(0);
+    expect(run(false, true).trades.length).toBeGreaterThan(0);
+  });
+
   it("evaluates FVG candidate via adapter and persists zone geometry on trades", async () => {
     const candles = buildFvgLongCandles();
     const params = { ...FVG_BASE_PARAMS, penetrationPct: 0.4 };

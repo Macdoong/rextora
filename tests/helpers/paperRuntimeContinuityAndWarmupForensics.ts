@@ -17,6 +17,7 @@ import {
 } from "../../src/lib/rextora/paper/paperEventSequenceLifecycle";
 import {
   activatePaperSession,
+  getExecutablePaperSession,
   getPaperSession,
   preparePaperSession,
   type PaperSession,
@@ -220,6 +221,30 @@ export function openCanonical(overrides?: {
   position: Position;
 } {
   const def = patternDefinition();
+  let session = getExecutablePaperSession();
+  if (!session) {
+    const strategy = overrides?.strategyId
+      ? null
+      : createStrategy({
+          name: "A8.3.4 isolated lifecycle fixture",
+          description: "isolated Event-Sequence Paper lifecycle test fixture",
+          strategyType: "condition_builder",
+          definition: def,
+          sourceParamsHash: "a834-lifecycle-fixture",
+        });
+    const strategyId = overrides?.strategyId ?? strategy?.id;
+    if (!strategyId) {
+      throw new Error("Event-Sequence fixture strategy is unavailable");
+    }
+    const prepared = preparePaperSession({
+      strategyId,
+      requireApproval: false,
+    });
+    session = activatePaperSession(prepared.id);
+  }
+  if (overrides?.strategyId && overrides.strategyId !== session.strategyId) {
+    throw new Error("Event-Sequence fixture strategy does not own the active Paper session");
+  }
   const candles = entryWindow();
   const costModel =
     overrides?.costModel ?? EVENT_SEQUENCE_COST_MODEL_EXECUTION_PRICE_V1;
@@ -237,9 +262,9 @@ export function openCanonical(overrides?: {
   });
   const position = openEventSequencePaperPosition({
     symbol: "BTCUSDT",
-    strategyId: overrides?.strategyId ?? "custom_a834",
-    paperSessionId: "paper_test_a834",
-    paperStrategyId: overrides?.strategyId ?? "custom_a834",
+    strategyId: session.strategyId,
+    paperSessionId: session.id,
+    paperStrategyId: session.strategyId,
     strategyName: "A8.3.4",
     paramsHash: "diag_a834",
     def,

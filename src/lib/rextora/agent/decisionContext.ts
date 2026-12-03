@@ -85,6 +85,16 @@ export function buildDecisionContext(
     case "compare_strategies":
       return buildCompareDecision(facts);
     case "paper_status":
+      if (
+        facts.some(
+          (fact) =>
+            fact.labelKo === "Paper 실행 방식" ||
+            fact.labelKo === "Paper 성과 증거",
+        )
+      ) {
+        return buildPaperMonitoringDecision(facts);
+      }
+      return buildPaperDecision(facts);
     case "paper_start_request":
     case "prepare_paper_plan":
       return buildPaperDecision(facts);
@@ -151,6 +161,22 @@ function buildRecommendDecision(
     null;
   const activePaper = fv(facts, "활성 Paper 세션");
   const unreviewed = fv(facts, "미검토 후보") ?? fv(facts, "통과 후보");
+
+  if (mode === "UNAVAILABLE") {
+    const message = "저장된 연구 근거를 읽을 수 없어 현재 상태와 다음 단계를 판단할 수 없습니다.";
+    return {
+      intentType,
+      situationKo: "저장 근거 확인 필요",
+      meaningKo: message,
+      whyMattersKo: "읽을 수 없는 데이터를 빈 상태로 간주하면 잘못된 연구 안내가 될 수 있습니다.",
+      recommendedActionKo: "저장 근거를 확인한 뒤 다시 시도하세요.",
+      whyBetterThanAlternativesKo: "확인되지 않은 상태에서 데모, 새 탐색 또는 Paper 준비를 권하지 않습니다.",
+      uncertaintyKo: message,
+      conclusionKo: message,
+      explanationKo: message,
+      evidenceKeys: facts.map((fact) => fact.labelKo),
+    };
+  }
 
   const completedNum = Number.parseInt((completed ?? "0").replace(/[^\d]/g, ""), 10) || 0;
   const runningNum = Number.parseInt((running ?? "0").replace(/[^\d]/g, ""), 10) || 0;
@@ -331,6 +357,25 @@ function buildCancelDecision(
 }
 
 function buildCompareDecision(facts: FactItem[]): DecisionContext {
+  const candidateScope = fv(facts, "비교 범위");
+  const candidateOutcome = fv(facts, "탐색 내 비교 결과");
+  if (candidateScope && candidateOutcome) {
+    return {
+      intentType: "compare_strategies",
+      situationKo: "저장된 탐색 내 후보 비교",
+      meaningKo: candidateOutcome,
+      whyMattersKo: "완료된 동일 탐색의 저장 평가 근거만 사용하며 독립 검증·추천과 구분합니다.",
+      recommendedActionKo: "비교 근거를 검토하고 필요하면 독립 검증을 별도로 요청하세요.",
+      whyBetterThanAlternativesKo: "비교 결과만으로 승자나 추천을 만들지 않습니다.",
+      uncertaintyKo: null,
+      conclusionKo: `저장된 탐색 내 후보 비교 결과입니다. ${candidateOutcome}`,
+      explanationKo: candidateScope,
+      evidenceKeys: facts
+        .filter((fact) => fact.labelKo === "비교 범위" || fact.labelKo === "탐색 내 비교 결과" || /^후보 \d+ · /.test(fact.labelKo))
+        .map((fact) => fact.labelKo),
+    };
+  }
+
   const can = fv(facts, "비교 가능");
   const a = fv(facts, "비교 심볼 A");
   const b = fv(facts, "비교 심볼 B");
@@ -422,23 +467,101 @@ function buildPaperDecision(facts: FactItem[]): DecisionContext {
   };
 }
 
+function buildPaperMonitoringDecision(facts: FactItem[]): DecisionContext {
+  const status = fv(facts, "Paper 세션 상태");
+  const execution = fv(facts, "Paper 실행 방식");
+  const metrics = [
+    ["Paper 실현 손익", "실현 손익"],
+    ["Paper 미실현 손익", "미실현 손익"],
+    ["Paper 보유 포지션 수", "보유 포지션"],
+    ["Paper 완료 거래 수", "완료 거래"],
+    ["Paper 신호 수", "신호"],
+    ["Paper 실현 최대 낙폭", "실현 최대 낙폭"],
+    ["Paper 낙폭 비교", "Backtest 대비 낙폭"],
+  ].flatMap(([label, customerLabel]) => {
+    const value = fv(facts, label);
+    return value ? [`${customerLabel} ${value}`] : [];
+  });
+  const unavailableState =
+    !status ||
+    status === "현재 확인 가능한 활성 세션이 없습니다." ||
+    status === "선택한 Paper 세션을 확인할 수 없습니다." ||
+    status === "저장된 Paper 상태를 확인할 수 없습니다.";
+  const conclusionKo = unavailableState
+    ? status ?? "저장된 모의매매 상태를 확인할 수 없습니다."
+    : `저장된 모의매매 세션은 ${status} 상태입니다.`;
+  const details = [...metrics, execution].filter((value): value is string => Boolean(value));
+  const heartbeat = fv(facts, "Paper 실행 확인 상태");
+  if (heartbeat) details.push(heartbeat);
+  const evidenceNote = fv(facts, "Paper 성과 증거");
+  if (evidenceNote) details.push(evidenceNote);
+  details.push("이 요약은 저장된 기록 범위에 한정되며, 미래 성과나 미기록 거래를 추정하지 않습니다.");
+  const riskHalted = status === "리스크로 정지";
+  const heartbeatNeedsReview = heartbeat != null &&
+    !heartbeat.startsWith("최근 확인됨");
+  const drawdownNeedsReview = fv(facts, "Paper 낙폭 비교")?.includes("검토 신호") ?? false;
+  return {
+    intentType: "paper_status",
+    situationKo: "저장된 모의매매 상태 확인",
+    meaningKo: details.join(" · "),
+    whyMattersKo: "Paper 상태와 성과는 소유자에게 허용된 저장 세션 기록으로만 확인합니다.",
+    recommendedActionKo: riskHalted
+      ? "모의매매 화면에서 저장된 위험 기록과 중단 사유를 확인하세요. 위험 중단 상태는 자동 재개되지 않습니다."
+      : heartbeatNeedsReview
+        ? "모의매매 화면에서 마지막 실행 확인 시각과 세션 기록을 확인하세요. AI는 세션을 자동 재개하지 않았습니다."
+        : drawdownNeedsReview
+          ? "모의매매 화면에서 완료 거래와 연결 Backtest 범위를 검토하세요. 후속 탐색안은 별도 승인 전까지 생성·실행되지 않습니다."
+        : "모의매매 화면에서 저장된 상태와 세부 기록을 확인하세요.",
+    whyBetterThanAlternativesKo: "세션 기록에 없는 손익이나 위험 지표를 추정하지 않습니다.",
+    uncertaintyKo: details.length === 1 ? "저장된 성과 지표 없음" : null,
+    conclusionKo,
+    explanationKo: details.join(" · "),
+    evidenceKeys: facts.map((fact) => fact.labelKo),
+  };
+}
+
 function buildSearchPlanDecision(facts: FactItem[]): DecisionContext {
   const symbol = fv(facts, "초안 심볼") ?? "BTCUSDT";
+  const marketScope = fv(facts, "초안 조사 시장") ?? symbol;
   const tf = fv(facts, "초안 타임프레임") ?? "15m";
-  const patterns = fv(facts, "초안 패턴") ?? "Order Block + FVG";
+  const patterns = fv(facts, "초안 탐색 공간") ?? fv(facts, "초안 패턴") ?? "Order Block + FVG";
   const why = fv(facts, "초안 사유") ?? "지원되는 기본 탐색 스키마입니다.";
+  const costReview = fv(facts, "비용 가정 검토");
+  const periodReview = fv(facts, "기간 가정 검토");
+  if (costReview || periodReview) {
+    const reviews = [costReview, periodReview].filter((value): value is string => Boolean(value));
+    const costSummary = fv(facts, "초안 비용 가정");
+    const periodSummary = fv(facts, "초안 분석 기간");
+    const reviewLabels = [
+      ...(costReview ? ["비용 가정 검토"] : []),
+      ...(periodReview ? ["기간 가정 검토"] : []),
+      "초안 검증",
+    ];
+    return {
+      intentType: "prepare_search_plan",
+      situationKo: costReview && periodReview ? "비용 가정과 분석 기간 확인 필요" : costReview ? "거래 비용 가정 확인 필요" : "분석 기간 확인 필요",
+      meaningKo: reviews.join(" "),
+      whyMattersKo: [costSummary, periodSummary, why].filter(Boolean).join(" · "),
+      recommendedActionKo: "탐색 화면에서 미확정 비용 값·적용 여부와 분석 시작일·종료일을 직접 확인하세요. 확인 전에는 대화형 탐색을 승인할 수 없습니다.",
+      whyBetterThanAlternativesKo: "명시된 조건을 임의의 기본 비용이나 기간으로 바꾸어 연구 범위를 왜곡하지 않습니다.",
+      uncertaintyKo: reviews.join(" "),
+      conclusionKo: "요청한 비용 또는 분석 기간을 확정하지 못해 실행 가능한 계획을 만들지 않았습니다.",
+      explanationKo: `${reviews.join(" ")} ${costSummary ? `비용 가정은 ${costSummary}에서` : ""} ${periodSummary ? `분석 기간은 ${periodSummary}에서` : ""} 확인해 주세요. 미확정 조건이 남아 있는 동안 Search 생성·시작 단계는 포함되지 않습니다.`,
+      evidenceKeys: ["사용자 연구 목표", ...reviewLabels],
+    };
+  }
   return {
     intentType: "prepare_search_plan",
     situationKo: "탐색 계획 초안",
-    meaningKo: `${symbol} ${tf} 탐색 계획을 준비할 수 있습니다.`,
+    meaningKo: `${marketScope} ${tf} 탐색 계획을 준비할 수 있습니다.`,
     whyMattersKo: why,
     recommendedActionKo: "탐색 계획 검토",
     whyBetterThanAlternativesKo:
       "즉시 실행보다 검증된 스키마로 계획을 먼저 확인하는 편이 안전합니다.",
     uncertaintyKo: fv(facts, "데이터 공백") ?? null,
-    conclusionKo: `${symbol} ${tf} · ${patterns} 설정으로 탐색 계획을 준비하는 것을 권장합니다.`,
+    conclusionKo: `${marketScope} ${tf} · ${patterns} 설정으로 탐색 계획을 준비하는 것을 권장합니다.`,
     explanationKo: why,
-    evidenceKeys: ["초안 심볼", "초안 타임프레임", "초안 패턴", "초안 사유"],
+    evidenceKeys: ["초안 심볼", "초안 조사 시장", "초안 타임프레임", "초안 탐색 공간", "초안 사유"],
   };
 }
 

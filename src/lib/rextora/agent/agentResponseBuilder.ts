@@ -44,6 +44,7 @@ import {
 } from "./conversationState";
 import type { AgentGoal } from "./goalDetector";
 import { buildMissionTimeline } from "./missionTimeline";
+import type { AgentResearchReportCustomerView } from "./v2/research/researchReport";
 
 function factValue(facts: FactItem[], label: string): string | undefined {
   return facts.find((f) => f.labelKo === label)?.value;
@@ -104,21 +105,21 @@ function buildSearchStatusInterpretation(facts: FactItem[]): string {
 
 function buildExplainStrategyInterpretation(facts: FactItem[]): string {
   const total = factValue(facts, "등록된 전략 수");
-  const liveReady = factValue(facts, "실전 가능 후보");
+  const liveCandidates = factValue(facts, "실전 후보 등록 수");
   const matched = factValue(facts, "매칭된 전략");
   const matchedStatus = factValue(facts, "전략 상태");
-  const paperNames = factValue(facts, "모의매매 전략 이름");
-  const paperCount = factValue(facts, "모의매매 가능 전략");
+  const paperNames = factValue(facts, "Paper 적용 대상으로 등록된 전략");
+  const paperCount = factValue(facts, "Paper 적용 대상 등록 수");
 
   if (matched) {
     return `"${matched}" 전략이 확인되었습니다. 현재 상태는 "${matchedStatus}"입니다. 백테스트 페이지에서 이 전략의 상세 성과를 확인하실 수 있습니다.`;
   }
 
   if (paperNames) {
-    return `모의매매 가능 전략은 ${paperCount ?? "확인된"}입니다: ${paperNames}. Paper 화면에서 승인 후 시작할 수 있습니다.`;
+    return `Paper 적용 대상으로 등록된 전략은 ${paperCount ?? "확인된"}개입니다: ${paperNames}. 등록 상태만으로 실행 가능성, 승인 또는 활성 상태는 보장되지 않습니다. Paper 화면에서 실행 게이트와 연결된 백테스트를 확인한 뒤 별도로 승인하세요.`;
   }
 
-  return `총 ${total ?? "알 수 없음"} 개의 전략이 등록되어 있으며, ${liveReady ?? "0"}개가 실전 가능 후보로 분류되어 있습니다.`;
+  return `총 ${total ?? "알 수 없음"}개의 전략이 등록되어 있으며, ${liveCandidates ?? "0"}개가 실전 검토 후보로 등록되어 있습니다. 후보 등록은 Live 게이트 통과, 승인 또는 실전 실행을 뜻하지 않습니다.`;
 }
 
 function buildBacktestSummaryInterpretation(facts: FactItem[]): string {
@@ -310,6 +311,47 @@ function buildPaperStartInterpretation(facts: FactItem[]): string {
   return result;
 }
 
+function buildPaperStatusInterpretation(facts: FactItem[]): string {
+  const status = factValue(facts, "Paper 세션 상태");
+  if (!status || status === "현재 확인 가능한 활성 세션이 없습니다.") {
+    return "현재 확인 가능한 활성 모의매매 세션이 없습니다. 저장된 완료 세션을 확인하려면 해당 세션을 선택해 주세요.";
+  }
+  if (status === "선택한 Paper 세션을 확인할 수 없습니다.") {
+    return "선택한 모의매매 세션을 확인할 수 없습니다. 세션 접근 권한이나 저장 상태를 확인해 주세요.";
+  }
+
+  const parts = [`저장된 모의매매 세션은 ${status} 상태입니다.`];
+  const fields = [
+    ["Paper 실현 손익", "실현 손익"],
+    ["Paper 미실현 손익", "미실현 손익"],
+    ["Paper 보유 포지션 수", "보유 포지션"],
+    ["Paper 완료 거래 수", "완료 거래"],
+    ["Paper 신호 수", "신호"],
+    ["Paper 실현 최대 낙폭", "실현 최대 낙폭"],
+  ] as const;
+  const metrics = fields.flatMap(([key, label]) => {
+    const value = factValue(facts, key);
+    return value ? [`${label} ${value}`] : [];
+  });
+  if (metrics.length) parts.push(metrics.join(" · "));
+
+  const execution = factValue(facts, "Paper 실행 방식");
+  if (execution) parts.push(execution);
+  const drawdownComparison = factValue(facts, "Paper 낙폭 비교");
+  if (drawdownComparison) parts.push(drawdownComparison);
+  const heartbeat = factValue(facts, "Paper 실행 확인 상태");
+  if (heartbeat) parts.push(heartbeat);
+  if (status === "리스크로 정지") {
+    parts.push("위험 제한으로 중단된 세션은 자동 재개되지 않습니다. 모의매매 화면에서 저장된 상태와 기록을 확인하세요.");
+  }
+  const updatedAt = factValue(facts, "Paper 기록 갱신");
+  if (updatedAt) parts.push(`저장 기록 갱신 시각 ${updatedAt}`);
+  const heartbeatAt = factValue(facts, "Paper 마지막 heartbeat");
+  if (heartbeatAt) parts.push(`마지막 실행 확인 시각 ${heartbeatAt}`);
+  parts.push("이 요약은 저장된 기록 범위에 한정되며 미래 수익이나 미기록 거래를 추정하지 않습니다.");
+  return parts.join(" ");
+}
+
 function buildSearchFailureInterpretation(facts: FactItem[]): string {
   const status = factValue(facts, "작업 상태");
   const message = factValue(facts, "실패 메시지");
@@ -417,7 +459,17 @@ function buildPrepareSearchPlanInterpretation(facts: FactItem[]): string {
   return buildDecisionContext("prepare_search_plan", facts).explanationKo;
 }
 
-function followUpsForIntent(intentType: string): string[] {
+export function followUpsForIntent(
+  intentType: string,
+  eligibleResearchCandidateCount?: number,
+): string[] {
+  if (intentType === "research_analysis" && eligibleResearchCandidateCount === 0) {
+    return [
+      "통과 후보가 없는 이유를 설명해줘",
+      "필수 검증 근거 목록을 보여줘",
+      "현재 조건을 유지한 후속 탐색 계획을 준비해줘",
+    ];
+  }
   switch (intentType) {
     case "first_run_help":
     case "recommend_next":
@@ -465,7 +517,7 @@ export function buildRecommendedActionKo(
     case "paper_start_request":
       return "모의매매 화면을 열고 승인 후 시작하세요.";
     case "paper_status":
-      return "모의매매 화면에서 저장된 상태를 확인하세요.";
+      return buildDecisionContext("paper_status", facts).recommendedActionKo;
     case "search_failure_explanation":
       return "전략 탐색 페이지에서 실패 작업을 확인하세요.";
     case "compare_strategies": {
@@ -729,6 +781,7 @@ export function buildLocalInterpretation(
     case "market_status":
       return buildMarketStatusInterpretation();
     case "paper_status":
+      return buildPaperStatusInterpretation(facts);
     case "paper_start_request":
       return buildPaperStartInterpretation(facts);
     case "search_failure_explanation":
@@ -807,6 +860,7 @@ export function buildAgentResponse(
     explicitProposedAction?: ProposedAction | null;
     explicitPlan?: AgentPlanDraft | null;
     workspace?: ResearchWorkspaceSummary | null;
+    researchReport?: AgentResearchReportCustomerView | null;
     safetyBlocked?: boolean;
     safetyReasonKo?: string;
     goal?: AgentGoal | null;
@@ -868,6 +922,7 @@ export function buildAgentResponse(
     "search_status",
     "workspace_status",
     "search_pause_request",
+    "search_cancel_request",
     "search_resume_request",
     "paper_start_request",
     "paper_pause_request",
@@ -1007,12 +1062,16 @@ export function buildAgentResponse(
     lifecycleStage,
     pinnedObjectiveKo,
     workspace: options?.workspace ?? null,
+    researchReport: options?.researchReport ?? null,
     entityMemory,
     scope,
     safetyBlocked: options?.safetyBlocked === true,
     safetyReasonKo: options?.safetyReasonKo,
     respondedAt: new Date().toISOString(),
-    followUpSuggestions: followUpsForIntent(intent.type),
+    followUpSuggestions: followUpsForIntent(
+      intent.type,
+      options?.researchReport?.candidateReviewPolicy?.eligibleCandidateCount,
+    ),
     conversationState,
     goal,
     missionTimeline,

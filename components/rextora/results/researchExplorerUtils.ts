@@ -66,6 +66,29 @@ export function matchesExplorerSearch(
   );
 }
 
+/**
+ * True final pick or final-eligibility flag.
+ * `recommendable` is a broad review gate and is not this shortlist.
+ */
+export function isDecisionCandidate(card: ResearchResultCardView): boolean {
+  return card.finalRecommendable === true || card.roles.includes("최종 추천");
+}
+
+/**
+ * Default comparison set from existing rank data.
+ * Persisted Top 10 when present; otherwise final-recommendation cards only.
+ */
+export function decisionShortlist(input: {
+  top10?: readonly ResearchResultCardView[] | null;
+  representatives: readonly ResearchResultCardView[];
+}): ResearchResultCardView[] {
+  const ranked = (input.top10 ?? []).filter(
+    (card): card is ResearchResultCardView => card != null,
+  );
+  if (ranked.length > 0) return [...ranked];
+  return input.representatives.filter(isDecisionCandidate);
+}
+
 export function matchesExplorerFilter(
   card: ResearchResultCardView,
   filter: ExplorerFilterId,

@@ -4,6 +4,8 @@ This document defines the confirmed current state, preserved modules, future rev
 
 **Project path:** `D:\Rextora`
 
+> **Historical snapshot — not authoritative for the current checkout.** The route inventory and statements below about snapshot Backtests, mock Strategy Search, and present implementation status describe an earlier project state. Current behavior must be verified from the active source tree and tests; do not use this document as evidence of current capability. This notice does not authorize Live activation or real-order execution.
+
 **Current phase:** Pre-live verification and integration complete. Real live order execution is intentionally blocked.
 
 ---

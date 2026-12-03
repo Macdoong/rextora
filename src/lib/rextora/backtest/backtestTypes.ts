@@ -6,6 +6,8 @@ import type {
   ResolvedScenarioCostAssumptions,
 } from "./costAssumptions";
 
+export const BACKTEST_ENGINE_VERSION = "rextora-backtest-3" as const;
+
 export interface MonthlyReturnRow {
   month: string;
   returnPct: number;
@@ -124,6 +126,8 @@ export interface BacktestReport {
     costGuardK?: number;
   }>;
   zeroTradeDiagnostics?: BacktestZeroTradeDiagnostics | null;
+  /** Conditions/filters that could not be evaluated because authoritative input data was absent. */
+  executionLimitations?: string[];
   /** Derived trade event traces for chart explanation UI. */
   tradeEventTraces?: import("./tradeEventTrace").TradeEventTrace[];
   /** Rejected setups from event-sequence engine (optional; legacy runs omit). */
@@ -227,4 +231,6 @@ export interface SavedBacktestResult {
   chartEvidenceSchemaVersion?: number;
   /** Customer owner. Distinct from process/PID execution ownership. */
   ownerUserId?: string | null;
+  /** Opaque idempotency correlation for recovering an approved Agent Backtest result. */
+  agentExecutionRef?: string | null;
 }

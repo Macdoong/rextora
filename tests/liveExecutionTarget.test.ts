@@ -34,7 +34,12 @@ import {
 import {
   copyStrategy,
   createStrategy,
+  deleteStrategy,
+  getStrategyById,
+  getLiveActiveStrategy,
+  saveStrategy,
   ensureStrategyStore,
+  getStrategiesRoot,
   setLiveActiveStrategy,
 } from "../src/lib/rextora/strategy/strategyStore";
 
@@ -125,6 +130,80 @@ describe("Live execution target dispatch", () => {
     expect(resolved.executionKind).toBe("event_sequence");
     expect(resolved.isProtectedSafe).toBe(false);
     expect(resolved.strategyId).not.toBe(RETIRED_SAFE_STRATEGY_ID);
+  });
+
+  it("fails closed and allows explicit target repair when persisted Live metadata is ambiguous", () => {
+    const intended = createEventSequenceStrategy();
+    const stale = createEventSequenceStrategy();
+    setLiveActiveStrategy(intended.id);
+
+    const root = getStrategiesRoot();
+    const stalePath = path.join(root, `${stale.id}.json`);
+    const staleRecord = JSON.parse(fs.readFileSync(stalePath, "utf8")) as Record<string, unknown>;
+    fs.writeFileSync(stalePath, JSON.stringify({ ...staleRecord, liveActive: true, liveEligible: true }, null, 2));
+    const indexPath = path.join(root, "index.json");
+    const index = JSON.parse(fs.readFileSync(indexPath, "utf8")) as {
+      strategies: Array<Record<string, unknown>>;
+    };
+    fs.writeFileSync(indexPath, JSON.stringify({
+      ...index,
+      strategies: index.strategies.map((row) => row.id === stale.id
+        ? { ...row, liveActive: true, liveEligible: true }
+        : row),
+    }, null, 2));
+
+    const ambiguous = resolveLiveExecutionTarget();
+    expect(ambiguous).toMatchObject({ ok: false, code: "AMBIGUOUS_LIVE_EXECUTION_TARGET" });
+    expect(getLiveActiveStrategy()).toBeUndefined();
+
+    // A deliberate metadata selection while Live is stopped repairs the
+    // inconsistent records without starting execution or placing orders.
+    setLiveActiveStrategy(intended.id);
+    expect(getLiveActiveStrategy()?.id).toBe(intended.id);
+    expect(getStrategyById(stale.id)?.liveActive).toBe(false);
+    expect(resolveLiveExecutionTarget()).toMatchObject({ ok: true, strategyId: intended.id });
+  });
+
+  it("blocks behavior-changing saves to the currently active Live target", () => {
+    const created = createEventSequenceStrategy();
+    setLiveActiveStrategy(created.id);
+    const before = getStrategyById(created.id)!;
+    const definition = structuredClone(before.definition!);
+    const creationStep = definition.eventSequence!.steps.find((step) => step.kind === "pattern_creation")!;
+    creationStep.params = { ...creationStep.params, lookback: Number(creationStep.params.lookback) + 1 };
+
+    expect(() => saveStrategy(created.id, { definition })).toThrow(/활성 실전 전략/);
+
+    const after = getStrategyById(created.id)!;
+    expect(after.liveActive).toBe(true);
+    expect(after.strategyHash).toBe(before.strategyHash);
+    expect(after.paramsHash).toBe(before.paramsHash);
+    expect(after.definition).toEqual(before.definition);
+    const resolved = resolveLiveExecutionTarget();
+    expect(resolved.ok).toBe(true);
+    if (resolved.ok) {
+      expect(resolved.strategyId).toBe(created.id);
+      expect(resolved.strategyHash).toBe(before.strategyHash);
+    }
+  });
+
+  it("blocks direct deletion of the currently active Live target", () => {
+    const created = createEventSequenceStrategy();
+    setLiveActiveStrategy(created.id);
+    const before = getStrategyById(created.id)!;
+
+    expect(() => deleteStrategy(created.id)).toThrow(/실전 활성 전략/);
+
+    const after = getStrategyById(created.id);
+    expect(after).toMatchObject({
+      id: created.id,
+      liveActive: true,
+      strategyHash: before.strategyHash,
+      paramsHash: before.paramsHash,
+    });
+    const resolved = resolveLiveExecutionTarget();
+    expect(resolved.ok).toBe(true);
+    if (resolved.ok) expect(resolved.strategyId).toBe(created.id);
   });
 
   it("2. retired SAFE target fails closed", () => {

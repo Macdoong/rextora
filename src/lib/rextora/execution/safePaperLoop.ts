@@ -9,15 +9,20 @@ import {
   type SafeV44SignalResult,
 } from "../signal/safeV44SignalEngine";
 import { evaluateCostGuard } from "../cost/costGuard";
-import { calculateSafeV44Risk } from "../risk/safeV44RiskEngine";
+import {
+  calculateSafeV44Risk,
+  type RiskEngineResult,
+} from "../risk/safeV44RiskEngine";
 import { loadOhlcvCandles } from "../data/candleLoader";
 import { getWatchedSymbols } from "../marketWatcherService";
 import { getOpenPositions } from "../positionManager";
 import { executePaperEntryFromSignal } from "../execution/safePaperExecution";
 import { managePaperPositions } from "../paperExecutionEngine";
+import { recoverPendingPaperPositionClosures } from "../tradeLifecycle";
 import {
   manageEventSequencePaperPositions,
   openEventSequencePaperPosition,
+  recoverPendingEventSequencePaperSettlements,
 } from "../paper/paperEventSequenceLifecycle";
 import {
   isSameEventSequencePaperDecisionCandle,
@@ -33,10 +38,19 @@ import {
 import { getAccountState } from "../accountStateStore";
 import type { SafeV44Params } from "../strategy/strategyTypes";
 import { storedToDefinition } from "../strategy/definition/bridge";
-import { evaluateBuilderSignal } from "../strategy/conditions/evaluator";
+import {
+  evaluateBuilderSignal,
+  getUnavailableBuilderContextReasons,
+} from "../strategy/conditions/evaluator";
+import { buildConditionTimeframeSeries } from "../strategy/conditions/multiTimeframe";
+import {
+  calculateConditionBuilderRisk,
+  conditionBuilderAtrAt,
+} from "../strategy/conditionBuilderRisk";
 import { evaluateEventSequencePaperSignal } from "../strategy/eventSequenceBacktest";
 import { getEventSequenceMinimumHistoryBars } from "../strategy/eventSequenceHistoryRequirement";
 import { reconcileEventSequencePaperAccountState } from "../paper/paperEventSequenceAccountReconcile";
+import { reconcilePaperAccountState } from "../paper/paperAccountReconcile";
 import {
   assertPaperStrategyIntegrity,
   resolvePaperExecutionStrategy,
@@ -44,6 +58,8 @@ import {
 import {
   getExecutablePaperSession,
   paperSessionCapitalUsdt,
+  tryRecordPaperSessionSignalEvaluation,
+  assertPaperStrategyExecutionSupported,
 } from "../paper/paperSessionStore";
 import { resolvePaperExecutionSymbols } from "../paper/paperExecutionSymbols";
 import { getRextoraSettings } from "../settings/settingsService";
@@ -58,6 +74,7 @@ export type SafePaperObserveCode =
   | "COOLDOWN"
   | "VALID_SIGNAL"
   | "NORMAL_REJECTION"
+  | "MARKET_CONTEXT_UNAVAILABLE"
   | "POSITION_OPEN"
   | "WARMUP"
   | "COST_BLOCKED"
@@ -70,8 +87,21 @@ export interface SafeScanSnapshot {
   status: "진입" | "관측" | "차단" | "보유중";
   reason: string;
   observeCode?: SafePaperObserveCode;
+  contextLimitations?: string[];
   strategyId?: string;
   strategyHash?: string;
+}
+
+export interface SafePaperScanResult {
+  scanned: number;
+  entries: number;
+  signals: SafeScanSnapshot[];
+  strategyId: string;
+  paramsHash: string;
+  strategyHash: string;
+  blocked?: true;
+  blockReason?: string;
+  blockCode?: string;
 }
 
 let lastEntryBars = new Map<string, number>();
@@ -138,14 +168,13 @@ export async function runSafePaperScanLoop(options?: {
   maxSymbols?: number;
   maxNewEntries?: number;
   nowMs?: number;
-}): Promise<{
-  scanned: number;
-  entries: number;
-  signals: SafeScanSnapshot[];
-  strategyId: string;
-  paramsHash: string;
-  strategyHash: string;
-}> {
+  isExecutionCurrent?: () => boolean;
+}): Promise<SafePaperScanResult> {
+  const isExecutionCurrent = options?.isExecutionCurrent ?? (() => true);
+  if (!isExecutionCurrent()) {
+    return { scanned: 0, entries: 0, signals: [], strategyId: "", paramsHash: "", strategyHash: "" };
+  }
+  recoverPendingPaperPositionClosures();
   let resolved;
   try {
     resolved = resolvePaperExecutionStrategy();
@@ -159,21 +188,24 @@ export async function runSafePaperScanLoop(options?: {
       strategyId: "",
       paramsHash: "",
       strategyHash: "",
-      // callers ignore extra fields
-      ...( { blocked: true, blockReason: message } as object ),
-    } as {
-      scanned: number;
-      entries: number;
-      signals: SafeScanSnapshot[];
-      strategyId: string;
-      paramsHash: string;
-      strategyHash: string;
+      blocked: true,
+      blockReason: message,
+      blockCode: "PAPER_STRATEGY_RESOLUTION_FAILED",
     };
   }
   assertPaperStrategyIntegrity(resolved);
+  const cancelledResult = () => ({
+    scanned: 0,
+    entries: 0,
+    signals: [],
+    strategyId: resolved.strategyId,
+    paramsHash: resolved.paramsHash,
+    strategyHash: resolved.strategyHash,
+  });
   if (resolved.sessionId) {
     try {
       const { recordPaperHeartbeat } = await import("../paper/paperSessionService");
+      if (!isExecutionCurrent()) return cancelledResult();
       recordPaperHeartbeat(resolved.sessionId);
     } catch {
       // Heartbeat is best-effort.
@@ -189,7 +221,34 @@ export async function runSafePaperScanLoop(options?: {
   } = resolved;
 
   const paperSession = getExecutablePaperSession();
+  const recordSignalEvaluation = (
+    symbol: string,
+    timeframe: string,
+    candleOpenTime: number,
+    passed: boolean,
+  ) => {
+    if (!paperSession?.id) return false;
+    const result = tryRecordPaperSessionSignalEvaluation({
+      paperSessionId: paperSession.id,
+      strategyId,
+      strategyHash,
+      symbol,
+      timeframe,
+      candleOpenTime,
+      passed,
+      marketDataSource: "binance",
+    });
+    if (!result.session) {
+      throw new Error("Paper evaluation evidence could not be bound to the active session strategy.");
+    }
+    return result.recorded;
+  };
+  const requiresSessionAccountReconciliation = Boolean(resolved.sessionId);
+  let paperAccountReconciliation = requiresSessionAccountReconciliation
+    ? reconcilePaperAccountState()
+    : null;
   if (executionKind === "event_sequence") {
+    recoverPendingEventSequencePaperSettlements();
     reconcileEventSequencePaperAccountState();
   }
   const esCost = resolvePaperEventSequenceCostModel({
@@ -215,7 +274,12 @@ export async function runSafePaperScanLoop(options?: {
     allowedSymbols,
   });
   const symbols = resolvedSymbols.symbols.slice(0, maxSymbols);
-  const open = getOpenPositions();
+  const openPositions = getOpenPositions();
+  const open = resolved.sessionId
+    ? openPositions.filter(
+        (position) => position.paperSessionId === resolved.sessionId,
+      )
+    : openPositions;
   const openSymbols = new Set(open.map((p) => p.symbol));
   const balance = paperSession
     ? paperSessionCapitalUsdt(paperSession)
@@ -225,16 +289,143 @@ export async function runSafePaperScanLoop(options?: {
   const signals: SafeScanSnapshot[] = [];
   let entries = 0;
 
-  await managePaperPositions();
+  const conditionBuilderCandlesBySymbol: NonNullable<
+    Parameters<typeof managePaperPositions>[0]
+  >["conditionBuilderCandlesBySymbol"] = {};
+  if (
+    executionKind === "condition_builder" &&
+    strategy.definition &&
+    open.some((position) => position.paperStrategyId === strategyId)
+  ) {
+    const paperTf = resolveSafePaperTimeframe(strategy.timeframe);
+    const def = storedToDefinition(strategy);
+    const candleLimit = Math.min(
+      1_500,
+      Math.max(250, def.risk.maxHoldBars + 50),
+    );
+    const openSymbolsForStrategy = [
+      ...new Set(
+        open
+          .filter((position) => position.paperStrategyId === strategyId)
+          .map((position) => position.symbol),
+      ),
+    ];
+    for (const symbol of openSymbolsForStrategy) {
+      if (!isExecutionCurrent()) return cancelledResult();
+      const market = await loadOhlcvCandles(symbol, {
+        interval: paperTf.interval,
+        limit: candleLimit,
+        allowSynthetic: false,
+      });
+      if (!isExecutionCurrent()) return cancelledResult();
+      conditionBuilderCandlesBySymbol[symbol] = {
+        candles: market.candles,
+        intervalMs: paperTf.intervalMs,
+        source: market.source,
+      };
+    }
+  }
+
+  await managePaperPositions({
+    nowMs: options?.nowMs,
+    paperSessionId: resolved.sessionId ?? undefined,
+    conditionBuilderCandlesBySymbol,
+    isExecutionCurrent,
+  });
+  if (!isExecutionCurrent()) return cancelledResult();
   await manageEventSequencePaperPositions({
+    paperSessionId: resolved.sessionId ?? undefined,
+    isExecutionCurrent,
     loadCandles: async (symbol) => {
       const { candles } = await loadOhlcvCandles(symbol, {
         limit: 250,
-        allowSynthetic: true,
+        allowSynthetic: false,
       });
       return candles;
     },
   });
+  if (!isExecutionCurrent()) return cancelledResult();
+
+  // Position closes may have advanced the persisted session equity. Rebuild
+  // runtime-only balances again before any new entry can be sized.
+  if (requiresSessionAccountReconciliation) {
+    paperAccountReconciliation = reconcilePaperAccountState();
+    if (!paperAccountReconciliation.applied) {
+      const reason =
+        "활성 Paper 세션의 계정 잔액을 확인할 수 없어 신규 진입을 차단했습니다.";
+      lastSignals = symbols.map((symbol) => ({
+        symbol: symbol || "—",
+        signal: noneSignal(symbol || "—", paramsHash, reason),
+        status: "차단",
+        reason,
+        observeCode: "ENTRY_BLOCKED",
+        strategyId,
+        strategyHash,
+      }));
+      return {
+        scanned: 0,
+        entries: 0,
+        signals: lastSignals,
+        strategyId,
+        paramsHash,
+        strategyHash,
+        ...( {
+          blocked: true,
+          blockReason: reason,
+          blockCode: "PAPER_SESSION_ACCOUNT_UNAVAILABLE",
+        } as object ),
+      } as {
+        scanned: number;
+        entries: number;
+        signals: SafeScanSnapshot[];
+        strategyId: string;
+        paramsHash: string;
+        strategyHash: string;
+      };
+    }
+  }
+
+  // Continue managing any already-open positions above, but only allow new
+  // condition-builder exposure when its persisted session can be revalidated
+  // against the owner-linked completed Backtest cost contract.
+  if (executionKind === "condition_builder" && options?.maxNewEntries !== 0) {
+    try {
+      assertPaperStrategyExecutionSupported(strategyId, paperSession ?? undefined);
+    } catch (error) {
+      const reason = error instanceof Error
+        ? error.message
+        : "조건 빌더 Paper 비용 근거를 확인할 수 없어 신규 진입을 차단했습니다.";
+      lastSignals = symbols.map((symbol) => ({
+        symbol: symbol || "—",
+        signal: noneSignal(symbol || "—", paramsHash, reason),
+        status: "차단",
+        reason,
+        observeCode: "COST_BLOCKED",
+        strategyId,
+        strategyHash,
+      }));
+      return {
+        scanned: 0,
+        entries: 0,
+        signals: lastSignals,
+        strategyId,
+        paramsHash,
+        strategyHash,
+        ...( {
+          blocked: true,
+          blockReason: reason,
+          blockCode: "CONDITION_BUILDER_PAPER_COST_EVIDENCE_INVALID",
+        } as object ),
+      } as {
+        scanned: number;
+        entries: number;
+        signals: SafeScanSnapshot[];
+        strategyId: string;
+        paramsHash: string;
+        strategyHash: string;
+      };
+    }
+  }
 
   if (
     executionKind === "event_sequence" &&
@@ -276,6 +467,7 @@ export async function runSafePaperScanLoop(options?: {
   }
 
   for (const symbol of symbols) {
+    if (!isExecutionCurrent()) return cancelledResult();
     if (openSymbols.has(symbol)) {
       signals.push({
         symbol,
@@ -294,11 +486,26 @@ export async function runSafePaperScanLoop(options?: {
         ? getEventSequenceMinimumHistoryBars(storedToDefinition(strategy))
         : Math.max(50, Number(params.ema_slow ?? 50) + 5);
     const paperTf = resolveSafePaperTimeframe(strategy.timeframe);
-    const { candles } = await loadOhlcvCandles(symbol, {
+    const market = await loadOhlcvCandles(symbol, {
       interval: paperTf.interval,
       limit: Math.max(250, warmUp + 50),
-      allowSynthetic: true,
+      allowSynthetic: false,
     });
+    if (!isExecutionCurrent()) return cancelledResult();
+    const { candles } = market;
+    if (market.source !== "binance" || candles.length === 0) {
+      const reason = "실제 거래소 캔들을 확인할 수 없어 Paper 평가를 차단했습니다.";
+      signals.push({
+        symbol,
+        signal: noneSignal(symbol, paramsHash, reason),
+        status: "차단",
+        reason,
+        observeCode: "MARKET_CONTEXT_UNAVAILABLE",
+        strategyId,
+        strategyHash,
+      });
+      continue;
+    }
     if (candles.length < warmUp) {
       signals.push({
         symbol,
@@ -313,19 +520,67 @@ export async function runSafePaperScanLoop(options?: {
     }
 
     let signal: SafeV44SignalResult;
+    let contextLimitations: string[] = [];
     let patternFillPrice: number | null = null;
     let safeFinalizedOpenTime: number | null = null;
     let safeEvalKey: string | null = null;
     let safeIntervalMs: number | null = null;
+    let evaluationRecorded = true;
 
     if (executionKind === "condition_builder" && strategy.definition) {
       const def = storedToDefinition(strategy);
-      const bar = candles.length - 1;
-      const built = evaluateBuilderSignal(def, { candles, bar });
+      const nowMs = options?.nowMs ?? Date.now();
+      const finalized = latestFinalizedCandle(candles, nowMs, paperTf.intervalMs);
+      if (!finalized) {
+        signals.push({
+          symbol,
+          signal: noneSignal(symbol, paramsHash, "확정 봉 대기"),
+          status: "관측",
+          reason: "확정 봉 대기",
+          observeCode: "WAITING_FOR_FINALIZED_CANDLE",
+          strategyId,
+          strategyHash,
+        });
+        continue;
+      }
+      const evalKey = safePaperEvalKey({
+        sessionId: paperSession?.id,
+        strategyId,
+        symbol,
+        interval: paperTf.interval,
+      });
+      if (lastEvaluatedFinalizedOpenTime.get(evalKey) === finalized.candle.openTime) {
+        signals.push({
+          symbol,
+          signal: noneSignal(symbol, paramsHash, "동일 확정 봉"),
+          status: "관측",
+          reason: "동일 확정 봉",
+          observeCode: "SAME_FINALIZED_CANDLE",
+          strategyId,
+          strategyHash,
+        });
+        continue;
+      }
+      const decisionCandles = candles.slice(0, finalized.index + 1);
+      const bar = decisionCandles.length - 1;
+      const evalContext = {
+        candles: decisionCandles,
+        bar,
+        timeframe: paperTf.interval,
+        baseTimeframe: paperTf.interval,
+        baseBarIndex: bar,
+        conditionTimeframeSeries: buildConditionTimeframeSeries(
+          decisionCandles,
+          paperTf.interval,
+        ),
+      };
+      contextLimitations = getUnavailableBuilderContextReasons(def, evalContext);
+      const built = evaluateBuilderSignal(def, evalContext);
       const side =
         built === "LONG" || built === "SHORT" ? built : "NONE";
-      const series = computeIndicators(candles, params);
+      const series = computeIndicators(decisionCandles, params);
       const ind = series.snapshots[bar] ?? null;
+      const canonicalAtr = conditionBuilderAtrAt(decisionCandles, bar);
       signal = {
         symbol,
         side,
@@ -338,12 +593,33 @@ export async function runSafePaperScanLoop(options?: {
         passed: side !== "NONE",
         score: side !== "NONE" ? 1 : 0,
         entryReason: side !== "NONE" ? `조건 빌더 ${side}` : "",
-        rejectReason: side === "NONE" ? "조건 미충족" : null,
-        indicators: ind,
+        rejectReason:
+          side !== "NONE"
+            ? null
+            : contextLimitations.length
+              ? `필요한 시장 데이터가 없어 일부 조건을 평가하지 못했습니다: ${contextLimitations.join(" ")}`
+              : "조건 미충족",
+        indicators: ind
+          ? {
+              ...ind,
+              atr: canonicalAtr,
+              atrPct: ind.close > 0 ? canonicalAtr / ind.close : 0,
+            }
+          : null,
         paramsHash,
         cooldownActive: false,
         inRange: false,
       };
+      evaluationRecorded = recordSignalEvaluation(
+        symbol,
+        paperTf.interval,
+        finalized.candle.openTime,
+        signal.passed,
+      );
+      lastEvaluatedFinalizedOpenTime.set(evalKey, finalized.candle.openTime);
+      safeFinalizedOpenTime = finalized.candle.openTime;
+      safeEvalKey = evalKey;
+      safeIntervalMs = paperTf.intervalMs;
     } else if (executionKind === "event_sequence" && strategy.definition) {
       const def = storedToDefinition(strategy);
       const tf =
@@ -406,7 +682,6 @@ export async function runSafePaperScanLoop(options?: {
         applySpread: esCost.costAssumptions.applySpread,
         spreadRate: esCost.costAssumptions.spreadRate,
       });
-      markEventSequencePaperDecisionEvaluated(esEvalScope, decision.openTime);
       const series = computeIndicators(decision.candles, params);
       const bar = decision.index;
       const ind = series.snapshots[decision.candles.length - 1] ?? null;
@@ -428,6 +703,20 @@ export async function runSafePaperScanLoop(options?: {
         cooldownActive: false,
         inRange: false,
       };
+      evaluationRecorded = recordSignalEvaluation(symbol, tf, decision.openTime, signal.passed);
+      markEventSequencePaperDecisionEvaluated(esEvalScope, decision.openTime);
+      if (signal.passed && !evaluationRecorded) {
+        signals.push({
+          symbol,
+          signal,
+          status: "관측",
+          reason: "다른 실행이 이미 기록한 확정 봉입니다.",
+          observeCode: "SAME_FINALIZED_CANDLE",
+          strategyId,
+          strategyHash,
+        });
+        continue;
+      }
       if (!es.passed || es.side === "NONE" || es.entryPrice == null) {
         signals.push({
           symbol,
@@ -441,6 +730,7 @@ export async function runSafePaperScanLoop(options?: {
         continue;
       }
       if (entries < maxNewEntries && open.length + entries < 5) {
+        if (!isExecutionCurrent()) return cancelledResult();
         if (!paperSession?.id || !strategyId) {
           signals.push({
             symbol,
@@ -559,10 +849,29 @@ export async function runSafePaperScanLoop(options?: {
           intervalMs: paperTf.intervalMs,
         }),
       });
+      evaluationRecorded = recordSignalEvaluation(
+        symbol,
+        paperTf.interval,
+        finalized.candle.openTime,
+        signal.passed,
+      );
       lastEvaluatedFinalizedOpenTime.set(evalKey, finalized.candle.openTime);
       safeFinalizedOpenTime = finalized.candle.openTime;
       safeEvalKey = evalKey;
       safeIntervalMs = paperTf.intervalMs;
+    }
+
+    if (signal.passed && !evaluationRecorded) {
+      signals.push({
+        symbol,
+        signal,
+        status: "관측",
+        reason: "다른 실행이 이미 기록한 확정 봉입니다.",
+        observeCode: "SAME_FINALIZED_CANDLE",
+        strategyId,
+        strategyHash,
+      });
+      continue;
     }
 
     if (!signal.passed || signal.side === "NONE" || !signal.indicators) {
@@ -574,28 +883,43 @@ export async function runSafePaperScanLoop(options?: {
         signal,
         status: "관측",
         reason: signal.rejectReason ?? "조건 미충족",
-        observeCode: cooldown ? "COOLDOWN" : "NORMAL_REJECTION",
+        observeCode: contextLimitations.length
+          ? "MARKET_CONTEXT_UNAVAILABLE"
+          : cooldown
+            ? "COOLDOWN"
+            : "NORMAL_REJECTION",
+        contextLimitations: contextLimitations.length ? contextLimitations : undefined,
         strategyId,
         strategyHash,
       });
       continue;
     }
 
-    const risk = calculateSafeV44Risk({
-      entryPrice:
-        patternFillPrice != null && Number.isFinite(patternFillPrice)
-          ? patternFillPrice
-          : signal.indicators.close,
-      atr: signal.indicators.atr,
-      atrPct: signal.indicators.atrPct,
-      side: signal.side,
-      signalType: signal.signalType,
-      balance,
-      params,
-    });
+    const entryPrice =
+      patternFillPrice != null && Number.isFinite(patternFillPrice)
+        ? patternFillPrice
+        : signal.indicators.close;
+    const risk: RiskEngineResult =
+      executionKind === "condition_builder" && strategy.definition
+        ? calculateConditionBuilderRisk({
+            def: storedToDefinition(strategy),
+            entryPrice,
+            atr: signal.indicators.atr,
+            side: signal.side,
+            balance,
+          })
+        : calculateSafeV44Risk({
+            entryPrice,
+            atr: signal.indicators.atr,
+            atrPct: signal.indicators.atrPct,
+            side: signal.side,
+            signalType: signal.signalType,
+            balance,
+            params,
+          });
 
     const cost =
-      executionKind === "event_sequence"
+      executionKind === "event_sequence" || executionKind === "condition_builder"
         ? { passed: true, reason: "" }
         : evaluateCostGuard({
             entryPrice: risk.entryPrice,
@@ -614,11 +938,13 @@ export async function runSafePaperScanLoop(options?: {
         observeCode: "COST_BLOCKED",
         strategyId,
         strategyHash,
+        contextLimitations: contextLimitations.length ? contextLimitations : undefined,
       });
       continue;
     }
 
     if (entries < maxNewEntries && open.length + entries < 5) {
+      if (!isExecutionCurrent()) return cancelledResult();
       const result = await executePaperEntryFromSignal({
         signal,
         risk,
@@ -628,6 +954,11 @@ export async function runSafePaperScanLoop(options?: {
         paperStrategyId: strategyId,
         entrySignalCandleOpenTime: safeFinalizedOpenTime ?? undefined,
         entrySignalIntervalMs: safeIntervalMs ?? undefined,
+        exactQuantity: executionKind === "condition_builder",
+        paperStrategyExecutionKind:
+          executionKind === "condition_builder"
+            ? "condition_builder"
+            : "safe_params",
       });
       if (result.ok) {
         entries += 1;
@@ -641,6 +972,7 @@ export async function runSafePaperScanLoop(options?: {
           status: "진입",
           reason: signal.entryReason,
           observeCode: "VALID_SIGNAL",
+          contextLimitations: contextLimitations.length ? contextLimitations : undefined,
           strategyId,
           strategyHash,
         });
@@ -654,6 +986,7 @@ export async function runSafePaperScanLoop(options?: {
         observeCode: "ENTRY_BLOCKED",
         strategyId,
         strategyHash,
+        contextLimitations: contextLimitations.length ? contextLimitations : undefined,
       });
       continue;
     }
@@ -666,6 +999,7 @@ export async function runSafePaperScanLoop(options?: {
       observeCode: "POSITION_LIMIT",
       strategyId,
       strategyHash,
+      contextLimitations: contextLimitations.length ? contextLimitations : undefined,
     });
   }
 

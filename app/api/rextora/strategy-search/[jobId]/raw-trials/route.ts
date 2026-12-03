@@ -3,6 +3,7 @@ import {
   strategySearchJson,
 } from "@/src/lib/rextora/strategySearch/jobApiHttp";
 import { requireSearchJobAccess } from "@/src/lib/rextora/auth/requireSearchJobAccess";
+import { requireAdmin } from "@/src/lib/rextora/auth/requireUser";
 import {
   executeRawTrialCleanup,
   getRawTrialRetentionPolicy,
@@ -58,6 +59,11 @@ export async function POST(request: Request, context: Ctx) {
     const action = body?.action ?? "preview";
 
     if (action === "setPolicy") {
+      // Retention policy is shared by the entire Search store, not by this job.
+      // Keep the per-job write/origin check above and require maintenance access
+      // before allowing a customer request to change this global setting.
+      const admin = requireAdmin(request);
+      if (!admin.ok) return admin.response;
       const policy = body?.policy as RawTrialRetentionPolicy | undefined;
       if (!policy || !POLICIES.has(policy)) {
         throw new Error("invalid retention policy");

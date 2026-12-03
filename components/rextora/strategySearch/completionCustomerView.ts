@@ -17,17 +17,18 @@ export function completionReasonHeroMessageKo(
 ): string | null {
   switch (reason) {
     case "QUALIFIED_TARGET_REACHED":
-      return "목표 조건을 만족하는 후보를 찾았습니다.";
+      return "설정한 탐색 내부 목표 조건에 도달했습니다. 최종 추천은 별도 검증이 필요합니다.";
     case "DEADLINE_REACHED":
     case "MAX_RUNTIME":
       return "최대 탐색 시간에 도달해 현재까지의 결과를 정리했습니다.";
     case "SEARCH_SPACE_EXHAUSTED":
-      return "탐색 범위를 모두 확인했습니다.";
+      return "설정한 탐색 범위를 모두 살펴 실행을 마쳤습니다. 최종 추천 여부는 별도 검증으로 판단합니다.";
     case "MAX_CANDIDATE_BUDGET":
     case "MAX_ITERATIONS":
+      return "설정한 실험 한도에 도달해 탐색을 마쳤습니다.";
     case "HARD_SAFETY_LIMIT":
     case "RESOURCE_SAFETY_LIMIT":
-      return "안전 한도에 도달해 탐색을 마쳤습니다.";
+      return "시스템 안전 한도에 도달해 탐색을 마쳤습니다.";
     case "USER_CANCELLED":
     case "USER_STOPPED":
       return "탐색이 중지되었습니다. 지금까지의 결과를 확인할 수 있습니다.";
@@ -150,7 +151,10 @@ export type CompletedBacktestHandoffCandidate = {
   symbol: string;
   timeframe: string;
   clusterId: string | null;
-  source: "bestPassedCandidate" | "topRecommend" | "backtestRecommendation";
+  source:
+    | "bestFinalRecommendableCandidate"
+    | "topRecommend"
+    | "backtestRecommendation";
 };
 
 function isPassedRecommendation(
@@ -186,6 +190,7 @@ function cardAlreadyRegistered(card: HandoffResultCard | null): boolean {
 export function resolveCompletedBacktestHandoffCandidate(input: {
   rankingGroups?: Array<{
     bestPassedCandidate?: HandoffBestRef | null;
+    bestFinalRecommendableCandidate?: HandoffBestRef | null;
     bestCandidate?: HandoffBestRef | null;
   }> | null;
   topRecommend?: HandoffResultCard | null;
@@ -225,10 +230,10 @@ export function resolveCompletedBacktestHandoffCandidate(input: {
   };
 
   for (const group of input.rankingGroups ?? []) {
-    const passed = group.bestPassedCandidate;
+    const passed = group.bestFinalRecommendableCandidate;
     if (!isPassedRecommendation(passed)) continue;
     const card = findHandoffCard(cards, passed.iteration, passed.paramsHash);
-    return toCandidate(passed, card, "bestPassedCandidate");
+    return toCandidate(passed, card, "bestFinalRecommendableCandidate");
   }
 
   const top = input.topRecommend;

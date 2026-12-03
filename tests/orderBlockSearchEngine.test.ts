@@ -294,4 +294,83 @@ describe("Order Block Search engine", () => {
     expect(strategy?.description).toContain("searchFamily=order_block");
     expect(strategy?.description).toContain(`candidateParamsHash=${paramsHash}`);
   });
+
+  it("refuses to reinterpret an unsupported pattern timeframe during registration", () => {
+    const isolated = installIsolatedStrategyStore();
+    cleanups.push(isolated.cleanup);
+    const store = tempStore();
+    const job = createSearchJob(sampleConfig({ timeframe: "1m" }), store);
+    saveJobExecutionProfile(
+      job.id,
+      {
+        version: 1,
+        balance: 10_000,
+        baseCostConfig: {
+          feeRate: 0.0004,
+          slippageRate: 0.0002,
+          fundingRate: 0,
+          applyFunding: false,
+          applySpread: false,
+          spreadRate: 0,
+        },
+        passPolicy: { thresholds: { minTradeCount: 0 } },
+        scoreWeights: {
+          returnWeight: 1,
+          mddWeight: 0.5,
+          profitFactorWeight: 0.25,
+          winRateWeight: 0.25,
+          tradeAdequacyWeight: 0.25,
+          negativeMonthWeight: 0.1,
+          consistencyWeight: 0.1,
+        },
+        costStressScenarios: [],
+        jitterConfig: {
+          enabled: false,
+          sampleCount: 1,
+          mutationScale: 0.1,
+          seed: 1,
+          minimumPassRate: 0,
+          maximumScoreDropRatio: 1,
+          parameterRanges: orderBlockSearchRanges(),
+        },
+        dataRef: {
+          availableFrom: START,
+          availableTo: START + 40 * INTERVAL,
+          source: "preloaded",
+        },
+      },
+      store,
+    );
+    const params = { ...ORDER_BLOCK_BASE_PARAMS, penetrationPct: 0.55 };
+    saveSearchTrial({
+      jobId: job.id,
+      iteration: 1,
+      candidateId: `${job.id}_candidate_00000001`,
+      params,
+      paramsHash: computeParamsHash(params),
+      generatorType: "random",
+      parentCandidateIds: [],
+      score: 1.2,
+      passed: true,
+      failureReasons: [],
+      windowResults: [{
+        windowId: "w1",
+        totalReturn: 0.12,
+        mdd: 0.05,
+        trades: 3,
+        winRate: 0.66,
+        profitFactor: 1.8,
+      }],
+      costStressResults: [],
+      jitterResults: [],
+      durationMs: 10,
+      createdAt: new Date().toISOString(),
+    }, store);
+
+    expect(() => promoteSearchCandidateToStrategy({
+      jobId: job.id,
+      iteration: 1,
+      storeOptions: store,
+    })).toThrowError(expect.objectContaining({ code: "INVALID_REQUEST" }));
+  });
 });

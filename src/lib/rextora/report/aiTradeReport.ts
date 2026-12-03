@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+import { rextoraDataRoot } from "@/src/lib/rextora/storage/runtimePaths";
+import { assertTestStoreIsNotProduction } from "@/src/lib/rextora/storage/testStoreGuard";
 
 export interface AiTradeReportInput {
   symbol: string;
@@ -54,10 +56,8 @@ export interface AiTradeReport {
   raw: AiTradeReportInput;
 }
 
-const STORE_REL = path.join("data", "rextora", "ai-trade-reports.json");
-
 function storePath(): string {
-  return path.join(/* turbopackIgnore: true */ process.cwd(), STORE_REL);
+  return path.join(rextoraDataRoot(), "ai-trade-reports.json");
 }
 
 function readStore(): AiTradeReport[] {
@@ -73,6 +73,7 @@ function readStore(): AiTradeReport[] {
 
 function writeStore(rows: AiTradeReport[]): void {
   const p = storePath();
+  assertTestStoreIsNotProduction(p);
   fs.mkdirSync(path.dirname(p), { recursive: true });
   fs.writeFileSync(p, JSON.stringify(rows.slice(0, 500), null, 2), "utf8");
 }

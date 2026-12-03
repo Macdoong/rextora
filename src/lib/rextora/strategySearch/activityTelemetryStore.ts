@@ -10,7 +10,7 @@ import {
 } from "./activityTelemetry";
 import {
   getSearchJob,
-  updateSearchCheckpoint,
+  patchSearchCheckpoint,
   type StrategySearchStoreOptions,
 } from "./jobStore";
 
@@ -20,18 +20,15 @@ export function appendPersistedSearchActivityEvents(
   store?: StrategySearchStoreOptions,
 ): void {
   if (incoming.length === 0) return;
-  const job = getSearchJob(jobId, store);
-  if (!job) return;
-  const events = appendSearchActivityEvents(
-    sanitizeRecentActivityEvents(job.checkpoint.recentActivityEvents),
-    incoming,
-  );
-  updateSearchCheckpoint(
+  if (!getSearchJob(jobId, store)) return;
+  patchSearchCheckpoint(
     jobId,
-    {
-      ...job.checkpoint,
-      recentActivityEvents: events,
-    },
+    (checkpoint) => ({
+      recentActivityEvents: appendSearchActivityEvents(
+        sanitizeRecentActivityEvents(checkpoint.recentActivityEvents),
+        incoming,
+      ),
+    }),
     store,
   );
 }

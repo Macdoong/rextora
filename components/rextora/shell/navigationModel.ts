@@ -79,6 +79,13 @@ export const SHELL_NAVIGATION_GROUPS: readonly ShellNavigationGroup[] = [
           pathname === "/dashboard" || pathname === "/",
       },
       {
+        id: "ai-desk",
+        label: "AI Desk",
+        href: "/ai-desk",
+        group: "dashboard",
+        isActive: (pathname) => pathname === "/ai-desk" || pathname.startsWith("/ai-desk/"),
+      },
+      {
         id: "strategy-search",
         label: "전략 탐색",
         href: "/strategy-search",
@@ -165,6 +172,14 @@ export const SHELL_NAVIGATION_GROUPS: readonly ShellNavigationGroup[] = [
         isActive: (pathname) =>
           pathname === "/admin" || pathname.startsWith("/admin/"),
       },
+      {
+        id: "scalp-arena",
+        label: "REXTORA ARENA",
+        href: "/scalp-arena",
+        group: "settings",
+        isActive: (pathname) =>
+          pathname === "/scalp-arena" || pathname.startsWith("/scalp-arena/"),
+      },
     ],
   },
 ] as const;
@@ -207,21 +222,24 @@ export const V3_OPERATIONS_NAV_IDS = [
   "risk",
   "settings",
   "admin-users",
+  "scalp-arena",
 ] as const;
 
 export const V3_MOBILE_PRIMARY_NAV_IDS = [
-  "dashboard",
+  "ai-desk",
   "strategy-search",
   "backtest",
   "paper-trading",
 ] as const;
 
 export const V3_MORE_SHEET_NAV_IDS = [
+  "dashboard",
   "results",
   "risk",
   "live-trading",
   "settings",
   "admin-users",
+  "scalp-arena",
 ] as const;
 
 /** Visible destination label for the current route. Independent of lifecycle stage. */

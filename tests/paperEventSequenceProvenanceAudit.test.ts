@@ -412,11 +412,22 @@ describe("Event-Sequence Paper provenance and OHLC audit", () => {
 
   it("15-17. close candle OHLC retained; cost and lifecycle unchanged", async () => {
     isolate();
+    const strategy = createStrategy({
+      name: "close audit strategy",
+      description: "isolated event-sequence close audit",
+      strategyType: "condition_builder",
+      definition: patternDefinition({ maxHoldBars: 60 }),
+      sourceParamsHash: "close-audit",
+    });
+    const session = activatePaperSession(
+      preparePaperSession({ strategyId: strategy.id, requireApproval: false }).id,
+    );
     const entryIndex = 24;
     const warmup = warmupThrough(entryIndex);
     const position = openOwned({
-      paperSessionId: "paper_close_audit",
-      paperStrategyId: "custom_close_audit",
+      paperSessionId: session.id,
+      paperStrategyId: strategy.id,
+      strategyId: strategy.id,
       entryIndex,
       stop: 80_000,
       tp: 77_000,

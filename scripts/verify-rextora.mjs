@@ -19,7 +19,8 @@ function walk(dir) {
   });
 }
 
-const safe = JSON.parse(read("data/strategies/SAFE_v44_i4060.json"));
+const retiredSafeBaseline = read("src/lib/rextora/strategy/retiredSafeBaseline.ts");
+const safeStrategyLoader = read("src/lib/rextora/strategy/safeV44Strategy.ts");
 const pkg = JSON.parse(read("package.json"));
 const envExample = read(".env.example");
 const safety = read("src/lib/rextora/safety.ts");
@@ -55,10 +56,16 @@ const marketRoute = read("app/api/rextora/market/route.ts");
 const candidatesRoute = read("app/api/rextora/candidates/route.ts");
 const learningRoute = read("app/api/rextora/learning/route.ts");
 const dashboardPanels = exists("components/rextora/dashboard/DashboardPanels.tsx") ? read("components/rextora/dashboard/DashboardPanels.tsx") : "";
+const dashboardDataSource = read("components/rextora/dashboard/dashboardData.ts");
 const sidebar = read("components/rextora/Sidebar.tsx");
+const navigationModel = read("components/rextora/shell/navigationModel.ts");
 const dashboardPage = read("app/dashboard/page.tsx");
-const e2e = read("tests/e2e/rextora-smoke.spec.ts");
+const e2e = walk("tests/e2e")
+  .filter((file) => file.endsWith(".spec.ts"))
+  .map((file) => read(file))
+  .join("\n");
 const settingsTabs = exists("components/rextora/settings/SettingsTabs.tsx") ? read("components/rextora/settings/SettingsTabs.tsx") : "";
+const lifecycleSettingsShell = exists("components/rextora/settings/LifecycleSettingsShell.tsx") ? read("components/rextora/settings/LifecycleSettingsShell.tsx") : "";
 const settingsPage = exists("app/settings/page.tsx") ? read("app/settings/page.tsx") : "";
 const displayLabelsFile = exists("src/lib/rextora/displayLabels.ts") ? read("src/lib/rextora/displayLabels.ts") : "";
 const displayFormatFile = exists("src/lib/rextora/displayFormat.ts") ? read("src/lib/rextora/displayFormat.ts") : "";
@@ -98,8 +105,17 @@ const allSource = [
 const allProjectText = rootFiles.map((file) => read(file)).join("\n");
 
 // 1-10 Legacy safety
-assert(safe.name === "SAFE_v44_i4060", "SAFE_v44_i4060 JSON is missing.");
-assert(safe.params_hash === "7893ca3f0e30", "SAFE params_hash mismatch.");
+assert(!exists("data/strategies/SAFE_v44_i4060.json"), "Retired SAFE strategy data must remain absent.");
+assert(
+  retiredSafeBaseline.includes('RETIRED_SAFE_STRATEGY_ID = "SAFE_v44_i4060"') &&
+    retiredSafeBaseline.includes('RETIRED_SAFE_PARAMS_HASH = "7893ca3f0e30"'),
+  "Retired SAFE identity constants are missing or inconsistent.",
+);
+assert(
+  safeStrategyLoader.includes("RETIRED_SAFE_STRATEGY_ID") &&
+    safeStrategyLoader.includes("is no longer a product strategy"),
+  "SAFE loader must remain explicitly retired.",
+);
 assert(pkg.scripts["verify:rextora"] === "node scripts/verify-rextora.mjs", "verify:rextora script missing.");
 assert(pkg.scripts["test:e2e"] === "playwright test", "test:e2e script missing.");
 assert(seeds.includes('mode: "PAPER"'), "PAPER default not found.");
@@ -150,8 +166,17 @@ assert(exists("components/rextora/settings/SettingsTabs.tsx"), "settings tabs UI
 assert(apiStatus.includes("connected: false") && apiStatus.includes("실주문 엔진은 연결되어 있지 않습니다."), "Real order engine disconnected status missing.");
 
 // 41-45 UI & safety boundaries
-assert(sidebar.includes("멀티코인 감시") && sidebar.includes("전략 관리") && sidebar.includes("백테스트") && sidebar.includes("모의 매매") && sidebar.includes("실전 매매"), "Sidebar nav missing.");
-assert(dashboardPage.includes('data-layout="dashboard-compact"'), "Dashboard compact layout missing.");
+assert(
+  sidebar.includes("LifecycleNavigation") &&
+    ["운영센터", "전략 탐색", "탐색 결과", "백테스트", "모의매매", "실전 진입", "위험 관리", "시스템 설정"]
+      .every((label) => navigationModel.includes(`label: "${label}"`)),
+  "Lifecycle navigation destinations are missing or inconsistent.",
+);
+assert(
+  dashboardPage.includes("<LifecycleDashboard />") &&
+    dashboardPage.includes("rextora-dashboard-page"),
+  "Lifecycle dashboard composition missing.",
+);
 assert(
   telegramAssistant.includes("buildCandidateDetectedMessage") ||
     read("src/lib/rextora/telegram/telegramMessages.ts").includes("buildCandidateDetectedMessage"),
@@ -177,13 +202,24 @@ assert(candidatesRoute.includes("apiJsonResponse") && candidatesRoute.includes("
 assert(learningRoute.includes("limit") && learningRoute.includes("pagination"), "learning API pagination missing.");
 assert(learningLogger.includes("getLearningLogsSummary"), "learning summary helper missing.");
 assert(dashboardPanels.includes("PanelSkeleton") || dashboardPage.includes("DashboardPanels"), "dashboard independent panel loading missing.");
-assert(e2e.includes("runtime-meta") || e2e.includes("panel-skeleton") || e2e.includes("market-refresh") || e2e.includes("dashboard-sections"), "e2e perf/loading checks missing.");
+assert(
+  e2e.includes("dashboard shows lifecycle sections and primary actions") &&
+    dashboardDataSource.includes("initialLoading") &&
+    exists("tests/dashboardActiveResearch.test.ts"),
+  "Lifecycle dashboard smoke, loading state, or active-research coverage missing.",
+);
 
 // 58-69 Korean beginner UI checks
 assert(settingsTabs.includes("displaySettingsFieldLabel") && !settingsTabs.includes("text-slate-400\">{key}"), "Settings UI must not expose raw variable labels.");
 assert(exists("src/lib/rextora/displayLabels.ts"), "displayLabels.ts missing.");
 assert(displayLabelsFile.includes("기본 거래 모드") && displayFormatFile.includes("roundTo"), "displayLabels/displayFormat beginner helpers missing.");
-assert(settingsPage.includes("기본 거래 모드") && settingsPage.includes("환경변수 상태"), "Settings page Korean labels missing.");
+assert(
+  settingsPage.includes("LifecycleSettingsShell") &&
+    lifecycleSettingsShell.includes('label: "데이터"') &&
+    lifecycleSettingsShell.includes('label: "위험 제한"') &&
+    settingsPage.includes("비밀값은 환경변수로만 관리합니다"),
+  "Lifecycle settings Korean navigation or credential-safety copy missing.",
+);
 assert(systemStatusPanel.includes("간단 상태") && systemStatusPanel.includes("고급 진단 보기"), "System Status simplified layout missing.");
 assert(tradingDashboard.includes("모의 자동매매 시작") && tradingDashboard.includes("실전 자동매매 시작"), "Trading dashboard Korean controls missing.");
 assert(marketSummary.includes("formatPercent") || marketSummary.includes("formatVolumeChange"), "Market Watch formatting helpers missing.");
@@ -207,7 +243,7 @@ assert(alertsPage.includes("켜짐") || alertPanel.includes('displayLabel("ON")'
 assert(exists("components/rextora/EmptyState.tsx") && emptyStateFile.includes("데이터가 아직 없습니다"), "EmptyState Korean message missing.");
 assert(exists("components/rextora/ErrorState.tsx") && errorStateFile.includes("정보를 불러오지 못했습니다"), "ErrorState Korean message missing.");
 assert(exists("components/rextora/LoadingState.tsx") && loadingStateFile.includes("정보를 불러오는 중입니다"), "LoadingState Korean message missing.");
-assert(settingsPage.includes("설정 사용 안내"), "Settings operator guide card missing.");
+assert(settingsPage.includes('title="안전 안내"') && settingsPage.includes("현재 검증 모드에서는 실제 주문이 전송되지"), "Settings safety guidance missing.");
 assert(!binanceTrade.includes("evaluateLiveSafetyGate") || liveGate.includes("evaluateLiveSafetyGate"), "LIVE safety gate delegation must remain intact.");
 
 // 93-102 Real connection prep and Korean block reason checks
@@ -229,7 +265,7 @@ assert(liveExecutionEngineFile.includes("closeLivePositionAfterTpSlFailure") || 
 assert(botRuntime.includes("startLiveBotRuntime"), "LIVE bot runtime start missing.");
 assert(displayLabelsFile.includes("displayBlockReason"), "displayBlockReason helper missing.");
 assert(exists("components/rextora/LiveReadinessPanel.tsx"), "LiveReadinessPanel remains for internal diagnostics.");
-assert(settingsPage.includes("설정 사용 안내"), "Settings operator guide card missing.");
+assert(settingsPage.includes('title="안전 안내"') && settingsPage.includes("현재 검증 모드에서는 실제 주문이 전송되지"), "Settings safety guidance missing.");
 assert(systemStatusPanel.includes("간단 상태") && systemStatusPanel.includes("Binance 연결"), "System Status connection summary missing.");
 assert(systemStatusPanel.includes("실전 주문 가능 여부"), "System Status live tradability summary missing.");
 assert(exists("docs/REXTORA_ENV_SETUP_KR.md") && envSetupDoc.includes(".env.local") && envSetupDoc.includes("체크리스트"), "REXTORA_ENV_SETUP_KR.md guide missing or incomplete.");
@@ -248,7 +284,11 @@ assert(!binanceDiagnostics.includes("signedRequest") && !binanceDiagnosticsRoute
 assert(systemStatusPanel.includes("Binance 연결 다시 점검") && systemStatusPanel.includes("binance-diagnostics-refresh"), "System Status diagnostics refresh button missing.");
 assert(systemStatusPanel.includes("사유:") && systemStatusPanel.includes("다음 조치:"), "System Status detailed diagnostic fields missing.");
 assert(binanceDiagnosticsRoute.includes("buildSyncedSystemPayload") || binanceDiagnosticsRoute.includes("runBinanceDiagnostics"), "Diagnostics route must run Binance diagnostics.");
-assert(e2e.includes("binance-diagnostics-refresh") || e2e.includes("Binance 연결 다시 점검") || e2e.includes("live-readiness") || e2e.includes("system-status"), "e2e binance diagnostics check missing.");
+assert(
+  e2e.includes('"/settings"') &&
+    exists("tests/settingsSystemStatusPresentation.test.ts"),
+  "Settings route smoke or Binance diagnostics presentation coverage missing.",
+);
 assert(defaultSettings.includes('defaultMode: "PAPER"'), "PAPER default must remain after diagnostics.");
 assert(liveGate.includes("LIVE_BLOCKED") || serverTpSl.includes("LIVE_BLOCKED"), "LIVE blocked must remain after diagnostics.");
 
@@ -272,7 +312,12 @@ const tradingActionClient = exists("components/rextora/trading/TradingActionClie
 assert(exists("components/rextora/LiveReadinessPanel.tsx"), "LiveReadinessPanel.tsx missing.");
 assert(liveReadinessPanel.includes("실전 실행 상태") && liveReadinessPanel.includes("live-execution-status-card"), "Simplified LIVE execution status UI missing.");
 assert(!settingsPage.includes("LiveReadinessPanel"), "Settings page must not show developer readiness panel.");
-assert(systemStatusPage.includes("SystemStatusPanel") && !systemStatusPage.includes("LiveReadinessPanel"), "System Status uses simplified panel without readiness checklist.");
+assert(
+  systemStatusPage.includes('redirect("/settings#system")') &&
+    lifecycleSettingsShell.includes("SystemStatusSection") &&
+    !lifecycleSettingsShell.includes("LiveReadinessPanel"),
+  "System status route must redirect to the consolidated status section without a readiness checklist.",
+);
 assert(!liveReadinessPanel.includes("전략 실전 승인") && !liveReadinessPanel.includes("strategy-live-approval-card"), "Strategy approval UI must be removed.");
 assert(!liveReadinessPanel.includes("실전 확인 문구") && !liveReadinessPanel.includes("live-confirmation-card"), "Manual confirmation UI must be removed.");
 assert(liveReadinessChecklist.includes("buildFinalLiveReadinessChecklist") && liveReadinessChecklist.includes("서버 TP/SL"), "Operational LIVE readiness checklist builder missing.");
@@ -386,7 +431,12 @@ assert(serverTpSlReadiness.includes("initializeServerTpSlManagerReadiness"), "Se
 assert(!serverTpSlReadiness.includes("placeStopLossOrder") && !serverTpSlReadiness.includes("placeTakeProfitOrder"), "Readiness init must not place orders.");
 assert(liveGate.includes("isServerTpSlManagerReady"), "LIVE gate must use manager readiness not active orders.");
 assert(systemStatusSync.includes("initializeServerTpSlManagerReadiness"), "System sync must initialize TP/SL manager readiness.");
-assert(e2e.includes("advanced-diagnostics-toggle") || e2e.includes("고급 진단") || e2e.includes("system-status"), "e2e advanced diagnostics collapsed check missing.");
+assert(
+  e2e.includes('"/settings"') &&
+    lifecycleSettingsShell.includes("SystemStatusSection") &&
+    exists("tests/settingsSystemStatusPresentation.test.ts"),
+  "Consolidated settings system-status route or regression coverage missing.",
+);
 
 // Phase 3 dashboard visibility + Korean Telegram + paper E2E checks
 const paperEndToEndVerifier = exists("src/lib/rextora/paperEndToEndVerifier.ts") ? read("src/lib/rextora/paperEndToEndVerifier.ts") : "";
@@ -452,7 +502,12 @@ assert(tradingDashboardStatus.includes("filterUserFacingRecords"), "Trading dash
 assert(read("app/api/rextora/learning/route.ts").includes("getOperatorLearningLogs"), "Learning API must use operator-facing logs.");
 assert(exists("tests/dataFilters.test.ts"), "dataFilters tests missing.");
 assert(read("tests/learningLogger.test.ts").includes("getUserFacingLearningLogs"), "learningLogger tests must cover user-facing filtering.");
-assert(read("tests/e2e/rextora-smoke.spec.ts").includes("learning-log-tab-candidate") || e2e.includes("trades-page") || e2e.includes("strategy-manager"), "E2E must cover learning log tabs.");
+assert(
+  learningLogPage.includes("거래 / 분석 (레거시)") &&
+    exists("tests/learningLogger.test.ts") &&
+    e2e.includes("/results"),
+  "Legacy learning-log implementation, domain tests, or current results-route smoke coverage missing.",
+);
 
 // Trading dashboard UX polish
 assert(displayLabelsFile.includes("displayPositionProtectionStatus") && displayLabelsFile.includes("모의 손절/익절 적용"), "Paper position protection helper missing.");
@@ -507,8 +562,15 @@ assert(botRuntimeFile.includes("runSafePaperScanLoop") || botRuntimeFile.include
 assert(paperEngine.includes("managePaperPositions") && paperEngine.includes("익절") && paperEngine.includes("손절"), "Paper position stop/take manager missing.");
 assert(read("src/lib/rextora/tradeLifecycle.ts").includes("notifyTradeEntry") && read("src/lib/rextora/tradeLifecycle.ts").includes("notifyTradeClosed"), "Paper trade lifecycle Telegram wiring missing.");
 assert(read("tests/learningLogger.test.ts").includes("shouldDisplayOperatorLog") || read("tests/learningLogger.test.ts").includes("getOperatorLearningLogs"), "Operator log tests missing.");
-assert(e2e.includes("learning-log-tab-system") || e2e.includes("strategy-manager") || e2e.includes("paper-trading-page"), "E2E must cover quant operator pages.");
-assert(e2e.includes("trading-opportunities") || e2e.includes("quant-signal-table") || e2e.includes("backtest-cost-settings"), "E2E must cover redesigned trading/backtest sections.");
+assert(
+  e2e.includes('"/paper-trading"') && e2e.includes("paper-backtest-baseline"),
+  "Paper route and persisted Backtest-baseline E2E coverage missing.",
+);
+assert(
+  e2e.includes("saved Backtest result keeps primary evidence visible across target viewports") &&
+    e2e.includes("backtest-strategy-select"),
+  "Responsive saved-result and Backtest execution E2E coverage missing.",
+);
 assert(!read("src/lib/rextora/telegramNotifier.ts").includes("placeMarketOrder") && !telegramOperationFile.includes("placeMarketOrder"), "Telegram boundary must not call live order endpoints.");
 
 // SAFE_v44 quant stack
@@ -529,11 +591,13 @@ assert(exists("app/strategies/page.tsx") && exists("app/strategy-performance/pag
 assert(exists("app/paper-trading/page.tsx") && exists("app/live-trading/page.tsx"), "Paper/live trading pages missing.");
 assert(exists("app/trades/page.tsx") && exists("app/ai-reports/page.tsx"), "Trades/AI report pages missing.");
 assert(read("components/rextora/dashboard/DashboardPanels.tsx").includes("active-strategy") && !read("components/rextora/dashboard/DashboardPanels.tsx").includes("ai-candidates-top5"), "Dashboard must remove AI candidate top5.");
-assert(read("app/market-watch/page.tsx").includes("quant-signal-table") && !read("app/market-watch/page.tsx").includes("AI 점수"), "Market watch must use strategy signals.");
 assert(
-  read("src/lib/rextora/strategy/safeV44Strategy.ts").includes("7893ca3f0e30") ||
-    read("src/lib/rextora/strategy/strategyTypes.ts").includes("7893ca3f0e30"),
-  "SAFE params hash constant missing from loader."
+  read("app/market-watch/page.tsx").includes('redirect("/strategy-search")'),
+  "Legacy market-watch route must redirect into the current Strategy Search workflow.",
+);
+assert(
+  retiredSafeBaseline.includes('RETIRED_SAFE_PARAMS_HASH = "7893ca3f0e30"'),
+  "Retired SAFE params hash missing from its baseline record."
 );
 assert(read("src/lib/rextora/cost/costGuard.ts").includes("cost_guard_k"), "Cost guard k check missing.");
 assert(telegramNotifierFile.includes("trade_entry") && telegramNotifierFile.includes("daily_report"), "Final Telegram allowlist events incomplete.");

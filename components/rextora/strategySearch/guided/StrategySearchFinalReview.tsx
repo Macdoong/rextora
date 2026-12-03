@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import type { StrategySearchSetupStepId } from "./strategySearchStepModel";
 import { buildAppliedSettingsPreview } from "../formValidation";
-import { type StrategySearchOperatorFormState } from "../formDefaults";
+import { operatorFormToCreateBody, type StrategySearchOperatorFormState } from "../formDefaults";
 import { guidedStepBadgeKo } from "./guidedStepBadge";
 import { resolvePatternSelectionMode } from "@/src/lib/rextora/patternSelectionMode";
 import { qualifiedTargetComparisonProfileLabel } from "./qualifiedTargetComparisonProfileDisplay";
@@ -25,6 +25,7 @@ import {
 } from "./step5ReviewPresentation";
 import { step5StoredRateDisplay } from "./step5RateReviewDisplay";
 import { Step5ReviewCardVisual } from "./Step5ReviewCardVisual";
+import { searchRiskScreenScopeWarning } from "@/src/lib/rextora/strategySearch/riskConcentrationFeasibility";
 
 export { step5SearchObjectiveLabel };
 
@@ -84,7 +85,7 @@ function reviewValueMap(form: StrategySearchOperatorFormState) {
 
 function launchSummaryLines(form: StrategySearchOperatorFormState): string[] {
   const { rowMap } = reviewValueMap(form);
-  return [
+  const lines = [
     `${rowMap.get("코인") ?? form.symbol} · ${rowMap.get("타임프레임") ?? formatTimeframeCustomerKo(form.timeframe)}`,
     rowMap.get("분석 기간") ?? "—",
     step5SearchObjectiveLabel(form),
@@ -92,6 +93,30 @@ function launchSummaryLines(form: StrategySearchOperatorFormState): string[] {
     rowMap.get("선택 전략군") ?? "—",
     rowMap.get("후보 비교 기준") ?? rowMap.get("합격 기준") ?? "—",
   ];
+  if (form.heldOutValidationEnabled) {
+    lines.push(
+      `독립 검증 예약 · ${form.heldOutFromDate || "시작일 미입력"} ~ ${form.heldOutToDate || "종료일 미입력"}`,
+    );
+    if (form.heldOutSecondPeriodEnabled) {
+      lines.push(
+        `두 번째 검증 구간 · ${form.heldOutSecondFromDate || "시작일 미입력"} ~ ${form.heldOutSecondToDate || "종료일 미입력"}`,
+      );
+    }
+    lines.push("예약 구간은 탐색 점수·순위·합격 판정과 분리되며, 추천 적합성이 자동 승인되지는 않습니다. 다중 기간 검증은 walk-forward 평가가 아닙니다.");
+  }
+  if (form.walkForwardEnabled) {
+    const body = operatorFormToCreateBody(form);
+    const groupLabel = form.walkForwardRankingGroup === "safe_execution_price_v1"
+      ? "기본 가격 체결 기준"
+      : "이벤트 체결 기준";
+    lines.push(
+      `워크포워드 · 확장 학습 2회 / 검증 ${form.heldOutFromDate}–${form.heldOutToDate}, ${form.heldOutSecondFromDate}–${form.heldOutSecondToDate}`,
+      `구간별 한도 · 실험 ${body.operatorPlan?.maxExperiments ?? "—"}회 · 최대 ${Math.round((body.operatorPlan?.maxRuntimeMs ?? 0) / 60_000)}분 · 기준 ${groupLabel}`,
+      `구간별 합격 최소 거래 ${body.passPolicy.thresholds.minTradeCount ?? "—"}회 · 최대 낙폭 ${form.maxMdd || "—"}% · 모든 구간 통과 필요`,
+      "검증 구간은 시간순으로 분리됩니다. 이 설정은 자동 추천이나 미래 성과를 보장하지 않습니다.",
+    );
+  }
+  return lines;
 }
 
 export function StrategySearchFinalReview(props: {
@@ -109,6 +134,9 @@ export function StrategySearchFinalReview(props: {
   const searchName = props.form.searchName.trim();
   const fee = step5StoredRateDisplay(props.form.feeRate);
   const slippage = step5StoredRateDisplay(props.form.slippageRate);
+  const riskScopeWarning = searchRiskScreenScopeWarning(
+    operatorFormToCreateBody(props.form),
+  );
 
   return (
     <div
@@ -195,6 +223,16 @@ export function StrategySearchFinalReview(props: {
       </div>
 
       {targetMode ? <Step5TargetKpiPanel form={props.form} /> : null}
+
+      {riskScopeWarning ? (
+        <p
+          className="ss-guided-notice ss-guided-notice--compact"
+          data-testid="ss-guided-risk-scope-warning"
+          role="note"
+        >
+          검증 범위 한계: {riskScopeWarning}
+        </p>
+      ) : null}
 
       <section
         className="ss-guided-launch-summary ss-guided-launch-summary--compact ss-guided-launch-summary--visual"

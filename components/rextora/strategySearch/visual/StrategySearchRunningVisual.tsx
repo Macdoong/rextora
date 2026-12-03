@@ -302,7 +302,7 @@ export function StrategySearchRunningVisual({
           </strong>
         </li>
         <li>
-          <span>최종 적격</span>
+          <span>탐색 적격</span>
           <strong
             key={metrics.qualified}
             className="ss-live-count"

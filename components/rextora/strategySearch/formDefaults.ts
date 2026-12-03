@@ -29,6 +29,10 @@ import {
   winRatePercentToRatio,
 } from "./unitMapping";
 
+// Client-safe mirror of the canonical defaults in src/lib/rextora/strategySearch/jitterDefaults.ts.
+const DEFAULT_JITTER_MINIMUM_PASS_RATE = 0.5;
+const DEFAULT_JITTER_MAXIMUM_SCORE_DROP_RATIO = 0.35;
+
 export type SearchDepthProfileId = "fast" | "standard" | "deep";
 export type QualificationProfileId =
   | "conservative"
@@ -39,6 +43,7 @@ export type HistoricalPeriodPresetId =
   | "short"
   | "standard"
   | "long"
+  | "extended"
   | "custom";
 export type QualifiedTargetPreset = "1" | "3" | "5" | "custom";
 export type MarketMode = "recommended" | "manual";
@@ -111,14 +116,14 @@ export const BEGINNER_PRESET_MAP: Record<
       "최소수익 5%",
       "비용반영",
       "거래 안정성",
-      "과거데이터 검사",
+      "파라미터 민감도",
     ],
     criteriaKo: [
       "합격 기준: 안정형 (최대 낙폭 15%, 최소 거래 20회, 최소 수익 5%)",
       "탐색 깊이: 심층 (비용·안정성 검증 강화)",
       "수수료·슬리피지 반영 필수",
       "거래 안정성 검증 사용",
-      "과거 데이터 편중 위험 검사",
+      "파라미터 민감도 검증 사용",
     ],
   },
   balanced: {
@@ -130,14 +135,14 @@ export const BEGINNER_PRESET_MAP: Record<
       "최소수익 0%",
       "비용반영",
       "거래 안정성",
-      "과거데이터 검사",
+      "파라미터 민감도",
     ],
     criteriaKo: [
       "합격 기준: 균형형 (최대 낙폭 25%, 최소 거래 10회, 최소 수익 0%)",
       "탐색 깊이: 표준 (비용 검증 포함)",
       "수수료·슬리피지 반영 필수",
       "거래 안정성 검증 사용",
-      "과거 데이터 편중 위험 검사",
+      "파라미터 민감도 검증 사용",
     ],
   },
   aggressive: {
@@ -149,14 +154,14 @@ export const BEGINNER_PRESET_MAP: Record<
       "빠른 탐색",
       "비용반영",
       "거래 안정성",
-      "과거데이터 검사",
+      "파라미터 민감도",
     ],
     criteriaKo: [
       "합격 기준: 수익형 (최대 낙폭 40%, 최소 거래 5회)",
       "탐색 깊이: 빠른 탐색 (비용 검증 포함)",
       "수수료·슬리피지 반영 필수",
       "빠른 탐색 전략 평가",
-      "과거 데이터 편중 위험 검사",
+      "파라미터 민감도 검증 사용",
     ],
   },
 };
@@ -322,10 +327,13 @@ export const HISTORICAL_PERIOD_PRESETS: Record<
   short: { labelKo: "단기 (30일)", days: 30 },
   standard: { labelKo: "표준 (60일)", days: 60 },
   long: { labelKo: "장기 (120일)", days: 120 },
+  extended: { labelKo: "확장 (365일)", days: 365 },
 };
 
 export interface StrategySearchOperatorFormState {
   searchName: string;
+  /** Candidate-ordering basis; independent of the hard qualification gates. */
+  rankingObjective: NonNullable<StrategySearchCreateJobBody["rankingObjective"]>;
   symbol: string;
   timeframe: string;
   periodPreset: HistoricalPeriodPresetId;
@@ -348,6 +356,20 @@ export interface StrategySearchOperatorFormState {
   minScore: string;
   availableFromDate: string;
   availableToDate: string;
+  /** Optional fixed chronological Search partitions for CSCV evidence. */
+  cscvPartitionCount?: "off" | "4" | "6" | "8";
+  /** Optional post-search holdout reservation; never part of search scoring. */
+  heldOutValidationEnabled: boolean;
+  heldOutFromDate: string;
+  heldOutToDate: string;
+  heldOutSecondPeriodEnabled: boolean;
+  heldOutSecondFromDate: string;
+  heldOutSecondToDate: string;
+  /** Explicit sequential, expanding-window robustness research opt-in. */
+  walkForwardEnabled: boolean;
+  walkForwardRankingGroup:
+    | "safe_execution_price_v1"
+    | "event_sequence_execution_price_v1";
   /** Primary UX: recommended coin vs manual symbol pick. */
   marketMode: MarketMode;
   /** Primary UX: runtime budget preset (minutes as string id). */
@@ -375,6 +397,8 @@ export interface StrategySearchOperatorFormState {
   jitterMutationScale: string;
   /** Empty = use depth profile candidateBudget */
   candidateBudgetOverride: string;
+  /** Empty = retain the system-wide hard maximum. */
+  maxExperimentsOverride: string;
   /** Empty = use depth profile; minutes when set */
   maxRuntimeMinutesOverride: string;
   /** Advanced: auto-pause when error rate exceeds thresholds */
@@ -606,6 +630,7 @@ export function depthFieldDefaults(
   | "jitterSamples"
   | "jitterMutationScale"
   | "candidateBudgetOverride"
+  | "maxExperimentsOverride"
   | "maxRuntimeMinutesOverride"
 > {
   const d = getDepthProfile(depth);
@@ -617,6 +642,7 @@ export function depthFieldDefaults(
     jitterSamples: String(d.jitterSamples),
     jitterMutationScale: String(d.jitterMutationScale),
     candidateBudgetOverride: "",
+    maxExperimentsOverride: "",
     maxRuntimeMinutesOverride: "",
   };
 }
@@ -644,6 +670,19 @@ export function resolveSymbol(form: StrategySearchOperatorFormState): string {
     return first ?? "";
   }
   return form.symbol.trim().toUpperCase();
+}
+
+/** Resolve the reviewed market scope, preserving the single-symbol default. */
+export function resolveSymbols(form: StrategySearchOperatorFormState): string[] {
+  if (typeof form.symbols !== "string") {
+    const symbol = resolveSymbol(form);
+    return symbol ? [symbol] : [];
+  }
+  const parsed = form.symbols
+    .split(/[\s,]+/)
+    .map((symbol) => symbol.trim().toUpperCase())
+    .filter(Boolean);
+  return [...new Set(parsed.length > 0 ? parsed : [resolveSymbol(form)])].filter(Boolean);
 }
 
 export function resolveMinTotalReturn(
@@ -741,6 +780,7 @@ export function createDefaultOperatorFormState(): StrategySearchOperatorFormStat
   const timeframe = "15m";
   return {
     searchName: generateDefaultSearchName(symbol, timeframe),
+    rankingObjective: "balanced_composite",
     symbol,
     timeframe,
     periodPreset: "standard",
@@ -758,6 +798,15 @@ export function createDefaultOperatorFormState(): StrategySearchOperatorFormStat
     minScore: qual.minScore,
     availableFromDate: dates.from,
     availableToDate: dates.to,
+    cscvPartitionCount: "off",
+    heldOutValidationEnabled: false,
+    heldOutFromDate: "",
+    heldOutToDate: "",
+    heldOutSecondPeriodEnabled: false,
+    heldOutSecondFromDate: "",
+    heldOutSecondToDate: "",
+    walkForwardEnabled: false,
+    walkForwardRankingGroup: "safe_execution_price_v1",
     marketMode: "recommended",
     durationPreset: "180",
     mddPreset: "25",
@@ -779,6 +828,7 @@ export function createDefaultOperatorFormState(): StrategySearchOperatorFormStat
     jitterMutationScale: depth.jitterMutationScale,
     /** Empty = use depth profile candidateBudget (not a hard total evaluation count). */
     candidateBudgetOverride: "",
+    maxExperimentsOverride: "",
     /** Primary duration default: 3 hours. */
     maxRuntimeMinutesOverride: "180",
     errorWarningRate: "0.35",
@@ -820,6 +870,130 @@ function parseDateEnd(dateStr: string): number {
   return Date.parse(`${dateStr}T23:59:59.999Z`);
 }
 
+/** Convert a selected UTC calendar date to its last finalized candle open. */
+export function lastOpenTimeForDate(
+  dateStr: string,
+  intervalMs: number,
+  nowMs = Date.now(),
+): number {
+  const requestedEndMs = parseDateEnd(dateStr);
+  const effectiveCloseBoundary = resolveResearchEffectiveEnd({
+    requestedEndMs,
+    nowMs,
+    intervalMs,
+  }).effectiveEndMs;
+  return Math.floor(effectiveCloseBoundary / intervalMs) * intervalMs;
+}
+
+/** Build contiguous, candle-aligned required windows over the selected range. */
+export function buildSearchEvaluationWindows(input: {
+  fromOpenTime: number;
+  toOpenTime: number;
+  intervalMs: number;
+  partitionCount: number;
+}) {
+  const { fromOpenTime, toOpenTime, intervalMs, partitionCount } = input;
+  if (
+    !Number.isSafeInteger(fromOpenTime) ||
+    !Number.isSafeInteger(toOpenTime) ||
+    !Number.isSafeInteger(intervalMs) ||
+    intervalMs <= 0 ||
+    fromOpenTime % intervalMs !== 0 ||
+    toOpenTime % intervalMs !== 0 ||
+    toOpenTime < fromOpenTime ||
+    ![1, 4, 6, 8].includes(partitionCount)
+  ) {
+    throw new Error("분석 기간을 검증 구간으로 나눌 수 없습니다.");
+  }
+  const totalBars = Math.floor((toOpenTime - fromOpenTime) / intervalMs) + 1;
+  if (totalBars < partitionCount * 2) {
+    throw new Error("각 검증 구간에 최소 2개 캔들이 필요합니다.");
+  }
+  const baseBars = Math.floor(totalBars / partitionCount);
+  const remainderBars = totalBars % partitionCount;
+  let cursor = fromOpenTime;
+  return Array.from({ length: partitionCount }, (_, index) => {
+    const bars = baseBars + (index < remainderBars ? 1 : 0);
+    const window = {
+      id: partitionCount === 1 ? "full" : `cscv-${index + 1}`,
+      label: partitionCount === 1 ? "전체 구간" : `검증 구간 ${index + 1}/${partitionCount}`,
+      fromOpenTime: cursor,
+      toOpenTime: cursor + (bars - 1) * intervalMs,
+      requiredForPass: true,
+    };
+    cursor = window.toOpenTime + intervalMs;
+    return window;
+  });
+}
+
+export function buildWalkForwardProtocolRequest(
+  form: StrategySearchOperatorFormState,
+  createdAt: string,
+): {
+  createdAt: string;
+  rankingCompatibilityGroup: StrategySearchOperatorFormState["walkForwardRankingGroup"];
+  folds: Array<{
+    id: string;
+    training: { fromOpenTime: number; toOpenTime: number };
+    test: { fromOpenTime: number; toOpenTime: number };
+  }>;
+  acceptance: { minimumTradesPerSymbolPerFold: number; maximumDrawdown: number };
+  executionBudget: { maxExperimentsPerFold: number; maxRuntimeMsPerFold: number };
+} {
+  const body = operatorFormToCreateBody(form);
+  const firstTest = body.heldOutValidationWindow;
+  const training = body.evaluationWindows[0];
+  const intervalMs = resolveTimeframe(body.timeframe).intervalMs;
+  const createdAtMs = Date.parse(createdAt);
+  const secondTest = {
+    fromOpenTime: parseDateStart(form.heldOutSecondFromDate),
+    toOpenTime: lastOpenTimeForDate(
+      form.heldOutSecondToDate,
+      intervalMs,
+      createdAtMs,
+    ),
+  };
+  const maxDrawdown = body.passPolicy.thresholds.maxMdd;
+  const minimumTrades = body.passPolicy.thresholds.minTradeCount;
+  const maxExperiments = body.operatorPlan?.maxExperiments;
+  const maxRuntimeMs = body.operatorPlan?.maxRuntimeMs;
+  if (
+    !firstTest || !training || !Number.isFinite(createdAtMs) ||
+    !Number.isSafeInteger(secondTest.fromOpenTime) || !Number.isSafeInteger(secondTest.toOpenTime) ||
+    !Number.isSafeInteger(minimumTrades) || (minimumTrades ?? 0) <= 0 ||
+    !Number.isFinite(maxDrawdown) || (maxDrawdown ?? 0) >= 0 ||
+    !Number.isSafeInteger(maxExperiments) || (maxExperiments ?? 0) <= 0 ||
+    !Number.isSafeInteger(maxRuntimeMs) || (maxRuntimeMs ?? 0) <= 0
+  ) {
+    throw new Error("워크포워드 설정에 필요한 기간, 합격 기준 또는 실행 한도가 없습니다.");
+  }
+  const firstTrainingEnd = Math.floor(training.toOpenTime / intervalMs) * intervalMs;
+  return {
+    createdAt: new Date(createdAtMs).toISOString(),
+    rankingCompatibilityGroup: form.walkForwardRankingGroup,
+    folds: [
+      {
+        id: "fold-1",
+        training: { fromOpenTime: training.fromOpenTime, toOpenTime: firstTrainingEnd },
+        test: { ...firstTest },
+      },
+      {
+        id: "fold-2",
+        training: { fromOpenTime: training.fromOpenTime, toOpenTime: firstTest.toOpenTime },
+        test: { ...secondTest },
+      },
+    ],
+    acceptance: {
+      minimumTradesPerSymbolPerFold: minimumTrades!,
+      maximumDrawdown: maxDrawdown!,
+    },
+    executionBudget: {
+      maxExperimentsPerFold: maxExperiments!,
+      maxRuntimeMsPerFold: maxRuntimeMs!,
+    },
+  };
+}
+
 function num(s: string): number {
   return Number(s);
 }
@@ -854,11 +1028,31 @@ export function operatorFormToCreateBody(
     intervalMs,
     isCurrentPeriodPreset: form.periodPreset !== "custom" ? true : undefined,
   }).effectiveEndMs;
+  const includeHeldOut = form.heldOutValidationEnabled || form.walkForwardEnabled;
+  const heldOutFrom = includeHeldOut
+    ? parseDateStart(form.heldOutFromDate)
+    : null;
+  const heldOutTo = includeHeldOut
+    ? lastOpenTimeForDate(form.heldOutToDate, intervalMs)
+    : null;
+  const heldOutSecondTo =
+    includeHeldOut && (form.walkForwardEnabled || form.heldOutSecondPeriodEnabled)
+      ? lastOpenTimeForDate(form.heldOutSecondToDate, intervalMs)
+      : null;
   const depthId = resolveDepthProfileId(form);
   const qualId = resolveQualificationProfileId(form);
   const depth = getDepthProfile(depthId);
   const weights = resolveScoreWeights(form);
-  const candidateBudget = resolveCandidateBudget(form);
+  const requestedMaxExperiments = optionalNum(form.maxExperimentsOverride);
+  const candidateBudget = Math.min(
+    resolveCandidateBudget(form),
+    Number.isInteger(requestedMaxExperiments) && (requestedMaxExperiments ?? 0) > 0
+      ? requestedMaxExperiments!
+      : Number.MAX_SAFE_INTEGER,
+  );
+  // The protocol freezes a fixed per-fold budget. Keep the ordinary Search
+  // budget semantics unchanged unless the explicit walk-forward option is on.
+  const maxExperiments = form.walkForwardEnabled ? candidateBudget : requestedMaxExperiments;
   const stageBatchSize = depth.stageBatchSize;
   const maxRuntimeMs = resolveMaxRuntimeMs(form);
   const qualifiedTarget = isAutomaticQualifiedTargetMode(form)
@@ -868,6 +1062,28 @@ export function operatorFormToCreateBody(
   const minTotalReturn = resolveMinTotalReturn(form);
   const searchName =
     form.searchName.trim() || generateDefaultSearchName(symbol, timeframe);
+  const partitionCount =
+    form.cscvPartitionCount && form.cscvPartitionCount !== "off"
+      ? Number(form.cscvPartitionCount)
+      : 1;
+  const evaluationWindows =
+    partitionCount === 1
+      ? [
+          {
+            id: "full",
+            label: "전체 구간",
+            fromOpenTime: availableFrom,
+            toOpenTime: availableTo,
+            requiredForPass: true,
+          },
+        ]
+      : buildSearchEvaluationWindows({
+          fromOpenTime: availableFrom,
+          // The form stores an inclusive date end; use the last candle open.
+          toOpenTime: Math.floor(availableTo / intervalMs) * intervalMs,
+          intervalMs,
+          partitionCount,
+        });
 
   const costStressScenarios = form.stressEnabled
     ? [
@@ -893,6 +1109,7 @@ export function operatorFormToCreateBody(
     qualifiedTarget,
     stopWhenQualifiedTarget: resolveStopWhenQualifiedTarget(form),
     candidateBudget,
+    maxExperiments,
     stageBatchSize,
     maxRuntimeMs,
     minScore,
@@ -1006,24 +1223,34 @@ export function operatorFormToCreateBody(
   };
 
   return {
+    ...(form.rankingObjective !== "balanced_composite"
+      ? { rankingObjective: form.rankingObjective }
+      : {}),
     searchVersion: "1",
     strategyTemplateId: searchName.slice(0, 80),
-    symbols: [symbol],
+    symbols: resolveSymbols(form),
     timeframe,
     dataVersion: "binance-v1",
     seed: Math.trunc(num(form.seed)),
     generatorType: "random",
     maxIterations: Math.min(stageBatchSize, candidateBudget),
     parameterRanges: [PLACEHOLDER_PARAM_RANGE],
-    evaluationWindows: [
-      {
-        id: "full",
-        label: "전체 구간",
-        fromOpenTime: availableFrom,
-        toOpenTime: availableTo,
-        requiredForPass: true,
-      },
-    ],
+    evaluationWindows,
+    ...(includeHeldOut && heldOutFrom != null && heldOutTo != null
+      ? form.walkForwardEnabled
+        ? { heldOutValidationWindow: { fromOpenTime: heldOutFrom, toOpenTime: heldOutTo } }
+        : form.heldOutSecondPeriodEnabled
+        ? {
+            heldOutValidationWindows: [
+              { fromOpenTime: heldOutFrom, toOpenTime: heldOutTo },
+              {
+                fromOpenTime: parseDateStart(form.heldOutSecondFromDate),
+                toOpenTime: heldOutSecondTo ?? heldOutTo,
+              },
+            ],
+          }
+        : { heldOutValidationWindow: { fromOpenTime: heldOutFrom, toOpenTime: heldOutTo } }
+      : {}),
     balance: num(form.balance),
     baseCostConfig: {
       feeRate: num(form.feeRate),
@@ -1056,14 +1283,14 @@ export function operatorFormToCreateBody(
       sampleCount: Math.trunc(num(form.jitterSamples)) || 2,
       mutationScale: num(form.jitterMutationScale) || 0.2,
       seed: 7,
-      minimumPassRate: 0,
-      maximumScoreDropRatio: 1,
+      minimumPassRate: DEFAULT_JITTER_MINIMUM_PASS_RATE,
+      maximumScoreDropRatio: DEFAULT_JITTER_MAXIMUM_SCORE_DROP_RATIO,
       parameterRanges: [PLACEHOLDER_PARAM_RANGE],
     },
     dataRef: {
       source: "binance_historical",
       availableFrom,
-      availableTo,
+      availableTo: Math.max(availableTo, heldOutTo ?? availableTo, heldOutSecondTo ?? availableTo),
     },
     operatorPlan,
     marketMode: form.marketMode,

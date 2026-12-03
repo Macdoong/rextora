@@ -5,12 +5,18 @@
  * SERVER-SIDE ONLY. Never imports client components.
  */
 
+import crypto from "node:crypto";
 import { getProviderConfig } from "./providerConfig";
 import { OpenAIAdapter } from "./providers/openaiAdapter";
 import { GeminiAdapter } from "./providers/geminiAdapter";
 import type { EvidencePackage, LLMInterpretation, LLMResult } from "./llmTypes";
 import { LOCAL_ONLY_INTENTS } from "./llmTypes";
 import type { AgentIntentType } from "./types";
+import { buildInterpretationPrompt } from "./providers/promptBuilder";
+import {
+  recordProviderUsage,
+  reserveProviderSpend,
+} from "./v2/providers/providerUsageLedger";
 
 const CALL_TIMEOUT_MS = 12_000;
 
@@ -20,6 +26,7 @@ const CALL_TIMEOUT_MS = 12_000;
 
 interface CacheEntry {
   result: LLMInterpretation;
+  usageRecordStatus: "not_applicable" | "recorded" | "failed";
   expiresAt: number;
 }
 
@@ -30,19 +37,24 @@ function buildCacheKey(evidence: EvidencePackage): string {
   return `${evidence.intentType}::${evidence.query}::${factStr}`;
 }
 
-function getCached(key: string): LLMInterpretation | null {
+function getCached(key: string): CacheEntry | null {
   const entry = responseCache.get(key);
   if (!entry) return null;
   if (Date.now() > entry.expiresAt) {
     responseCache.delete(key);
     return null;
   }
-  return { ...entry.result, cached: true };
+  return { ...entry, result: { ...entry.result, cached: true } };
 }
 
-function setCached(key: string, result: LLMInterpretation): void {
+function setCached(
+  key: string,
+  result: LLMInterpretation,
+  usageRecordStatus: CacheEntry["usageRecordStatus"],
+): void {
   responseCache.set(key, {
     result,
+    usageRecordStatus,
     expiresAt: Date.now() + 60_000, // 60-second TTL
   });
   // Prevent unbounded growth — keep max 100 entries
@@ -87,6 +99,7 @@ export interface LLMCallResult {
     latencyMs: number;
     tokens?: { input: number; output: number; total: number };
     cached?: boolean;
+    usageRecordStatus?: "not_applicable" | "recorded" | "failed";
     errorKo?: string;
   };
 }
@@ -99,6 +112,14 @@ export interface LLMCallResult {
 export async function callLLM(
   evidence: EvidencePackage,
   localFallback: string,
+  options?: {
+    ownerUserId?: string;
+    turnId?: string | null;
+    /** Server-resolved session used only for later durable research attribution. */
+    sessionId?: string | null;
+    /** Caller-generated so the route can link usage only after receipt verification. */
+    reasoningRequestId?: string;
+  },
 ): Promise<LLMCallResult> {
   // 1. Skip LLM for local-only intents
   if (LOCAL_ONLY_INTENTS.includes(evidence.intentType as AgentIntentType)) {
@@ -116,14 +137,67 @@ export async function callLLM(
   const cached = getCached(cacheKey);
   if (cached) {
     return {
-      interpretationKo: cached.text,
+      interpretationKo: cached.result.text,
       source: "llm",
       providerMeta: {
-        provider: cached.provider,
-        model: cached.model,
-        latencyMs: cached.latencyMs,
-        tokens: cached.tokens,
-        cached: true,
+        provider: cached.result.provider,
+        model: cached.result.model,
+        latencyMs: cached.result.latencyMs,
+        tokens: cached.result.tokens,
+        cached: cached.result.cached,
+        usageRecordStatus: cached.usageRecordStatus,
+      },
+    };
+  }
+
+  const reasoningRequestId = options?.reasoningRequestId?.trim() || `legacy-agent-${crypto.randomUUID()}`;
+  if (!options?.ownerUserId) {
+    return {
+      interpretationKo: localFallback,
+      source: "local",
+      providerMeta: {
+        provider: adapter.name,
+        model: adapter.model,
+        latencyMs: 0,
+        errorKo: "AI 제공자 요청 전에 인증 사용자와 월간 추정 사용 한도를 설정해야 합니다.",
+      },
+    };
+  }
+  let reservation;
+  try {
+    const promptMessages = buildInterpretationPrompt(evidence);
+    reservation = reserveProviderSpend({
+      ownerUserId: options.ownerUserId,
+      reasoningRequestId,
+      turnId: options.turnId ?? null,
+      sessionId: options.sessionId ?? null,
+      provider: adapter.name,
+      model: adapter.model,
+      maximumInputTokens:
+        promptMessages.reduce(
+          (total, message) => total + Buffer.byteLength(message.content, "utf8"),
+          0,
+        ) + 1_024,
+      maximumOutputTokens: 250,
+    });
+  } catch {
+    reservation = { allowed: false as const, reason: "usage_unavailable" as const };
+  }
+  if (!reservation.allowed) {
+    return {
+      interpretationKo: localFallback,
+      source: "local",
+      providerMeta: {
+        provider: adapter.name,
+        model: adapter.model,
+        latencyMs: 0,
+        errorKo: reservation.reason === "budget_not_configured"
+          ? "AI 제공자 요청 전에 월간 추정 사용 한도를 설정해야 합니다."
+          : reservation.reason === "pricing_unavailable"
+            ? "선택한 모델의 공개 단가를 확인할 수 없어 추정 비용 한도를 안전하게 적용하지 못했습니다."
+            : reservation.reason === "budget_exceeded"
+              ? "이번 달 AI 추정 비용 한도에 도달했습니다. 다음 UTC 월 또는 한도 설정을 확인하세요."
+              : "이번 달 사용량을 안전하게 추정할 수 없어 AI 요청을 차단했습니다.",
       },
     };
   }
@@ -137,6 +211,23 @@ export async function callLLM(
     result = await adapter.call(evidence, controller.signal);
   } catch {
     clearTimeout(timer);
+    let usageRecordStatus: CacheEntry["usageRecordStatus"] = "not_applicable";
+    if (options?.ownerUserId) {
+      try {
+        recordProviderUsage({
+          ownerUserId: options.ownerUserId,
+          reasoningRequestId,
+          turnId: options.turnId ?? null,
+          sessionId: options.sessionId ?? null,
+          provider: adapter.name,
+          model: adapter.model,
+          inputTokens: null,
+          outputTokens: null,
+          totalTokens: null,
+        });
+        usageRecordStatus = "recorded";
+      } catch { usageRecordStatus = "failed"; }
+    }
     return {
       interpretationKo: localFallback,
       source: "local",
@@ -144,11 +235,45 @@ export async function callLLM(
         provider: adapter.name,
         model: adapter.model,
         latencyMs: 0,
+        usageRecordStatus,
         errorKo: "예기치 않은 오류",
       },
     };
   }
   clearTimeout(timer);
+
+  let usageRecordStatus: CacheEntry["usageRecordStatus"] = "not_applicable";
+  if (options?.ownerUserId) {
+    const usage = result.ok
+      ? result.interpretation.tokens
+        ? {
+            inputTokens: result.interpretation.tokens.input,
+            outputTokens: result.interpretation.tokens.output,
+            totalTokens: result.interpretation.tokens.total,
+          }
+        : null
+      : result.usage
+        ? {
+            inputTokens: result.usage.input,
+            outputTokens: result.usage.output,
+            totalTokens: result.usage.total,
+          }
+        : null;
+    try {
+      recordProviderUsage({
+        ownerUserId: options.ownerUserId,
+        reasoningRequestId,
+        turnId: options.turnId ?? null,
+        sessionId: options.sessionId ?? null,
+        provider: adapter.name,
+        model: adapter.model,
+        inputTokens: usage?.inputTokens ?? null,
+        outputTokens: usage?.outputTokens ?? null,
+        totalTokens: usage?.totalTokens ?? null,
+      });
+      usageRecordStatus = "recorded";
+    } catch { usageRecordStatus = "failed"; }
+  }
 
   // 5. Handle failure — always fall back to local, never crash
   if (!result.ok) {
@@ -159,6 +284,7 @@ export async function callLLM(
         provider: result.provider,
         model: adapter.model,
         latencyMs: 0,
+        usageRecordStatus,
         errorKo: result.errorKo,
       },
     };
@@ -173,13 +299,14 @@ export async function callLLM(
         provider: adapter.name,
         model: adapter.model,
         latencyMs: result.interpretation.latencyMs,
+        usageRecordStatus,
         errorKo: "LLM 응답 형식 오류",
       },
     };
   }
 
   // 7. Cache and return
-  setCached(cacheKey, result.interpretation);
+  setCached(cacheKey, result.interpretation, usageRecordStatus);
   return {
     interpretationKo: result.interpretation.text,
     source: "llm",
@@ -188,13 +315,14 @@ export async function callLLM(
       model: result.interpretation.model,
       latencyMs: result.interpretation.latencyMs,
       tokens: result.interpretation.tokens,
+      usageRecordStatus,
     },
   };
 }
 
 // ─── Health check ─────────────────────────────────────────────────────────────
 
-export async function runProviderHealthChecks() {
+export async function runProviderHealthChecks(ownerUserId?: string) {
   const config = getProviderConfig();
   const results: Array<{
     provider: string;
@@ -205,20 +333,103 @@ export async function runProviderHealthChecks() {
     errorKo?: string;
   }> = [];
 
-  if (config.openaiConfigured) {
-    const adapter = new OpenAIAdapter(config.openaiModel);
-    const check = await adapter.healthCheck();
-    results.push({ ...check, configured: true });
-  } else {
-    results.push({ provider: "openai", model: config.openaiModel, configured: false });
-  }
+  const checks = [
+    {
+      provider: "openai" as const,
+      configured: config.openaiConfigured,
+      model: config.openaiModel,
+      maximumOutputTokens: 16,
+      run: () => new OpenAIAdapter(config.openaiModel).healthCheck(),
+    },
+    {
+      provider: "gemini" as const,
+      configured: config.geminiConfigured,
+      model: config.geminiModel,
+      maximumOutputTokens: 16,
+      run: () => new GeminiAdapter(config.geminiModel).healthCheck(),
+    },
+  ];
 
-  if (config.geminiConfigured) {
-    const adapter = new GeminiAdapter(config.geminiModel);
-    const check = await adapter.healthCheck();
-    results.push({ ...check, configured: true });
-  } else {
-    results.push({ provider: "gemini", model: config.geminiModel, configured: false });
+  for (const check of checks) {
+    if (!check.configured) {
+      results.push({ provider: check.provider, model: check.model, configured: false });
+      continue;
+    }
+    if (!ownerUserId?.trim()) {
+      results.push({
+        provider: check.provider,
+        model: check.model,
+        configured: true,
+        ok: false,
+        latencyMs: 0,
+        errorKo: "인증 사용자와 월간 추정 사용 한도를 확인할 수 없어 AI 제공자 요청을 차단했습니다.",
+      });
+      continue;
+    }
+
+    const reasoningRequestId = `legacy-health-${crypto.randomUUID()}`;
+    let reservation;
+    try {
+      reservation = reserveProviderSpend({
+        ownerUserId,
+        reasoningRequestId,
+        turnId: null,
+        provider: check.provider,
+        model: check.model,
+        maximumInputTokens: 1_024,
+        maximumOutputTokens: check.maximumOutputTokens,
+      });
+    } catch {
+      reservation = { allowed: false as const, reason: "usage_unavailable" as const };
+    }
+    if (!reservation.allowed) {
+      const errorKo = reservation.reason === "budget_not_configured"
+        ? "AI 제공자 상태 확인 전에 월간 추정 사용 한도를 설정해야 합니다."
+        : reservation.reason === "pricing_unavailable"
+          ? "선택한 모델의 공개 단가를 확인할 수 없어 AI 제공자 상태 확인을 차단했습니다."
+          : reservation.reason === "budget_exceeded"
+            ? "이번 달 AI 추정 비용 한도에 도달해 제공자 상태 확인을 차단했습니다."
+            : "이번 달 사용량을 안전하게 추정할 수 없어 제공자 상태 확인을 차단했습니다.";
+      results.push({
+        provider: check.provider,
+        model: check.model,
+        configured: true,
+        ok: false,
+        latencyMs: 0,
+        errorKo,
+      });
+      continue;
+    }
+
+    let result: Awaited<ReturnType<typeof check.run>>;
+    try {
+      result = await check.run();
+    } catch {
+      result = {
+        ok: false,
+        provider: check.provider,
+        model: check.model,
+        latencyMs: 0,
+        errorKo: "제공자 상태 확인 요청을 완료하지 못했습니다.",
+      };
+    }
+    // These legacy health-check adapters do not expose token usage. Keep the
+    // preflight reservation conservatively held rather than claiming zero cost.
+    try {
+      recordProviderUsage({
+        ownerUserId,
+        reasoningRequestId,
+        turnId: null,
+        provider: check.provider,
+        model: check.model,
+        inputTokens: result.usage?.input ?? null,
+        outputTokens: result.usage?.output ?? null,
+        totalTokens: result.usage?.total ?? null,
+      });
+    } catch {
+      // A failed settlement leaves the durable reservation in place.
+    }
+    results.push({ ...result, configured: true });
   }
 
   return results;

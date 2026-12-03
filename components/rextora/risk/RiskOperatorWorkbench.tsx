@@ -344,11 +344,15 @@ export function RiskOperatorWorkbench({
           </div>
           <div>
             <dt>당일 미실현 손실</dt>
-            <dd>{formatTechnical(riskView?.todayUnrealizedLossUsdt)}</dd>
+            <dd>{riskView?.todayUnrealizedLossAvailable === false
+              ? RISK_OPERATOR_UNAVAILABLE
+              : formatTechnical(riskView?.todayUnrealizedLossUsdt)}</dd>
           </div>
           <div>
             <dt>당일 총 손실</dt>
-            <dd>{formatTechnical(riskView?.todayTotalLossUsdt)}</dd>
+            <dd>{riskView?.todayTotalLossAvailable === false
+              ? RISK_OPERATOR_UNAVAILABLE
+              : formatTechnical(riskView?.todayTotalLossUsdt)}</dd>
           </div>
           {rows.map((row) => (
             <div key={`delta-${row.id}`}>

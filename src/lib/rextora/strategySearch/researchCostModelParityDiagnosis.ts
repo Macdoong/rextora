@@ -462,6 +462,7 @@ function cbCandle(i: number, o: number, h: number, l: number, c: number): OhlcvC
     low: l,
     close: c,
     volume: 1000,
+    quoteVolume: c * 1000,
     closeTime: WINDOW_FROM + (i + 1) * INTERVAL_MS - 1,
   };
 }
@@ -579,7 +580,7 @@ export function proveConditionBuilderCostModel() {
       slippagePct: endTrade?.slippagePct ?? null,
       omitsLedgerSlip: inLoopEndWouldHaveSlip,
       source:
-        "conditionBacktest.ts trailing open-at-end close: pnlPct = raw - feePct (no slipPct)",
+        "conditionBacktest.ts force-close uses settleConditionBuilderTrade with per-leg fee and slippage rates",
     },
   };
 }

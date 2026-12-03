@@ -193,8 +193,9 @@ describe("multi-pattern UI verify regressions", () => {
     expect(formSrc).toContain("부분 지원");
     expect(formSrc).toContain("미지원");
     expect(formSrc).not.toContain('return "Verification Required"');
-    expect(formSrc).toContain("하나라도 실패하면 전체 조건 탈락");
-    expect(formSrc).toContain("모든 실패 조건이 발생해야 탈락");
+    expect(formSrc).toContain("하나라도 실패하면 청산");
+    expect(formSrc).toContain("모든 블록이 실패 조건을 만족해야 포지션이 청산됩니다.");
+    expect(formSrc).toContain("하나의 블록이라도 실패 조건을 만족하면 포지션이 청산됩니다.");
     expect(formSrc).toContain("ss-preview-user-name");
     expect(formSrc).toContain("ss-preview-config-summary");
 

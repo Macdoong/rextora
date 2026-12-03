@@ -19,6 +19,7 @@ import { STRATEGY_SEARCH_HISTORY_VISIBLE_DEFAULT } from "../src/lib/rextora/stra
 import { resumeStrategySearchJobApi } from "../src/lib/rextora/strategySearch/jobApiService";
 import { DASHBOARD_RESEARCH_LIST_LIMIT } from "../components/rextora/dashboard/dashboardResearchSelection";
 import { ownerFilesExcludingKnownFossil } from "./helpers/productionResearchBaseline";
+import { visibleJobLifecycleActions } from "../components/rextora/strategySearch/jobActionVisibility";
 
 const ARTIFACT_DIR = path.join(
   process.cwd(),
@@ -91,8 +92,13 @@ describe("P2-G4 interrupted operator recovery UI diagnosis", () => {
       ),
       "utf8",
     );
-    expect(ui).toContain('status === "interrupted"');
     expect(ui).toContain("ss-action-resume");
+    expect(ui).toContain("showRecover");
+    expect(ui).toContain("onClick={onResume}");
+    expect(ui).toContain("복구");
+    expect(
+      visibleJobLifecycleActions({ status: "interrupted", hasSelection: true }),
+    ).toEqual(["recover"]);
   });
 
   it("5. resumability classification available", () => {

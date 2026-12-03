@@ -13,7 +13,7 @@ import { StrategySearchVisualBuilder } from "@/components/rextora/strategySearch
 describe("Guided Step 2 UX", () => {
   afterEach(() => cleanup());
 
-  it("uses customer labels 탐색 깊이, 설정 범위, 탐색 출발점 in Step 2 sources", () => {
+  it("uses customer labels without claiming an unimplemented source-based search mode", () => {
     const form = require("node:fs").readFileSync(
       require("node:path").join(
         process.cwd(),
@@ -38,9 +38,24 @@ describe("Guided Step 2 UX", () => {
     expect(essentials).toContain("탐색 깊이");
     expect(essentials).not.toMatch(/label[^\n]*탐색 수준/);
     expect(form).toContain("설정 범위");
-    expect(form).toContain("탐색 출발점");
+    expect(form).not.toContain('data-testid="ss-research-basis"');
+    expect(STRATEGY_SEARCH_FIELD_HELP).not.toHaveProperty("researchBasis");
     expect(level).toContain("설정 범위");
     expect(form).not.toContain('label="탐색 기준"');
+  });
+
+  it("labels the Backtest route as a fresh Search setup instead of a linked strategy follow-up", () => {
+    const backtest = require("node:fs").readFileSync(
+      require("node:path").join(
+        process.cwd(),
+        "components/rextora/backtest/BacktestReviewWorkbench.tsx",
+      ),
+      "utf8",
+    );
+    expect(backtest).toContain('href="/strategy-search"');
+    expect(backtest).toContain("새 탐색 설정");
+    expect(backtest).not.toContain("이 전략으로 재탐색");
+    expect(backtest).not.toContain("?followUp=");
   });
 
   it("keeps internal enum keys unchanged", () => {

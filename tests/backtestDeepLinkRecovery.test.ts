@@ -7,6 +7,10 @@ const WORKBENCH = fs.readFileSync(
   path.join(ROOT, "components/rextora/backtest/BacktestReviewWorkbench.tsx"),
   "utf8",
 );
+const BACKTEST_JOB_CLIENT = fs.readFileSync(
+  path.join(ROOT, "src/lib/rextora/backtest/backtestJobClient.ts"),
+  "utf8",
+);
 const ANALYSIS = fs.readFileSync(
   path.join(ROOT, "components/rextora/charts/BacktestAnalysisView.tsx"),
   "utf8",
@@ -32,11 +36,21 @@ describe("Backtest deep-link recovery", () => {
   it("keeps an explicit missing strategy identity instead of falling back", () => {
     const requestedSelection = WORKBENCH.slice(
       WORKBENCH.indexOf("if (initialStrategyId)"),
-      WORKBENCH.indexOf("if (prev && list.some", WORKBENCH.indexOf("if (initialStrategyId)")),
+      WORKBENCH.indexOf("// An explicit run-only URL", WORKBENCH.indexOf("if (initialStrategyId)")),
     );
     expect(requestedSelection).toContain('setHydrationState("missing_strategy")');
     expect(requestedSelection).toContain("return initialStrategyId");
     expect(requestedSelection).not.toContain("localStorage");
+  });
+
+  it("hydrates an explicit run-only URL independently of stale strategy selection", () => {
+    expect(WORKBENCH).toContain(
+      "const initialStrategyId = urlStrategyId || (!urlRunId ? sessionBoot?.strategyId : null) || null;",
+    );
+    expect(WORKBENCH).toContain("if (urlRunId) {");
+    expect(WORKBENCH).toContain("void fetchAndApplyRunById(urlRunId);");
+    expect(WORKBENCH).toContain("const resolvedStrategyId = run.strategyId || strategyId;");
+    expect(WORKBENCH).toContain("syncBacktestStrategyUrl(resolvedStrategyId, runSymbol, { runId: run.id });");
   });
 
   it("does not load saved runs or allow execution without a resolved strategy", () => {
@@ -60,7 +74,7 @@ describe("Backtest deep-link recovery", () => {
       'const initialRunId = urlRunId || (!urlStrategyId ? sessionBoot?.runId : null) || null;',
     );
     expect(WORKBENCH).toContain(
-      'const initialTradeId = urlTradeId || (!urlStrategyId ? sessionBoot?.tradeId : null) || null;',
+      'const initialTradeId = urlTradeId || (!urlStrategyId && !urlRunId ? sessionBoot?.tradeId : null) || null;',
     );
     expect(WORKBENCH).toContain("clearRunId: true");
   });
@@ -152,7 +166,11 @@ describe("Backtest deep-link recovery", () => {
       WORKBENCH.indexOf("async function runUserBacktest()"),
       WORKBENCH.indexOf("async function registerPaper()"),
     );
-    expect(runHandler.match(/fetch\("\/api\/rextora\/backtest\/run"/g)).toHaveLength(1);
-    expect(runHandler).toContain('method: "POST"');
+    expect(runHandler).toContain("processPendingBacktestJob(handle)");
+    expect(runHandler).toContain("writePendingBacktestJob(handle)");
+    expect(runHandler).toContain("asyncJob: true");
+    expect(BACKTEST_JOB_CLIENT).toContain("submitOrResumeBacktestJob");
+    expect(BACKTEST_JOB_CLIENT).toContain("getBacktestJobStatus");
+    expect(BACKTEST_JOB_CLIENT).toContain("waitForBacktestJob");
   });
 });

@@ -1,4 +1,5 @@
 import type { OhlcvCandle } from "../../data/ohlcvTypes";
+import { findPivots } from "./structure";
 
 export interface SrParams {
   lookback: number;
@@ -17,6 +18,22 @@ export interface SrZone {
   low: number;
   touches: number;
   createdAt: number;
+}
+
+function withinRelativePct(actual: number, reference: number, fraction: number): boolean {
+  if (!Number.isFinite(actual) || !Number.isFinite(reference) || !Number.isFinite(fraction) || fraction < 0) {
+    return false;
+  }
+  const scale = Math.max(Math.abs(reference), 1e-9);
+  const limit = scale * fraction;
+  const distance = Math.abs(actual - reference);
+  const roundingTolerance = Number.EPSILON * Math.max(
+    Math.abs(actual),
+    Math.abs(reference),
+    Math.abs(limit),
+    Number.MIN_VALUE,
+  ) * 32;
+  return distance <= limit + roundingTolerance;
 }
 
 /**
@@ -46,64 +63,163 @@ export function detectSupportResistance(
   const tol = params.tolerancePct / 100;
   const width = params.zoneWidthPct / 100;
 
-  const volSma = (() => {
-    const vols = candles.slice(Math.max(0, bar - 20), bar).map((x) => x.volume);
+  const volumeAverageBefore = (index: number) => {
+    const vols = candles.slice(Math.max(0, index - 20), index).map((x) => x.volume);
     return vols.length ? vols.reduce((a, b) => a + b, 0) / vols.length : 0;
-  })();
+  };
+  const volSma = volumeAverageBefore(bar);
 
   if (kind === "previous_high") {
-    const near = Math.abs(c.high - prevHigh) / prevHigh <= tol || Math.abs(c.close - prevHigh) / prevHigh <= tol;
+    let sourceIndex = from;
+    for (let i = from + 1; i < bar; i += 1) {
+      if (candles[i]!.high >= prevHigh) sourceIndex = i;
+    }
+    if (bar - sourceIndex > params.maxAgeBars) return { hit: false, zone: null };
+    const near = withinRelativePct(c.high, prevHigh, tol) || withinRelativePct(c.close, prevHigh, tol);
     return {
       hit: near,
-      zone: { kind: "resistance", price: prevHigh, high: prevHigh * (1 + width), low: prevHigh * (1 - width), touches: 1, createdAt: from }
+      zone: { kind: "resistance", price: prevHigh, high: prevHigh * (1 + width), low: prevHigh * (1 - width), touches: 1, createdAt: sourceIndex }
     };
   }
   if (kind === "previous_low") {
-    const near = Math.abs(c.low - prevLow) / prevLow <= tol || Math.abs(c.close - prevLow) / prevLow <= tol;
+    let sourceIndex = from;
+    for (let i = from + 1; i < bar; i += 1) {
+      if (candles[i]!.low <= prevLow) sourceIndex = i;
+    }
+    if (bar - sourceIndex > params.maxAgeBars) return { hit: false, zone: null };
+    const near = withinRelativePct(c.low, prevLow, tol) || withinRelativePct(c.close, prevLow, tol);
     return {
       hit: near,
-      zone: { kind: "support", price: prevLow, high: prevLow * (1 + width), low: prevLow * (1 - width), touches: 1, createdAt: from }
+      zone: { kind: "support", price: prevLow, high: prevLow * (1 + width), low: prevLow * (1 - width), touches: 1, createdAt: sourceIndex }
     };
   }
 
-  // Cluster: use prevHigh as resistance seed, prevLow as support seed
+  if (kind === "sr_flip") {
+    let resistanceBreak: { level: number; sourceIndex: number } | null = null;
+    let supportBreak: { level: number; sourceIndex: number } | null = null;
+    let priorHigh = candles[from]!.high;
+    let priorLow = candles[from]!.low;
+    let highSourceIndex = from;
+    let lowSourceIndex = from;
+
+    // A flip requires a completed break candle before the current retest bar.
+    // Resolve each breakout level only from candles that preceded that break;
+    // including the break candle in the level calculation makes a close beyond
+    // the level impossible and can otherwise confuse one candle for both steps.
+    for (let breakIndex = from + 1; breakIndex < bar; breakIndex += 1) {
+      const breakCandle = candles[breakIndex]!;
+      if (breakCandle.close > priorHigh && bar - highSourceIndex <= params.maxAgeBars) {
+        resistanceBreak = { level: priorHigh, sourceIndex: highSourceIndex };
+      }
+      if (breakCandle.close < priorLow && bar - lowSourceIndex <= params.maxAgeBars) {
+        supportBreak = { level: priorLow, sourceIndex: lowSourceIndex };
+      }
+
+      if (breakCandle.high >= priorHigh) {
+        priorHigh = breakCandle.high;
+        highSourceIndex = breakIndex;
+      }
+      if (breakCandle.low <= priorLow) {
+        priorLow = breakCandle.low;
+        lowSourceIndex = breakIndex;
+      }
+    }
+
+    const resistanceRetest = resistanceBreak != null &&
+      withinRelativePct(c.low, resistanceBreak.level, tol) &&
+      c.close > resistanceBreak.level * (1 - tol) &&
+      (!params.volumeConfirmation || volSma <= 0 || c.volume >= volSma);
+    if (resistanceBreak && resistanceRetest) {
+      return {
+        hit: true,
+        zone: {
+          kind: "support",
+          price: resistanceBreak.level,
+          high: resistanceBreak.level * (1 + width),
+          low: resistanceBreak.level * (1 - width),
+          touches: 1,
+          createdAt: resistanceBreak.sourceIndex,
+        },
+      };
+    }
+
+    const supportRetest = supportBreak != null &&
+      withinRelativePct(c.high, supportBreak.level, tol) &&
+      c.close < supportBreak.level * (1 + tol) &&
+      (!params.volumeConfirmation || volSma <= 0 || c.volume >= volSma);
+    if (supportBreak && supportRetest) {
+      return {
+        hit: true,
+        zone: {
+          kind: "resistance",
+          price: supportBreak.level,
+          high: supportBreak.level * (1 + width),
+          low: supportBreak.level * (1 - width),
+          touches: 1,
+          createdAt: supportBreak.sourceIndex,
+        },
+      };
+    }
+    return { hit: false, zone: null };
+  }
+
+  // Cluster the directional pivots inside zoneWidthPct. Select the cluster
+  // with the most pivots (most recent cluster wins a tie), and use its mean
+  // price as the deterministic zone midpoint.
   const useRes =
     kind === "resistance_zone" || (kind === "repeated_touch_zone" && c.close > (prevHigh + prevLow) / 2);
-  const mid = useRes ? prevHigh : prevLow;
+  const directionalPivots = findPivots(window, 3).filter((pivot) =>
+    pivot.kind === (useRes ? "high" : "low"),
+  );
+  if (directionalPivots.length === 0) return { hit: false, zone: null };
+
+  const clusterCandidates = directionalPivots.map((seed) => {
+    const members = directionalPivots.filter((pivot) =>
+      withinRelativePct(pivot.price, seed.price, width),
+    );
+    return {
+      members,
+      latestIndex: Math.max(...members.map((pivot) => pivot.index)),
+      earliestIndex: Math.min(...members.map((pivot) => pivot.index)),
+      midpoint: members.reduce((sum, pivot) => sum + pivot.price, 0) / members.length,
+    };
+  });
+  clusterCandidates.sort((a, b) =>
+    b.members.length - a.members.length || b.latestIndex - a.latestIndex,
+  );
+  const selectedCluster = clusterCandidates[0]!;
+  const mid = selectedCluster.midpoint;
   const zone: SrZone = {
     kind: useRes ? "resistance" : "support",
     price: mid,
     high: mid * (1 + width),
     low: mid * (1 - width),
     touches: 0,
-    createdAt: from
+    createdAt: from + selectedCluster.earliestIndex,
   };
 
   if (bar - zone.createdAt > params.maxAgeBars) return { hit: false, zone: null };
 
   for (let i = from; i <= bar; i += 1) {
     const ci = candles[i];
-    const touchesZone = ci.low <= zone.high && ci.high >= zone.low;
-    if (!touchesZone) continue;
-    if (params.volumeConfirmation && volSma > 0 && ci.volume < volSma) continue;
+    const referencePrice = useRes ? ci.high : ci.low;
+    const withinTolerance = withinRelativePct(referencePrice, mid, tol);
+    if (!withinTolerance) continue;
+    if (params.volumeConfirmation) {
+      const touchVolumeAverage = volumeAverageBefore(i);
+      if (touchVolumeAverage > 0 && ci.volume < touchVolumeAverage) continue;
+    }
     zone.touches += 1;
   }
 
   if (zone.touches < params.minTouches) return { hit: false, zone };
 
-  let hit = c.low <= zone.high && c.high >= zone.low;
+  const currentReferencePrice = useRes ? c.high : c.low;
+  let hit = withinRelativePct(currentReferencePrice, mid, tol) &&
+    (!params.volumeConfirmation || volSma <= 0 || c.volume >= volSma);
   if (params.breakoutConfirmation) {
     const broke = zone.kind === "resistance" ? c.close > zone.high : c.close < zone.low;
     hit = broke && (!params.volumeConfirmation || c.volume >= volSma);
-  }
-
-  if (kind === "sr_flip") {
-    // resistance broken then price retests from above
-    const brokeRes = window.some((w, idx) => idx > 0 && w.close > prevHigh) || c.close > prevHigh;
-    const retest = Math.abs(c.low - prevHigh) / prevHigh <= tol && c.close > prevHigh * (1 - tol);
-    const brokeSup = window.some((w) => w.close < prevLow) || c.close < prevLow;
-    const retestSup = Math.abs(c.high - prevLow) / prevLow <= tol && c.close < prevLow * (1 + tol);
-    hit = (brokeRes && retest) || (brokeSup && retestSup);
   }
 
   return { hit, zone };

@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { GET as listJobs, POST as createJob } from "../app/api/rextora/strategy-search/route";
 import {
@@ -29,7 +30,7 @@ import {
   createStrategySearchJobApi,
   setStrategySearchApiStoreOptionsForTests,
 } from "../src/lib/rextora/strategySearch/jobApiService";
-import { saveSearchTrial } from "../src/lib/rextora/strategySearch/jobStore";
+import { getSearchJob, saveSearchTrial } from "../src/lib/rextora/strategySearch/jobStore";
 import { saveJobExecutionProfile } from "../src/lib/rextora/strategySearch/jobExecutionProfile";
 import {
   acquireJobExecutionOwnership,
@@ -255,7 +256,10 @@ describe("P0 Strategy Search object-auth close", () => {
         "http://localhost/api/rextora/strategy-search",
         {
           method: "POST",
-          headers: { "content-type": "application/json" },
+          headers: {
+            "content-type": "application/json",
+            "Idempotency-Key": `strategy-search-p0-${randomUUID()}`,
+          },
           body: JSON.stringify(validCreateBody()),
         },
         actor,
@@ -385,6 +389,37 @@ describe("P0 Strategy Search object-auth close", () => {
     void legacy;
   });
 
+  it("start route returns retryable capacity response and preserves the queued job", async () => {
+    const previousLimit = process.env.REXTORA_STRATEGY_SEARCH_MAX_CONCURRENCY;
+    process.env.REXTORA_STRATEGY_SEARCH_MAX_CONCURRENCY = "1";
+    try {
+      const occupied = await createOwnedJob(operatorA);
+      const store = { rootDir: path.join(tmp, "strategy-search") };
+      acquireJobExecutionOwnership(occupied.id, "capacity_fixture_owner", store);
+      const queued = await createOwnedJob(operatorA);
+      const response = await startJob(
+        request(
+          `http://localhost/api/rextora/strategy-search/${queued.id}/start`,
+          { method: "POST" },
+          operatorA,
+        ),
+        jobCtx(queued.id),
+      );
+      const body = await jsonOf(response);
+      expect(response.status).toBe(429);
+      expect(body).toMatchObject({
+        ok: false,
+        code: "EXECUTION_CAPACITY_REACHED",
+      });
+      expect(body.error).toMatch(/잠시 후 다시 시도/);
+      expect(getSearchJob(queued.id, store)?.status).toBe("queued");
+      expect(getJobExecutionOwnership(queued.id, store)).toBeNull();
+    } finally {
+      if (previousLimit === undefined) delete process.env.REXTORA_STRATEGY_SEARCH_MAX_CONCURRENCY;
+      else process.env.REXTORA_STRATEGY_SEARCH_MAX_CONCURRENCY = previousLimit;
+    }
+  });
+
   it("I. storage-summary is admin-only and has no resource identifiers", async () => {
     await createOwnedJob(operatorA);
     const op = await storageSummaryGet(
@@ -468,6 +503,19 @@ describe("P0 Strategy Search object-auth close", () => {
       ),
     );
     expect(readB.status).toBe(404);
+
+    const readBWithHydratedChart = await getBacktest(
+      request(
+        `http://localhost/api/rextora/backtest/run?runId=${encodeURIComponent(runA.id)}&hydrateChart=1`,
+        {},
+        operatorB,
+      ),
+    );
+    expect(readBWithHydratedChart.status).toBe(404);
+    const hiddenChartEvidence = JSON.stringify(await readBWithHydratedChart.json());
+    expect(hiddenChartEvidence).not.toContain("chartCandles");
+    expect(hiddenChartEvidence).not.toContain("equityCurve");
+    expect(hiddenChartEvidence).not.toContain("drawdownCurve");
 
     const delB = await deleteBacktest(
       request(

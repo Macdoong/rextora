@@ -28,7 +28,7 @@ export function CompletedGroupRankingCta(props: {
               상세 분석 결과
             </h3>
             <p className="ss-completed-group-cta__copy ss-completed-type-helper">
-              전략 유형별 후보와 추천 상태를 확인합니다.
+              전략 유형별 탐색 게이트 통과 후보를 확인합니다. 독립 검증 전 AI 추천을 의미하지 않습니다.
             </p>
           </div>
         </div>
@@ -44,13 +44,13 @@ export function CompletedGroupRankingCta(props: {
             <strong className="ss-completed-type-metric">
               {summary.withRecommendation}
             </strong>
-            <span className="ss-completed-type-caption">추천 가능</span>
+            <span className="ss-completed-type-caption">게이트 통과</span>
           </li>
           <li>
             <strong className="ss-completed-type-metric">
               {summary.withoutRecommendation}
             </strong>
-            <span className="ss-completed-type-caption">추천 없음</span>
+            <span className="ss-completed-type-caption">통과 후보 없음</span>
           </li>
         </ul>
         <button

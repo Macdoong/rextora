@@ -1,7 +1,7 @@
 import { getConfig } from "./config";
 import { riskStatusSeed } from "./seedData";
 import { loadRiskSettings, saveRiskSettings } from "./localStore";
-import { loadRiskState, saveRiskState } from "./riskStateStore";
+import { loadRiskState, saveRiskState, updateRiskStateTransaction } from "./riskStateStore";
 import type { RiskSettings, RiskStatus } from "./types";
 
 let currentRisk: RiskStatus | undefined;
@@ -34,13 +34,12 @@ export function getRiskStatus(): RiskStatus {
 }
 
 export function updateRiskSettings(settings: Partial<RiskSettings>): RiskStatus {
-  const base = getCurrentRisk();
-  currentRisk = {
+  currentRisk = updateRiskStateTransaction((base) => ({
     ...base,
     settings: saveRiskSettings({ ...base.settings, ...settings }),
     riskSettingsConfirmed: true
-  };
-  return saveRiskState(currentRisk);
+  }));
+  return currentRisk;
 }
 
 export function resetRiskStatus(): RiskStatus {

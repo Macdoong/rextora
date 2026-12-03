@@ -4,6 +4,7 @@ import {
   Gauge,
   LineChart,
   Menu,
+  MessagesSquare,
   Search,
   Settings,
   Shield,
@@ -42,6 +43,8 @@ export function NavIcon({
   switch (id) {
     case "dashboard":
       return wrap(Gauge, props);
+    case "ai-desk":
+      return wrap(MessagesSquare, props);
     case "strategy-search":
     case "research":
       return wrap(Search, props);

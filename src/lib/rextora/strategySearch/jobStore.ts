@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import crypto from "node:crypto";
 import {
   assertStrategySearchIteration,
   assertStrategySearchJobId,
@@ -20,6 +21,12 @@ import {
   DurableJsonWriteError,
   writeDurableJsonPayload,
 } from "./durableJsonWrite";
+import {
+  assertTestStoreIsNotProduction,
+  isPathInsideProductionRextoraStore,
+  isRextoraTestRuntime,
+} from "../storage/testStoreGuard";
+import { withSearchExecutionOwnershipFence } from "./executionOwnershipFence";
 
 export { projectSearchJobIndexEntry } from "./indexProjection";
 export { writeDurableJsonPayload } from "./durableJsonWrite";
@@ -27,7 +34,33 @@ export { writeDurableJsonPayload } from "./durableJsonWrite";
 export interface StrategySearchStoreOptions {
   /** Injectable root for tests. Default: data/rextora/strategy-search */
   rootDir?: string;
+  /** Internal runner fence; ordinary API/service writes must not set this. */
+  executionOwnerId?: string;
 }
+
+export interface LegacySearchJobDeletionManifest {
+  version: 1;
+  jobId: string;
+  rootDir: string;
+  paths: string[];
+}
+
+export interface SearchJobDeletionManifestV2 {
+  version: 2;
+  jobId: string;
+  rootDir: string;
+  /** Exact job-owned files, including fixed and observed durable-write temps. */
+  paths: string[];
+  /** Exact job-owned directories removed recursively. */
+  directories: string[];
+}
+
+export type SearchJobDeletionManifest =
+  | LegacySearchJobDeletionManifest
+  | SearchJobDeletionManifestV2;
+
+/** Maximum explicit operator retries after a recoverable failed Search execution. */
+export const MAX_SEARCH_FAILURE_RETRIES = 3;
 
 export type StrategySearchPersistenceErrorCode =
   | "WRITE_FAILED"
@@ -36,6 +69,8 @@ export type StrategySearchPersistenceErrorCode =
   | "TRIAL_CONFLICT"
   | "INVALID_TRANSITION"
   | "INVALID_IDENTIFIER"
+  | "IDEMPOTENCY_CONFLICT"
+  | "OWNER_PENDING_LIMIT"
   | "NOT_FOUND";
 
 export class StrategySearchPersistenceError extends Error {
@@ -88,6 +123,13 @@ function defaultRoot(): string {
 
 function resolveRoot(options?: StrategySearchStoreOptions): string {
   return path.resolve(options?.rootDir ?? defaultRoot());
+}
+
+/** Canonical filesystem identity used by process-local Search registries. */
+export function resolveStrategySearchStoreRoot(
+  options?: StrategySearchStoreOptions,
+): string {
+  return resolveRoot(options);
 }
 
 function ensureDir(dir: string): void {
@@ -177,7 +219,7 @@ function tryParseJsonFile(
 
 /**
  * Recoverable crash-safe JSON write (not fully atomic cross-platform).
- * Uses sibling `<target>.tmp` and `<target>.bak` with fsync + rename.
+ * Uses a unique sibling temporary file and `<target>.bak` with fsync + rename.
  */
 function recoverableWriteJson(targetPath: string, value: unknown): void {
   ensureDir(path.dirname(targetPath));
@@ -205,6 +247,165 @@ type RecoverReadOptions = {
 };
 
 const INDEX_SYNC_ATTEMPTS = 3;
+const DEFAULT_MAX_PENDING_SEARCH_JOBS_PER_OWNER = 20;
+const MAX_PENDING_SEARCH_JOBS_PER_OWNER = 100;
+const PENDING_SEARCH_JOB_STATUSES = new Set<StrategySearchJobStatus>([
+  "queued",
+  "running",
+  "pause_requested",
+  "paused",
+  "interrupted",
+  "cancel_requested",
+  "cancelling",
+]);
+const STORE_WRITE_LOCK_TIMEOUT_MS = 15_000;
+const STORE_WRITE_LOCK_POLL_MS = 20;
+const STORE_LOCK_OWNER_GRACE_MS = 250;
+const STORE_WRITE_LOCK_SLEEP = new Int32Array(new SharedArrayBuffer(4));
+const fileWriteLockDepth = new Map<string, number>();
+
+type StoreFileLockOwner = { pid?: unknown; token?: unknown };
+
+function isProcessAlive(pid: number): boolean {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ESRCH";
+  }
+}
+
+/** Serialize one Search record's read-modify-write operation across processes. */
+function withFileWriteLock<T>(
+  root: string,
+  targetFile: string,
+  work: () => T,
+): T {
+  const target = `${path.resolve(targetFile)}.lock`;
+  const depth = fileWriteLockDepth.get(target) ?? 0;
+  if (depth > 0) {
+    fileWriteLockDepth.set(target, depth + 1);
+    try {
+      return work();
+    } finally {
+      fileWriteLockDepth.set(target, depth);
+    }
+  }
+  const recoveryPath = `${target}.recovery`;
+  assertTestStoreIsNotProduction(target);
+  ensureDir(path.dirname(target));
+  const token = crypto.randomBytes(16).toString("hex");
+  const deadline = Date.now() + STORE_WRITE_LOCK_TIMEOUT_MS;
+  let acquired = false;
+
+  while (!acquired) {
+    let fd: number | null = null;
+    try {
+      fd = fs.openSync(target, "wx", 0o600);
+      fs.writeSync(fd, JSON.stringify({ pid: process.pid, token }));
+      fs.fsyncSync(fd);
+      fs.closeSync(fd);
+      fd = null;
+      acquired = true;
+    } catch (error) {
+      if (fd !== null) fs.closeSync(fd);
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
+        try {
+          const partialOwner = JSON.parse(fs.readFileSync(target, "utf8")) as StoreFileLockOwner;
+          if (partialOwner.token === token) fs.unlinkSync(target);
+        } catch {
+          // Preserve an ambiguous lock for the next writer's guarded recovery.
+        }
+        throw error;
+      }
+
+      let owner: StoreFileLockOwner | null = null;
+      try {
+        owner = JSON.parse(fs.readFileSync(target, "utf8")) as StoreFileLockOwner;
+      } catch {
+        // A newly created lock can be observed before its owner payload lands.
+      }
+      let lockAgeMs = 0;
+      try {
+        lockAgeMs = Date.now() - fs.statSync(target).mtimeMs;
+      } catch {
+        continue;
+      }
+      const ownerPid = typeof owner?.pid === "number" ? owner.pid : null;
+      const ownerIsDead = ownerPid !== null && !isProcessAlive(ownerPid);
+      const ownerRecordMissingLongEnough = ownerPid === null && lockAgeMs > STORE_LOCK_OWNER_GRACE_MS;
+      if (ownerIsDead || ownerRecordMissingLongEnough) {
+        let recoveryFd: number | null = null;
+        let ownsRecoveryMarker = false;
+        try {
+          recoveryFd = fs.openSync(recoveryPath, "wx", 0o600);
+          ownsRecoveryMarker = true;
+          fs.writeSync(recoveryFd, JSON.stringify({ pid: process.pid, token }));
+          fs.fsyncSync(recoveryFd);
+          fs.closeSync(recoveryFd);
+          recoveryFd = null;
+
+          let latestOwner: StoreFileLockOwner | null = null;
+          try {
+            latestOwner = JSON.parse(fs.readFileSync(target, "utf8")) as StoreFileLockOwner;
+          } catch {
+            // Recovery is allowed only while the same lock remains uninitialized.
+          }
+          const unchangedDeadOwner = ownerIsDead &&
+            latestOwner?.pid === ownerPid &&
+            latestOwner?.token === owner?.token &&
+            !isProcessAlive(ownerPid!);
+          const stillUninitialized = ownerRecordMissingLongEnough && !latestOwner;
+          if (unchangedDeadOwner || stillUninitialized) fs.unlinkSync(target);
+        } catch (recoveryError) {
+          if ((recoveryError as NodeJS.ErrnoException).code !== "EEXIST") throw recoveryError;
+        } finally {
+          if (recoveryFd !== null) fs.closeSync(recoveryFd);
+          if (ownsRecoveryMarker) {
+            try {
+              fs.unlinkSync(recoveryPath);
+            } catch (unlinkError) {
+              if ((unlinkError as NodeJS.ErrnoException).code !== "ENOENT") throw unlinkError;
+            }
+          }
+        }
+        continue;
+      }
+      if (Date.now() >= deadline) {
+        throw new StrategySearchPersistenceError(
+          "WRITE_FAILED",
+          "strategy-search record is locked by another writer",
+          target,
+        );
+      }
+      Atomics.wait(STORE_WRITE_LOCK_SLEEP, 0, 0, STORE_WRITE_LOCK_POLL_MS);
+    }
+  }
+
+  try {
+    fileWriteLockDepth.set(target, 1);
+    return work();
+  } finally {
+    fileWriteLockDepth.delete(target);
+    try {
+      const owner = JSON.parse(fs.readFileSync(target, "utf8")) as StoreFileLockOwner;
+      if (owner.token === token) fs.unlinkSync(target);
+    } catch {
+      // Keep ambiguous lock state for explicit recovery; never remove another owner's lock.
+    }
+  }
+}
+
+/** Serialize index read-modify-write operations across Search worker processes. */
+function withIndexWriteLock<T>(root: string, work: () => T): T {
+  return withFileWriteLock(root, indexPath(root), work);
+}
+
+/** Serialize one job's lifecycle/checkpoint mutations across worker and API processes. */
+function withJobWriteLock<T>(root: string, jobId: string, work: () => T): T {
+  return withFileWriteLock(root, jobFilePath(root, jobId), work);
+}
 
 /**
  * Read JSON with interrupted-write recovery from `.bak` / `.tmp` siblings.
@@ -390,13 +591,15 @@ function readIndex(root: string): StrategySearchJobIndex {
 }
 
 function syncIndexWithJob(root: string, job: StrategySearchJob): void {
-  const index = readIndex(root);
-  const next = index.jobs.filter((row) => row.id !== job.id);
-  next.unshift(projectSearchJobIndexEntry(job));
-  recoverableWriteJson(indexPath(root), {
-    version: 1 as const,
-    updatedAt: nowIso(),
-    jobs: next,
+  withIndexWriteLock(root, () => {
+    const index = readIndex(root);
+    const next = index.jobs.filter((row) => row.id !== job.id);
+    next.unshift(projectSearchJobIndexEntry(job));
+    recoverableWriteJson(indexPath(root), {
+      version: 1 as const,
+      updatedAt: nowIso(),
+      jobs: next,
+    });
   });
 }
 
@@ -425,6 +628,25 @@ function readJobFile(
 ): StrategySearchJob | null {
   assertStrategySearchJobId(jobId);
   const fp = jobFilePath(root, jobId);
+  const assertFileIdentity: (value: unknown) => asserts value is StrategySearchJob = (value) => {
+    if (!value || typeof value !== "object" || Array.isArray(value) ||
+        (value as { id?: unknown }).id !== jobId) {
+      throw new StrategySearchPersistenceError(
+        "CORRUPTED",
+        "strategy-search job file identity does not match its requested identifier",
+        fp,
+      );
+    }
+  };
+  if (isRextoraTestRuntime() && isPathInsideProductionRextoraStore(fp)) {
+    // Tests may inspect committed production snapshots, but must not create
+    // lock files or run recovery that could mutate those protected records.
+    const parsed = tryParseJsonFile(fp);
+    if (!parsed.ok) return null;
+    assertFileIdentity(parsed.value);
+    return parsed.value;
+  }
+  return withJobWriteLock(root, jobId, () => {
   let promoted: "bak" | "tmp" | null = null;
   const job = recoverReadJson<StrategySearchJob>(fp, {
     allowMissing,
@@ -432,6 +654,7 @@ function readJobFile(
       promoted = source;
     },
   });
+  if (job) assertFileIdentity(job);
   if (job && promoted) {
     const indexed = readIndex(root).jobs.some((row) => row.id === job.id);
     if (indexed) {
@@ -439,6 +662,7 @@ function readJobFile(
     }
   }
   return job;
+  });
 }
 
 function loadJobOrThrow(root: string, jobId: string): StrategySearchJob {
@@ -455,6 +679,7 @@ function loadJobOrThrow(root: string, jobId: string): StrategySearchJob {
 }
 
 function persistJob(root: string, job: StrategySearchJob): StrategySearchJob {
+  return withJobWriteLock(root, job.id, () => {
   const fp = jobFilePath(root, job.id);
   const previousParsed = tryParseJsonFile(fp);
   const previous = previousParsed.ok
@@ -474,6 +699,81 @@ function persistJob(root: string, job: StrategySearchJob): StrategySearchJob {
     }
     throw error;
   }
+  });
+}
+
+function resolvePendingSearchJobLimit(): number {
+  const raw = process.env.REXTORA_STRATEGY_SEARCH_MAX_PENDING_PER_OWNER?.trim();
+  if (!raw) return DEFAULT_MAX_PENDING_SEARCH_JOBS_PER_OWNER;
+  if (!/^\d+$/.test(raw)) return DEFAULT_MAX_PENDING_SEARCH_JOBS_PER_OWNER;
+  const parsed = Number(raw);
+  if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > MAX_PENDING_SEARCH_JOBS_PER_OWNER) {
+    return DEFAULT_MAX_PENDING_SEARCH_JOBS_PER_OWNER;
+  }
+  return parsed;
+}
+
+function withOwnerSearchCreationLock<T>(
+  root: string,
+  ownerUserId: string | null,
+  work: () => T,
+): T {
+  const ownerKey = crypto
+    .createHash("sha256")
+    .update(ownerUserId?.trim() || "__ownerless_search_jobs__")
+    .digest("hex");
+  return withFileWriteLock(
+    root,
+    path.join(jobsDir(root), `.owner-admission-${ownerKey}`),
+    work,
+  );
+}
+
+function persistNewSearchJobWithinOwnerLimit(
+  root: string,
+  job: StrategySearchJob,
+): StrategySearchJob {
+  const ownerUserId = job.ownerUserId?.trim() || null;
+  return withOwnerSearchCreationLock(root, ownerUserId, () => {
+    let pendingCount = 0;
+    for (const row of readIndex(root).jobs) {
+      const indexedPending = PENDING_SEARCH_JOB_STATUSES.has(row.status);
+      const ownerMatches = row.ownerUserId !== undefined &&
+        (row.ownerUserId?.trim() || null) === ownerUserId;
+      const ownerNeedsLegacyCheck = row.ownerUserId === undefined;
+      // Read every row belonging to this owner so a process loss between the
+      // job-file and index writes cannot hide a newly queued job behind a
+      // stale terminal index status. Legacy rows without the additive owner
+      // mirror are checked against their canonical record; new unrelated
+      // terminal rows remain untouched. Pending rows retain the existing
+      // corruption check regardless of owner.
+      if (!indexedPending && !ownerMatches && !ownerNeedsLegacyCheck) continue;
+      const existing = getSearchJob(row.id, { rootDir: root });
+      if (!existing) {
+        if (indexedPending) {
+          throw new StrategySearchPersistenceError(
+            "CORRUPTED",
+            `pending strategy-search index row has no readable job record: ${row.id}`,
+            jobFilePath(root, row.id),
+          );
+        }
+        continue;
+      }
+      const existingOwner = existing.ownerUserId?.trim() || null;
+      if (
+        existingOwner === ownerUserId &&
+        PENDING_SEARCH_JOB_STATUSES.has(existing.status)
+      ) pendingCount += 1;
+    }
+    const limit = resolvePendingSearchJobLimit();
+    if (pendingCount >= limit) {
+      throw new StrategySearchPersistenceError(
+        "OWNER_PENDING_LIMIT",
+        `strategy-search pending job limit reached (${pendingCount}/${limit})`,
+      );
+    }
+    return persistJob(root, job);
+  });
 }
 
 function transitionJob(
@@ -481,9 +781,10 @@ function transitionJob(
   jobId: string,
   nextStatus: StrategySearchJobStatus,
   patch?: Partial<
-    Pick<StrategySearchJob, "failureMessage" | "startedAt" | "finishedAt">
+    Pick<StrategySearchJob, "failureMessage" | "startedAt" | "finishedAt" | "failureRetryCount">
   >,
 ): StrategySearchJob {
+  return withJobWriteLock(root, jobId, () => {
   const current = loadJobOrThrow(root, jobId);
   assertTransition(current.status, nextStatus);
   const at = nowIso();
@@ -496,6 +797,7 @@ function transitionJob(
       nextStatus === "failed"
         ? (patch?.failureMessage ?? current.failureMessage ?? "failed")
         : null,
+    failureRetryCount: patch?.failureRetryCount ?? current.failureRetryCount,
     startedAt:
       patch?.startedAt !== undefined
         ? patch.startedAt
@@ -512,6 +814,7 @@ function transitionJob(
           : current.finishedAt,
   };
   return persistJob(root, next);
+  });
 }
 
 function stableStringify(value: unknown): string {
@@ -549,7 +852,56 @@ export function createSearchJob(
       "generated strategy-search job id failed validation",
     );
   }
-  return persistJob(root, job);
+  return persistNewSearchJobWithinOwnerLimit(root, job);
+}
+
+/**
+ * Create-or-replay a job under a caller-reserved deterministic identity.
+ * Replays are accepted only when owner and complete config match; the index
+ * job record is serialized with lifecycle/checkpoint writes; the index update
+ * takes its own cross-process lock through persistJob.
+ */
+export function ensureSearchJob(
+  jobId: string,
+  config: StrategySearchConfig,
+  options?: StrategySearchStoreOptions & { ownerUserId?: string | null },
+): StrategySearchJob {
+  assertStrategySearchJobId(jobId);
+  assertConfig(config);
+  const root = resolveRoot(options);
+  return withJobWriteLock(root, jobId, () => {
+    ensureDir(jobsDir(root));
+    ensureDir(trialsDir(root));
+    const requestedOwner = options?.ownerUserId?.trim() || null;
+    const existing = getSearchJob(jobId, { rootDir: root });
+    if (existing) {
+      if (
+        existing.ownerUserId !== requestedOwner ||
+        stableStringify(existing.config) !== stableStringify(config)
+      ) {
+        throw new StrategySearchPersistenceError(
+          "IDEMPOTENCY_CONFLICT",
+          "deterministic strategy-search job identity already has different owner or config",
+          jobFilePath(root, jobId),
+        );
+      }
+      return persistJob(root, existing);
+    }
+    const at = nowIso();
+    const job: StrategySearchJob = {
+      id: jobId,
+      status: "queued",
+      config: JSON.parse(JSON.stringify(config)) as StrategySearchConfig,
+      checkpoint: emptyCheckpoint(at),
+      createdAt: at,
+      updatedAt: at,
+      startedAt: null,
+      finishedAt: null,
+      failureMessage: null,
+      ownerUserId: requestedOwner,
+    };
+    return persistNewSearchJobWithinOwnerLimit(root, job);
+  });
 }
 
 export function getSearchJob(
@@ -583,6 +935,7 @@ export function saveSearchJob(
   assertStrategySearchJobId(job.id);
   assertConfig(job.config);
   const root = resolveRoot(options);
+  return withJobWriteLock(root, job.id, () => {
   const existing = getSearchJob(job.id, { rootDir: root });
   const at = nowIso();
   const next: StrategySearchJob = {
@@ -593,6 +946,38 @@ export function saveSearchJob(
     ownerUserId: existing?.ownerUserId ?? job.ownerUserId ?? null,
   };
   return persistJob(root, next);
+  });
+}
+
+type SearchJobPatch = Partial<Pick<
+  StrategySearchJob,
+  | "config"
+  | "failureMessage"
+  | "finishedAt"
+  | "cancelRequestedAt"
+  | "cancellationAcknowledgedAt"
+  | "resultsPreserved"
+>>;
+
+/** Apply non-lifecycle fields to the latest job snapshot under its write lock. */
+export function patchSearchJob(
+  jobId: string,
+  makePatch: (current: StrategySearchJob) => SearchJobPatch,
+  options?: StrategySearchStoreOptions,
+): StrategySearchJob {
+  assertStrategySearchJobId(jobId);
+  const root = resolveRoot(options);
+  return withJobWriteLock(root, jobId, () => {
+    const current = loadJobOrThrow(root, jobId);
+    const next: StrategySearchJob = {
+      ...current,
+      ...makePatch(current),
+      updatedAt: nowIso(),
+      createdAt: current.createdAt,
+      ownerUserId: current.ownerUserId,
+    };
+    return persistJob(root, next);
+  });
 }
 
 export function requestPauseSearchJob(
@@ -621,6 +1006,7 @@ export function resumeSearchJob(
   options?: StrategySearchStoreOptions,
 ): StrategySearchJob {
   const root = resolveRoot(options);
+  return withJobWriteLock(root, jobId, () => {
   const current = loadJobOrThrow(root, jobId);
   if (current.status === "completed" || current.status === "cancelled") {
     throw new StrategySearchPersistenceError(
@@ -628,10 +1014,27 @@ export function resumeSearchJob(
       `cannot resume strategy-search job in terminal status: ${current.status}`,
     );
   }
+  const retries = current.failureRetryCount ?? 0;
+  if (!Number.isSafeInteger(retries) || retries < 0) {
+    throw new StrategySearchPersistenceError(
+      "CORRUPTED",
+      `strategy-search retry counter is invalid: ${jobId}`,
+      jobFilePath(root, jobId),
+    );
+  }
+  if (current.status === "failed" && retries >= MAX_SEARCH_FAILURE_RETRIES) {
+    throw new StrategySearchPersistenceError(
+      "INVALID_TRANSITION",
+      `maximum Search failure retry limit reached (${MAX_SEARCH_FAILURE_RETRIES})`,
+      jobFilePath(root, jobId),
+    );
+  }
   // paused/interrupted → queued (resume) or failed → queued (recoverable retry)
   return transitionJob(root, jobId, "queued", {
     finishedAt: null,
     failureMessage: null,
+    ...(current.status === "failed" ? { failureRetryCount: retries + 1 } : {}),
+  });
   });
 }
 
@@ -640,11 +1043,13 @@ export function requestCancelSearchJob(
   options?: StrategySearchStoreOptions,
 ): StrategySearchJob {
   const root = resolveRoot(options);
+  return withJobWriteLock(root, jobId, () => {
   const next = transitionJob(root, jobId, "cancel_requested");
   if (next.cancelRequestedAt) return next;
   return persistJob(root, {
     ...next,
     cancelRequestedAt: next.updatedAt,
+  });
   });
 }
 
@@ -660,6 +1065,7 @@ export function markSearchJobCancelled(
   options?: StrategySearchStoreOptions,
 ): StrategySearchJob {
   const root = resolveRoot(options);
+  return withJobWriteLock(root, jobId, () => {
   const current = loadJobOrThrow(root, jobId);
   if (current.status === "cancelled") {
     // Ensure terminal cancel stamps exist even for legacy recoveries.
@@ -687,6 +1093,7 @@ export function markSearchJobCancelled(
     cancelRequestedAt: cancelled.cancelRequestedAt ?? current.cancelRequestedAt,
     cancellationAcknowledgedAt: cancelled.cancellationAcknowledgedAt ?? at,
     resultsPreserved: true,
+  });
   });
 }
 
@@ -740,23 +1147,36 @@ export function saveSearchTrial(
   assertStrategySearchJobId(trial.jobId);
   assertStrategySearchIteration(trial.iteration);
   const root = resolveRoot(options);
-  loadJobOrThrow(root, trial.jobId);
-  const fp = trialFilePath(root, trial.jobId, trial.iteration);
-  const existing = recoverReadJson<StrategySearchTrial>(fp, {
-    allowMissing: true,
-  });
-  if (existing != null) {
-    if (trialsEqual(existing, trial)) {
-      return existing;
-    }
-    throw new StrategySearchPersistenceError(
-      "TRIAL_CONFLICT",
-      `strategy-search trial already exists with different contents: ${trial.jobId}#${trial.iteration}`,
-      fp,
-    );
+  const saveUnderJobLock = () =>
+    withJobWriteLock(root, trial.jobId, () => {
+      loadJobOrThrow(root, trial.jobId);
+      const fp = trialFilePath(root, trial.jobId, trial.iteration);
+      const existing = recoverReadJson<StrategySearchTrial>(fp, {
+        allowMissing: true,
+      });
+      if (existing != null) {
+        if (trialsEqual(existing, trial)) {
+          return existing;
+        }
+        throw new StrategySearchPersistenceError(
+          "TRIAL_CONFLICT",
+          `strategy-search trial already exists with different contents: ${trial.jobId}#${trial.iteration}`,
+          fp,
+        );
+      }
+      recoverableWriteJson(fp, trial);
+      return trial;
+    });
+
+  if (options?.executionOwnerId) {
+    return withSearchExecutionOwnershipFence({
+      rootDir: root,
+      jobId: trial.jobId,
+      ownerId: options.executionOwnerId,
+      work: saveUnderJobLock,
+    });
   }
-  recoverableWriteJson(fp, trial);
-  return trial;
+  return saveUnderJobLock();
 }
 
 export function getSearchTrial(
@@ -768,7 +1188,8 @@ export function getSearchTrial(
   assertStrategySearchIteration(iteration);
   const root = resolveRoot(options);
   const fp = trialFilePath(root, jobId, iteration);
-  return recoverReadJson<StrategySearchTrial>(fp, { allowMissing: true });
+  const trial = recoverReadJson<StrategySearchTrial>(fp, { allowMissing: true });
+  return trial?.jobId === jobId && trial.iteration === iteration ? trial : null;
 }
 
 export function listSearchTrials(
@@ -785,10 +1206,14 @@ export function listSearchTrials(
     .sort();
   const out: StrategySearchTrial[] = [];
   for (const name of files) {
+    const expectedIteration = Number(name.slice(0, 8));
     const trial = recoverReadJson<StrategySearchTrial>(path.join(dir, name), {
       allowMissing: true,
     });
-    if (trial) out.push(trial);
+    if (
+      trial?.jobId === jobId &&
+      trial.iteration === expectedIteration
+    ) out.push(trial);
   }
   return out;
 }
@@ -799,6 +1224,7 @@ export function updateSearchCheckpoint(
   options?: StrategySearchStoreOptions,
 ): StrategySearchJob {
   const root = resolveRoot(options);
+  return withJobWriteLock(root, jobId, () => {
   const current = loadJobOrThrow(root, jobId);
   const at = nowIso();
   const next: StrategySearchJob = {
@@ -812,16 +1238,32 @@ export function updateSearchCheckpoint(
     failureMessage: current.status === "failed" ? current.failureMessage : null,
   };
   return persistJob(root, next);
+  });
 }
 
-function safeRmDir(dirPath: string): void {
-  try {
-    if (fs.existsSync(dirPath)) {
-      fs.rmSync(dirPath, { recursive: true, force: true });
-    }
-  } catch {
-    // best-effort cleanup
-  }
+/** Patch selected checkpoint fields from the latest locked checkpoint value. */
+export function patchSearchCheckpoint(
+  jobId: string,
+  makePatch: (current: StrategySearchCheckpoint) => Partial<StrategySearchCheckpoint>,
+  options?: StrategySearchStoreOptions,
+): StrategySearchJob {
+  const root = resolveRoot(options);
+  return withJobWriteLock(root, jobId, () => {
+    const current = loadJobOrThrow(root, jobId);
+    const at = nowIso();
+    const patch = makePatch(current.checkpoint);
+    const next: StrategySearchJob = {
+      ...current,
+      checkpoint: {
+        ...current.checkpoint,
+        ...patch,
+        updatedAt: patch.updatedAt || at,
+      },
+      updatedAt: at,
+      createdAt: current.createdAt,
+    };
+    return persistJob(root, next);
+  });
 }
 
 /**
@@ -833,56 +1275,175 @@ export function deleteSearchJob(
   jobId: string,
   options?: StrategySearchStoreOptions,
 ): void {
+  const manifest = createSearchJobDeletionManifest(jobId, options);
+  deleteSearchJobFromManifest(jobId, manifest, options);
+}
+
+function createLegacySearchJobDeletionManifest(
+  jobId: string,
+  options?: StrategySearchStoreOptions,
+): LegacySearchJobDeletionManifest {
   assertStrategySearchJobId(jobId);
   const root = resolveRoot(options);
-  const jobPath = jobFilePath(root, jobId);
-  const planPath = assertInsideRoot(
-    root,
-    path.join(jobsDir(root), `${jobId}.plan.json`),
-  );
-  const executionPath = assertInsideRoot(
-    root,
-    path.join(jobsDir(root), `${jobId}.execution.json`),
-  );
-  const generationsPath = assertInsideRoot(
-    root,
-    path.join(jobsDir(root), `${jobId}.generations.json`),
-  );
-  const top10Path = assertInsideRoot(
-    root,
-    path.join(jobsDir(root), `${jobId}.top10.json`),
-  );
-  const top10HistoryPath = assertInsideRoot(
-    root,
-    path.join(jobsDir(root), `${jobId}.top10.history.jsonl`),
-  );
-  const archivePath = assertInsideRoot(
-    root,
-    path.join(jobsDir(root), `${jobId}.archive.json`),
-  );
-  const trialsPath = trialDirPath(root, jobId);
+  const jobs = jobsDir(root);
+  const trialDirectory = trialDirPath(root, jobId);
+  const files = [
+    jobFilePath(root, jobId),
+    assertInsideRoot(root, path.join(jobs, `${jobId}.plan.json`)),
+    assertInsideRoot(root, path.join(jobs, `${jobId}.execution.json`)),
+    assertInsideRoot(root, path.join(jobs, `${jobId}.generations.json`)),
+    assertInsideRoot(root, path.join(jobs, `${jobId}.top10.json`)),
+    assertInsideRoot(root, path.join(jobs, `${jobId}.top10.history.jsonl`)),
+    assertInsideRoot(root, path.join(jobs, `${jobId}.archive.json`)),
+  ];
+  const paths = [
+    trialDirectory,
+    ...files.flatMap((file) => [file, tmpPathFor(file), bakPathFor(file)]),
+  ];
+  for (const target of paths) assertInsideRoot(root, target);
+  return { version: 1, jobId, rootDir: root, paths };
+}
 
-  // Remove job-owned artifacts first (index update last keeps index parseable).
-  safeRmDir(trialsPath);
-  for (const target of [
-    jobPath,
-    planPath,
-    executionPath,
-    generationsPath,
-    top10Path,
-    top10HistoryPath,
-    archivePath,
-  ]) {
-    safeUnlink(target);
-    safeUnlink(tmpPathFor(target));
-    safeUnlink(bakPathFor(target));
+/** Validate an older durable deletion intent before upgrading its cleanup scope. */
+export function upgradeSearchJobDeletionManifest(
+  jobId: string,
+  manifest: SearchJobDeletionManifest,
+  options?: StrategySearchStoreOptions,
+): SearchJobDeletionManifestV2 {
+  const expected = createLegacySearchJobDeletionManifest(jobId, options);
+  if (manifest.version !== 1 || manifest.jobId !== jobId ||
+      manifest.rootDir !== expected.rootDir ||
+      JSON.stringify(manifest.paths) !== JSON.stringify(expected.paths)) {
+    throw new StrategySearchPersistenceError(
+      "CORRUPTED",
+      "Legacy Search deletion manifest does not match its canonical target.",
+    );
   }
+  return createSearchJobDeletionManifest(jobId, options);
+}
 
-  const index = readIndex(root);
-  const nextJobs = index.jobs.filter((row) => row.id !== jobId);
-  recoverableWriteJson(indexPath(root), {
-    version: 1 as const,
-    updatedAt: nowIso(),
-    jobs: nextJobs,
+function escapedRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function observedDurableWriteTemps(target: string, root: string): string[] {
+  const directory = path.dirname(target);
+  if (!fs.existsSync(directory)) return [];
+  const pattern = new RegExp(`^${escapedRegExp(path.basename(target))}\\.tmp\\.\\d+\\.[a-f0-9-]{36}$`, "i");
+  return fs.readdirSync(directory)
+    .filter((name) => pattern.test(name))
+    .map((name) => assertInsideRoot(root, path.join(directory, name)));
+}
+
+/** Exact, root-confined set of current job-owned files and directories. */
+export function createSearchJobDeletionManifest(
+  jobId: string,
+  options?: StrategySearchStoreOptions,
+): SearchJobDeletionManifestV2 {
+  assertStrategySearchJobId(jobId);
+  const root = resolveRoot(options);
+  const jobs = jobsDir(root);
+  const files = [
+    jobFilePath(root, jobId),
+    assertInsideRoot(root, path.join(jobs, `${jobId}.plan.json`)),
+    assertInsideRoot(root, path.join(jobs, `${jobId}.execution.json`)),
+    assertInsideRoot(root, path.join(jobs, `${jobId}.generations.json`)),
+    assertInsideRoot(root, path.join(jobs, `${jobId}.top10.json`)),
+    assertInsideRoot(root, path.join(jobs, `${jobId}.top10.history.jsonl`)),
+    assertInsideRoot(root, path.join(jobs, `${jobId}.archive.json`)),
+    assertInsideRoot(root, path.join(jobs, `${jobId}.checkpoint.json`)),
+    assertInsideRoot(root, path.join(jobs, `${jobId}.heldout-validation.json`)),
+    assertInsideRoot(root, path.join(jobs, `${jobId}.heldout-candidate-set.json`)),
+    assertInsideRoot(root, path.join(jobs, `${jobId}.walk-forward.json`)),
+    assertInsideRoot(root, path.join(jobs, `${jobId}.walk-forward-run.json`)),
+  ];
+  const directories = [
+    trialDirPath(root, jobId),
+    assertInsideRoot(root, path.join(jobs, `${jobId}.data-evidence`)),
+  ];
+  const paths = files.flatMap((file) => [
+    file,
+    tmpPathFor(file),
+    bakPathFor(file),
+    ...observedDurableWriteTemps(file, root),
+  ]);
+  for (const target of [...paths, ...directories]) assertInsideRoot(root, target);
+  return { version: 2, jobId, rootDir: root, paths, directories };
+}
+
+/**
+ * Replay an exact deletion manifest. Missing artifacts are idempotent; other
+ * filesystem failures surface so callers cannot report a partial deletion as
+ * complete. The manifest must equal the canonical path set for this job.
+ */
+export function deleteSearchJobFromManifest(
+  jobId: string,
+  manifest: SearchJobDeletionManifest,
+  options?: StrategySearchStoreOptions,
+): void {
+  const root = resolveRoot(options);
+  const expected = createSearchJobDeletionManifest(jobId, options);
+  const legacy = createLegacySearchJobDeletionManifest(jobId, options);
+  const expectedDynamicTemp = (candidate: string): boolean => {
+    const basename = path.basename(candidate);
+    const allowedTargets = expected.paths
+      .filter((entry) => !/\.tmp\.\d+\.[a-f0-9-]{36}$/i.test(entry))
+      .filter((entry) => !entry.endsWith(".tmp") && !entry.endsWith(".bak"))
+      .map((entry) => `${path.basename(entry)}.tmp`);
+    return path.dirname(candidate) === path.join(root, "jobs") &&
+      allowedTargets.some((prefix) => new RegExp(`^${escapedRegExp(prefix)}\\.\\d+\\.[a-f0-9-]{36}$`, "i").test(basename));
+  };
+  const fixedExpectedPaths = expected.paths.filter((entry) =>
+    !/\.tmp\.\d+\.[a-f0-9-]{36}$/i.test(entry),
+  );
+  const manifestFixedPaths = manifest.version === 2
+    ? manifest.paths.filter((entry) => !/\.tmp\.\d+\.[a-f0-9-]{36}$/i.test(entry))
+    : [];
+  const isExpectedV2 = manifest.version === 2 &&
+    manifest.jobId === jobId && manifest.rootDir === root &&
+    JSON.stringify(manifestFixedPaths) === JSON.stringify(fixedExpectedPaths) &&
+    manifest.paths.every((entry) => {
+      try { assertInsideRoot(root, entry); } catch { return false; }
+      return fixedExpectedPaths.includes(entry) || expectedDynamicTemp(entry);
+    }) &&
+    JSON.stringify(manifest.directories) === JSON.stringify(expected.directories);
+  const isExpectedV1 = manifest.version === 1 &&
+    manifest.jobId === jobId && manifest.rootDir === root &&
+    JSON.stringify(manifest.paths) === JSON.stringify(legacy.paths);
+  if (!isExpectedV1 && !isExpectedV2) {
+    throw new StrategySearchPersistenceError("CORRUPTED", "Search deletion manifest does not match its canonical target.");
+  }
+  const directoryPaths = isExpectedV2
+    ? (manifest as SearchJobDeletionManifestV2).directories
+    : [legacy.paths[0]!];
+  const filePaths = isExpectedV2
+    ? manifest.paths
+    : legacy.paths.slice(1);
+  if (!directoryPaths.length) throw new StrategySearchPersistenceError("CORRUPTED", "Search deletion manifest is empty.");
+  return withJobWriteLock(root, jobId, () => {
+    for (const target of directoryPaths) {
+      try {
+        fs.rmSync(target, { recursive: true });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      }
+    }
+    for (const target of filePaths) {
+      try {
+        fs.unlinkSync(target);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      }
+    }
+
+    withIndexWriteLock(root, () => {
+      const index = readIndex(root);
+      const nextJobs = index.jobs.filter((row) => row.id !== jobId);
+      recoverableWriteJson(indexPath(root), {
+        version: 1 as const,
+        updatedAt: nowIso(),
+        jobs: nextJobs,
+      });
+    });
   });
 }

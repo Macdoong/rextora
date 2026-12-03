@@ -1,7 +1,7 @@
 import { apiErrorResponse, apiJsonResponse } from "@/src/lib/rextora/apiResponse";
 import { initializeDemoWorkspace } from "@/src/lib/rextora/firstRun/demoFixture";
 import { classifyFirstRunStatus } from "@/src/lib/rextora/firstRun/firstRunStatus";
-import { denyUnlessPermitted } from "@/src/lib/rextora/auth/requireUser";
+import { denyUnlessPermitted, requireAuthenticatedUser } from "@/src/lib/rextora/auth/requireUser";
 
 /**
  * Explicit demo workspace initialization.
@@ -11,6 +11,8 @@ import { denyUnlessPermitted } from "@/src/lib/rextora/auth/requireUser";
 export async function POST(request: Request) {
   const denied = await denyUnlessPermitted(request, "settings:write");
   if (denied) return denied;
+  const auth = requireAuthenticatedUser(request);
+  if (!auth.ok) return auth.response;
   const start = Date.now();
   try {
     const body = (await request.json().catch(() => ({}))) as {
@@ -27,7 +29,7 @@ export async function POST(request: Request) {
     }
 
     const result = initializeDemoWorkspace();
-    const status = classifyFirstRunStatus();
+    const status = classifyFirstRunStatus(auth.user);
     return apiJsonResponse(
       {
         result,

@@ -1,4 +1,9 @@
-import { getEffectiveRiskState, loadRiskState, resolveRiskStateFromStatus, saveRiskState, syncOpenPositionCount } from "../riskStateStore";
+import {
+  getEffectiveRiskState,
+  resolveRiskStateFromStatus,
+  syncOpenPositionCount,
+  updateRiskStateTransaction,
+} from "../riskStateStore";
 import { getOpenPositions } from "../positionManager";
 import { getAccountState } from "../accountStateStore";
 import { getRuntimeState } from "../runtimeState";
@@ -67,31 +72,32 @@ export function getUnifiedRiskView(): UnifiedRiskView {
     maxLeverage: settings.maxLeverage,
     todayRealizedLossUsdt,
     todayUnrealizedLossUsdt,
+    todayUnrealizedLossAvailable: metrics.todayUnrealizedPnlAvailable,
     todayTotalLossUsdt,
+    todayTotalLossAvailable: metrics.todayUnrealizedPnlAvailable,
     limitBreached: usagePct >= 100 || currentDailyLossPct <= dailyLossLimitPct
   };
 }
 
 export function sanitizePersistedRiskState(): void {
-  const status = loadRiskState();
   const runtime = getRuntimeState();
   const openFromStore =
     runtime.mode === "LIVE"
       ? getAccountState().positions.filter((p) => p.side !== "FLAT" && p.quantity > 0).length
       : getOpenPositions().filter((p) => p.side !== "Flat" && p.quantity > 0).length;
 
-  let dirty = false;
-  const next = { ...status };
-  if (status.dailyLossPct > 0) {
-    next.dailyLossPct = 0;
-    dirty = true;
-  }
-  if (status.openPositions !== openFromStore) {
-    next.openPositions = openFromStore;
-    dirty = true;
-  }
-  next.riskState = resolveRiskStateFromStatus(next);
-  if (dirty || next.riskState !== status.riskState) {
-    saveRiskState(next);
-  }
+  updateRiskStateTransaction((status) => {
+    let dirty = false;
+    const next = { ...status };
+    if (status.dailyLossPct > 0) {
+      next.dailyLossPct = 0;
+      dirty = true;
+    }
+    if (status.openPositions !== openFromStore) {
+      next.openPositions = openFromStore;
+      dirty = true;
+    }
+    next.riskState = resolveRiskStateFromStatus(next);
+    return dirty || next.riskState !== status.riskState ? next : status;
+  });
 }

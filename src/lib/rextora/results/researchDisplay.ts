@@ -121,18 +121,26 @@ export function resolveSampleConfidence(
 
 /**
  * Clarify review stage labels without changing recommendable membership.
- * Eligible + full stability → 최종 추천 가능
- * Eligible but stress failed → 기본 검토 가능 (stability still shown separately)
+ * Eligible + available robustness checks pass → 최종 추천 가능
+ * Eligible but stress/sensitivity fails → 기본 검토 가능
  * Not eligible → 추가 검증 필요
  */
 export function resolveReviewStage(input: {
   recommendable: boolean;
   stressPassed: boolean | null | undefined;
   jitterPassed: boolean | null | undefined;
+  jitterRequired?: boolean;
 }): ReviewStageKo {
   if (!input.recommendable) return "추가 검증 필요";
-  if (input.stressPassed === false) return "기본 검토 가능";
-  if (input.stressPassed === true) return "최종 추천 가능";
+  if (input.stressPassed === false || input.jitterPassed === false) {
+    return "기본 검토 가능";
+  }
+  if (
+    input.stressPassed === true &&
+    (input.jitterRequired === false || input.jitterPassed === true)
+  ) {
+    return "최종 추천 가능";
+  }
   // Stress unknown but still recommendable under current gate → basic review
   return "기본 검토 가능";
 }
@@ -141,7 +149,7 @@ export const REVIEW_STAGE_TOOLTIP: Record<ReviewStageKo, string> = {
   "기본 검토 가능":
     "기본 수익·낙폭 조건을 통과했지만 안정성 검증이 추가로 필요할 수 있습니다.",
   "최종 추천 가능":
-    "합격·비용 스트레스·과거 데이터 편중 증거를 충족한 후보입니다.",
+    "탐색 내부 기준과 실제로 설정한 비용·안정성 검증을 통과한 후보입니다. 별도 기간 검증이나 전문가 검토를 대체하지 않습니다.",
   "추가 검증 필요":
     "최종 추천 자격이 부족합니다. 거래 안정성·표본·낙폭을 재확인하세요.",
 };

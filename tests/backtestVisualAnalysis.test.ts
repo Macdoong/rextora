@@ -51,6 +51,45 @@ function runFixture(opts?: {
 }
 
 describe("backtest visual analysis", () => {
+  it("does not let future candles change already-decided SafeV44 entries", () => {
+    const intervalMs = 15 * 60_000;
+    const candles = generateSyntheticCandles(1_200, 100, 0.00025, {
+      startOpenTime: Date.UTC(2025, 0, 1),
+      intervalMs,
+    });
+    const decisionBar = 800;
+    const prefix = candles.slice(0, decisionBar + 1);
+    const futurePoison = candles.slice(decisionBar + 1).map((candle, index) => {
+      const open = 10_000 + index * 10;
+      return {
+        ...candle,
+        open,
+        high: open * 1.2,
+        low: open * 0.8,
+        close: open * 1.1,
+      };
+    });
+    const run = (series: typeof candles) => runSafeV44Backtest({
+      symbol: "BTCUSDT",
+      candles: series,
+      timeframe: "15m",
+      balance: 10_000,
+      feeRate: 0,
+      slippageRate: 0,
+      dataSource: "synthetic-test",
+      params: CONTEXT_FALLBACK_PARAMS,
+    });
+    const prefixEntries = run(prefix).trades
+      .filter((trade) => trade.entryBar <= decisionBar)
+      .map(({ entryBar, side, signalType }) => ({ entryBar, side, signalType }));
+    const extendedEntries = run([...prefix, ...futurePoison]).trades
+      .filter((trade) => trade.entryBar <= decisionBar)
+      .map(({ entryBar, side, signalType }) => ({ entryBar, side, signalType }));
+
+    expect(prefixEntries.length).toBeGreaterThan(0);
+    expect(extendedEntries).toEqual(prefixEntries);
+  });
+
   it("builds canonical model with calendar monthly buckets", () => {
     const result = runFixture({
       from: Date.UTC(2026, 3, 22),

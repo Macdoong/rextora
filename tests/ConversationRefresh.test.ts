@@ -65,7 +65,7 @@ describe("ConversationRefresh", () => {
         whyRecommendedKo: null,
         whyRejectedKo: null,
         whyWaitingKo: "승인 대기",
-        progressPct: 80,
+        progressPct: null,
         updatedAt: now,
       },
     });
@@ -74,6 +74,7 @@ describe("ConversationRefresh", () => {
     expect(reloaded?.conversationTurns).toHaveLength(2);
     expect(reloaded?.workspace.pinnedObjective).toContain("실전 승인");
     expect(reloaded?.missionTimeline?.pendingApprovals).toHaveLength(1);
+    expect(reloaded?.missionTimeline?.progressPct).toBeNull();
   });
 
   it("stale client patch loses to server snapshot on refresh conflict", () => {

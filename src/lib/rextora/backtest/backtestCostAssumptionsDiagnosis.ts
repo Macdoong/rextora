@@ -163,7 +163,7 @@ export function getCostSourceInventory() {
       eventSequence:
         "src/lib/rextora/strategy/eventSequenceBacktest.ts — feePct=feeRate*2, slipPct=slippageRate*2 always, prices NOT slipped, no funding",
       conditionBuilder:
-        "src/lib/rextora/strategy/conditionBacktest.ts — feePct=feeRate*2, slipPct=slippageRate*2 on intra-bar exits, prices NOT slipped, no funding; end-of-series omits slippagePct",
+        "src/lib/rextora/strategy/conditionBacktest.ts — settleConditionBuilderTrade applies feePct=feeRate*2 and slipPct=slippageRate*2 on all exits including end-of-series; raw prices (ledger-only costs), funding/spread only when enabled",
     },
     research: {
       adapter: "src/lib/rextora/strategySearch/backtestAdapter.ts::runCandidateWindowEvaluation",

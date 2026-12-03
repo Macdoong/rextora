@@ -24,7 +24,9 @@ export function computeVwapSeries(candles: OhlcvCandle[]): number[] {
     const tp = (candles[i].high + candles[i].low + candles[i].close) / 3;
     cumPv += tp * candles[i].volume;
     cumV += candles[i].volume;
-    out[i] = cumV > 0 ? cumPv / cumV : tp;
+    // A volume-weighted price is undefined until positive volume exists.
+    // Returning the typical price here invents VWAP evidence for empty bars.
+    out[i] = cumV > 0 ? cumPv / cumV : Number.NaN;
   }
   return out;
 }
@@ -46,7 +48,14 @@ export function compareValues(
   value: number | [number, number] | boolean | null,
   price?: number
 ): boolean {
-  if (bar < 1 || bar >= series.length) return false;
+  if (bar < 0 || bar >= series.length) return false;
+  const requiresPreviousSample = [
+    "cross_above",
+    "cross_below",
+    "increasing",
+    "decreasing",
+  ].includes(comparison);
+  if (requiresPreviousSample && bar < 1) return false;
   const cur = series[bar];
   const prev = series[bar - 1];
   const lhs = price ?? cur;

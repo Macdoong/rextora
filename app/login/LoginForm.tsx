@@ -12,7 +12,7 @@ import {
 export function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const nextPath = searchParams.get("next") || "/dashboard";
+  const nextPath = searchParams.get("next") || "/ai-desk";
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -40,7 +40,7 @@ export function LoginForm() {
         else setError(body?.error || AUTH_LOGIN_INVALID);
         return;
       }
-      router.replace(nextPath.startsWith("/") ? nextPath : "/dashboard");
+      router.replace(nextPath.startsWith("/") ? nextPath : "/ai-desk");
       router.refresh();
     } catch {
       setError(AUTH_LOGIN_INVALID);

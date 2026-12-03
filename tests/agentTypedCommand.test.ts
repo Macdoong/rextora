@@ -64,6 +64,14 @@ describe("typed command schema", () => {
       parameters: {},
     });
     expect(validateCommandSchema(paper).ok).toBe(false);
+
+    const unboundPaper = createTypedCommand({
+      commandType: "prepare_paper_session",
+      strategyId: "strategy-a",
+      parameters: { strategyId: "strategy-a" },
+    });
+    expect(validateCommandSchema(unboundPaper).ok).toBe(false);
+    expect(validateCommandSchema(unboundPaper).issues.join(" ")).toContain("strategyHash");
   });
 
   it("detects expiry", () => {
@@ -139,6 +147,159 @@ describe("command store idempotency", () => {
     expect(found?.jobId).toBe("job_test_1");
     expect(found?.executionStatus).toBe("succeeded");
   });
+
+  it("scopes command lookup and idempotency replay to the authenticated owner", async () => {
+    const { saveCommand, findByIdempotencyKey, getCommand } = await import(
+      "../src/lib/rextora/agent/commandStore"
+    );
+    const parameters = { symbol: "BTCUSDT", timeframe: "15m" };
+    const ownerA = createTypedCommand({
+      commandType: "create_strategy_search_job",
+      parameters,
+    });
+    const ownerB = createTypedCommand({
+      commandType: "create_strategy_search_job",
+      parameters,
+    });
+    saveCommand({
+      ...ownerA,
+      executionStatus: "succeeded",
+      jobId: "job_owner_a",
+      resultReference: "job:job_owner_a",
+    }, "owner-a");
+    saveCommand({
+      ...ownerB,
+      executionStatus: "succeeded",
+      jobId: "job_owner_b",
+      resultReference: "job:job_owner_b",
+    }, "owner-b");
+
+    expect(findByIdempotencyKey(ownerA.idempotencyKey, "owner-a")?.jobId)
+      .toBe("job_owner_a");
+    expect(findByIdempotencyKey(ownerA.idempotencyKey, "owner-b")?.jobId)
+      .toBe("job_owner_b");
+    expect(getCommand(ownerA.commandId, "owner-b")).toBeNull();
+  });
+
+  it("rejects path traversal command IDs before reading or writing files", async () => {
+    const { saveCommand, getCommand } = await import(
+      "../src/lib/rextora/agent/commandStore"
+    );
+    const command = createTypedCommand({
+      commandType: "create_strategy_search_job",
+      parameters: { symbol: "BTCUSDT" },
+    });
+
+    expect(getCommand("../../outside")).toBeNull();
+    expect(() => saveCommand({ ...command, commandId: "../../outside" }, "owner-a"))
+      .toThrow("INVALID_COMMAND_ID");
+    expect(fs.readdirSync(tmpRoot)).toEqual([]);
+  });
+
+  it("does not allow another owner to overwrite an existing command ID", async () => {
+    const { saveCommand, getCommand } = await import(
+      "../src/lib/rextora/agent/commandStore"
+    );
+    const command = createTypedCommand({
+      commandType: "create_strategy_search_job",
+      parameters: { symbol: "BTCUSDT", timeframe: "15m" },
+    });
+    saveCommand({ ...command, jobId: "owner-a-job" }, "owner-a");
+
+    expect(() => saveCommand({ ...command, jobId: "owner-b-overwrite" }, "owner-b"))
+      .toThrow("AGENT_COMMAND_OWNER_CONFLICT");
+    expect(getCommand(command.commandId, "owner-a")?.jobId).toBe("owner-a-job");
+    expect(getCommand(command.commandId, "owner-b")).toBeNull();
+  });
+
+  it("does not allow the same owner to reuse a command ID for a different request", async () => {
+    const { saveCommand, getCommand } = await import(
+      "../src/lib/rextora/agent/commandStore"
+    );
+    const command = createTypedCommand({
+      commandType: "create_strategy_search_job",
+      parameters: { symbol: "BTCUSDT", timeframe: "15m" },
+      symbol: "BTCUSDT",
+      timeframe: "15m",
+    });
+    saveCommand(command, "owner-a");
+
+    expect(() => saveCommand({
+      ...command,
+      parameters: { symbol: "ETHUSDT", timeframe: "1h" },
+    }, "owner-a")).toThrow("AGENT_COMMAND_IDENTITY_CONFLICT");
+    expect(() => saveCommand({
+      ...command,
+      commandType: "run_backtest",
+    }, "owner-a")).toThrow("AGENT_COMMAND_IDENTITY_CONFLICT");
+    expect(getCommand(command.commandId, "owner-a")).toMatchObject({
+      ...command,
+      ownerUserId: "owner-a",
+    });
+  });
+
+  it("allows execution metadata without changing the persisted Paper request identity", async () => {
+    const { saveCommand, getCommand } = await import(
+      "../src/lib/rextora/agent/commandStore"
+    );
+    const command = createTypedCommand({
+      commandType: "prepare_paper_session",
+      strategyId: "strategy-a",
+      parameters: { strategyId: "strategy-a", symbol: "BTCUSDT" },
+    });
+    saveCommand(command, "owner-a");
+    saveCommand({
+      ...command,
+      approvalStatus: "approved",
+      executionStatus: "succeeded",
+      resultReference: "paper:session-a",
+      parameters: {
+        ...command.parameters,
+        paperStatus: "pending_approval",
+        exchangeCalled: false,
+        executorStarted: false,
+        paperApprovalDeepLink: "/paper-trading?sessionId=session-a",
+      },
+    }, "owner-a");
+
+    expect(getCommand(command.commandId, "owner-a")).toMatchObject({
+      requestHash: command.requestHash,
+      executionStatus: "succeeded",
+      parameters: {
+        strategyId: "strategy-a",
+        paperStatus: "pending_approval",
+        exchangeCalled: false,
+      },
+    });
+  });
+
+  it("reloads owner-scoped commands from durable storage after module restart", async () => {
+    const { saveCommand } = await import(
+      "../src/lib/rextora/agent/commandStore"
+    );
+    const command = createTypedCommand({
+      commandType: "create_strategy_search_job",
+      parameters: { symbol: "BTCUSDT", timeframe: "15m" },
+    });
+    saveCommand({
+      ...command,
+      executionStatus: "succeeded",
+      jobId: "job_after_restart",
+      resultReference: "job:job_after_restart",
+    }, "owner-a");
+
+    vi.resetModules();
+    const restartedStore = await import(
+      "../src/lib/rextora/agent/commandStore"
+    );
+    expect(restartedStore.getCommand(command.commandId, "owner-a")).toMatchObject({
+      commandId: command.commandId,
+      requestHash: command.requestHash,
+      jobId: "job_after_restart",
+      executionStatus: "succeeded",
+    });
+    expect(restartedStore.getCommand(command.commandId, "owner-b")).toBeNull();
+  });
 });
 
 describe("UI wiring source contracts", () => {
@@ -210,7 +371,9 @@ describe("executeApprovedCommand safety", () => {
       "utf8",
     );
     expect(src).toContain("createStrategySearchJobApi");
-    expect(src).toContain("runAndSaveBacktest");
+    expect(src).toContain("createBacktestExecutionJob");
+    expect(src).toContain("runBacktestExecutionJob");
+    expect(src).not.toContain("runAndSaveBacktest");
     expect(src).toContain("preparePaperFromResults");
     expect(src).toContain("exchangeCalled: false");
     expect(src).not.toMatch(/binance.*order|placeOrder|startLive/i);

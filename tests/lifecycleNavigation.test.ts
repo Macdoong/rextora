@@ -102,6 +102,10 @@ describe("lifecycle navigation", () => {
     expect(byId.strategy?.destinationOwnedSeparately).toBe(true);
     expect(byId.strategy?.isDestination("/results")).toBe(false);
     expect(getLifecycleStageForRoute("/results")).toBe("STRATEGY");
+    expect(getLifecycleStageForRoute("/ai-desk")).toBe("RESEARCH");
+    expect(getLifecycleStageForRoute("/ai-desk/history")).toBe("RESEARCH");
+    expect(getLifecycleStageForRoute("/strategy-search/compare")).toBe("RESEARCH");
+    expect(getLifecycleStageForRoute("/strategy-search/report")).toBe("RESEARCH");
     expect(byId.research?.isDestination("/strategy-search")).toBe(true);
     expect(byId.backtest?.isDestination("/backtest")).toBe(true);
     expect(byId.paper?.isDestination("/paper-trading")).toBe(true);
@@ -142,8 +146,9 @@ describe("lifecycle navigation", () => {
     expect(review).toContain("backtest-review-workbench");
     expect(review).toContain('data-testid="backtest-run"');
     expect(review).toContain('data-testid="backtest-from"');
-    expect(review).toContain("모의매매 등록");
-    expect(review).toContain("실전 후보 등록");
+    expect(review).toContain("모의매매 시작");
+    expect(review).toContain("onClick={() => void registerPaper()}");
+    expect(review).toContain("onClick={() => void registerLiveCandidate()}");
     expect(review).toContain("결과 다운로드");
     expect(review).not.toContain("초기 자본");
     expect(review).not.toContain("비용 스트레스");

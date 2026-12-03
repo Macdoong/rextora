@@ -7,6 +7,7 @@ import {
   settingsAiEnabledLabel,
   settingsAiFallbackLabel,
   settingsAiModelOptionLabel,
+  settingsAiModelLifecycleNotice,
   settingsAiProviderDisplayName,
   settingsAiRecommendedModelNote,
   settingsAiRuntimeLabel,
@@ -39,18 +40,34 @@ describe("Settings AI provider presentation", () => {
   });
 
   it("keeps model IDs exact and labels Korean-first", () => {
-    expect(settingsAiModelOptionLabel({ id: "gpt-5-mini" })).toBe("gpt-5-mini");
+    expect(settingsAiModelOptionLabel({ id: "gpt-5-mini" })).toBe(
+      "gpt-5-mini (종료 예정: 2026-12-11)",
+    );
     expect(
       settingsAiModelOptionLabel({ id: "gpt-5-mini", recommendedDefault: true }),
-    ).toBe("gpt-5-mini");
+    ).toBe("gpt-5-mini (종료 예정: 2026-12-11)");
     expect(settingsAiModelOptionLabel({ id: "gemini-2.5-flash" })).toBe(
       "gemini-2.5-flash",
     );
     expect(
       settingsAiRecommendedModelNote([
+        { id: "gpt-5.6-terra", recommendedDefault: true },
+      ]),
+    ).toBe("권장 모델 GPT-5.6 Terra");
+    expect(
+      settingsAiModelOptionLabel({ id: "gpt-5.6-terra", recommendedDefault: true }),
+    ).toBe("GPT-5.6 Terra (권장)");
+    expect(settingsAiModelLifecycleNotice("gpt-5-mini")).toContain(
+      "2026년 12월 11일",
+    );
+    expect(settingsAiModelLifecycleNotice("gpt-5-mini")).toContain(
+      "gpt-5.6-terra",
+    );
+    expect(
+      settingsAiRecommendedModelNote([
         { id: "gpt-5-mini", recommendedDefault: true },
       ]),
-    ).toBe("권장 모델 gpt-5-mini");
+    ).toBeNull();
     expect(settingsAiEnabledLabel(true)).toBe("활성");
     expect(settingsAiRuntimeLabel(true)).toBe("공급자 활성");
     expect(settingsAiRuntimeLabel(false)).toBe("로컬 폴백만 활성");

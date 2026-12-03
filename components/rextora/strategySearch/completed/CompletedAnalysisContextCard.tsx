@@ -11,10 +11,18 @@ export function CompletedAnalysisContextCard(props: {
 }) {
   const ctx = props.model.analysisContext;
   if (!ctx) return null;
-  const range = formatEvaluationRangeKo(
+  const legacyRange = formatEvaluationRangeKo(
     ctx.evaluationStartUtc,
     ctx.evaluationEndUtc,
   );
+  const evaluationRanges = ctx.evaluationWindows?.length
+    ? ctx.evaluationWindows
+        .map((window) => {
+          const range = formatEvaluationRangeKo(window.startUtc, window.endUtc);
+          return `${window.label}${range ? ` · ${range}` : ""}${window.requiredForPass ? " · 필수" : " · 참고"}`;
+        })
+        .join(" / ")
+    : legacyRange ?? "—";
   const completionLabel =
     ctx.completionReasonLabelKo ??
     props.model.completionReasonLabel ??
@@ -30,7 +38,9 @@ export function CompletedAnalysisContextCard(props: {
       <dl className="ss-completed-analysis-context__grid">
         <div>
           <dt>분석 대상</dt>
-          <dd data-testid="ss-analysis-symbol">{ctx.symbol}</dd>
+          <dd data-testid="ss-analysis-symbol">
+            {ctx.symbols?.length ? ctx.symbols.join(", ") : ctx.symbol}
+          </dd>
         </div>
         <div>
           <dt>시간봉</dt>
@@ -40,7 +50,7 @@ export function CompletedAnalysisContextCard(props: {
         </div>
         <div>
           <dt>검증 기간</dt>
-          <dd data-testid="ss-analysis-date-range">{range ?? "—"}</dd>
+          <dd data-testid="ss-analysis-date-range">{evaluationRanges}</dd>
         </div>
         <div>
           <dt>탐색 방식</dt>

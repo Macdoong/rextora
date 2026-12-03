@@ -5,6 +5,7 @@
 import { NextResponse } from "next/server";
 import { buildApiMeta, type RextoraApiResponse } from "../apiResponse";
 import { StrategySearchApiError } from "./jobApiService";
+import { JobDataEvidenceIntegrityError } from "./jobDataEvidence";
 
 export function strategySearchJson<T>(
   data: T,
@@ -31,7 +32,14 @@ export function strategySearchError(
 ): NextResponse<
   RextoraApiResponse<null> & { code: string; details?: string[] }
 > {
-  if (err instanceof StrategySearchApiError) {
+  const mappedError = err instanceof JobDataEvidenceIntegrityError
+    ? new StrategySearchApiError(
+        "INVALID_STATE",
+        "저장된 시장 데이터 출처 근거를 검증할 수 없어 결과를 안전하게 표시하지 않았습니다.",
+        409,
+      )
+    : err;
+  if (mappedError instanceof StrategySearchApiError) {
     return NextResponse.json(
       {
         ok: false,
@@ -41,11 +49,11 @@ export function strategySearchError(
           cached: false,
           durationMs,
         }),
-        error: err.message,
-        code: err.code,
-        ...(err.details.length > 0 ? { details: err.details } : {}),
+        error: mappedError.message,
+        code: mappedError.code,
+        ...(mappedError.details.length > 0 ? { details: mappedError.details } : {}),
       },
-      { status: err.httpStatus },
+      { status: mappedError.httpStatus },
     );
   }
   return NextResponse.json(

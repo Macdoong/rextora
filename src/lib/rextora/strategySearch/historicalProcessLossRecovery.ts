@@ -519,7 +519,7 @@ function currentInventory(
       return (
         job.status === "running" &&
         plan?.completionReason == null &&
-        !isSearchJobExecutionActive(job.id) &&
+        !isSearchJobExecutionActive(job.id, { rootDir: root }) &&
         !isJobExecutionOwnedOnDisk(job.id, { rootDir: root })
       );
     })
@@ -580,7 +580,7 @@ export function recoverHistoricalProcessLossOrphans(input: {
       current.canonical.checkpointFileSha256 ===
         expected.canonical.checkpointFileSha256 &&
       !current.pauseCancelConflict &&
-      !isSearchJobExecutionActive(expected.jobId) &&
+      !isSearchJobExecutionActive(expected.jobId, { rootDir: root }) &&
       !isJobExecutionOwnedOnDisk(expected.jobId, { rootDir: root }) &&
       (current.classification === "SAFE_TO_MIGRATE_INTERRUPTED_AND_RESUME" ||
         current.classification ===

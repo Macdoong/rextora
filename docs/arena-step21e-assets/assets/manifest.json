@@ -1,0 +1,56 @@
+[
+  {
+    "id": "arena-crystal-r",
+    "width": 512,
+    "height": 512,
+    "alpha": true,
+    "webp": "arena-crystal-r.webp",
+    "png": "arena-crystal-r.png",
+    "webpBytes": 54200
+  },
+  {
+    "id": "protection-shield",
+    "width": 512,
+    "height": 512,
+    "alpha": true,
+    "webp": "protection-shield.webp",
+    "png": "protection-shield.png",
+    "webpBytes": 53806
+  },
+  {
+    "id": "direction-long",
+    "width": 512,
+    "height": 512,
+    "alpha": true,
+    "webp": "direction-long.webp",
+    "png": "direction-long.png",
+    "webpBytes": 49822
+  },
+  {
+    "id": "direction-short",
+    "width": 512,
+    "height": 512,
+    "alpha": true,
+    "webp": "direction-short.webp",
+    "png": "direction-short.png",
+    "webpBytes": 44634
+  },
+  {
+    "id": "session-hourglass",
+    "width": 512,
+    "height": 512,
+    "alpha": true,
+    "webp": "session-hourglass.webp",
+    "png": "session-hourglass.png",
+    "webpBytes": 53396
+  },
+  {
+    "id": "empty-position-cube",
+    "width": 512,
+    "height": 512,
+    "alpha": true,
+    "webp": "empty-position-cube.webp",
+    "png": "empty-position-cube.png",
+    "webpBytes": 53470
+  }
+]

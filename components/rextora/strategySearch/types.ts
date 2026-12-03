@@ -83,6 +83,7 @@ export type StrategySearchApiErrorCode =
   | "JOB_NOT_FOUND"
   | "INVALID_STATE"
   | "JOB_ALREADY_RUNNING"
+  | "EXECUTION_CAPACITY_REACHED"
   | "CORRUPT_CHECKPOINT"
   | "UNSUPPORTED_CHECKPOINT_VERSION"
   | "PROTECTED_STRATEGY_VIOLATION"
@@ -166,6 +167,8 @@ export interface StrategySearchOperatorPlan {
   qualifiedTarget: number;
   /** When true, stop at qualified target. Default omitted/false = run to deadline. */
   stopWhenQualifiedTarget?: boolean;
+  /** Hard total evaluation cap; omitted callers retain the existing system ceiling. */
+  maxExperiments?: number | null;
   candidateBudget: number;
   stageBatchSize: number;
   maxRuntimeMs: number | null;
@@ -262,6 +265,7 @@ export interface StrategySearchJobSummary {
   bestScore: number | null;
   bestCandidateHash: string | null;
   bestPassedCandidateHash: string | null;
+  bestFinalRecommendableCandidateHash?: string | null;
   /** Authoritative group ranking. Scalars above are compatibility-only. */
   rankingGroups?: Array<{
     rankingCompatibilityGroup:
@@ -275,6 +279,7 @@ export interface StrategySearchJobSummary {
     rankingEligible: true;
     bestCandidate: StrategySearchBestRef | null;
     bestPassedCandidate: StrategySearchBestRef | null;
+    bestFinalRecommendableCandidate?: StrategySearchBestRef | null;
     topCandidates: Array<{
       iteration: number;
       paramsHash: string;
@@ -322,6 +327,8 @@ export interface StrategySearchJobSummary {
   duplicateSkippedCount?: number | null;
   exhaustedSpaceCount?: number | null;
   completionReason?: StrategySearchCompletionReason | string | null;
+  /** Hard total experiment cap; distinct from replenishable candidateBudget. */
+  maxExperiments?: number | null;
   candidateBudget?: number | null;
   promotionWarnings?: number | null;
   /** Derived live error-rate warning (not persisted). */
@@ -502,10 +509,18 @@ export interface StrategySearchJobSummary {
 
 export type CompletedAnalysisContextView = {
   symbol: string;
+  symbols?: string[];
   timeframe: string;
   evaluationWindowLabel: string | null;
   evaluationStartUtc: string | null;
   evaluationEndUtc: string | null;
+  evaluationWindows?: Array<{
+    id: string;
+    label: string;
+    startUtc: string | null;
+    endUtc: string | null;
+    requiredForPass: boolean;
+  }>;
   searchApproachKo: string | null;
   completionReason: string | null;
   completionReasonLabelKo: string | null;
@@ -520,6 +535,7 @@ export type CompletedAnalysisContextView = {
 };
 
 export interface StrategySearchJobDetail extends StrategySearchJobSummary {
+  heldOutValidationReserved?: boolean;
   completedAnalysisContext?: CompletedAnalysisContextView | null;
   config: {
     searchVersion: string;
@@ -538,6 +554,7 @@ export interface StrategySearchJobDetail extends StrategySearchJobSummary {
     nextIteration: number;
     bestCandidate: StrategySearchBestRef | null;
     bestPassedCandidate: StrategySearchBestRef | null;
+    bestFinalRecommendableCandidate?: StrategySearchBestRef | null;
     updatedAt: string;
     hasRunnerPayload: boolean;
   };
@@ -563,6 +580,19 @@ export interface StrategySearchTrialRow {
   /** Additive operator enrichment from trials API — never fabricated client-side. */
   readableName?: string | null;
   strategyFamilyLabelKo?: string | null;
+  marketResults?: Array<{
+    symbol: string | null;
+    windowId: string | null;
+    windowLabel: string | null;
+    requestedFrom: number | null;
+    requestedTo: number | null;
+    requiredForPass: boolean | null;
+    totalReturn: number | null;
+    mdd: number | null;
+    trades: number | null;
+    winRate: number | null;
+    profitFactor: number | null;
+  }>;
   totalReturn?: number | null;
   mdd?: number | null;
   trades?: number | null;
@@ -618,9 +648,89 @@ export interface StrategySearchTrialDetail {
   parentCandidateIds: string[];
 }
 
+export interface HeldOutValidationState {
+  reservation: {
+    symbols: string[];
+    timeframe: string;
+    fromUtc: string;
+    toUtc: string;
+    windows: Array<{
+      id: string;
+      label: string;
+      fromUtc: string;
+      toUtc: string;
+    }>;
+  } | null;
+  /** Read-only preflight for same-owner reuse of a previously exposed time range. */
+  unavailableReasonKo: string | null;
+  candidateSetResult: {
+    jobId: string;
+    status: "candidate_set_frozen" | "data_captured" | "evaluating" | "completed";
+    recommendationEligible: false;
+    rankingCompatibilityGroup: string | null;
+    candidates: Array<{
+      rank: number;
+      status: "pending" | "evaluated" | "insufficient_evidence";
+      sampleSufficient: boolean | null;
+      evaluatedWindows: Array<{
+        windowLabel: string;
+        symbol: string;
+        timeframe: string;
+        tradeCount: number;
+        totalReturn: number;
+        mdd: number;
+        profitFactor: number | null;
+      }>;
+    }>;
+    holdoutEvidence: Array<{
+      symbol: string;
+      timeframe: string;
+      windowId: string;
+      requestedFromUtc: string;
+      requestedToUtc: string;
+      actualFirstCandleUtc: string;
+      actualLastCandleUtc: string;
+      candleCount: number;
+      candleSha256: string;
+    }>;
+  } | null;
+  result: {
+    schemaVersion: number;
+    jobId: string;
+    status: "candidate_frozen" | "data_captured" | "evaluated" | "insufficient_evidence";
+    recommendationEligible: false;
+    candidateFrozenAt: string;
+    candidate: { candidateId: string; iteration: number; paramsHash: string };
+    holdoutEvidence: Array<{
+      windowId: string;
+      symbol: string;
+      timeframe: string;
+      actualFirstCandleUtc: string;
+      actualLastCandleUtc: string;
+      candleCount: number;
+    }>;
+    sampleSufficient: boolean;
+    minimumTradesPerSymbol: number | null;
+    evaluation: {
+      windows: Array<{
+        window: { id: string; label: string };
+        symbol: string;
+        metrics: {
+          totalReturn: number;
+          mdd: number;
+          trades: number;
+          winRate: number;
+          profitFactor: number;
+        };
+      }>;
+    } | null;
+  } | null;
+}
+
 export interface StrategySearchBestResult {
   bestCandidate: StrategySearchBestRef | null;
   bestPassedCandidate: StrategySearchBestRef | null;
+  bestFinalRecommendableCandidate?: StrategySearchBestRef | null;
   rankingGroups?: StrategySearchJobSummary["rankingGroups"];
   unknownLegacy?: StrategySearchJobSummary["unknownLegacy"];
   rankingAuthority?: "rankingGroups" | "legacy_scalar";
@@ -648,6 +758,8 @@ export interface StrategySearchApiEnvelope<T> {
 }
 
 export interface StrategySearchCreateJobBody {
+  /** Optional explicit ordering basis; omitted retains historical balanced ranking. */
+  rankingObjective?: import("@/src/lib/rextora/strategySearch/rankingObjective").StrategySearchRankingObjective;
   searchVersion: string;
   strategyTemplateId: string;
   symbols: string[];
@@ -669,6 +781,16 @@ export interface StrategySearchCreateJobBody {
     fromOpenTime: number;
     toOpenTime: number;
     requiredForPass?: boolean;
+  }>;
+  /** Optional chronological holdout reservation; never part of search scoring. */
+  heldOutValidationWindow?: {
+    fromOpenTime: number;
+    toOpenTime: number;
+  };
+  /** Multiple ordered prospective periods; exclusive with the legacy singular field. */
+  heldOutValidationWindows?: Array<{
+    fromOpenTime: number;
+    toOpenTime: number;
   }>;
   balance: number;
   baseCostConfig: {
@@ -787,11 +909,27 @@ export interface BestReturnViewClient {
 
 export interface ResearchResultCardView {
   iteration: number;
+  reviewToken: string;
   candidateId: string;
   paramsHash: string;
   readableName: string;
   displayAlias: string;
   strategyFamily: string;
+  /** Full configured market set; `symbol` is retained as a legacy primary-market alias. */
+  symbols?: string[];
+  marketResults?: Array<{
+    symbol: string;
+    windowId: string | null;
+    windowLabel: string | null;
+    requestedFrom: number | null;
+    requestedTo: number | null;
+    requiredForPass: boolean | null;
+    totalReturn: number | null;
+    mdd: number | null;
+    trades: number | null;
+    profitFactor: number | null;
+    winRate: number | null;
+  }>;
   symbol: string;
   timeframe: string;
   sourceResearchJobId: string;
@@ -845,9 +983,12 @@ export interface ResearchResultsSummaryView {
   jobId: string;
   searchName: string;
   status: string;
+  /** Full configured market set; `symbol` is retained as a legacy primary-market alias. */
+  symbols?: string[];
   symbol: string;
   timeframe: string;
   outcome: ResearchOutcomeViewClient;
+  cscvEvidence?: import("@/src/lib/rextora/strategySearch/cscv").CscvEvaluation;
   counts: ResearchResultCountsView;
   equation: string;
   liveSearchBest: BestReturnViewClient;

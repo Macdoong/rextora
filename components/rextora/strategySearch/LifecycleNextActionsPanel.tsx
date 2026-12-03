@@ -61,8 +61,8 @@ export function buildLifecycleNextActionSteps(
       "research",
       "연구 완료",
       qualified > 0 ? "complete" : "blocked",
-      "연구 종료 및 통과 후보 보존",
-      qualified > 0 ? null : "사용 가능한 통과 후보가 없습니다.",
+      "연구 종료 및 탐색 적격 후보 보존",
+      qualified > 0 ? null : "사용 가능한 탐색 적격 후보가 없습니다.",
       qualified > 0 ? "최고 전략을 확인하세요." : "연구 조건을 조정해 다시 탐색하세요.",
     ),
     make(

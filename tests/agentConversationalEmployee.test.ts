@@ -170,6 +170,10 @@ describe("Conversation B — search plan draft", () => {
     });
     expect(draft.symbol).toBe("ETHUSDT");
     expect(draft.timeframe).toBe("15m");
+    expect(draft.whySettings.find((setting) => setting.key === "symbol")).toMatchObject({
+      source: "evidence",
+      reasonKo: "사용자가 요청한 지원 심볼입니다.",
+    });
     expect(draft.patternSpaceIds).toEqual(
       expect.arrayContaining(["order_block", "fvg"]),
     );
@@ -214,6 +218,23 @@ describe("Conversation C — compare with missing evidence", () => {
       facts,
     );
     expect(response.actions[0]?.type).toBe("open_backtest");
+  });
+
+  it("uses persisted same-search candidate comparison facts instead of the unrelated symbol-comparison refusal", () => {
+    const facts = [
+      fact("비교 범위", "저장된 BTCUSDT 탐색 · 동일 탐색 평가 내 후보 1번과 2번"),
+      fact("후보 1 · 학습 구간", "BTCUSDT 15분봉 · 탐색 평가 수익률 10.00% · 탐색 평가 MDD -1.00% · 거래 20회"),
+      fact("후보 2 · 학습 구간", "BTCUSDT 15분봉 · 탐색 평가 수익률 10.00% · 탐색 평가 MDD -1.00% · 거래 20회"),
+      fact("탐색 내 비교 결과", "두 후보 중 한 후보가 다른 후보보다 모두 낫다고 확인되지 않았습니다. 독립 검증, 추천 또는 실행 승인이 아닙니다."),
+    ];
+
+    const decision = buildDecisionContext("compare_strategies", facts);
+
+    expect(decision.conclusionKo).toContain("탐색 내 후보 비교");
+    expect(decision.conclusionKo).toContain("모두 낫다고 확인되지 않았습니다");
+    expect(decision.conclusionKo).not.toContain("지금은 비교할 수 없습니다");
+    expect(decision.recommendedActionKo).not.toContain("부족한 심볼");
+    expect(decision.evidenceKeys).toEqual(expect.arrayContaining(["비교 범위", "탐색 내 비교 결과"]));
   });
 });
 

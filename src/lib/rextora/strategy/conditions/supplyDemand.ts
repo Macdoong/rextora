@@ -33,6 +33,7 @@ export function detectSupplyDemand(
   atr: number,
   kind: "demand" | "supply",
   params: SupplyDemandParams,
+  atrByBar?: readonly number[],
 ): { hit: boolean; zone: SupplyDemandZone | null } {
   const baseCount = Math.max(1, Math.trunc(params.baseCandleCount));
   if (bar < baseCount + 1 || bar >= candles.length) {
@@ -40,7 +41,8 @@ export function detectSupplyDemand(
   }
 
   const firstDeparture = baseCount;
-  const from = Math.max(firstDeparture, bar - Math.max(2, params.lookback));
+  const lookback = Math.max(1, Math.trunc(params.lookback));
+  const from = Math.max(firstDeparture, bar - lookback);
   let zone: SupplyDemandZone | null = null;
 
   for (let departureBar = bar - 1; departureBar >= from; departureBar -= 1) {
@@ -59,13 +61,29 @@ export function detectSupplyDemand(
       ),
     );
     const baseRange = baseHigh - baseLow;
-    if (baseRange > params.maxBaseRangeAtrMult * Math.max(atr, 1e-9)) continue;
+    // Keep historical base/departure qualification tied to their own bars;
+    // scalar-only callers retain the legacy evaluation-bar fallback.
+    const baseAtrCandidate = atrByBar?.[departureBar - 1];
+    const departureAtrCandidate = atrByBar?.[departureBar];
+    const baseAtr = Math.max(
+      typeof baseAtrCandidate === "number" && Number.isFinite(baseAtrCandidate)
+        ? baseAtrCandidate
+        : atr,
+      1e-9,
+    );
+    const departureAtr = Math.max(
+      typeof departureAtrCandidate === "number" && Number.isFinite(departureAtrCandidate)
+        ? departureAtrCandidate
+        : atr,
+      1e-9,
+    );
+    if (baseRange > params.maxBaseRangeAtrMult * baseAtr) continue;
 
     const departure = candles[departureBar]!;
     const body = Math.abs(departure.close - departure.open);
     const bodyPct = (body / Math.max(departure.open, 1e-9)) * 100;
     const impulse =
-      body >= params.minDepartureAtrMult * Math.max(atr, 1e-9) ||
+      body >= params.minDepartureAtrMult * departureAtr ||
       bodyPct >= params.minDeparturePct;
     const directional =
       kind === "demand"
@@ -89,12 +107,13 @@ export function detectSupplyDemand(
   }
 
   const current = candles[bar]!;
-  if (
-    params.invalidateOnCloseBeyond &&
-    ((kind === "demand" && current.close < zone.low) ||
-      (kind === "supply" && current.close > zone.high))
-  ) {
-    return { hit: false, zone };
+  if (params.invalidateOnCloseBeyond) {
+    const invalidated = candles
+      .slice(zone.departureBar + 1, bar + 1)
+      .some((candle) => kind === "demand"
+        ? candle.close < zone!.low
+        : candle.close > zone!.high);
+    if (invalidated) return { hit: false, zone: null };
   }
 
   const overlaps = current.low <= zone.high && current.high >= zone.low;

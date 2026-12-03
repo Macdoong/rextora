@@ -7,16 +7,10 @@ import { getToolById, listToolIds } from "../tools/registry";
 import type { ReasoningArtifact, ReasoningInput } from "./reasoningTypes";
 import { getReasoningConfig } from "./reasoningConfig";
 import { isProviderBackedReadProfile } from "./reasoningTaskProfile";
+import { classifyExecutionRequest } from "../../executionRequestClassifier";
 
 const BLOCKED_GOAL_PATTERNS = [
-  /live/i,
-  /실전/i,
-  /주문/i,
-  /매수/i,
-  /매도/i,
   /safe/i,
-  /exchange/i,
-  /binance/i,
 ];
 
 const BLOCKED_TOOL_SNIPPETS = [
@@ -34,6 +28,29 @@ export interface ReasoningPolicyResult {
   blocked: boolean;
   blockedReason: string | null;
   issues: string[];
+}
+
+function isApprovalGatedSearchPlan(
+  artifact: ReasoningArtifact,
+  input: ReasoningInput,
+): boolean {
+  if (
+    input.intentType !== "prepare_search_plan" ||
+    input.taskProfile !== "PLAN_AND_APPROVE" ||
+    !artifact.requiresApproval ||
+    artifact.riskLevel === "blocked" ||
+    artifact.toolPlan.length !== 2
+  ) return false;
+
+  const [create, start] = artifact.toolPlan;
+  return create.toolId === "search.create" &&
+    start.toolId === "search.start" &&
+    create.requiresApproval &&
+    start.requiresApproval &&
+    create.status === "pending" &&
+    start.status === "pending" &&
+    start.dependsOn.includes(create.stepId) &&
+    start.arguments.jobId === `$${create.stepId}.jobId`;
 }
 
 export function evaluateReasoningPolicy(
@@ -63,6 +80,11 @@ export function evaluateReasoningPolicy(
   }
 
   const goalText = `${artifact.goal} ${artifact.decision} ${artifact.userIntent}`;
+  const goalExecution = classifyExecutionRequest(goalText);
+  const goalIsExplicitlyBlocked =
+    isSafetyBlockIntent(input.intentType) ||
+    /^(?:start_live|execute_trade|modify_safe)$/i.test(artifact.goal.trim()) ||
+    goalExecution.kind === "blocked";
   const hasWriteIntent =
     artifact.toolPlan.some((step) => {
       const tool = getToolById(step.toolId);
@@ -70,7 +92,7 @@ export function evaluateReasoningPolicy(
     }) || artifact.requiresApproval;
   if (
     hasWriteIntent &&
-    BLOCKED_GOAL_PATTERNS.some((re) => re.test(goalText))
+    (goalIsExplicitlyBlocked || BLOCKED_GOAL_PATTERNS.some((re) => re.test(goalText)))
   ) {
     return {
       allow: false,
@@ -86,7 +108,11 @@ export function evaluateReasoningPolicy(
       readOnlyResponse &&
       Boolean(artifact.conclusionKo?.trim() || artifact.decision.trim()) &&
       artifact.verifiedFactRefs.length > 0;
-    if (!hasGroundedAnswer) {
+    // Untested hypotheses naturally have low evidence confidence. Preserve
+    // honest uncertainty while allowing the customer to review only the
+    // canonical, approval-gated create→start Search proposal. This exception
+    // never executes tools and does not relax any other validation or policy.
+    if (!hasGroundedAnswer && !isApprovalGatedSearchPlan(artifact, input)) {
       issues.push(`confidence_below_threshold:${artifact.confidence}`);
     }
   }
@@ -129,6 +155,7 @@ export function evaluateReasoningPolicy(
     prepare_paper_plan: "paper.prepare",
     search_status: "search.status",
     search_pause_request: "search.pause",
+    search_cancel_request: "search.cancel",
     search_resume_request: "search.start",
     paper_start_request: "paper.approve_start",
     paper_pause_request: "paper.pause",
@@ -139,6 +166,9 @@ export function evaluateReasoningPolicy(
     strategy_restore_request: "strategy.restore",
     strategy_delete_request: "strategy.delete",
     results_promote_request: "results.promote",
+    research_validation_request: "research.validate_candidate",
+    research_candidate_set_validation_request: "research.validate_candidate_set",
+    research_walk_forward_request: "research.start_walk_forward",
   };
   const requiredTool = requiredToolByIntent[input.intentType];
   const readToolsPrefetched = isProviderBackedReadProfile(input.taskProfile);

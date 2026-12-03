@@ -22,6 +22,11 @@ import {
   type StrategySearchStoreOptions,
 } from "./jobStore";
 import { getSearchPlan } from "./searchPlan";
+import { getJobExecutionProfile } from "./jobExecutionProfile";
+import { listJobDataEvidenceAttempts } from "./jobDataEvidence";
+import { candidateReviewToken } from "./candidateReviewIdentity";
+import { evaluatePersistedSearchCscv } from "./cscvSearchEvidence";
+import type { CscvEvaluation } from "./cscv";
 import { CONTEXT_FALLBACK_PARAMS } from "../strategy/safeV44Params";
 import { describeLeverageFromParams } from "./leverageMode";
 import {
@@ -35,9 +40,17 @@ import {
   type StrategyFamilyId,
 } from "./readableStrategyName";
 import { resolveResearchOutcome } from "./researchOutcome";
-import type { StrategySearchTrial } from "./types";
+import { resolveTerminationReason } from "./terminationReason";
+import type { StrategySearchCostStressScenario, StrategySearchJob, StrategySearchTrial } from "./types";
 import {
-  champAHashes,
+  STRATEGY_SEARCH_RANKING_DEFINITIONS,
+  compareStrategySearchRankingValues,
+  hasComparableRankingCompatibilityGroups,
+  type StrategySearchRankingObjective,
+} from "./rankingObjective";
+import { getPersistedJitterPassStatus } from "./persistedJitterGate";
+import { getPersistedCostStressPassStatus } from "./persistedCostStressGate";
+import {
   classifyPersistedTrial,
   reconstructGroupBestFromTrials,
   sortTrialsByChampA,
@@ -53,6 +66,55 @@ import {
   findLatestSameScopeTop10,
   getResearchTop10,
 } from "./researchTop10";
+
+/**
+ * Results can be requested after the trial file is atomically persisted but
+ * before the orchestrator's follow-up plan reconciliation is saved. Recover
+ * only trials with a complete, internally consistent evidence set; partial
+ * pass-shaped records remain invisible.
+ */
+function hasCompletePassedTrialEvidence(input: {
+  trial: StrategySearchTrial;
+  job: StrategySearchJob;
+  plan: ReturnType<typeof getSearchPlan>;
+  requiredCostStressIds: string[];
+  jitterRequired: boolean;
+}): boolean {
+  const { trial, job, plan } = input;
+  if (
+    !trial.paramsHash ||
+    trial.paramsHash.startsWith("invalid_") ||
+    trial.paramsHash.startsWith("duplicate_exhausted_")
+  ) return false;
+
+  const requiredWindows = job.config.evaluationWindows.filter((window) => window.requiredForPass);
+  if (requiredWindows.length === 0 || job.config.symbols.length === 0) return false;
+  const rows = trial.windowResults ?? [];
+  const allWindowsPresent = job.config.symbols.every((symbol) =>
+    requiredWindows.every((window) => {
+      const row = rows.find((candidate) => candidate.symbol === symbol && candidate.windowId === window.id);
+      return !!row &&
+        typeof row.totalReturn === "number" && Number.isFinite(row.totalReturn) &&
+        typeof row.mdd === "number" && Number.isFinite(row.mdd) && row.mdd <= 0 &&
+        typeof row.trades === "number" && Number.isSafeInteger(row.trades) && row.trades >= 0 &&
+        typeof row.winRate === "number" && Number.isFinite(row.winRate) && row.winRate >= 0 && row.winRate <= 1 &&
+        typeof row.profitFactor === "number" && Number.isFinite(row.profitFactor) && row.profitFactor >= 0;
+    }),
+  );
+  if (!allWindowsPresent) return false;
+
+  if (!trial.passed) return true;
+  if (plan?.minScore != null && (trial.score == null || trial.score < plan.minScore)) return false;
+
+  if (input.requiredCostStressIds.length > 0) {
+    const stresses = trial.costStressResults ?? [];
+    if (!input.requiredCostStressIds.every((scenarioId) =>
+      stresses.some((row) => row.scenarioId === scenarioId && row.passed === true),
+    )) return false;
+  }
+  if (input.jitterRequired && getPersistedJitterPassStatus(trial) !== true) return false;
+  return true;
+}
 
 export interface ResearchResultCounts {
   evaluatedStrategies: number;
@@ -77,6 +139,8 @@ export interface ResearchResultCounts {
 
 export interface ResearchResultCard {
   iteration: number;
+  /** Opaque candidate locator shared with persisted AI research reports. */
+  reviewToken: string;
   candidateId: string;
   paramsHash: string;
   /** Canonical family · style name (immutable identity display base). */
@@ -84,6 +148,22 @@ export interface ResearchResultCard {
   /** Deterministic alias with short discriminator for scanning. */
   displayAlias: string;
   strategyFamily: StrategyFamilyId;
+  /** Full configured market set; `symbol` remains the legacy primary-market alias. */
+  symbols?: string[];
+  /** Exact persisted metrics by evaluated market/window; never aggregated across markets. */
+  marketResults?: Array<{
+    symbol: string;
+    windowId: string | null;
+    windowLabel: string | null;
+    requestedFrom: number | null;
+    requestedTo: number | null;
+    requiredForPass: boolean | null;
+    totalReturn: number | null;
+    mdd: number | null;
+    trades: number | null;
+    profitFactor: number | null;
+    winRate: number | null;
+  }>;
   symbol: string;
   timeframe: string;
   sourceResearchJobId: string;
@@ -104,6 +184,9 @@ export interface ResearchResultCard {
   sampleConfidence: SampleConfidenceKo;
   sampleConfidenceDetail: string;
   score: number | null;
+  rankingObjective?: StrategySearchRankingObjective;
+  rankingValue?: number | null;
+  rankingCompatibilityGroup?: string | null;
   stressPassed: boolean | null;
   jitterPassed: boolean | null;
   robustnessStatus: string;
@@ -142,6 +225,8 @@ export interface ResearchCluster {
   structureFingerprint: string;
   parameterDistance: number | null;
   comparisonReason: string;
+  /** Candidates from different execution models are never structural duplicates. */
+  rankingCompatibilityGroup: string;
 }
 
 export interface BestReturnView {
@@ -157,9 +242,15 @@ export interface ResearchResultsSummary {
   jobId: string;
   searchName: string;
   status: string;
+  /** Full configured market set; `symbol` remains the legacy primary-market alias. */
+  symbols?: string[];
   symbol: string;
   timeframe: string;
   outcome: ReturnType<typeof resolveResearchOutcome>;
+  rankingObjective: StrategySearchRankingObjective;
+  rankingObjectiveLabelKo: string;
+  /** CSCV evidence is present only when persisted inputs meet its strict protocol. */
+  cscvEvidence: CscvEvaluation;
   counts: ResearchResultCounts;
   equation: string;
   /** Checkpoint best-passed during search (score-selected). */
@@ -209,6 +300,13 @@ export interface ResearchResultsSummary {
       passed: boolean;
     } | null;
     bestPassedCandidate: {
+      candidateId: string;
+      iteration: number;
+      paramsHash: string;
+      score: number | null;
+      passed: boolean;
+    } | null;
+    bestFinalRecommendableCandidate?: {
       candidateId: string;
       iteration: number;
       paramsHash: string;
@@ -268,6 +366,10 @@ function primaryWindow(trial: StrategySearchTrial): {
   const num = (k: string) =>
     typeof w[k] === "number" && Number.isFinite(w[k] as number)
       ? (w[k] as number)
+      : null;
+  const tradeCount =
+    typeof w.trades === "number" && Number.isSafeInteger(w.trades) && w.trades >= 0
+      ? w.trades
       : null;
   // Prefer totalCost; fall back to totalCostUsdt when present in newer adapters.
   const totalCost = num("totalCost") ?? num("totalCostUsdt");
@@ -340,7 +442,7 @@ function primaryWindow(trial: StrategySearchTrial): {
   return {
     totalReturn: num("totalReturn"),
     mdd: num("mdd"),
-    trades: num("trades"),
+    trades: tradeCount,
     profitFactor: num("profitFactor"),
     totalCost,
     winRate: num("winRate"),
@@ -349,17 +451,18 @@ function primaryWindow(trial: StrategySearchTrial): {
   };
 }
 
-function stressPassedOf(trial: StrategySearchTrial): boolean | null {
-  const rows = trial.costStressResults ?? [];
-  if (rows.length === 0) return null;
-  // Strict: every row must explicitly pass (matches weaknessAnalysis).
-  return rows.every((r) => (r as { passed?: boolean }).passed === true);
+function stressPassedOf(
+  trial: StrategySearchTrial,
+  expectedScenarios: readonly StrategySearchCostStressScenario[],
+): boolean | null {
+  return getPersistedCostStressPassStatus({
+    rows: trial.costStressResults,
+    expectedScenarios,
+  });
 }
 
 function jitterPassedOf(trial: StrategySearchTrial): boolean | null {
-  const rows = trial.jitterResults ?? [];
-  if (rows.length === 0) return null;
-  return rows.every((r) => (r as { passed?: boolean }).passed === true);
+  return getPersistedJitterPassStatus(trial);
 }
 
 function strengthWeakness(input: {
@@ -376,7 +479,7 @@ function strengthWeakness(input: {
         : "성과 데이터 확인";
   const weakness =
     input.maxDrawdown != null && Math.abs(input.maxDrawdown) > 0.2
-      ? `낙폭 ${(input.maxDrawdown * 100).toFixed(2)}%`
+      ? `낙폭 ${(Math.abs(input.maxDrawdown) * 100).toFixed(2)}%`
       : input.stressPassed === false
         ? "비용 부담 검증 미통과"
         : input.tradeCount != null && input.tradeCount < 10
@@ -401,6 +504,29 @@ function compositeScore(card: {
     (card.stressPassed === true ? 0.05 : 0) +
     (card.jitterPassed === true ? 0.05 : 0);
   return base + bonus;
+}
+
+function compareCardsForRanking(
+  left: Pick<ResearchResultCard,
+    "netReturn" | "maxDrawdown" | "profitFactor" | "score" |
+    "stressPassed" | "jitterPassed" | "rankingValue" | "rankingCompatibilityGroup">,
+  right: Pick<ResearchResultCard,
+    "netReturn" | "maxDrawdown" | "profitFactor" | "score" |
+    "stressPassed" | "jitterPassed" | "rankingValue" | "rankingCompatibilityGroup">,
+  objective: StrategySearchRankingObjective,
+): number {
+  if (
+    objective !== "balanced_composite" &&
+    left.rankingCompatibilityGroup === right.rankingCompatibilityGroup
+  ) {
+    const objectiveOrder = compareStrategySearchRankingValues(
+      objective,
+      left.rankingValue,
+      right.rankingValue,
+    );
+    if (objectiveOrder !== 0) return objectiveOrder;
+  }
+  return compositeScore(right) - compositeScore(left);
 }
 
 function numParam(params: Record<string, unknown>, key: string, fallback: number): number {
@@ -580,15 +706,51 @@ export function areStructurallyNearDuplicates(
 function toCard(
   trial: StrategySearchTrial,
   jobId: string,
+  symbols: readonly string[],
   symbol: string,
   timeframe: string,
   registeredByHash: Map<string, string>,
   clusterId: string,
   isRepresentative: boolean,
   memberCount: number,
+  jitterRequired: boolean,
+  rankingObjective: StrategySearchRankingObjective,
+  expectedCostStressScenarios: readonly StrategySearchCostStressScenario[],
 ): ResearchResultCard {
+  const reviewToken = candidateReviewToken(jobId, trial);
+  const multiMarket = symbols.length > 1;
   const w = primaryWindow(trial);
-  const stressPassed = stressPassedOf(trial);
+  const marketResults = (trial.windowResults ?? [])
+    .filter((row) => typeof row.symbol === "string" && row.symbol.trim())
+    .map((row) => {
+      const metric = (key: string): number | null =>
+        typeof row[key] === "number" && Number.isFinite(row[key])
+          ? (row[key] as number)
+          : null;
+      return {
+        symbol: row.symbol as string,
+        windowId: typeof row.windowId === "string" ? row.windowId : null,
+        windowLabel: typeof row.windowLabel === "string" ? row.windowLabel : null,
+        requestedFrom:
+          typeof row.requestedFrom === "number" && Number.isFinite(row.requestedFrom)
+            ? row.requestedFrom
+            : null,
+        requestedTo:
+          typeof row.requestedTo === "number" && Number.isFinite(row.requestedTo)
+            ? row.requestedTo
+            : null,
+        requiredForPass: typeof row.requiredForPass === "boolean" ? row.requiredForPass : null,
+        totalReturn: metric("totalReturn"),
+        mdd: metric("mdd"),
+        trades:
+          typeof row.trades === "number" && Number.isSafeInteger(row.trades) && row.trades >= 0
+            ? row.trades
+            : null,
+        profitFactor: metric("profitFactor"),
+        winRate: metric("winRate"),
+      };
+    });
+  const stressPassed = stressPassedOf(trial, expectedCostStressScenarios);
   const jitterPassed = jitterPassedOf(trial);
   const identity = buildReadableStrategyIdentity(
     trial.params as Record<string, unknown>,
@@ -606,10 +768,10 @@ function toCard(
   // Final recommendation cost gate: stress evidence (project rule). Absolute fee total is display-only.
   const hasCostEvidence = hasStressEvidence || hasAbsoluteCost;
   const eligibility = evaluateHighlightEligibility({
-    hasBacktest: w.totalReturn != null && w.mdd != null,
-    totalReturn: w.totalReturn,
-    mdd: w.mdd,
-    tradeCount: w.trades,
+    hasBacktest: !multiMarket && w.totalReturn != null && w.mdd != null,
+    totalReturn: multiMarket ? null : w.totalReturn,
+    mdd: multiMarket ? null : w.mdd,
+    tradeCount: multiMarket ? null : w.trades,
     passed: trial.passed,
     strategyId: trial.candidateId,
     strategyHash: trial.paramsHash,
@@ -619,18 +781,18 @@ function toCard(
       jitterPassed,
       stressEnabled: hasStressEvidence,
       stressPassed,
-      tradeCount: w.trades,
+      tradeCount: multiMarket ? null : w.trades,
       minTradeCount: 5,
     },
   });
   const sw = strengthWeakness({
-    netReturn: w.totalReturn,
-    maxDrawdown: w.mdd,
-    tradeCount: w.trades,
+    netReturn: multiMarket ? null : w.totalReturn,
+    maxDrawdown: multiMarket ? null : w.mdd,
+    tradeCount: multiMarket ? null : w.trades,
     stressPassed,
   });
   const registeredId = registeredByHash.get(trial.paramsHash) ?? null;
-  const sample = resolveSampleConfidence(w.trades);
+  const sample = resolveSampleConfidence(multiMarket ? null : w.trades);
   const costStatus = resolveCostStatus({
     totalCost: w.totalCost,
     stressPassed,
@@ -639,13 +801,17 @@ function toCard(
     recommendable: eligibility.eligible,
     stressPassed,
     jitterPassed,
+    jitterRequired,
   });
   const finalRecommendable =
-    eligibility.eligible && stressPassed === true;
+    eligibility.eligible &&
+    stressPassed === true &&
+    (!jitterRequired || jitterPassed === true);
   const combination = resolveCombinationFromParams(
     trial.params as Record<string, unknown>,
   );
   return {
+    reviewToken,
     iteration: trial.iteration,
     candidateId: trial.candidateId,
     paramsHash: trial.paramsHash,
@@ -655,40 +821,57 @@ function toCard(
       paramsHash: trial.paramsHash,
     }),
     strategyFamily: identity.strategyFamily,
+    symbols: [...symbols],
+    marketResults,
     symbol,
     timeframe,
     sourceResearchJobId: jobId,
-    netReturn: w.totalReturn,
-    maxDrawdown: w.mdd,
-    tradeCount: w.trades,
-    profitFactor: w.profitFactor,
-    winRate: w.winRate,
-    sharpe: w.sharpe,
+    netReturn: multiMarket ? null : w.totalReturn,
+    maxDrawdown: multiMarket ? null : w.mdd,
+    tradeCount: multiMarket ? null : w.trades,
+    profitFactor: multiMarket ? null : w.profitFactor,
+    winRate: multiMarket ? null : w.winRate,
+    sharpe: multiMarket ? null : w.sharpe,
     patternStack: combination
       ? combinationLabelKo(combination)
       : identity.readableName.split(" · ")[1] ?? identity.readableName,
     confidence: sample.level,
     risk:
       jitterPassed == null ? "검증 대기" : jitterPassed ? "낮음" : "높음",
-    miniSeries: w.miniSeries,
-    totalCost: w.totalCost,
+    miniSeries: multiMarket ? null : w.miniSeries,
+    totalCost: multiMarket ? null : w.totalCost,
     costStatus,
     sampleConfidence: sample.level,
     sampleConfidenceDetail: sample.detailKo,
-    score: trial.score,
+    score: multiMarket ? null : trial.score,
+    rankingObjective,
+    rankingValue: trial.rankingObjective === rankingObjective
+      ? trial.rankingValue ?? null
+      : null,
+    rankingCompatibilityGroup: trial.rankingCompatibilityGroup ?? null,
     stressPassed,
     jitterPassed,
     robustnessStatus:
-      stressPassed == null
-        ? "검증 대기"
-        : stressPassed
-          ? "거래 안정성 통과"
-          : "거래 안정성 미통과",
+      stressPassed === false
+        ? "비용 스트레스 미통과"
+        : jitterPassed === false
+          ? "파라미터 민감도 미통과"
+          : jitterRequired && jitterPassed == null
+            ? "파라미터 민감도 검증 대기"
+              : stressPassed == null && jitterPassed == null
+                ? "검증 대기"
+                : stressPassed === true && jitterPassed === true
+                  ? "거래 안정성 통과"
+                  : stressPassed === true && !jitterRequired && jitterPassed == null
+                    ? "비용 스트레스 통과 · 민감도 미실행"
+                    : jitterPassed === true
+                      ? "파라미터 민감도 통과"
+                      : "검증 대기",
     overfittingRisk:
       jitterPassed == null ? "검증 대기" : jitterPassed ? "낮음" : "높음",
-    eligibilityStatus: reviewStage,
-    recommendable: eligibility.eligible,
-    finalRecommendable,
+    eligibilityStatus: multiMarket ? "시장별 결과 검토 필요" : reviewStage,
+    recommendable: multiMarket ? false : eligibility.eligible,
+    finalRecommendable: multiMarket ? false : finalRecommendable,
     roles: [],
     registrationState: registeredId ? "등록됨" : "미등록",
     registeredStrategyId: registeredId,
@@ -699,7 +882,7 @@ function toCard(
     primaryWeakness: sw.weakness,
     recommendationReason: eligibility.eligible
       ? reviewStage === "최종 추천 가능"
-        ? "합격·비용 스트레스·거래 안정성·과거 데이터 편중 증거를 충족"
+        ? "합격 기준·비용 스트레스·파라미터 민감도 검증을 통과"
         : "기본 수익·낙폭 조건을 통과 · 안정성 추가 검증 권장"
       : eligibility.messageKo ?? "추가 검증 필요",
     leverageLabel: describeLeverageFromParams(
@@ -719,17 +902,45 @@ export function buildResearchResultsSummary(
     throw new Error(`strategy-search job not found: ${jobId}`);
   }
   const plan = getSearchPlan(jobId, options);
+  const executionProfile = getJobExecutionProfile(jobId, options);
+  const rankingObjective = executionProfile?.rankingObjective ?? "balanced_composite";
+  const multiMarket = job.config.symbols.length > 1;
   const symbol = job.config.symbols[0] ?? "BTCUSDT";
   const timeframe = job.config.timeframe;
   const trials = listSearchTrials(jobId, options);
+  const cscvEvidence = evaluatePersistedSearchCscv({
+    job,
+    plan,
+    trials,
+    dataEvidenceAttempts: listJobDataEvidenceAttempts(jobId, options),
+  });
+  const recoveredCompleteTrials = plan
+    ? trials.filter((trial) => hasCompletePassedTrialEvidence({
+        trial,
+        job,
+        plan,
+        requiredCostStressIds: executionProfile?.costStressScenarios.map((scenario) => scenario.id) ?? [],
+        jitterRequired: executionProfile?.jitterConfig.enabled === true,
+      }))
+    : [];
+  const recoveredPassedHashes = new Set(
+    recoveredCompleteTrials.filter((trial) => trial.passed).map((trial) => trial.paramsHash),
+  );
+  const authoritativeQualifiedHashes = plan
+    ? new Set([...plan.qualifiedHashes, ...recoveredPassedHashes])
+    : null;
   const passed = trials.filter(
     (t) =>
       t.passed &&
       t.paramsHash &&
-      !t.paramsHash.startsWith("invalid_"),
+      !t.paramsHash.startsWith("invalid_") &&
+      (!authoritativeQualifiedHashes || authoritativeQualifiedHashes.has(t.paramsHash)),
   );
 
-  const strategies = listStrategies();
+  const jobOwnerUserId = job.ownerUserId?.trim() || null;
+  const strategies = listStrategies().filter(
+    (strategy) => (strategy.ownerUserId?.trim() || null) === jobOwnerUserId,
+  );
   const registeredByHash = new Map(
     strategies.filter((s) => !s.locked).map((s) => [s.paramsHash, s.id]),
   );
@@ -761,6 +972,8 @@ export function buildResearchResultsSummary(
   const reps: StrategySearchTrial[] = [];
 
   for (const trial of uniquePassed) {
+    const trialClassification = classifyPersistedTrial(trial);
+    const rankingCompatibilityGroup = trialClassification.rankingCompatibilityGroup;
     const family = classifySafeV44Family(
       trial.params as Record<string, unknown>,
     );
@@ -771,7 +984,32 @@ export function buildResearchResultsSummary(
     let assigned: ResearchCluster | null = null;
     let joinReason = "";
     let joinDistance: number | null = null;
+    if (multiMarket) {
+      const clusterId = `cluster_${family}_${structureFingerprint.slice(0, 24)}_${trial.paramsHash.slice(0, 8)}`;
+      clusters.push({
+        clusterId,
+        representativeIteration: trial.iteration,
+        representativeParamsHash: trial.paramsHash,
+        memberCount: 1,
+        memberIterations: [trial.iteration],
+        exactHashMembers: [trial.paramsHash],
+        structuralSimilarityMembers: [trial.iteration],
+        similarityReason: "여러 시장 결과를 별도로 검토하기 위해 후보를 분리",
+        family,
+        structureFingerprint,
+        parameterDistance: 0,
+        comparisonReason: "시장별 성과 비교 정책 미지원 · 후보 유지",
+        rankingCompatibilityGroup,
+      });
+      reps.push(trial);
+      trialCluster.set(trial.iteration, clusterId);
+      continue;
+    }
     for (const c of clusters) {
+      if (!trialClassification.rankingEligible || rankingCompatibilityGroup === "unknown_legacy") {
+        break;
+      }
+      if (c.rankingCompatibilityGroup !== rankingCompatibilityGroup) continue;
       if (c.structureFingerprint !== structureFingerprint) continue;
       if (c.family !== family) continue;
       const rep = uniquePassed.find((t) => t.iteration === c.representativeIteration);
@@ -795,7 +1033,7 @@ export function buildResearchResultsSummary(
       }
     }
     if (!assigned) {
-      const clusterId = `cluster_${family}_${structureFingerprint.slice(0, 24)}_${trial.paramsHash.slice(0, 8)}`;
+      const clusterId = `cluster_${rankingCompatibilityGroup}_${family}_${structureFingerprint.slice(0, 24)}_${trial.paramsHash.slice(0, 8)}`;
       assigned = {
         clusterId,
         representativeIteration: trial.iteration,
@@ -809,6 +1047,7 @@ export function buildResearchResultsSummary(
         structureFingerprint,
         parameterDistance: 0,
         comparisonReason: "구조 유사성이 증명된 경우에만 병합",
+        rankingCompatibilityGroup,
       };
       clusters.push(assigned);
       reps.push(trial);
@@ -836,18 +1075,26 @@ export function buildResearchResultsSummary(
         maxDrawdown: primaryWindow(currentRep).mdd,
         profitFactor: primaryWindow(currentRep).profitFactor,
         score: currentRep.score,
-        stressPassed: stressPassedOf(currentRep),
+        stressPassed: stressPassedOf(currentRep, executionProfile?.costStressScenarios ?? []),
         jitterPassed: jitterPassedOf(currentRep),
+        rankingValue: currentRep.rankingObjective === rankingObjective
+          ? currentRep.rankingValue ?? null
+          : null,
+        rankingCompatibilityGroup: currentRep.rankingCompatibilityGroup ?? null,
       };
       const nextCard = {
         netReturn: w.totalReturn,
         maxDrawdown: w.mdd,
         profitFactor: w.profitFactor,
         score: trial.score,
-        stressPassed: stressPassedOf(trial),
+        stressPassed: stressPassedOf(trial, executionProfile?.costStressScenarios ?? []),
         jitterPassed: jitterPassedOf(trial),
+        rankingValue: trial.rankingObjective === rankingObjective
+          ? trial.rankingValue ?? null
+          : null,
+        rankingCompatibilityGroup: trial.rankingCompatibilityGroup ?? null,
       };
-      if (compositeScore(nextCard) > compositeScore(curCard)) {
+      if (compareCardsForRanking(nextCard, curCard, rankingObjective) < 0) {
         assigned.representativeIteration = trial.iteration;
         assigned.representativeParamsHash = trial.paramsHash;
         const idx = reps.findIndex(
@@ -864,12 +1111,16 @@ export function buildResearchResultsSummary(
     return toCard(
       trial,
       jobId,
+      job.config.symbols,
       symbol,
       timeframe,
       registeredByHash,
       clusterId,
       true,
       cluster.memberCount,
+      job.config.jitter?.enabled !== false,
+      rankingObjective,
+      executionProfile?.costStressScenarios ?? [],
     );
   });
 
@@ -884,19 +1135,75 @@ export function buildResearchResultsSummary(
     return (b.profitFactor ?? 0) - (a.profitFactor ?? 0);
   });
   const byRecommend = [...recommendable].sort(
-    (a, b) => compositeScore(b) - compositeScore(a),
+    (a, b) => compareCardsForRanking(a, b, rankingObjective),
   );
 
-  const topProfit = byReturn[0] ?? null;
-  const topStable = byStability[0] ?? null;
-  const groupBest = job.checkpoint.bestByCompatibilityGroup?.length
-    ? job.checkpoint.bestByCompatibilityGroup
-    : reconstructGroupBestFromTrials(trials);
-  const recommendedHashes = champAHashes(groupBest);
+  const topProfit = multiMarket ? null : byReturn[0] ?? null;
+  const topStable = multiMarket ? null : byStability[0] ?? null;
+  const checkpointGroupBest = job.checkpoint.bestByCompatibilityGroup;
+  const checkpointHasChampion = checkpointGroupBest?.some(
+    (group) => group.bestCandidate || group.bestPassedCandidate,
+  );
+  const groupBest = checkpointHasChampion
+    ? checkpointGroupBest!
+    : reconstructGroupBestFromTrials(trials, rankingObjective, {
+        jitterRequired: job.config.jitter?.enabled !== false,
+        expectedCostStressScenarios: executionProfile?.costStressScenarios,
+      });
+  const finalRecommendableEvidenceKeys = new Set(
+    representatives
+      .filter((card) => card.finalRecommendable)
+      .map((card) => `${card.iteration}|${card.paramsHash}`),
+  );
+  const finalRecommendableTrials = trials.filter((trial) =>
+    finalRecommendableEvidenceKeys.has(`${trial.iteration}|${trial.paramsHash}`),
+  );
+  const verifiedGroupBest = reconstructGroupBestFromTrials(
+    finalRecommendableTrials,
+    rankingObjective,
+    {
+      jitterRequired: job.config.jitter?.enabled !== false,
+      expectedCostStressScenarios: executionProfile?.costStressScenarios,
+    },
+  );
+  const consistentGroupBest = groupBest.map((row) => {
+    const current = row.bestFinalRecommendableCandidate;
+    if (
+      current &&
+      finalRecommendableEvidenceKeys.has(`${current.iteration}|${current.paramsHash}`)
+    ) {
+      return row;
+    }
+    const verified = verifiedGroupBest.find(
+      (candidate) => candidate.rankingCompatibilityGroup === row.rankingCompatibilityGroup,
+    );
+    return {
+      ...row,
+      bestFinalRecommendableCandidate:
+        verified?.bestFinalRecommendableCandidate ?? null,
+    };
+  });
+  const objectiveGroupsComparable = hasComparableRankingCompatibilityGroups(
+    rankingObjective,
+    representatives.map((card) => card.rankingCompatibilityGroup),
+  );
+  const recommendedHashes = multiMarket || !objectiveGroupsComparable
+    ? []
+    : consistentGroupBest
+        .map((group) => group.bestFinalRecommendableCandidate?.paramsHash ?? null)
+        .filter((hash): hash is string => hash != null)
+        .filter((hash) =>
+        representatives.some((card) =>
+          card.paramsHash === hash &&
+          finalRecommendableEvidenceKeys.has(`${card.iteration}|${card.paramsHash}`),
+        ),
+      );
   const champCards = recommendedHashes
     .map((hash) => representatives.find((card) => card.paramsHash === hash) ?? null)
     .filter((card): card is ResearchResultCard => card != null);
-  const topRecommend = champCards.length === 1 ? champCards[0] : null;
+  const topRecommend = !multiMarket && objectiveGroupsComparable && champCards.length === 1
+    ? champCards[0]
+    : null;
 
   const roleByHash = new Map<string, StrategyRoleBadge[]>();
   const pushRole = (hash: string | undefined, role: StrategyRoleBadge) => {
@@ -916,7 +1223,9 @@ export function buildResearchResultsSummary(
     roles: roleByHash.get(card.paramsHash) ?? [],
   });
 
-  const backtestRecommendations = byRecommend.slice(0, 10).map((c, i) => {
+  const backtestRecommendations = (multiMarket || !objectiveGroupsComparable
+    ? []
+    : byRecommend.slice(0, 10)).map((c, i) => {
     const roles = [...(roleByHash.get(c.paramsHash) ?? [])];
     if (!roles.includes("백테스트 추천")) roles.push("백테스트 추천");
     roleByHash.set(c.paramsHash, roles);
@@ -943,9 +1252,13 @@ export function buildResearchResultsSummary(
         parts.push(`약점: ${c.primaryWeakness}`);
       }
       whyNotRank1 =
-        parts.length > 0
-          ? parts.join(" · ")
-          : "종합 점수가 1위보다 낮아 차순위";
+        rankingObjective !== "balanced_composite"
+          ? c.rankingCompatibilityGroup !== leader.rankingCompatibilityGroup
+            ? "실행 비용 모델 그룹이 달라 요청한 순위 기준으로 직접 비교하지 않습니다."
+            : `요청한 ${STRATEGY_SEARCH_RANKING_DEFINITIONS[rankingObjective].labelKo} 기준에서 1위보다 뒤입니다.`
+          : parts.length > 0
+            ? parts.join(" · ")
+            : "종합 점수가 1위보다 낮아 차순위";
     }
     return {
       ...c,
@@ -956,10 +1269,16 @@ export function buildResearchResultsSummary(
     };
   });
 
-  const evaluated =
-    plan?.uniqueEvaluatedCount ??
-    trials.length;
-  const qualified = plan?.qualifiedHashes.length ?? passed.length;
+  const recoveredEvaluatedHashes = new Set(
+    recoveredCompleteTrials.map((trial) => trial.paramsHash),
+  );
+  const planSeenHashes = new Set(plan?.globalSeenHashes ?? []);
+  const recoveredUnreconciledEvaluationCount = [...recoveredEvaluatedHashes]
+    .filter((hash) => !planSeenHashes.has(hash)).length;
+  const evaluated = plan
+    ? Math.max(plan.uniqueEvaluatedCount, planSeenHashes.size) + recoveredUnreconciledEvaluationCount
+    : trials.length;
+  const qualified = plan ? authoritativeQualifiedHashes!.size : passed.length;
   const uniqueQualified = uniquePassed.length;
   const clusteredReps = representatives.length;
   const dupMembers = Math.max(0, uniqueQualified - clusteredReps);
@@ -972,7 +1291,7 @@ export function buildResearchResultsSummary(
 
   const stageBasicQualified = uniqueQualified;
   const stageStabilityPassed = representatives.filter(
-    (c) => c.jitterPassed === true || c.robustnessStatus.includes("통과"),
+    (c) => c.jitterPassed === true || c.robustnessStatus === "거래 안정성 통과",
   ).length;
   const stageCostPassed = representatives.filter(
     (c) =>
@@ -985,8 +1304,7 @@ export function buildResearchResultsSummary(
       c.sampleConfidence === "표본 보통",
   ).length;
   const stageOverfitOk = representatives.filter(
-    (c) =>
-      c.overfittingRisk !== "high" && c.overfittingRisk !== "unavailable",
+    (c) => c.jitterPassed === true,
   ).length;
   const stageFinalRecommendable = recommendable.filter(
     (c) => c.finalRecommendable,
@@ -1008,24 +1326,29 @@ export function buildResearchResultsSummary(
     stressEnabled: true,
     jitterEnabled: true,
     patternStackKey,
+    rankingObjective,
   });
   const previousSameScope = findLatestSameScopeTop10(scopeKey, jobId, options);
-  const top10Snapshot = buildAndPersistResearchTop10({
-    jobId,
-    scopeKey,
-    representatives: representatives.map(withRoles),
-    previousSameScope,
-    options,
-    champAHashes: recommendedHashes,
-  });
+  const top10Snapshot = multiMarket
+    ? null
+    : !objectiveGroupsComparable
+      ? null
+    : buildAndPersistResearchTop10({
+        jobId,
+        scopeKey,
+        representatives: representatives.map(withRoles),
+        previousSameScope,
+        options,
+        champAHashes: recommendedHashes,
+      });
   const isTerminal =
     job.status === "completed" ||
     job.status === "cancelled" ||
     job.status === "failed";
-  if (isTerminal && !top10Snapshot.finalizedAt) {
+  if (isTerminal && top10Snapshot && !top10Snapshot.finalizedAt) {
     finalizeResearchTop10(jobId, options);
   }
-  const top10Cards = top10Snapshot.entries
+  const top10Cards = (top10Snapshot?.entries ?? [])
     .map((e) =>
       representatives.find(
         (r) =>
@@ -1035,7 +1358,7 @@ export function buildResearchResultsSummary(
     )
     .filter((c): c is ResearchResultCard => !!c)
     .map((c) => {
-      const entry = top10Snapshot.entries.find(
+      const entry = top10Snapshot?.entries.find(
         (e) => e.strategyHash === c.paramsHash,
       );
       return {
@@ -1069,7 +1392,7 @@ export function buildResearchResultsSummary(
   let liveName: string | null = null;
   let liveHash: string | null = null;
   let liveIter: number | null = null;
-  if (liveRef) {
+  if (liveRef && !multiMarket) {
     const liveTrial = getSearchTrial(jobId, liveRef.iteration, options);
     liveIter = liveRef.iteration;
     liveHash = liveRef.paramsHash;
@@ -1087,11 +1410,21 @@ export function buildResearchResultsSummary(
   const outcome = resolveResearchOutcome({
     status: job.status,
     completionReason: plan?.completionReason ?? null,
+    terminationReason: resolveTerminationReason({
+      status: job.status,
+      completionReason: plan?.completionReason ?? null,
+      failureMessage: job.failureMessage,
+    }),
     preservedResultCount: qualified,
     qualifiedCount: qualified,
   });
 
   const whyExcluded: string[] = [];
+  if (multiMarket) {
+    whyExcluded.push(
+      "여러 시장의 성과를 단일 수치로 평가하는 추천 정책이 없어 자동 추천과 백테스트 연결을 보류했습니다.",
+    );
+  }
   if (dupMembers > 0) {
     whyExcluded.push(
       `구조가 동일한 유사 전략 ${dupMembers}개는 대표 전략 카드에 묶여 목록 기본값에서 접혀 있습니다.`,
@@ -1100,7 +1433,7 @@ export function buildResearchResultsSummary(
   const nonRec = representatives.length - recommendable.length;
   if (nonRec > 0) {
     whyExcluded.push(
-      `${nonRec}개 대표 전략은 거래 안정성·과거 데이터 편중 증거 부족으로 최종 추천에서 제외됐습니다.`,
+      `${nonRec}개 대표 전략은 필수 수익·위험·비용·안정성 기준 충족을 확인하지 못해 최종 추천에서 제외됐습니다.`,
     );
   }
   whyExcluded.push(
@@ -1109,12 +1442,14 @@ export function buildResearchResultsSummary(
 
   const liveSearchBest: BestReturnView = {
     labelKo: "실시간 탐색 최고",
-    netReturn: liveReturn,
-    iteration: liveIter,
-    paramsHash: liveHash,
-    readableName: liveName,
+    netReturn: multiMarket ? null : liveReturn,
+    iteration: multiMarket ? null : liveIter,
+    paramsHash: multiMarket ? null : liveHash,
+    readableName: multiMarket ? null : liveName,
     explanationKo:
-      "탐색 중 마지막으로 기록된 최고 전략(점수 기준 합격 후보)",
+      multiMarket
+        ? "여러 시장을 단일 수익률로 대표하지 않습니다."
+        : "탐색 중 마지막으로 기록된 최고 전략(점수 기준 합격 후보)",
   };
   const finalizedBest: BestReturnView = {
     labelKo: "최종 정리 후 최고",
@@ -1123,16 +1458,22 @@ export function buildResearchResultsSummary(
     paramsHash: topProfit?.paramsHash ?? null,
     readableName: topProfit?.readableName ?? null,
     explanationKo:
-      "유사 전략 정리와 최종 순위 계산 후 선정된 최고 전략(순수익 기준 대표)",
+      multiMarket
+        ? "시장별 비교·추천 정책이 없어 단일 최고 후보를 선정하지 않았습니다."
+        : "유사 전략 정리와 최종 순위 계산 후 선정된 최고 전략(순수익 기준 대표)",
   };
 
   return {
     jobId,
     searchName: plan?.searchName ?? job.config.strategyTemplateId,
     status: job.status,
+    symbols: [...job.config.symbols],
     symbol,
     timeframe,
     outcome,
+    rankingObjective,
+    rankingObjectiveLabelKo: STRATEGY_SEARCH_RANKING_DEFINITIONS[rankingObjective].labelKo,
+    cscvEvidence,
     counts,
     equation:
       "qualifiedStrategies ⊇ uniqueQualifiedStrategies ≥ clusteredRepresentatives; registeredStrategies ⊆ promotedStrategies",
@@ -1141,13 +1482,14 @@ export function buildResearchResultsSummary(
     topProfit: topProfit ? withRoles(topProfit) : null,
     topStable: topStable ? withRoles(topStable) : null,
     topRecommend: topRecommend ? withRoles(topRecommend) : null,
-    rankingGroups: groupBest.map((row) => ({
+    rankingGroups: consistentGroupBest.map((row) => ({
       rankingCompatibilityGroup: row.rankingCompatibilityGroup,
       engineCostModel: row.rankingCompatibilityGroup,
       rankingEligible: true as const,
       bestCandidate: row.bestCandidate ? { ...row.bestCandidate } : null,
-      bestPassedCandidate: row.bestPassedCandidate
-        ? { ...row.bestPassedCandidate }
+      bestPassedCandidate: row.bestPassedCandidate ? { ...row.bestPassedCandidate } : null,
+      bestFinalRecommendableCandidate: row.bestFinalRecommendableCandidate
+        ? { ...row.bestFinalRecommendableCandidate }
         : null,
       topCandidates: sortTrialsByChampA(
         trials.filter((trial) => {
@@ -1167,7 +1509,9 @@ export function buildResearchResultsSummary(
           passed: trial.passed,
         })),
       bestPassedParamsHash: row.bestPassedCandidate?.paramsHash ?? null,
-      recommendedParamsHash: row.bestPassedCandidate?.paramsHash ?? null,
+      recommendedParamsHash: multiMarket
+        ? null
+        : row.bestFinalRecommendableCandidate?.paramsHash ?? null,
     })),
     unknownLegacy: {
       rankingCompatibilityGroup: "unknown_legacy" as const,
@@ -1180,14 +1524,25 @@ export function buildResearchResultsSummary(
     },
     backtestRecommendations,
     top10: top10Cards,
-    top10RankChanges: top10Snapshot.rankChanges,
+    top10RankChanges: top10Snapshot?.rankChanges ?? [],
     clusters,
     // Full representative set — secondary “원본 후보” explorer only.
     representatives: representatives
-      .sort((a, b) => compositeScore(b) - compositeScore(a))
+      .sort((a, b) =>
+        multiMarket
+          ? a.iteration - b.iteration
+          : compareCardsForRanking(a, b, rankingObjective),
+      )
       .map(withRoles),
     selectionSummary: {
-      whyTopSelected: [
+      whyTopSelected: multiMarket
+        ? ["시장별 성과를 각각 검토해야 하며, 현재는 단일 대표 성과나 추천 후보를 선정하지 않았습니다."]
+        : !objectiveGroupsComparable
+          ? [`요청한 ${STRATEGY_SEARCH_RANKING_DEFINITIONS[rankingObjective].labelKo} 기준으로 직접 비교할 수 없는 실행 그룹이 섞여 있어 단일 순위와 추천을 만들지 않았습니다.`]
+          : [
+        rankingObjective !== "balanced_composite"
+          ? `요청한 ${STRATEGY_SEARCH_RANKING_DEFINITIONS[rankingObjective].labelKo} 기준으로 같은 실행 비용 모델 그룹 안에서 후보를 정렬했습니다.`
+          : "기본 균형 종합 평가 기준으로 후보를 정렬했습니다.",
         topProfit
           ? `최종 정리 후 최고: ${topProfit.displayAlias} (순수익 ${((topProfit.netReturn ?? 0) * 100).toFixed(2)}%)`
           : "최고 수익 후보 없음",
@@ -1195,21 +1550,23 @@ export function buildResearchResultsSummary(
           ? `실시간 탐색 최고: ${liveName ?? "—"} (순수익 ${(liveReturn * 100).toFixed(2)}%)`
           : "실시간 탐색 최고 기록 없음",
         topStable
-          ? `최고 안정: ${topStable.displayAlias} (낙폭 ${((topStable.maxDrawdown ?? 0) * 100).toFixed(2)}%)`
+          ? `최고 안정: ${topStable.displayAlias} (낙폭 ${(Math.abs(topStable.maxDrawdown ?? 0) * 100).toFixed(2)}%)`
           : "최고 안정 후보 없음 — 추천 자격 미충족",
-      ].slice(0, 3),
+          ].slice(0, 3),
       whyExcluded: whyExcluded.slice(0, 3),
       overfittingNote:
         recommendable.length > 0
           ? "추천 후보는 소폭 파라미터 변경 검증(지터) 증거를 포함합니다."
-          : "과거 데이터 편중 위험이 확인된 후보만 최종 추천됩니다.",
+          : "최종 추천 자격을 충족한 후보가 없습니다. 상세한 미충족 기준을 확인하세요.",
       costSensitivityNote:
         "비용 부담 검증(스트레스) 통과 여부를 추천 자격에 반영합니다. 절대 비용 금액이 trial에 없으면 비용 데이터 없음으로 표시합니다.",
       drawdownRiskNote: "최대 낙폭 절대값 25% 초과 후보는 안정/추천에서 제외됩니다.",
       tradeConfidenceNote:
         "표본 충분 기준 30회(백테스트 최소 거래), 보통 기준 10회입니다.",
       nextActions: [
-        "추천 전략은 「전략 등록 후 백테스트」로 라이브러리에 등록한 뒤 검증하세요.",
+        multiMarket
+          ? "시장별 결과를 확인하고, 단일 시장을 선택한 별도 탐색으로 후보를 다시 검증하세요."
+          : "추천 전략은 「전략 등록 후 백테스트」로 라이브러리에 등록한 뒤 검증하세요.",
         backtestRecommendations.length > 0
           ? `백테스트 추천 ${backtestRecommendations.length}개(상한 10)만 선택 등록하세요.`
           : "추천 자격이 없어 백테스트 전 추가 탐색·검증이 필요합니다.",

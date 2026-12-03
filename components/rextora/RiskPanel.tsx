@@ -70,8 +70,18 @@ export function RiskPanel({ risk, riskView }: { risk: RiskStatus; riskView?: Uni
           {(view.todayRealizedLossUsdt != null || view.todayUnrealizedLossUsdt != null) && (
             <div className="grid grid-cols-2 gap-2 md:grid-cols-3">
               <Metric label="현재 실현 손실" value={`${(view.todayRealizedLossUsdt ?? 0).toFixed(2)} USDT`} />
-              <Metric label="현재 미실현 손실" value={`${(view.todayUnrealizedLossUsdt ?? 0).toFixed(2)} USDT`} />
-              <Metric label="현재 총손실" value={`${(view.todayTotalLossUsdt ?? 0).toFixed(2)} USDT`} />
+              <Metric
+                label="현재 미실현 손실"
+                value={view.todayUnrealizedLossAvailable === false
+                  ? "확인 대기"
+                  : `${(view.todayUnrealizedLossUsdt ?? 0).toFixed(2)} USDT`}
+              />
+              <Metric
+                label="현재 총손실"
+                value={view.todayTotalLossAvailable === false
+                  ? "확인 대기"
+                  : `${(view.todayTotalLossUsdt ?? 0).toFixed(2)} USDT`}
+              />
             </div>
           )}
           <div>

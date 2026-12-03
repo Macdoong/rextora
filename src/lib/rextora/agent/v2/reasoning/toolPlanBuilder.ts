@@ -18,9 +18,9 @@ import { newReasoningId } from "./reasoningSchema";
 const PATTERN_ALTERNATIVES: string[][] = [
   ["order_block", "fvg"],
   ["trendline", "support_resistance"],
-  ["order_block", "liquidity"],
-  ["fvg", "structure"],
-  ["demand", "supply"],
+  ["supply_demand", "order_block"],
+  ["fvg", "trendline"],
+  ["support_resistance", "supply_demand"],
 ];
 
 function normalizeTimeframe(raw?: string | null): string {
@@ -33,9 +33,15 @@ function patternKey(ids: string[]): string {
   return [...ids].sort().join("+");
 }
 
-export function computeSearchPlanHash(createBody: unknown): string {
+export function computeSearchPlanHash(
+  createBody: unknown,
+  walkForwardProtocolRequest?: SearchPlanDraft["walkForwardProtocolRequest"],
+): string {
   return hashEngineParameters(
-    { createBody: searchCreateBodyForHash(createBody) },
+    {
+      createBody: searchCreateBodyForHash(createBody),
+      ...(walkForwardProtocolRequest ? { walkForwardProtocolRequest } : {}),
+    },
     "create_strategy_search_job",
   );
 }
@@ -45,8 +51,8 @@ export function diffSearchDrafts(
   after: SearchPlanDraft,
   planId: string,
 ): PlanDiff {
-  const previousHash = computeSearchPlanHash(before.createBody);
-  const nextHash = computeSearchPlanHash(after.createBody);
+  const previousHash = computeSearchPlanHash(before.createBody, before.walkForwardProtocolRequest);
+  const nextHash = computeSearchPlanHash(after.createBody, after.walkForwardProtocolRequest);
   const fields: PlanDiff["fields"] = [];
 
   if (before.symbol !== after.symbol) {
@@ -98,11 +104,17 @@ export function buildSearchCreatePlanSteps(
   draft: SearchPlanDraft,
   options?: { includeStart?: boolean },
 ): ToolPlanItem[] {
+  if (!draft.validationOk) return [];
   const steps: ToolPlanItem[] = [
     {
       stepId: "create_search",
       toolId: "search.create",
-      arguments: { createBody: draft.createBody },
+      arguments: {
+        createBody: draft.createBody,
+        ...(draft.researchObjectiveKo
+          ? { researchObjectiveKo: draft.researchObjectiveKo }
+          : {}),
+      },
       dependsOn: [],
       purpose: "새 전략 탐색 작업 생성",
       expectedResult: "jobId 반환",
@@ -112,16 +124,36 @@ export function buildSearchCreatePlanSteps(
       status: "pending",
     },
   ];
+  const walkForwardReservation = draft.walkForwardProtocolRequest
+    ? [
+        {
+          stepId: "reserve_walk_forward",
+          toolId: "research.reserve_walk_forward",
+          arguments: {
+            jobId: "$create_search.jobId",
+            protocolRequest: draft.walkForwardProtocolRequest,
+          },
+          dependsOn: ["create_search"],
+          purpose: "승인된 워크포워드 일정과 실행 한도 예약",
+          expectedResult: "변경 불가능한 2개 검증 폴드 예약",
+          requiresApproval: true,
+          executionOrder: 2,
+          onFailure: "abort",
+          status: "pending",
+        } satisfies ToolPlanItem,
+      ]
+    : [];
+  steps.push(...walkForwardReservation);
   if (options?.includeStart !== false) {
     steps.push({
-      stepId: "start_search",
-      toolId: "search.start",
+      stepId: draft.walkForwardProtocolRequest ? "start_walk_forward" : "start_search",
+      toolId: draft.walkForwardProtocolRequest ? "research.start_walk_forward" : "search.start",
       arguments: { jobId: "$create_search.jobId" },
-      dependsOn: ["create_search"],
-      purpose: "생성된 탐색 작업 시작",
-      expectedResult: "running 상태",
+      dependsOn: draft.walkForwardProtocolRequest ? ["reserve_walk_forward"] : ["create_search"],
+      purpose: draft.walkForwardProtocolRequest ? "예약된 워크포워드 연구 시작" : "생성된 탐색 작업 시작",
+      expectedResult: draft.walkForwardProtocolRequest ? "워크포워드 폴드 실행 상태" : "running 상태",
       requiresApproval: true,
-      executionOrder: 2,
+      executionOrder: draft.walkForwardProtocolRequest ? 3 : 2,
       onFailure: "abort",
       status: "pending",
     });
@@ -133,6 +165,7 @@ export function buildCancelReplacePlan(
   jobId: string,
   draft: SearchPlanDraft,
 ): ToolPlanItem[] {
+  if (!draft.validationOk) return [];
   return [
     {
       stepId: "cancel_running",
@@ -152,7 +185,11 @@ export function buildCancelReplacePlan(
       dependsOn:
         s.stepId === "start_search"
           ? ["cancel_running", "create_search"]
-          : ["cancel_running"],
+          : s.stepId === "start_walk_forward"
+            ? ["reserve_walk_forward"]
+            : s.stepId === "reserve_walk_forward"
+              ? ["cancel_running", "create_search"]
+              : ["cancel_running"],
     })),
   ];
 }
@@ -160,6 +197,7 @@ export function buildCancelReplacePlan(
 export function buildNewSearchPlan(input: {
   symbol?: string | null;
   timeframe?: string | null;
+  researchObjectiveKo?: string | null;
   patternSpaceIds?: string[];
   excludePatternIds?: string[];
 }): {
@@ -177,10 +215,11 @@ export function buildNewSearchPlan(input: {
   const draft = buildSearchPlanDraft({
     requestedSymbol: input.symbol,
     requestedTimeframe: input.timeframe,
+    researchObjectiveKo: input.researchObjectiveKo,
     patternSpaceIds,
   });
   const planId = `plan_${crypto.randomBytes(6).toString("hex")}`;
-  const requestHash = computeSearchPlanHash(draft.createBody);
+  const requestHash = computeSearchPlanHash(draft.createBody, draft.walkForwardProtocolRequest);
   return {
     draft,
     steps: buildSearchCreatePlanSteps(draft),
@@ -204,6 +243,7 @@ export function buildModifiedSearchPlan(input: {
   const after = buildSearchPlanDraft({
     requestedSymbol: input.base.symbol,
     requestedTimeframe: input.timeframe ?? input.base.timeframe,
+    researchObjectiveKo: input.base.researchObjectiveKo,
     patternSpaceIds: input.patternSpaceIds ?? input.base.patternSpaceIds,
   });
   const diff = diffSearchDrafts(input.base, after, planId);

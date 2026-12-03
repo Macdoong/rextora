@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { formatMddAbsPct, formatPct } from "../formatters";
 import {
   buildQualificationThresholdLines,
@@ -18,20 +18,27 @@ import { usePresentationEnter } from "./usePresentationEnter";
 
 const NARROW_MAX_WIDTH = 767;
 
+function subscribeNarrowLayout(onChange: () => void) {
+  if (typeof window.matchMedia !== "function") return () => {};
+  const mediaQuery = window.matchMedia(`(max-width: ${NARROW_MAX_WIDTH}px)`);
+  mediaQuery.addEventListener("change", onChange);
+  return () => mediaQuery.removeEventListener("change", onChange);
+}
+
+function getNarrowLayoutSnapshot() {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia(`(max-width: ${NARROW_MAX_WIDTH}px)`).matches
+  );
+}
+
 function useNarrowLayout(): boolean {
-  const [narrow, setNarrow] = useState(false);
-  useEffect(() => {
-    if (typeof window.matchMedia !== "function") {
-      setNarrow(false);
-      return;
-    }
-    const mq = window.matchMedia(`(max-width: ${NARROW_MAX_WIDTH}px)`);
-    const apply = () => setNarrow(mq.matches);
-    apply();
-    mq.addEventListener("change", apply);
-    return () => mq.removeEventListener("change", apply);
-  }, []);
-  return narrow;
+  return useSyncExternalStore(
+    subscribeNarrowLayout,
+    getNarrowLayoutSnapshot,
+    () => false,
+  );
 }
 
 function tooltipPlacement(plotX: number, plotY: number): {
@@ -84,6 +91,7 @@ export function CompletedReturnRiskChart(props: {
   activeCandidateId?: string | null;
   onActiveCandidateIdChange?: (id: string | null) => void;
 }) {
+  const { onActiveCandidateIdChange } = props;
   const animate = useCompletedMotion() && props.model.dataStable;
   const chartEntered = usePresentationEnter(1300, props.model.dataStable);
   const narrow = useNarrowLayout();
@@ -112,9 +120,9 @@ export function CompletedReturnRiskChart(props: {
   const setActiveId = useCallback(
     (id: string | null) => {
       setLocalActiveId(id);
-      props.onActiveCandidateIdChange?.(id);
+      onActiveCandidateIdChange?.(id);
     },
-    [props.onActiveCandidateIdChange],
+    [onActiveCandidateIdChange],
   );
 
   const activePoint = useMemo(

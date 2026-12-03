@@ -20,6 +20,8 @@ import {
   pauseStrategySearchJob,
   promoteStrategySearchTrials,
   resumeStrategySearchJob,
+  reserveWalkForwardProtocol,
+  startWalkForwardResearch,
   startStrategySearchJob,
 } from "./apiClient";
 import { STRATEGY_SEARCH_HISTORY_RETENTION_NOTE } from "./JobList";
@@ -40,11 +42,16 @@ import {
   strategySearchStartedDetail,
   tryAcquireSubmitLock,
 } from "./guided/strategySearchStartFeedback";
+import { parseStrategySearchDraftQuery } from "./draftQuery";
 import {
   formatErrorDetails,
   mapStrategySearchErrorCode,
 } from "./errorMessages";
-import { createDefaultOperatorFormState } from "./formDefaults";
+import {
+  buildWalkForwardProtocolRequest,
+  createDefaultOperatorFormState,
+  HISTORICAL_PERIOD_PRESETS,
+} from "./formDefaults";
 import { buildCreateBodyIfValid, type FormFieldError } from "./formValidation";
 import { GuidedSetupCompactContinuations } from "./guided/GuidedSetupCompactContinuations";
 import {
@@ -108,6 +115,7 @@ import {
   shouldRenderRunningVisual,
 } from "./visual/runningVisualModel";
 import { isValidCompletedBacktestHref } from "./completionCustomerView";
+import { isDemoJobId, isDemoSearchName } from "@/src/lib/rextora/firstRun/demoIdentity";
 
 /** Server operatorPlan owns runUntilQualified / multi-space progression. */
 const OPERATOR_RUN_UNTIL_QUALIFIED = true as const;
@@ -191,7 +199,9 @@ function trialToCard(
       trial.readableName?.trim() || `합격 전략 #${trial.iteration}`,
     ),
     strategyType: trial.strategyFamilyLabelKo?.trim() || "합격",
-    market: detail.symbols?.[0] ?? null,
+    market: detail.symbols?.length > 1
+      ? detail.symbols.join(", ")
+      : detail.symbols?.[0] ?? null,
     timeframe: detail.timeframe ?? null,
     trades: trial.trades ?? null,
     winRate: trial.winRate ?? null,
@@ -217,37 +227,20 @@ function trialToCard(
 function readSearchQueryBootstrap(): {
   jobId: string | null;
   formPatch: Partial<FormState> | null;
+  draftIssues: string[];
 } {
   if (typeof window === "undefined") {
-    return { jobId: null, formPatch: null };
+    return { jobId: null, formPatch: null, draftIssues: [] };
   }
   const params = new URLSearchParams(window.location.search);
-  const basis = params.get("researchBasis");
-  const followUp = params.get("followUp");
+  const draft = parseStrategySearchDraftQuery(window.location.search);
   const jobId = params.get("jobId");
   const patch: Partial<FormState> = {};
-  if (
-    basis === "paper" ||
-    basis === "live" ||
-    basis === "backtest" ||
-    basis === "fresh"
-  ) {
-    patch.researchBasis =
-      basis === "paper"
-        ? "paper_supplement"
-        : basis === "live"
-          ? "live_supplement"
-          : basis === "backtest"
-            ? "backtest_supplement"
-            : "fresh";
-  }
-  if (followUp) {
-    patch.researchBasis = "improve_best";
-    patch.searchName = `후속 탐색 · ${followUp.slice(0, 12)}`;
-  }
+  if (draft.formPatch) Object.assign(patch, draft.formPatch);
   return {
     jobId,
     formPatch: Object.keys(patch).length ? patch : null,
+    draftIssues: draft.issues,
   };
 }
 
@@ -311,6 +304,7 @@ export function StrategySearchWorkbench() {
     "top10",
   );
   const [runningConfigOpen, setRunningConfigOpen] = useState(false);
+  const [guidedOperationalExpanded, setGuidedOperationalExpanded] = useState(false);
   const rankPanelTouchedRef = useRef(false);
   const pendingScrollToRunningRef = useRef<string | null>(null);
 
@@ -325,34 +319,22 @@ export function StrategySearchWorkbench() {
   const bootDoneRef = useRef(false);
   const HISTORY_PAGE = STRATEGY_SEARCH_HISTORY_RETENTION_NOTE;
 
+  function clearCompletedCancellationFeedback(status: string) {
+    if (!["cancelled", "completed", "failed", "paused"].includes(status)) {
+      return;
+    }
+    setFeedback((previous) => {
+      if (!previous) return previous;
+      return previous.message === "중지 요청 중" ||
+        previous.message === "안전하게 탐색을 종료하고 있습니다."
+        ? null
+        : previous;
+    });
+  }
+
   useEffect(() => {
     selectedIdRef.current = selectedId;
   }, [selectedId]);
-
-  useEffect(() => {
-    setRunningConfigOpen(false);
-  }, [selectedId]);
-
-  useEffect(() => {
-    if (!detail) return;
-    if (isSearchCancellationPending(detail.status)) return;
-    setFeedback((prev) => {
-      if (!prev) return prev;
-      const pending =
-        prev.message === "중지 요청 중" ||
-        prev.message === "안전하게 탐색을 종료하고 있습니다.";
-      if (!pending) return prev;
-      if (
-        detail.status === "cancelled" ||
-        detail.status === "completed" ||
-        detail.status === "failed" ||
-        detail.status === "paused"
-      ) {
-        return null;
-      }
-      return prev;
-    });
-  }, [detail?.status]);
 
   useEffect(() => {
     if (!clientReady) return;
@@ -466,6 +448,8 @@ export function StrategySearchWorkbench() {
   const clearJobSelection = useCallback(() => {
     selectedIdRef.current = null;
     setSelectedId(null);
+    setRunningConfigOpen(false);
+    setGuidedOperationalExpanded(false);
     setDetail(null);
     setTrials(null);
     setGenerationMeta(null);
@@ -496,6 +480,7 @@ export function StrategySearchWorkbench() {
         setJobMissing(false);
         setMissingJobId(null);
         setDetail(data);
+        clearCompletedCancellationFeedback(data.status);
         if (data.status === "completed") {
           setOutcomeViewPrimary(true);
         }
@@ -671,6 +656,8 @@ export function StrategySearchWorkbench() {
       );
     }
     setSelectedId(id);
+    setRunningConfigOpen(false);
+    setGuidedOperationalExpanded(false);
     setJobMissing(false);
     setMissingJobId(null);
     setFeedback(null);
@@ -699,6 +686,15 @@ export function StrategySearchWorkbench() {
       ...(stored ?? {}),
       ...(boot.formPatch ?? {}),
     });
+    if (boot.draftIssues.length > 0) {
+      window.setTimeout(() => {
+        setFeedback({
+          message: "AI 탐색 초안을 완전히 불러오지 못했습니다.",
+          detail: `확인할 항목: ${boot.draftIssues.join(" · ")}. 현재 표시된 설정을 직접 확인한 뒤 실행하세요.`,
+          tone: "error",
+        });
+      }, 0);
+    }
     setClientReady(true);
     const jobId = readInitialJobId(boot.jobId);
     if (jobId) {
@@ -732,12 +728,6 @@ export function StrategySearchWorkbench() {
       return current === next ? current : next;
     });
   }, [detail, jobMissing]);
-
-  useEffect(() => {
-    if (detail?.status === "completed" && selectedId && !jobMissing) {
-      setOutcomeViewPrimary(true);
-    }
-  }, [detail?.id, detail?.status, selectedId, jobMissing]);
 
   useEffect(() => {
     if (!detail?.id || !shouldRenderRunningVisual(detail.status)) return;
@@ -786,6 +776,14 @@ export function StrategySearchWorkbench() {
 
   async function handleRegister(iterations: number[]) {
     if (!selectedId || iterations.length === 0 || registering) return;
+    if (detail && detail.symbols.length > 1) {
+      setFeedback({
+        message: "여러 시장 후보는 아직 전략 등록을 지원하지 않습니다.",
+        detail: "단일 시장을 선택해 별도로 탐색하고 다시 검증하세요.",
+        tone: "info",
+      });
+      return;
+    }
     setRegistering(true);
     setFeedback(null);
     try {
@@ -863,6 +861,14 @@ export function StrategySearchWorkbench() {
 
   async function handleRegisterForBacktest(iteration: number) {
     if (!selectedId || registering) return;
+    if (detail && detail.symbols.length > 1) {
+      setFeedback({
+        message: "여러 시장 후보는 백테스트로 바로 연결할 수 없습니다.",
+        detail: "단일 시장을 선택해 별도로 탐색하고 다시 검증하세요.",
+        tone: "info",
+      });
+      return;
+    }
     if (!Number.isInteger(iteration)) {
       setFeedback({
         message: "백테스트로 넘길 추천 후보가 없습니다.",
@@ -926,26 +932,39 @@ export function StrategySearchWorkbench() {
     setStrategiesSavedHint(false);
     setRegistrationSummary(null);
     try {
+      const walkForwardProtocolRequest = form.walkForwardEnabled
+        ? buildWalkForwardProtocolRequest(form, new Date().toISOString())
+        : null;
       const created = await createStrategySearchJob(validated.body);
       selectedIdRef.current = created.id;
       setSelectedId(created.id);
+      setRunningConfigOpen(false);
+      setGuidedOperationalExpanded(false);
       setJobMissing(false);
       setMissingJobId(null);
       persistSelectedJobId(created.id);
       syncJobIdToUrl(created.id);
       setDetail(created);
       setTrials(null);
-      await startStrategySearchJob(created.id);
+      if (walkForwardProtocolRequest) {
+        const protocol = await reserveWalkForwardProtocol(created.id, walkForwardProtocolRequest);
+        await startWalkForwardResearch(created.id, protocol.protocolId);
+      } else {
+        await startStrategySearchJob(created.id);
+      }
       const started = await getStrategySearchJobWithRetry(created.id);
       setDetail(started);
+      if (started.status === "completed") setOutcomeViewPrimary(true);
       pendingScrollToRunningRef.current = created.id;
       await refreshList();
       setFeedback({
-        message: "탐색을 시작했습니다.",
+        message: form.walkForwardEnabled
+          ? "탐색과 워크포워드 검증을 시작했습니다."
+          : "탐색을 시작했습니다.",
         detail: strategySearchStartedDetail(
           form,
           created.searchName || form.searchName,
-        ),
+        ) + (form.walkForwardEnabled ? " 두 개의 순차 검증 구간을 포함하며, 결과만으로 추천을 보장하지 않습니다." : ""),
         tone: "info",
       });
     } catch (err) {
@@ -966,6 +985,7 @@ export function StrategySearchWorkbench() {
     setActionPending(true);
     setPendingActionJobId(jobId);
     setFeedback(null);
+    setGuidedOperationalExpanded(false);
     try {
       const fn =
         action === "start"
@@ -978,6 +998,8 @@ export function StrategySearchWorkbench() {
       const next = await fn(jobId);
       if (selectedIdRef.current === jobId) {
         setDetail(next);
+        clearCompletedCancellationFeedback(next.status);
+        if (next.status === "completed") setOutcomeViewPrimary(true);
       }
       await refreshList();
       await refreshRecovery();
@@ -1006,9 +1028,15 @@ export function StrategySearchWorkbench() {
           .filter((t) => t.passed)
           .map((t) => trialToCard(t, detail))
       : [];
+  const multiMarketSearch = Boolean(detail && detail.symbols.length > 1);
 
   const selectedJobForName =
     detail ?? jobs.find((job) => job.id === selectedId) ?? null;
+  const selectedJobIsDemo = Boolean(
+    selectedJobForName &&
+      (isDemoJobId(selectedJobForName.id) ||
+        isDemoSearchName(selectedJobForName.searchName)),
+  );
   const selectedName = selectedJobForName
     ? displayJobSearchTitle(selectedJobForName)
     : null;
@@ -1120,7 +1148,6 @@ export function StrategySearchWorkbench() {
     outcomeViewPrimary,
   });
   const guidedSetupActive = isGuidedSetupActive(presentationMode);
-  const [guidedOperationalExpanded, setGuidedOperationalExpanded] = useState(false);
   const completedPayloadReady = isCompletedResultPayloadReady({
     jobMissing,
     detail,
@@ -1148,10 +1175,6 @@ export function StrategySearchWorkbench() {
   });
   const showCompletedRouteBootstrapLoading =
     !clientReady && Boolean(resumeJobId);
-
-  useEffect(() => {
-    if (!guidedSetupActive) setGuidedOperationalExpanded(false);
-  }, [guidedSetupActive]);
 
   const recentCompletedJob =
     jobs.find((job) => job.status === "completed") ?? null;
@@ -1232,14 +1255,9 @@ export function StrategySearchWorkbench() {
           detail.status !== "pause_requested" &&
           !detail.executionActive)),
   );
-  const periodLabel =
-    form.periodPreset === "short"
-      ? "단기 (30일)"
-      : form.periodPreset === "standard"
-        ? "표준 (60일)"
-        : form.periodPreset === "long"
-          ? "장기 (120일)"
-          : "직접 기간";
+  const periodLabel = form.periodPreset === "custom"
+    ? "직접 기간"
+    : HISTORICAL_PERIOD_PRESETS[form.periodPreset].labelKo;
   const patternChip =
     detail?.currentCombinationLabel ||
     (detail?.patternCombinationFamilies &&
@@ -1320,6 +1338,15 @@ export function StrategySearchWorkbench() {
         </div>
       ) : (
         <>
+          {selectedJobIsDemo ? (
+            <aside
+              className="rounded-lg border border-amber-400/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-100"
+              role="note"
+              data-testid="strategy-search-demo-banner"
+            >
+              데모 데이터입니다. 표시된 수치는 화면 흐름을 위한 예시이며 실제 연구 결과나 시장 성과가 아닙니다. 실제 주문은 발생하지 않았습니다.
+            </aside>
+          ) : null}
           {showRunningVisual ? (
             <StrategySearchRunningVisual
               progress={searchProgress}
@@ -1359,7 +1386,7 @@ export function StrategySearchWorkbench() {
               onNewSearch={beginFreshSearch}
               onRetryWithSettings={retrySearchWithCurrentSettings}
               onRegisterBest={
-                qualifiedFromTrials.some(
+                !multiMarketSearch && qualifiedFromTrials.some(
                   (q) => q.registrationState === "not_registered",
                 )
                   ? () => {
@@ -1370,7 +1397,7 @@ export function StrategySearchWorkbench() {
                     }
                   : null
               }
-              onPromoteTop={() => {
+              onPromoteTop={multiMarketSearch ? null : () => {
                 void (async () => {
                   try {
                     setRegistering(true);
@@ -1480,6 +1507,7 @@ export function StrategySearchWorkbench() {
                   {displayJobSearchTitle(job)} ·{" "}
                   {historyStatusLabelKo(job.status, {
                     completionReason: job.completionReason,
+                    preservedCandidateCount: job.preservedCandidateCount,
                   })}
                 </option>
               ))}
@@ -1700,6 +1728,7 @@ export function StrategySearchWorkbench() {
                         <small>
                           {historyStatusLabelKo(job.status, {
                             completionReason: job.completionReason,
+                            preservedCandidateCount: job.preservedCandidateCount,
                           })}
                           {job.qualifiedCount != null
                             ? ` · 합격 ${formatCount(job.qualifiedCount)}`
@@ -1867,7 +1896,7 @@ export function StrategySearchWorkbench() {
                           null
                         }
                         onRegisterBest={
-                          qualifiedFromTrials.some(
+                          !multiMarketSearch && qualifiedFromTrials.some(
                             (q) => q.registrationState === "not_registered",
                           )
                             ? () => {
@@ -1878,11 +1907,11 @@ export function StrategySearchWorkbench() {
                               }
                             : null
                         }
-                        onRegisterForBacktest={(iteration) => {
+                        onRegisterForBacktest={multiMarketSearch ? null : (iteration) => {
                           void handleRegisterForBacktest(iteration);
                         }}
                         registeringForBacktest={registering}
-                        onPromoteTop={() => {
+                        onPromoteTop={multiMarketSearch ? null : () => {
                           void (async () => {
                             try {
                               setRegistering(true);

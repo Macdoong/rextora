@@ -1,4 +1,7 @@
-import { readJsonStore, writeJsonStore } from "./storage/jsonStore";
+import path from "node:path";
+import { readJsonStoreAtomic, writeJsonStoreAtomic } from "./storage/jsonStore";
+import { withCrossProcessWriteLock } from "./storage/crossProcessWriteLock";
+import { rextoraDataRoot } from "./storage/runtimePaths";
 import { getConfig } from "./config";
 import { riskStatusSeed } from "./seedData";
 import type { RiskState, RiskStatus, TradingMode } from "./types";
@@ -6,6 +9,15 @@ import { isRiskLimitBreached } from "./riskRules";
 import { computeRiskUsagePct, normalizeDailyLossPct } from "./metrics/riskFormulas";
 
 const RISK_STATE_FILE = "risk-state.json";
+
+function withRiskStateStoreLock<T>(work: () => T): T {
+  return withCrossProcessWriteLock({
+    root: path.join(rextoraDataRoot(), ".risk-state-locks"),
+    id: "risk-state",
+    work,
+    errorPrefix: "RISK_STATE_WRITE_LOCK",
+  });
+}
 
 /**
  * Paper-only tester default. The observed legitimate simulation reached four
@@ -35,52 +47,66 @@ export function getEffectiveRiskState(mode: TradingMode): RiskStatus {
 
 /** Start a deliberately new Paper simulation without reusing prior outcomes. */
 export function resetPaperRiskStateForNewSession(): RiskStatus {
-  const shared = loadRiskState();
-  const liveConsecutiveLossLimit = getConfig().risk.consecutiveLossLimit;
-  const saved = saveRiskState({
-    ...shared,
-    settings: {
-      ...shared.settings,
-      // Persist the Live/shared store threshold so Paper reset cannot loosen Live.
-      // Paper runtime continues to overlay PAPER_MAX_CONSECUTIVE_LOSSES via
-      // applyPaperRiskDefaults / loadPaperRiskState.
-      consecutiveLossLimit: liveConsecutiveLossLimit
-    },
-    dailyLossPct: 0,
-    totalLossPct: 0,
-    consecutiveLosses: 0,
-    dailyTrades: 0,
-    openPositions: 0,
-    currentLeverage: 1,
-    riskSettingsConfirmed: true,
-    riskState: "정상",
-    serviceState: "simulated"
+  return withRiskStateStoreLock(() => {
+    const shared = loadRiskState();
+    const liveConsecutiveLossLimit = getConfig().risk.consecutiveLossLimit;
+    const saved = saveRiskState({
+      ...shared,
+      settings: {
+        ...shared.settings,
+        // Persist the Live/shared store threshold so Paper reset cannot loosen Live.
+        // Paper runtime continues to overlay PAPER_MAX_CONSECUTIVE_LOSSES via
+        // applyPaperRiskDefaults / loadPaperRiskState.
+        consecutiveLossLimit: liveConsecutiveLossLimit
+      },
+      dailyLossPct: 0,
+      totalLossPct: 0,
+      consecutiveLosses: 0,
+      dailyTrades: 0,
+      openPositions: 0,
+      currentLeverage: 1,
+      riskSettingsConfirmed: true,
+      riskState: "정상",
+      serviceState: "simulated"
+    });
+    return applyPaperRiskDefaults(saved);
   });
-  return applyPaperRiskDefaults(saved);
 }
 
 export function loadRiskState(): RiskStatus {
-  const config = getConfig();
-  const stored = readJsonStore<RiskStatus | null>(RISK_STATE_FILE, null, { ttlMs: config.market.jsonStoreTtlMs });
-  if (!stored) {
-    return {
-      ...riskStatusSeed,
-      settings: {
-        ...riskStatusSeed.settings,
-        dailyLossLimitPct: config.risk.dailyLossLimitPct,
-        totalLossLimitPct: config.risk.totalLossLimitPct,
-        consecutiveLossLimit: config.risk.consecutiveLossLimit,
-        maxDailyTrades: config.risk.maxDailyTrades,
-        maxLeverage: config.risk.maxLeverage,
-        maxSimultaneousPositions: config.risk.maxSimultaneousPositions
-      }
-    };
-  }
-  return stored;
+  return withRiskStateStoreLock(() => {
+    const config = getConfig();
+    const stored = readJsonStoreAtomic<RiskStatus | null>(RISK_STATE_FILE, null, { ttlMs: config.market.jsonStoreTtlMs });
+    if (!stored) {
+      return {
+        ...riskStatusSeed,
+        settings: {
+          ...riskStatusSeed.settings,
+          dailyLossLimitPct: config.risk.dailyLossLimitPct,
+          totalLossLimitPct: config.risk.totalLossLimitPct,
+          consecutiveLossLimit: config.risk.consecutiveLossLimit,
+          maxDailyTrades: config.risk.maxDailyTrades,
+          maxLeverage: config.risk.maxLeverage,
+          maxSimultaneousPositions: config.risk.maxSimultaneousPositions
+        }
+      };
+    }
+    return stored;
+  });
 }
 
 export function saveRiskState(status: RiskStatus): RiskStatus {
-  return writeJsonStore(RISK_STATE_FILE, status);
+  return withRiskStateStoreLock(() => writeJsonStoreAtomic(RISK_STATE_FILE, status));
+}
+
+export function updateRiskStateTransaction(
+  update: (current: RiskStatus) => RiskStatus,
+): RiskStatus {
+  return withRiskStateStoreLock(() => {
+    const current = loadRiskState();
+    const next = update(current);
+    return next === current ? current : saveRiskState(next);
+  });
 }
 
 export function resolveRiskStateFromStatus(status: RiskStatus): RiskState {
@@ -111,22 +137,26 @@ function countRiskWarnings(status: RiskStatus): number {
  * Accumulate daily/total loss %. Only losses (negative pnlPct) increase loss counters.
  * Profits reset consecutive losses but never inflate "daily loss".
  */
-export function recordTradeOutcome(status: RiskStatus, pnlPct: number): RiskStatus {
-  const lossDelta = Math.min(0, pnlPct);
-  const next: RiskStatus = {
-    ...status,
-    dailyLossPct: Number((normalizeDailyLossPct(status.dailyLossPct) + lossDelta).toFixed(2)),
-    totalLossPct: Number((Math.min(0, status.totalLossPct) + lossDelta).toFixed(2)),
-    dailyTrades: status.dailyTrades + 1,
-    consecutiveLosses: pnlPct < 0 ? status.consecutiveLosses + 1 : 0,
-    riskState: "정상"
-  };
-  next.riskState = resolveRiskStateFromStatus(next);
-  return saveRiskState(next);
+export function recordTradeOutcome(pnlPct: number): RiskStatus {
+  return updateRiskStateTransaction((status) => {
+    const lossDelta = Math.min(0, pnlPct);
+    const next: RiskStatus = {
+      ...status,
+      dailyLossPct: Number((normalizeDailyLossPct(status.dailyLossPct) + lossDelta).toFixed(2)),
+      totalLossPct: Number((Math.min(0, status.totalLossPct) + lossDelta).toFixed(2)),
+      dailyTrades: status.dailyTrades + 1,
+      consecutiveLosses: pnlPct < 0 ? status.consecutiveLosses + 1 : 0,
+      riskState: "정상"
+    };
+    next.riskState = resolveRiskStateFromStatus(next);
+    return next;
+  });
 }
 
 export function syncOpenPositionCount(count: number): void {
-  const status = loadRiskState();
-  if (status.openPositions === count) return;
-  saveRiskState({ ...status, openPositions: count, riskState: resolveRiskStateFromStatus({ ...status, openPositions: count }) });
+  updateRiskStateTransaction((status) => {
+    if (status.openPositions === count) return status;
+    const next = { ...status, openPositions: count };
+    return { ...next, riskState: resolveRiskStateFromStatus(next) };
+  });
 }

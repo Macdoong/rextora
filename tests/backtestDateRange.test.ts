@@ -5,14 +5,17 @@ import {
   isFutureCalendarDate,
   resolveEffectiveEndFromOpenTime,
   resolveEffectiveEndOpenTime,
+  defaultBacktestOpenTimeRange,
   todayCalendarUtc,
   validateBacktestCalendarRange,
 } from "../src/lib/rextora/backtest/backtestDateRange";
+import { resolveTimeframe } from "../src/lib/rextora/data/timeframes";
+import { calculateBacktestDataCoverage } from "../src/lib/rextora/backtest/backtestDataCoverage";
 
 describe("backtest date range / today validation", () => {
   const noonToday = Date.parse(`${todayCalendarUtc()}T12:00:00.000Z`);
 
-  it("accepts today and clamps end to now (never rejects today)", () => {
+  it("accepts today and clamps end to now when no newer bound is supplied", () => {
     const today = todayCalendarUtc(noonToday);
     const end = resolveEffectiveEndOpenTime(today, noonToday);
     expect(end.ok).toBe(true);
@@ -93,5 +96,37 @@ describe("backtest date range / today validation", () => {
       fromDate: "2025-07-24",
       toDate: "2026-07-24",
     });
+  });
+
+  it("aligns implicit 90-day Backtest bounds to the latest completed candle", () => {
+    const now = Date.parse("2026-10-15T00:46:32.023Z");
+    const range = defaultBacktestOpenTimeRange("15m", now);
+    const intervalMs = resolveTimeframe("15m").intervalMs;
+
+    expect(range.toOpenTime).toBeLessThanOrEqual(now - intervalMs);
+    expect(range.toOpenTime).toBeGreaterThan(now - 2 * intervalMs);
+    expect(range.fromOpenTime % intervalMs).toBe(0);
+    expect(range.toOpenTime % intervalMs).toBe(0);
+    expect(range.fromOpenTime).toBeLessThanOrEqual(now - 90 * 86_400_000);
+    expect(now - 90 * 86_400_000 - range.fromOpenTime).toBeLessThan(intervalMs);
+
+    const candles = Array.from(
+      { length: Math.floor((range.toOpenTime - range.fromOpenTime) / intervalMs) + 1 },
+      (_, index) => ({ openTime: range.fromOpenTime + index * intervalMs }),
+    );
+    expect(calculateBacktestDataCoverage({
+      timeframe: "15m",
+      requestedStartMs: range.fromOpenTime,
+      requestedEndMs: range.toOpenTime,
+      candles,
+    }).sufficient).toBe(true);
+  });
+
+  it("does not include the currently forming candle at an exact timeframe boundary", () => {
+    const intervalMs = resolveTimeframe("15m").intervalMs;
+    const now = Date.parse("2026-10-18T19:00:00.000Z");
+    const range = defaultBacktestOpenTimeRange("15m", now);
+    expect(range.toOpenTime).toBe(now - intervalMs);
+    expect(range.toOpenTime + intervalMs).toBe(now);
   });
 });

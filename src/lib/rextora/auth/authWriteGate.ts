@@ -1,17 +1,32 @@
 /**
- * Process-local write serialization for auth stores.
+ * Process-local and shared-filesystem serialization for auth stores.
  *
  * JavaScript is single-threaded: a synchronous critical section cannot
  * interleave with another. These gates make that contract explicit and
  * fail closed on accidental re-entry (which would hide a nested RMW).
  *
- * This does NOT protect against a second OS process writing the same JSON
- * files. Cross-process locking is not implemented.
+ * The filesystem lock protects processes sharing the same data directory.
+ * It is not a distributed lock for independent hosts or network filesystems
+ * that do not provide reliable mkdir/rename semantics.
  */
+import path from "node:path";
+import { rextoraDataRoot } from "../storage/runtimePaths";
+import { withCrossProcessWriteLock } from "../storage/crossProcessWriteLock";
 
 export type ProcessLocalWriteGate = {
   run: <T>(fn: () => T) => T;
 };
+
+const AUTH_STORE_LOCK_ROOT = () => path.join(rextoraDataRoot(), ".auth-store-locks");
+
+export function withAuthStoreLock<T>(storeName: "users" | "sessions", fn: () => T): T {
+  return withCrossProcessWriteLock({
+    root: AUTH_STORE_LOCK_ROOT(),
+    id: `auth-${storeName}`,
+    work: fn,
+    errorPrefix: `AUTH_${storeName.toUpperCase()}_WRITE_LOCK`,
+  });
+}
 
 export function createProcessLocalWriteGate(storeName: string): ProcessLocalWriteGate {
   let locked = false;
@@ -25,6 +40,9 @@ export function createProcessLocalWriteGate(storeName: string): ProcessLocalWrit
       }
       locked = true;
       try {
+        if (storeName === "users" || storeName === "sessions") {
+          return withAuthStoreLock(storeName, fn);
+        }
         return fn();
       } finally {
         locked = false;

@@ -14,6 +14,10 @@ import type {
 } from "./types";
 import type { SearchSpaceDefinition } from "./searchSpaces";
 import { buildSearchSpacesForDepth } from "./searchSpaces";
+import {
+  DEFAULT_JITTER_MAXIMUM_SCORE_DROP_RATIO,
+  DEFAULT_JITTER_MINIMUM_PASS_RATE,
+} from "./jitterDefaults";
 
 export type SearchDepthProfileId = "fast" | "standard" | "deep";
 export type QualificationProfileId =
@@ -26,6 +30,7 @@ export type HistoricalPeriodPresetId =
   | "short"
   | "standard"
   | "long"
+  | "extended"
   | "custom";
 
 export interface SearchDepthProfile {
@@ -181,6 +186,7 @@ export const HISTORICAL_PERIOD_PRESETS: Record<
   short: { labelKo: "단기 (30일)", days: 30 },
   standard: { labelKo: "표준 (60일)", days: 60 },
   long: { labelKo: "장기 (120일)", days: 120 },
+  extended: { labelKo: "확장 (365일)", days: 365 },
 };
 
 /** Markets used elsewhere in Rextora backtest UI. */
@@ -279,8 +285,8 @@ export function buildJitterConfig(
     sampleCount: depth.jitterSamples,
     mutationScale: depth.jitterMutationScale,
     seed: 7,
-    minimumPassRate: 0,
-    maximumScoreDropRatio: 1,
+    minimumPassRate: DEFAULT_JITTER_MINIMUM_PASS_RATE,
+    maximumScoreDropRatio: DEFAULT_JITTER_MAXIMUM_SCORE_DROP_RATIO,
     parameterRanges,
   };
 }

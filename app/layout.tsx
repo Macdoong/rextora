@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import Image from "next/image";
 import { Suspense } from "react";
 import { Plus_Jakarta_Sans } from "next/font/google";
 import "./globals.css";
@@ -12,11 +13,14 @@ const sans = Plus_Jakarta_Sans({
 
 const SOCIAL_PREVIEW = "/brand/rextora-share-1200x630-v1.png";
 const FULL_LOGO = "/brand/rextora-logo-main-transparent.png";
+const PRODUCT_TITLE = "Rextora — AI Quant Research Lab";
+const PRODUCT_DESCRIPTION =
+  "AI Trading Employee가 실제 저장된 탐색·백테스트 근거를 정리합니다. 추천 검토와 모의매매 시작은 사용자 승인 후 진행됩니다.";
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://rextora.com"),
-  title: "Rextora — Quant Futures Platform",
-  description: "Private Binance Futures quant automation dashboard",
+  title: PRODUCT_TITLE,
+  description: PRODUCT_DESCRIPTION,
   applicationName: "Rextora",
   appleWebApp: {
     capable: true,
@@ -24,8 +28,8 @@ export const metadata: Metadata = {
     statusBarStyle: "black-translucent",
   },
   openGraph: {
-    title: "Rextora — Quant Futures Platform",
-    description: "Private Binance Futures quant automation dashboard",
+    title: PRODUCT_TITLE,
+    description: PRODUCT_DESCRIPTION,
     url: "https://rextora.com",
     siteName: "Rextora",
     type: "website",
@@ -41,8 +45,8 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: "summary_large_image",
-    title: "Rextora — Quant Futures Platform",
-    description: "Private Binance Futures quant automation dashboard",
+    title: PRODUCT_TITLE,
+    description: PRODUCT_DESCRIPTION,
     images: [SOCIAL_PREVIEW],
   },
 };
@@ -76,7 +80,13 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <Suspense
           fallback={
             <div id="rextora-launch" data-testid="rextora-launch-branding">
-              <img src={FULL_LOGO} alt="Rextora" width={460} height={128} />
+              <Image
+                src={FULL_LOGO}
+                alt="Rextora"
+                width={460}
+                height={128}
+                unoptimized
+              />
             </div>
           }
         >

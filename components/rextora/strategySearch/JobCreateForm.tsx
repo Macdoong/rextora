@@ -27,7 +27,6 @@ import {
   type MddPresetId,
   type QualificationProfileId,
   type QualifiedTargetPreset,
-  type ResearchBasisId,
   type SearchDepthProfileId,
   type TradingStyleId,
   SEARCHABLE_SPACE_OPTIONS,
@@ -98,65 +97,27 @@ import {
   type SearchScopeProgress,
 } from "./visual/searchScopeVisual";
 import { searchCancellationPendingCopy } from "./formatters";
+import {
+  PATTERN_SEARCH_SUPPORT,
+  patternPartialReasonKo,
+} from "@/src/lib/rextora/strategySearch/patternSupportMatrix";
 
-/** Client-safe pattern capability matrix (mirrors patternSupportMatrix). */
-const PATTERN_MATRIX = [
-  {
-    id: "order_block",
-    labelKo: "오더블럭",
-    searchable: true,
-    search: "verification_required",
-    backtest: "verification_required",
-    paper: "partial",
-    live: "partial",
-    reasonKo:
-      "엔진 경로는 구현됨. 폐기 가능 Search→Backtest 브라우저 증명 전까지 검증 필요.",
-  },
-  {
-    id: "fvg",
-    labelKo: "FVG",
-    searchable: true,
-    search: "verification_required",
-    backtest: "verification_required",
-    paper: "partial",
-    live: "partial",
-    reasonKo:
-      "엔진 경로는 구현됨. 폐기 가능 Search→Backtest 브라우저 증명 전까지 검증 필요.",
-  },
-  {
-    id: "trendline",
-    labelKo: "추세선",
-    searchable: true,
-    search: "verification_required",
-    backtest: "verification_required",
-    paper: "partial",
-    live: "partial",
-    reasonKo:
-      "엔진 경로는 구현됨. 폐기 가능 Search→Backtest 브라우저 증명 전까지 검증 필요.",
-  },
-  {
-    id: "support_resistance",
-    labelKo: "지지·저항",
-    searchable: true,
-    search: "verification_required",
-    backtest: "verification_required",
-    paper: "partial",
-    live: "partial",
-    reasonKo:
-      "엔진 경로는 구현됨. 폐기 가능 Search→Backtest 브라우저 증명 전까지 검증 필요.",
-  },
-  {
-    id: "supply_demand",
-    labelKo: "공급·수요",
-    searchable: true,
-    search: "verification_required",
-    backtest: "verification_required",
-    paper: "partial",
-    live: "partial",
-    reasonKo:
-      "완료 봉 기반 Supply/Demand 감지 및 이벤트 시퀀스 경로가 구현됨. 브라우저 증명 전까지 검증 필요.",
-  },
-] as const;
+/** Customer labels are local; capability state and evidence come from one authority. */
+const PATTERN_LABELS_KO: Record<
+  (typeof PATTERN_SEARCH_SUPPORT)[number]["id"],
+  string
+> = {
+  order_block: "오더블럭",
+  fvg: "FVG",
+  trendline: "추세선",
+  support_resistance: "지지·저항",
+  supply_demand: "공급·수요",
+};
+
+const PATTERN_MATRIX = PATTERN_SEARCH_SUPPORT.map((pattern) => ({
+  ...pattern,
+  labelKo: PATTERN_LABELS_KO[pattern.id],
+}));
 
 function lifecycleLabel(
   level:
@@ -360,7 +321,10 @@ export function JobCreateForm(props: {
   const { form, errors, submitting, onChange, onSubmit } = props;
   const err = (field: string) => errors.find((e) => e.field === field)?.message;
   const locked = props.activeJobSummary != null || props.readOnly === true;
-  const [detailsOpen, setDetailsOpen] = useState(false);
+  const guided = useStrategySearchGuidedSetup(form);
+  const [manualDetailsOpen, setManualDetailsOpen] = useState(false);
+  const detailsOpen =
+    manualDetailsOpen || guided.currentStepId === "validation";
 
   useEffect(() => {
     const sync = () => {
@@ -370,13 +334,28 @@ export function JobCreateForm(props: {
         hash === "#ss-section-core" ||
         hash === "#ss-section-expert"
       ) {
-        setDetailsOpen(true);
+        setManualDetailsOpen(true);
       }
     };
     sync();
     window.addEventListener("hashchange", sync);
     return () => window.removeEventListener("hashchange", sync);
   }, []);
+
+  const goToStepRef = useRef(guided.goToStep);
+  useEffect(() => {
+    goToStepRef.current = guided.goToStep;
+  }, [guided.goToStep]);
+
+  useEffect(() => {
+    const redirectErrors = props.validationRedirectErrors;
+    if (!redirectErrors?.length) return;
+    const step = earliestGuidedStepForErrors(redirectErrors);
+    if (!step || step === "review") return;
+    goToStepRef.current(step);
+  }, [props.validationRedirectErrors]);
+  const [stepValidationAdvancedOpen, setStepValidationAdvancedOpen] =
+    useState(false);
 
   if (locked && props.activeJobSummary) {
     const s = props.activeJobSummary;
@@ -572,13 +551,31 @@ export function JobCreateForm(props: {
   }
 
   function applySymbol(symbol: string) {
+    const currentSymbols = typeof form.symbols === "string"
+      ? form.symbols.split(/[\s,]+/).map((item) => item.trim().toUpperCase()).filter(Boolean)
+      : [form.symbol.trim().toUpperCase()].filter(Boolean);
+    const nextSymbols = currentSymbols.length > 1
+      ? [symbol, ...currentSymbols.filter((item) => item !== symbol && item !== form.symbol)]
+      : [symbol];
     const nextName = isSystemGeneratedSearchName(form.searchName, form.symbol, form.timeframe)
       ? generateDefaultSearchName(symbol, form.timeframe)
       : form.searchName;
     onChange({
       ...form,
       symbol,
+      symbols: nextSymbols.length > 1 ? nextSymbols.join(", ") : undefined,
       searchName: nextName,
+      marketMode: "manual",
+    });
+  }
+
+  function applySymbols(symbols: string[]) {
+    const normalized = [...new Set(symbols.map((item) => item.trim().toUpperCase()).filter(Boolean))];
+    if (normalized.length === 0) return;
+    onChange({
+      ...form,
+      symbol: normalized[0]!,
+      symbols: normalized.length > 1 ? normalized.join(", ") : undefined,
       marketMode: "manual",
     });
   }
@@ -774,46 +771,19 @@ export function JobCreateForm(props: {
     props.searchProgress?.qualifiedCount ?? null,
   );
   const runningElapsed = formatElapsedCompact(props.searchProgress?.elapsedMs);
-  const guided = useStrategySearchGuidedSetup(form);
-  const guidedStep = guided.currentStepId;
-  const goToStepRef = useRef(guided.goToStep);
-  goToStepRef.current = guided.goToStep;
-
-  useEffect(() => {
-    const redirectErrors = props.validationRedirectErrors;
-    if (!redirectErrors?.length) return;
-    const step = earliestGuidedStepForErrors(redirectErrors);
-    if (!step || step === "review") return;
-    goToStepRef.current(step);
-  }, [props.validationRedirectErrors]);
-  const [stepValidationAdvancedOpen, setStepValidationAdvancedOpen] =
-    useState(false);
-
-  useEffect(() => {
-    const hash =
-      typeof window !== "undefined" ? window.location.hash : "";
-    if (
-      hash === "#ss-section-engine" ||
-      hash === "#ss-section-core" ||
-      hash === "#ss-section-expert"
-    ) {
-      setDetailsOpen(true);
-      return;
-    }
-    setDetailsOpen(guided.currentStepId === "validation");
-  }, [guided.currentStepId]);
-
   const visualBuilderProps = {
     form,
     automatic: resolvedSelectionMode === "automatic",
     disabled: inputDisabled,
     symbolError: err("symbol"),
+    symbolsError: err("symbols"),
     timeframeError: err("timeframe"),
     periodError: err("dataRef"),
     progress: props.searchProgress,
     onSelectAutomatic: () => applySearchMode("automatic"),
     onSelectDirect: () => applySearchMode("direct"),
     onSymbol: applySymbol,
+    onSymbols: applySymbols,
     onTimeframe: applyTimeframe,
     onPeriod: applyPeriod,
     onTradingStyle: applyTradingStyle,
@@ -1170,28 +1140,6 @@ export function JobCreateForm(props: {
                 </div>
               </div>
 
-              <Field
-                id="ss-research-basis"
-                label="탐색 출발점"
-                helpFieldId="researchBasis"
-              >
-                <select
-                  id="ss-research-basis"
-                  data-testid="ss-research-basis"
-                  className={inputClass}
-                  value={form.researchBasis}
-                  disabled={inputDisabled}
-                  onChange={(e) =>
-                    set("researchBasis", e.target.value as ResearchBasisId)
-                  }
-                >
-                  <option value="fresh">완전 신규 탐색</option>
-                  <option value="improve_best">현재 최고 전략 개선</option>
-                  <option value="backtest_supplement">백테스트 결과 보완</option>
-                  <option value="paper_supplement">모의매매 결과 보완</option>
-                  <option value="live_supplement">실전매매 결과 보완</option>
-                </select>
-              </Field>
             </div>
           </GuidedDisclosure>
         </GuidedStepMount>
@@ -1433,6 +1381,9 @@ export function JobCreateForm(props: {
             </tbody>
           </table>
         </div>
+        <p className="ss-helper" data-testid="ss-pattern-partial-limit">
+          {patternPartialReasonKo()}
+        </p>
         <div className="space-y-3" data-testid="ss-pattern-config-levels">
           <h4 className="text-sm font-medium text-slate-200">
             패턴 설정 수준
@@ -2350,7 +2301,7 @@ export function JobCreateForm(props: {
           data-testid="ss-advanced-trigger"
           aria-expanded={detailsOpen}
           aria-controls="ss-advanced-body"
-          onClick={() => setDetailsOpen((open) => !open)}
+          onClick={() => setManualDetailsOpen((open) => !open)}
           hidden
           tabIndex={-1}
           aria-hidden="true"
@@ -2368,6 +2319,7 @@ export function JobCreateForm(props: {
         inputClass={inputClass}
         err={err}
         set={set}
+        setMany={setMany}
         applyQualification={applyQualification}
         applyMddPreset={applyMddPreset}
         onEditStep2={() => guided.goToStep("approach")}
@@ -2526,6 +2478,25 @@ export function JobCreateForm(props: {
           />
         </Field>
 
+        <Field
+          id="ss-max-experiments"
+          label="최대 실험 수"
+          error={err("maxExperiments")}
+          hint="비우면 시스템 상한 50,000회가 적용됩니다. 초기 평가 묶음보다 작으면 첫 배치를 이 상한에 맞춰 줄입니다."
+        >
+          <input
+            id="ss-max-experiments"
+            data-testid="ss-max-experiments"
+            className={inputClass}
+            type="number"
+            min={1}
+            max={50_000}
+            value={form.maxExperimentsOverride}
+            disabled={inputDisabled}
+            onChange={(e) => set("maxExperimentsOverride", e.target.value)}
+          />
+        </Field>
+
         {isStrategySearchDeveloperDiagnosticsVisible() ? (
         <Field
           id="ss-stage-batch"
@@ -2604,7 +2575,7 @@ export function JobCreateForm(props: {
         id="ss-section-expert"
         testId="ss-section-expert"
         title="전문가 조건"
-        description="승률·연구 점수 하한 (선택)"
+        description="추가 전문 조건을 조정합니다."
         defaultOpen={false}
       >
         {automaticTargetMode ? null : (

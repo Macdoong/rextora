@@ -7,6 +7,7 @@ import { buildPaperFeedback, type PaperFeedback } from "./paperFeedback";
 import {
   SEARCH_DEPTH_PROFILES,
   QUALIFICATION_PROFILES,
+  OPERATOR_SUPPORTED_TIMEFRAMES,
 } from "./operatorProfiles";
 import { getDefaultSafeV44SearchSpace } from "./paramSpace";
 import {
@@ -14,17 +15,53 @@ import {
   type SearchSpaceMutationRecord,
 } from "./searchSpaceMutation";
 import type { StrategySearchAdjustmentPlan } from "./weaknessAnalysis";
+import {
+  DEFAULT_JITTER_MAXIMUM_SCORE_DROP_RATIO,
+  DEFAULT_JITTER_MINIMUM_PASS_RATE,
+} from "./jitterDefaults";
+import { resolveTimeframe } from "../data/timeframes";
 
 export type FollowUpSource = "paper" | "live" | "backtest" | "strategy";
 
 export type FollowUpResearchRequest = {
   source: FollowUpSource;
   strategyId?: string;
+  paperSessionId?: string | null;
   notes?: string;
   paperRealizedPnl?: number | null;
   paperUnrealizedPnl?: number | null;
   paperTradeCount?: number | null;
+  /** Persisted counts; null when this session predates evaluation tracking. */
+  paperSignalCount?: number | null;
+  paperEvaluationCount?: number | null;
+  /** Verified linked-Backtest comparison inputs, when available. */
+  paperExpectedTrades?: number | null;
+  paperExpectedMdd?: number | null;
+  /** Realized-close drawdown only; null when session coverage is unavailable. */
+  paperMdd?: number | null;
+  strategyHash?: string;
+  strategyParamsHash?: string;
+  backtestResultId?: string | null;
+  /** Exact saved Backtest run used as the source evidence for this proposal. */
+  backtestRunId?: string | null;
   strategyName?: string;
+  /** Persisted Paper session market identity when source is paper. */
+  symbol?: string;
+  /** Canonical source market set when a strategy source is available. */
+  symbols?: string[];
+  timeframe?: string;
+  /** Safe session state. Raw error text is not accepted here. */
+  paperOperational?: {
+    status: "pending_approval" | "ready" | "active" | "paused" | "risk_halted" | "stopped" | "failed";
+    heartbeatAt?: string | null;
+    failureRecorded?: boolean;
+    stopReasonCategory?: "risk_halt" | "failed" | "operator_stop" | "replaced" | "other" | null;
+  } | null;
+  paperDataWarning?:
+    | "market_data_unavailable"
+    | "position_data_unavailable"
+    | "invalid_position_mark"
+    | null;
 };
 
 export type FollowUpResearchResult = {
@@ -90,18 +127,20 @@ function adjustmentFromPaperFeedback(
   if (!paperFeedback) {
     return { adjustmentPlan: null, weaknessCategories: [] };
   }
+  if (
+    paperFeedback.performanceAdjustmentBlocked === "session_failed" ||
+    paperFeedback.performanceAdjustmentBlocked === "risk_halt" ||
+    paperFeedback.performanceAdjustmentBlocked === "unverified_stop" ||
+    paperFeedback.performanceAdjustmentBlocked === "monitoring_interrupted" ||
+    paperFeedback.performanceAdjustmentBlocked === "data_warning"
+  ) {
+    return { adjustmentPlan: null, weaknessCategories: [] };
+  }
 
-  const weaknesses = paperFeedback.identifiedWeaknessesKo.join(" ");
-  const adjustments = paperFeedback.recommendedAdjustmentsKo.join(" ");
-  const blob = `${weaknesses} ${adjustments}`;
   const categories: string[] = [];
   const actions: StrategySearchAdjustmentPlan["actions"] = [];
 
-  if (
-    blob.includes("낙폭") ||
-    blob.includes("손익이 음수") ||
-    blob.includes("실현 손익이 음수")
-  ) {
+  if (paperFeedback.feedbackCodes.includes("paper_drawdown_high")) {
     categories.push("excessive_drawdown");
     actions.push(
       { type: "tighten_risk", reasonKo: "모의 낙폭·손실 보완" },
@@ -110,10 +149,10 @@ function adjustmentFromPaperFeedback(
   }
 
   if (
-    blob.includes("충분하지 않") ||
-    blob.includes("거래 부족") ||
-    (paperFeedback.paperMetrics.tradeCount != null &&
-      paperFeedback.paperMetrics.tradeCount < 3)
+    paperFeedback.performanceAdjustmentBlocked !== "zero_completed_trades" &&
+    paperFeedback.feedbackCodes.includes("paper_trade_count_low") &&
+    paperFeedback.paperMetrics.tradeCount != null &&
+    paperFeedback.paperMetrics.tradeCount > 0
   ) {
     categories.push("insufficient_trades");
     actions.push(
@@ -122,14 +161,15 @@ function adjustmentFromPaperFeedback(
     );
   }
 
-  if (actions.length === 0) {
-    // Mild default mutation so follow-up still carries mutated ranges for UI.
-    categories.push("prefer_more_trades");
+  if (paperFeedback.feedbackCodes.includes("paper_trade_count_high")) {
+    categories.push("excessive_trades");
     actions.push({
-      type: "widen_entry_filters",
-      reasonKo: "모의 피드백 기반 탐색 보완",
+      type: "prefer_fewer_trades",
+      reasonKo: "모의 거래 과다 보완",
     });
   }
+
+  if (actions.length === 0) return { adjustmentPlan: null, weaknessCategories: [] };
 
   return {
     adjustmentPlan: {
@@ -144,8 +184,13 @@ function adjustmentFromPaperFeedback(
 function buildSuggestedCreateJobBody(input: {
   source: FollowUpSource;
   strategyId: string | null;
+  strategyHash?: string;
+  strategyParamsHash?: string;
   notes: string | null;
   paperFeedback: PaperFeedback | null;
+  symbols: string[];
+  timeframe: string;
+  backtestRunId?: string | null;
 }): {
   body: Record<string, unknown>;
   searchSpaceMutation: SearchSpaceMutationRecord | null;
@@ -153,8 +198,11 @@ function buildSuggestedCreateJobBody(input: {
   const depth = SEARCH_DEPTH_PROFILES.standard;
   const qual = QUALIFICATION_PROFILES.balanced;
   const now = Date.now();
-  const fromOpenTime = now - 90 * 24 * 60 * 60 * 1000;
-  const toOpenTime = now;
+  const intervalMs = resolveTimeframe(input.timeframe).intervalMs;
+  const fromOpenTime = Math.floor((now - 90 * 24 * 60 * 60 * 1000) / intervalMs) * intervalMs;
+  // Exclude the currently forming interval; these are requested bounds, not
+  // proof that historical market data is available for the entire period.
+  const toOpenTime = Math.floor(now / intervalMs) * intervalMs - intervalMs;
   const searchName = `followup_${input.source}_${(input.strategyId ?? "custom").slice(0, 24)}`;
 
   const baseRanges = getDefaultSafeV44SearchSpace();
@@ -177,8 +225,8 @@ function buildSuggestedCreateJobBody(input: {
   const body: Record<string, unknown> = {
     searchVersion: "1",
     strategyTemplateId: searchName.slice(0, 80),
-    symbols: ["BTCUSDT"],
-    timeframe: "15m",
+    symbols: input.symbols,
+    timeframe: input.timeframe,
     dataVersion: "binance-v1",
     seed: 42,
     generatorType: "random",
@@ -238,14 +286,19 @@ function buildSuggestedCreateJobBody(input: {
       sampleCount: depth.jitterSamples,
       mutationScale: depth.jitterMutationScale,
       seed: 42,
-      minimumPassRate: 0.5,
-      maximumScoreDropRatio: 0.35,
+      minimumPassRate: DEFAULT_JITTER_MINIMUM_PASS_RATE,
+      maximumScoreDropRatio: DEFAULT_JITTER_MAXIMUM_SCORE_DROP_RATIO,
       parameterRanges,
     },
     dataRef: {
       source: "binance_historical",
-      symbols: ["BTCUSDT"],
-      timeframe: "15m",
+      // This is the requested follow-up analysis window, not a claim that
+      // every candle has already been verified as present. The Search data
+      // loader remains authoritative and may reject missing market history.
+      availableFrom: fromOpenTime,
+      availableTo: toOpenTime,
+      symbols: input.symbols,
+      timeframe: input.timeframe,
     },
     operatorPlan: {
       depthProfile: depth.id,
@@ -263,8 +316,20 @@ function buildSuggestedCreateJobBody(input: {
     researchBasis: {
       source: input.source,
       strategyId: input.strategyId,
+      ...(input.source === "strategy" && input.strategyHash
+        ? { strategyHash: input.strategyHash }
+        : {}),
+      ...(input.source === "strategy" && input.strategyParamsHash
+        ? { paramsHash: input.strategyParamsHash }
+        : {}),
       notes: input.notes,
       suggestedResearchBasisId: mapResearchBasisId(input.source),
+      ...(input.source === "paper" && input.paperFeedback?.comparison?.paperSessionId
+        ? { paperSessionId: input.paperFeedback.comparison.paperSessionId }
+        : {}),
+      ...(input.source === "backtest" && input.backtestRunId
+        ? { backtestRunId: input.backtestRunId }
+        : {}),
       paperFeedbackSummary: input.paperFeedback
         ? {
             weaknesses: input.paperFeedback.identifiedWeaknessesKo,
@@ -295,16 +360,55 @@ export function buildFollowUpResearch(
   }
 
   const strategyId = input.strategyId?.trim() || null;
+  const requestedSymbols = input.symbols !== undefined
+    ? input.symbols
+    : input.symbol
+      ? [input.symbol]
+      : source === "paper"
+        ? []
+        : ["BTCUSDT"];
+  const symbols = requestedSymbols.map((value) => value.trim().toUpperCase());
+  const symbol = symbols[0] ?? "";
+  const timeframe = input.timeframe?.trim() || (source === "paper" ? "" : "15m");
+  if (source === "paper" && (!input.symbol || !symbol || !timeframe)) {
+    throw new FollowUpResearchError(
+      "Paper session market identity is unavailable",
+      "PAPER_MARKET_CONTEXT_REQUIRED",
+    );
+  }
+  if (
+    symbols.length === 0 ||
+    new Set(symbols).size !== symbols.length ||
+    symbols.some((value) => !/^[A-Z0-9]{3,20}$/.test(value))
+  ) {
+    throw new FollowUpResearchError("Invalid follow-up symbol", "INVALID_SYMBOL");
+  }
+  if (!timeframe) {
+    throw new FollowUpResearchError("Unsupported follow-up timeframe", "INVALID_TIMEFRAME");
+  }
+  if (!(OPERATOR_SUPPORTED_TIMEFRAMES as readonly string[]).includes(timeframe)) {
+    throw new FollowUpResearchError("Unsupported follow-up timeframe", "INVALID_TIMEFRAME");
+  }
 
   let paperFeedback: PaperFeedback | null = null;
   if (source === "paper") {
     paperFeedback = buildPaperFeedback({
       strategyId: strategyId ?? "paper_active",
       strategyName: input.strategyName ?? strategyId ?? "모의 전략",
+      strategyHash: input.strategyHash,
+      paperSessionId: input.paperSessionId,
+      backtestResultId: input.backtestResultId,
       paperRealizedPnl: input.paperRealizedPnl,
       paperUnrealizedPnl: input.paperUnrealizedPnl,
       paperTradeCount: input.paperTradeCount,
-    });
+      paperSignalCount: input.paperSignalCount,
+      paperEvaluationCount: input.paperEvaluationCount,
+      expectedTrades: input.paperExpectedTrades,
+      expectedMdd: input.paperExpectedMdd,
+    paperMdd: input.paperMdd,
+    paperOperational: input.paperOperational,
+    paperDataWarning: input.paperDataWarning,
+  });
   }
 
   const notes = input.notes?.trim() || null;
@@ -312,8 +416,13 @@ export function buildFollowUpResearch(
     buildSuggestedCreateJobBody({
       source,
       strategyId,
+      strategyHash: input.strategyHash,
+      strategyParamsHash: input.strategyParamsHash,
       notes,
       paperFeedback,
+      symbols,
+      timeframe,
+      backtestRunId: input.backtestRunId ?? null,
     });
 
   return {
@@ -329,6 +438,6 @@ export function buildFollowUpResearch(
     suggestedCreateJobBody,
     searchSpaceMutation,
     messageKo:
-      "재탐색 제안이 준비되었습니다. 작업을 자동 시작하지 않습니다.",
+      "새 Safe Params 후보를 탐색하는 제안이 준비되었습니다. 기존 전략을 수정하거나 복제하지 않으며, 승인 전에는 탐색 작업을 생성하거나 시작하지 않습니다.",
   };
 }

@@ -10,7 +10,7 @@ const STAGES: Array<{
   { key: "generated", label: "생성", testId: "ss-funnel-generated" },
   { key: "evaluated", label: "평가", testId: "ss-funnel-evaluated" },
   { key: "passed", label: "통과", testId: "ss-funnel-passed" },
-  { key: "qualified", label: "최종 적격", testId: "ss-funnel-qualified" },
+  { key: "qualified", label: "탐색 적격", testId: "ss-funnel-qualified" },
 ];
 
 export function CompletedEvaluationFunnel(props: {

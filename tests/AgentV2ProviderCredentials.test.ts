@@ -1,5 +1,6 @@
 import { describe, expect, it, beforeEach, afterEach } from "vitest";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import {
   credentialFingerprint,
@@ -20,6 +21,14 @@ import { rextoraDataRoot } from "@/src/lib/rextora/storage/runtimePaths";
 
 function credentialFilePath(): string {
   return path.join(rextoraDataRoot(), "secrets", "ai-provider-credentials.enc.json");
+}
+
+function secretsDirPath(): string {
+  return path.join(rextoraDataRoot(), "secrets");
+}
+
+function masterKeyFilePath(): string {
+  return path.join(rextoraDataRoot(), "secrets", ".master.key");
 }
 
 describe("Agent V2 provider credentials", () => {
@@ -79,6 +88,147 @@ describe("Agent V2 provider credentials", () => {
     expect(resolveProviderApiKey("openai")).toBeUndefined();
   });
 
+  it("fails closed without replacing an existing malformed master key", () => {
+    const keyPath = masterKeyFilePath();
+    fs.mkdirSync(path.dirname(keyPath), { recursive: true });
+    fs.writeFileSync(keyPath, "invalid-key-material", "utf8");
+    fs.rmSync(credentialFilePath(), { force: true });
+
+    expect(() => saveProviderCredential("openai", "sk-test-provider-key-for-invalid-master"))
+      .toThrow(/SECURE_STORAGE_KEY_INVALID/);
+    expect(fs.readFileSync(keyPath, "utf8")).toBe("invalid-key-material");
+    expect(fs.existsSync(credentialFilePath())).toBe(false);
+  });
+
+  it("does not recreate a missing master key while resolving a stored credential", () => {
+    const originalDataRoot = process.env.REXTORA_DATA_DIR;
+    const isolatedDataRoot = fs.mkdtempSync(path.join(os.tmpdir(), "rextora-provider-readonly-"));
+    process.env.REXTORA_DATA_DIR = isolatedDataRoot;
+    try {
+      process.env.OPENAI_API_KEY = "";
+      const key = "sk-test-provider-credential-with-missing-master-key";
+      saveProviderCredential("openai", key);
+      const keyPath = masterKeyFilePath();
+      const credentialPath = credentialFilePath();
+      const credentialBefore = fs.readFileSync(credentialPath);
+      fs.rmSync(keyPath, { force: true });
+
+      expect(resolveProviderApiKey("openai")).toBeUndefined();
+      const status = getAiProvidersPublic();
+      expect(status.openai.configured).toBe(false);
+      expect(status.openai.lastErrorKo).toContain("저장된 AI 공급자 인증 정보를 복호화하지 못했습니다");
+      expect(fs.existsSync(keyPath)).toBe(false);
+      expect(fs.readFileSync(credentialPath).equals(credentialBefore)).toBe(true);
+    } finally {
+      if (originalDataRoot === undefined) delete process.env.REXTORA_DATA_DIR;
+      else process.env.REXTORA_DATA_DIR = originalDataRoot;
+      fs.rmSync(isolatedDataRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("does not create the secrets directory while reading unconfigured provider status", () => {
+    const originalDataRoot = process.env.REXTORA_DATA_DIR;
+    const isolatedDataRoot = fs.mkdtempSync(path.join(os.tmpdir(), "rextora-provider-status-read-"));
+    process.env.REXTORA_DATA_DIR = isolatedDataRoot;
+    try {
+      process.env.OPENAI_API_KEY = "";
+      process.env.GEMINI_API_KEY = "";
+
+      expect(getAiProvidersPublic().openai.configured).toBe(false);
+      expect(getAiProvidersPublic().gemini.configured).toBe(false);
+      expect(fs.existsSync(secretsDirPath())).toBe(false);
+    } finally {
+      if (originalDataRoot === undefined) delete process.env.REXTORA_DATA_DIR;
+      else process.env.REXTORA_DATA_DIR = originalDataRoot;
+      fs.rmSync(isolatedDataRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("does not create a replacement master key over another provider's encrypted credential", () => {
+    const originalDataRoot = process.env.REXTORA_DATA_DIR;
+    const isolatedDataRoot = fs.mkdtempSync(path.join(os.tmpdir(), "rextora-provider-key-loss-"));
+    process.env.REXTORA_DATA_DIR = isolatedDataRoot;
+    try {
+      process.env.OPENAI_API_KEY = "";
+      process.env.GEMINI_API_KEY = "";
+      saveProviderCredential("gemini", "gemini-test-credential-preserved-after-key-loss");
+      const keyPath = masterKeyFilePath();
+      const credentialPath = credentialFilePath();
+      const credentialBefore = fs.readFileSync(credentialPath);
+      fs.rmSync(keyPath, { force: true });
+
+      expect(() => saveProviderCredential(
+        "openai",
+        "sk-test-provider-save-after-master-key-loss",
+      )).toThrow(/SECURE_STORAGE_MASTER_KEY_MISSING/);
+      expect(fs.existsSync(keyPath)).toBe(false);
+      expect(fs.readFileSync(credentialPath).equals(credentialBefore)).toBe(true);
+    } finally {
+      if (originalDataRoot === undefined) delete process.env.REXTORA_DATA_DIR;
+      else process.env.REXTORA_DATA_DIR = originalDataRoot;
+      fs.rmSync(isolatedDataRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("preserves a malformed credential record instead of overwriting it on save", () => {
+    const originalDataRoot = process.env.REXTORA_DATA_DIR;
+    const isolatedDataRoot = fs.mkdtempSync(path.join(os.tmpdir(), "rextora-provider-record-corrupt-"));
+    process.env.REXTORA_DATA_DIR = isolatedDataRoot;
+    try {
+      process.env.OPENAI_API_KEY = "";
+      process.env.GEMINI_API_KEY = "";
+      saveProviderCredential("gemini", "gemini-test-credential-before-record-corruption");
+      const credentialPath = credentialFilePath();
+      const malformed = "{\"schemaVersion\":1,\"openai\":{\"ciphertext\":";
+      fs.writeFileSync(credentialPath, malformed, "utf8");
+
+      expect(() => saveProviderCredential(
+        "openai",
+        "sk-test-provider-save-after-record-corruption",
+      )).toThrow(/SECURE_STORAGE_CREDENTIAL_RECORD_INVALID/);
+      expect(fs.readFileSync(credentialPath, "utf8")).toBe(malformed);
+      expect(() => deleteProviderCredential("gemini"))
+        .toThrow(/SECURE_STORAGE_CREDENTIAL_RECORD_INVALID/);
+      expect(fs.readFileSync(credentialPath, "utf8")).toBe(malformed);
+    } finally {
+      if (originalDataRoot === undefined) delete process.env.REXTORA_DATA_DIR;
+      else process.env.REXTORA_DATA_DIR = originalDataRoot;
+      fs.rmSync(isolatedDataRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("reports structurally malformed credential data without throwing or altering it", () => {
+    const originalDataRoot = process.env.REXTORA_DATA_DIR;
+    const isolatedDataRoot = fs.mkdtempSync(path.join(os.tmpdir(), "rextora-provider-record-shape-"));
+    process.env.REXTORA_DATA_DIR = isolatedDataRoot;
+    try {
+      process.env.OPENAI_API_KEY = "";
+      process.env.GEMINI_API_KEY = "";
+      fs.mkdirSync(secretsDirPath(), { recursive: true });
+      fs.writeFileSync(masterKeyFilePath(), "synthetic-isolated-provider-master-key-material-0001", "utf8");
+      const credentialPath = credentialFilePath();
+      const malformed = JSON.stringify({
+        schemaVersion: 1,
+        updatedAt: new Date().toISOString(),
+        openai: "not-an-encrypted-entry",
+        gemini: null,
+      });
+      fs.writeFileSync(credentialPath, malformed, "utf8");
+
+      expect(() => resolveProviderApiKey("openai")).not.toThrow();
+      expect(resolveProviderApiKey("openai")).toBeUndefined();
+      expect(() => getAiProvidersPublic()).not.toThrow();
+      const publicStatus = getAiProvidersPublic();
+      expect(publicStatus.openai.configured).toBe(false);
+      expect(publicStatus.openai.lastErrorKo).toContain("저장된 AI 공급자 인증 정보를 읽지 못했습니다");
+      expect(fs.readFileSync(credentialPath, "utf8")).toBe(malformed);
+    } finally {
+      if (originalDataRoot === undefined) delete process.env.REXTORA_DATA_DIR;
+      else process.env.REXTORA_DATA_DIR = originalDataRoot;
+      fs.rmSync(isolatedDataRoot, { recursive: true, force: true });
+    }
+  });
+
   it("rejects invalid short keys", () => {
     expect(() => saveProviderCredential("openai", "short")).toThrow(
       /INVALID_API_KEY/,
@@ -91,7 +241,7 @@ describe("Agent V2 provider credentials", () => {
     expect(describeProviderCredentialIssue("openai")).toMatch(/문자/);
   });
 
-  it("recommends gpt-5-mini only when present in catalog", () => {
+  it("recommends the current OpenAI migration target only when present in catalog", () => {
     expect(
       preferDefaultModel("openai", [
         {
@@ -117,6 +267,31 @@ describe("Agent V2 provider credentials", () => {
         },
       ]),
     ).toBe(OPENAI_RECOMMENDED_MODEL);
+  });
+
+  it("prefers GPT-5.6 Terra over the deprecated GPT-5 mini when both are listed", () => {
+    expect(OPENAI_RECOMMENDED_MODEL).toBe("gpt-5.6-terra");
+    expect(
+      preferDefaultModel("openai", [
+        {
+          id: "gpt-5-mini",
+          labelKo: "GPT-5 mini (종료 예정)",
+          provider: "openai",
+          supportsStructuredOutput: true,
+          supportsGenerateContent: true,
+          profile: "conversation",
+        },
+        {
+          id: "gpt-5.6-terra",
+          labelKo: "GPT-5.6 Terra (권장)",
+          provider: "openai",
+          supportsStructuredOutput: true,
+          supportsGenerateContent: true,
+          profile: "conversation",
+          recommendedDefault: true,
+        },
+      ]),
+    ).toBe("gpt-5.6-terra");
   });
 
   it("activates runtime from credentials and respects emergency disable", () => {

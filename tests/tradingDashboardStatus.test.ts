@@ -6,6 +6,8 @@ import { resetLearningProfileForTests } from "../src/lib/rextora/learningStore";
 import { clearSettingsCache, resetSettings } from "../src/lib/rextora/settings/settingsStore";
 import { upsertPosition, closeAllPositions } from "../src/lib/rextora/positionManager";
 import { positionsSeed } from "../src/lib/rextora/seedData";
+import { getAccountState, resetAccountStateForTests } from "../src/lib/rextora/accountStateStore";
+import { getRuntimeState, setRuntimeState } from "../src/lib/rextora/runtimeState";
 
 describe("tradingDashboardStatus", () => {
   beforeEach(() => {
@@ -95,6 +97,50 @@ describe("tradingDashboardStatus", () => {
     expect(status.learningView).toBeDefined();
     expect(status.learningView.bestStrategy).toBeDefined();
     expect(status.learningView.worstStrategy).toBeDefined();
+  });
+
+  it("marks account equity unavailable when only the mock account source exists", () => {
+    const status = buildTradingDashboardStatus(null);
+    expect(status.dataProvenance.accountEquity).toBe("unavailable");
+    // beforeEach persists the isolated empty Paper-position snapshot.
+    expect(status.dataProvenance.positions).toBe("persisted_paper");
+  });
+
+  it("does not treat a stale exchange source as account equity while in Paper mode", () => {
+    resetAccountStateForTests({ mode: "PAPER", source: "polling" });
+    const status = buildTradingDashboardStatus(null);
+    expect(status.dataProvenance.accountEquity).toBe("unavailable");
+    resetAccountStateForTests();
+  });
+
+  it("labels exchange-sourced positions accurately when Paper is active and its ledger is empty", () => {
+    const previousAccount = getAccountState();
+    const previousRuntime = getRuntimeState();
+    resetAccountStateForTests({
+      mode: "LIVE",
+      source: "polling",
+      positions: [{
+        symbol: "BTCUSDT",
+        side: "LONG",
+        quantity: 1,
+        entryPrice: 100,
+        markPrice: 110,
+        unrealizedPnl: 10,
+        leverage: 1,
+        updatedAt: "2026-10-20T00:00:00.000Z",
+      }],
+    });
+    try {
+      setRuntimeState({ mode: "PAPER", running: false });
+      const status = buildTradingDashboardStatus(null);
+      expect(status.positions).toMatchObject([
+        { symbol: "BTCUSDT", modeLabel: "실전 거래" },
+      ]);
+      expect(status.dataProvenance.positions).toBe("exchange");
+    } finally {
+      resetAccountStateForTests(previousAccount);
+      setRuntimeState(previousRuntime);
+    }
   });
 
   it("maps opportunity judgments to 진입 가능/관찰/제외 only", () => {

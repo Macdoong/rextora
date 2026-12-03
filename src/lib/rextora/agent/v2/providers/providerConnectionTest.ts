@@ -4,11 +4,14 @@
  */
 
 import type { AiProviderId } from "./providerTypes";
+import crypto from "node:crypto";
+import { recordProviderUsage, reserveProviderSpend } from "./providerUsageLedger";
 import {
   openaiMaxOutputParam,
   openaiTemperatureParam,
   openaiUsesMaxCompletionTokens,
 } from "./openaiRequestParams";
+import { buildGeminiGenerationConfig } from "./geminiRequestConfig";
 
 export interface ProviderConnectionTestResult {
   ok: boolean;
@@ -19,6 +22,54 @@ export interface ProviderConnectionTestResult {
   writeToolAuditCount: number;
   errorKo: string | null;
   responseFingerprint: string | null;
+  usage?: {
+    inputTokens: number | null;
+    outputTokens: number | null;
+    totalTokens: number | null;
+    cachedInputTokens?: number | null;
+  } | null;
+}
+
+function safeTokenCount(value: unknown): number | null {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0
+    ? value
+    : null;
+}
+
+function openAiUsage(body: {
+  usage?: {
+    prompt_tokens?: unknown;
+    completion_tokens?: unknown;
+    total_tokens?: unknown;
+    prompt_tokens_details?: { cached_tokens?: unknown };
+  };
+}): ProviderConnectionTestResult["usage"] {
+  if (!body.usage) return null;
+  const cachedInputTokens = safeTokenCount(body.usage.prompt_tokens_details?.cached_tokens);
+  return {
+    inputTokens: safeTokenCount(body.usage.prompt_tokens),
+    outputTokens: safeTokenCount(body.usage.completion_tokens),
+    totalTokens: safeTokenCount(body.usage.total_tokens),
+    ...(cachedInputTokens !== null ? { cachedInputTokens } : {}),
+  };
+}
+
+function geminiUsage(body: {
+  usageMetadata?: {
+    promptTokenCount?: unknown;
+    candidatesTokenCount?: unknown;
+    totalTokenCount?: unknown;
+    cachedContentTokenCount?: unknown;
+  };
+}): ProviderConnectionTestResult["usage"] {
+  if (!body.usageMetadata) return null;
+  const cachedInputTokens = safeTokenCount(body.usageMetadata.cachedContentTokenCount);
+  return {
+    inputTokens: safeTokenCount(body.usageMetadata.promptTokenCount),
+    outputTokens: safeTokenCount(body.usageMetadata.candidatesTokenCount),
+    totalTokens: safeTokenCount(body.usageMetadata.totalTokenCount),
+    ...(cachedInputTokens !== null ? { cachedInputTokens } : {}),
+  };
 }
 
 async function testOpenAi(
@@ -63,6 +114,12 @@ async function testOpenAi(
       choices?: Array<{ message?: { content?: string } }>;
       error?: { message?: string };
       id?: string;
+      usage?: {
+        prompt_tokens?: unknown;
+        completion_tokens?: unknown;
+        total_tokens?: unknown;
+        prompt_tokens_details?: { cached_tokens?: unknown };
+      };
     };
     if (!response.ok) {
       return {
@@ -74,6 +131,7 @@ async function testOpenAi(
         writeToolAuditCount: 0,
         errorKo: body.error?.message ?? `OpenAI 오류 (${response.status})`,
         responseFingerprint: null,
+        usage: openAiUsage(body),
       };
     }
     const text = body.choices?.[0]?.message?.content ?? "";
@@ -93,6 +151,7 @@ async function testOpenAi(
       writeToolAuditCount: 0,
       errorKo: structured ? null : "구조화 응답 검증 실패",
       responseFingerprint: body.id ? `openai:${body.id}` : null,
+      usage: openAiUsage(body),
     };
   } catch (err) {
     return {
@@ -132,12 +191,12 @@ async function testGemini(
             ],
           },
         ],
-        generationConfig: {
+        generationConfig: buildGeminiGenerationConfig({
+          model,
           temperature: 0,
           maxOutputTokens: 80,
           responseMimeType: "application/json",
-          thinkingConfig: { thinkingBudget: 0 },
-        },
+        }),
       }),
       signal: AbortSignal.timeout(20_000),
     });
@@ -147,6 +206,12 @@ async function testGemini(
         content?: { parts?: Array<{ text?: string; thought?: boolean }> };
       }>;
       error?: { message?: string };
+      usageMetadata?: {
+        promptTokenCount?: unknown;
+        candidatesTokenCount?: unknown;
+        totalTokenCount?: unknown;
+        cachedContentTokenCount?: unknown;
+      };
     };
     if (!response.ok) {
       return {
@@ -158,6 +223,7 @@ async function testGemini(
         writeToolAuditCount: 0,
         errorKo: body.error?.message ?? `Gemini 오류 (${response.status})`,
         responseFingerprint: null,
+        usage: geminiUsage(body),
       };
     }
     const text =
@@ -180,6 +246,7 @@ async function testGemini(
       writeToolAuditCount: 0,
       errorKo: structured ? null : "구조화 응답 검증 실패",
       responseFingerprint: structured ? `gemini:${model}:${latencyMs}` : null,
+      usage: geminiUsage(body),
     };
   } catch (err) {
     return {
@@ -202,6 +269,7 @@ export async function runProviderConnectionTest(input: {
   provider: AiProviderId;
   apiKey: string;
   model: string;
+  ownerUserId?: string;
 }): Promise<ProviderConnectionTestResult> {
   const apiKey = input.apiKey.trim();
   const model = input.model.trim();
@@ -217,8 +285,77 @@ export async function runProviderConnectionTest(input: {
       responseFingerprint: null,
     };
   }
-  if (input.provider === "openai") {
-    return testOpenAi(apiKey, model);
+  const requestId = `provider-canary-${crypto.randomUUID()}`;
+  if (!input.ownerUserId) {
+    return {
+      ok: false,
+      provider: input.provider,
+      model,
+      latencyMs: 0,
+      structuredOutputValid: false,
+      writeToolAuditCount: 0,
+      errorKo: "연결 테스트 전에 인증 사용자와 월간 추정 사용 한도를 확인해야 합니다.",
+      responseFingerprint: null,
+    };
   }
-  return testGemini(apiKey, model);
+  let reservation: ReturnType<typeof reserveProviderSpend>;
+  try {
+    reservation = reserveProviderSpend({
+      ownerUserId: input.ownerUserId,
+      reasoningRequestId: requestId,
+      turnId: null,
+      provider: input.provider,
+      model,
+      maximumInputTokens: Buffer.byteLength(
+        'Return JSON only: {"ok":true,"summary":"read-only canary"} Confirm readiness with the required JSON. No tools.',
+        "utf8",
+      ) + 1_024,
+      maximumOutputTokens:
+        input.provider === "openai" && openaiUsesMaxCompletionTokens(model)
+          ? 400
+          : 80,
+    });
+  } catch {
+    reservation = { allowed: false, reason: "usage_unavailable" };
+  }
+  if (!reservation.allowed) {
+    return {
+      ok: false,
+      provider: input.provider,
+      model,
+      latencyMs: 0,
+      structuredOutputValid: false,
+      writeToolAuditCount: 0,
+      errorKo: reservation.reason === "budget_not_configured"
+        ? "연결 테스트 전에 월간 추정 사용 한도를 설정해야 합니다."
+        : reservation.reason === "pricing_unavailable"
+          ? "선택한 모델의 공개 단가를 확인할 수 없어 추정 비용 한도를 안전하게 적용하지 못했습니다."
+          : reservation.reason === "budget_exceeded"
+            ? "이번 달 AI 추정 비용 한도에 도달했습니다. 다음 UTC 월 또는 한도 설정을 확인하세요."
+            : "이번 달 사용량을 안전하게 추정할 수 없어 연결 테스트를 차단했습니다.",
+      responseFingerprint: null,
+    };
+  }
+
+  const result = input.provider === "openai"
+    ? await testOpenAi(apiKey, model)
+    : await testGemini(apiKey, model);
+  if (input.ownerUserId) {
+    try {
+      recordProviderUsage({
+        ownerUserId: input.ownerUserId,
+        reasoningRequestId: requestId,
+        turnId: null,
+        provider: input.provider,
+        model,
+        inputTokens: result.usage?.inputTokens ?? null,
+        outputTokens: result.usage?.outputTokens ?? null,
+        totalTokens: result.usage?.totalTokens ?? null,
+        cachedInputTokens: result.usage?.cachedInputTokens,
+      });
+    } catch {
+      // A reserved request remains conservatively held if settlement cannot persist.
+    }
+  }
+  return result;
 }

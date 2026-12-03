@@ -209,6 +209,7 @@ interface PatternGeometry {
   zoneHigh: number;
   zoneLow: number;
   creationBar: number;
+  fullFillInvalidates?: boolean;
   revisitBar?: number;
   confirmationBar?: number;
   breakBar?: number;
@@ -267,6 +268,7 @@ export interface EventSequencePositionExitInput {
   window?: OhlcvCandle[];
   bar: number;
   atr: number;
+  atrByBar?: readonly number[];
   creationStep?: StrategyEventStep;
   blockEvidence?: PatternBlockEvidence[];
 }
@@ -319,6 +321,7 @@ export function decideEventSequencePositionExit(
       window: input.window,
       bar: input.bar,
       atr: input.atr,
+      atrByBar: input.atrByBar,
       side: input.side,
       creationStep: input.creationStep,
       roles: ["invalidation", "exit_filter"],
@@ -345,6 +348,9 @@ export function decideEventSequencePositionExit(
               zoneHigh: evidence.zoneHigh,
               zoneLow: evidence.zoneLow,
               creationBar: evidence.creationBar ?? input.bar,
+              fullFillInvalidates:
+                evidence.patternType === "fvg" &&
+                evidence.detectorParams.fullFillInvalidates === true,
             },
             input.side,
             typeof block.params.invalidationMode === "string" &&
@@ -586,6 +592,7 @@ function detectPatternAt(
   side: "LONG" | "SHORT",
   creationStep: StrategyEventStep | undefined,
   requireFresh = true,
+  atrByBar?: readonly number[],
 ): DetectedPattern | PatternDetectionReject | null {
   const lookback = numParam(creationStep, "lookback", 40);
   const maxAge = Math.max(
@@ -676,8 +683,6 @@ function detectPatternAt(
       delete detectorParams.minZoneHeightPct;
       delete detectorParams.minZoneHeightAtrMult;
       delete detectorParams.maxZoneHeightAtrMult;
-      delete detectorParams.requireStructureBreak;
-      delete detectorParams.structureBreakLookback;
     }
     const det = detectOrderBlocks(
       candles,
@@ -685,6 +690,7 @@ function detectPatternAt(
       atr,
       obSide,
       detectorParams as unknown as OrderBlockParams,
+      atrByBar,
     );
     if (!det.zone) {
       if (det.rejectReason && requireFresh) {
@@ -749,6 +755,7 @@ function detectPatternAt(
       atr,
       obSide,
       detectorParams as unknown as FvgParams,
+      atrByBar,
     );
     if (!zone) return null;
     if (requireFresh && bar - zone.createdAt > 2) return null;
@@ -916,6 +923,7 @@ function detectPatternAt(
       atr,
       kind,
       detectorParams,
+      atrByBar,
     );
     if (!zone) return null;
     if (requireFresh && bar - zone.departureBar > 2) return null;
@@ -950,6 +958,13 @@ function isInvalidated(
   side: "LONG" | "SHORT",
   rule: string,
 ): boolean {
+  if (
+    geo.patternType === "fvg" &&
+    geo.fullFillInvalidates &&
+    (side === "LONG" ? c.low <= geo.zoneLow : c.high >= geo.zoneHigh)
+  ) {
+    return true;
+  }
   if (rule === "close_beyond_zone") {
     if (side === "LONG") return c.close < geo.zoneLow;
     return c.close > geo.zoneHigh;
@@ -1020,6 +1035,7 @@ function evaluateCombinationBlocks(input: {
   window: OhlcvCandle[];
   bar: number;
   atr: number;
+  atrByBar?: readonly number[];
   side: "LONG" | "SHORT";
   creationStep: StrategyEventStep | undefined;
   roles?: string[];
@@ -1057,6 +1073,7 @@ function evaluateCombinationBlocks(input: {
         ? input.creationStep
         : syntheticCreation,
       false,
+      input.atrByBar,
     );
     if (detected && !isPatternReject(detected)) {
       const creationTime = candleTimeIso(input.window[detected.creationBar]) ?? null;
@@ -1285,7 +1302,11 @@ function aggregateCombinationEvidence(
     };
   }
   if (combination.operator === "weighted_score") {
-    const ok = score >= (combination.weightedThreshold ?? 1);
+    const requiredMissing = configured.some(
+      (block) => block.required && !passed(block),
+    );
+    const ok =
+      !requiredMissing && score >= (combination.weightedThreshold ?? 1);
     return {
       ok,
       score,
@@ -1472,6 +1493,11 @@ function runEventSequenceBacktestWithDriver(
     entryStepEarly?.params as Record<string, unknown> | undefined,
   );
   if (!triggerParamsValidation.ok) {
+    const reasonCode = triggerParamsValidation.code === "UNSUPPORTED_TRIGGER_MODE"
+      ? "unsupported_trigger_mode"
+      : triggerParamsValidation.code === "UNSUPPORTED_SCHEMA_VERSION"
+        ? "unsupported_entry_trigger_schema"
+        : "invalid_entry_trigger_parameter";
     return {
       trades: [],
       equityCurve: [input.balance],
@@ -1480,11 +1506,20 @@ function runEventSequenceBacktestWithDriver(
         {
           bar: -1,
           stage: "definition_validation",
-          reasonCode: "unsupported_trigger_mode",
+          reasonCode,
           patternType: "none",
           measured: null,
           required: null,
-          measuredValues: { triggerMode: triggerParamsValidation.triggerMode },
+          measuredValues: {
+            triggerMode: triggerParamsValidation.triggerMode,
+            triggerValidationCode: triggerParamsValidation.code,
+            ...(triggerParamsValidation.parameter
+              ? { parameter: triggerParamsValidation.parameter }
+              : {}),
+            ...(triggerParamsValidation.code === "UNSUPPORTED_SCHEMA_VERSION"
+              ? { schemaVersion: String(triggerParamsValidation.schemaVersion) }
+              : {}),
+          },
         },
       ],
       assumptionsKo: ASSUMPTIONS_KO,
@@ -1528,6 +1563,11 @@ function runEventSequenceBacktestWithDriver(
     ));
   } catch (err) {
     if (err instanceof EntryTriggerValidationError) {
+      const reasonCode = err.code === "UNSUPPORTED_TRIGGER_MODE"
+        ? "unsupported_trigger_mode"
+        : err.code === "UNSUPPORTED_SCHEMA_VERSION"
+          ? "unsupported_entry_trigger_schema"
+          : "invalid_entry_trigger_parameter";
       return {
         trades: [],
         equityCurve: [input.balance],
@@ -1536,11 +1576,18 @@ function runEventSequenceBacktestWithDriver(
           {
             bar: -1,
             stage: "definition_validation",
-            reasonCode: "unsupported_trigger_mode",
+            reasonCode,
             patternType: "none",
             measured: null,
             required: null,
-            measuredValues: { triggerMode: err.triggerMode },
+            measuredValues: {
+              triggerMode: err.triggerMode,
+              triggerValidationCode: err.code,
+              ...(err.parameter ? { parameter: err.parameter } : {}),
+              ...(err.code === "UNSUPPORTED_SCHEMA_VERSION"
+                ? { schemaVersion: String(err.schemaVersion) }
+                : {}),
+            },
           },
         ],
         assumptionsKo: ASSUMPTIONS_KO,
@@ -1638,7 +1685,6 @@ function runEventSequenceBacktestWithDriver(
     const window = candles.slice(0, i + 1);
     const c = window[i];
     const atr = Math.max(atrFull[i] ?? 0, c.close * 0.001);
-
     if (cooldown > 0) cooldown -= 1;
 
     for (const m of machines) {
@@ -1657,6 +1703,7 @@ function runEventSequenceBacktestWithDriver(
           window,
           bar: i,
           atr,
+          atrByBar: atrFull,
           creationStep,
           blockEvidence: m.blockEvidence,
         });
@@ -1828,6 +1875,7 @@ function runEventSequenceBacktestWithDriver(
             window,
             bar: i,
             atr,
+            atrByBar: atrFull,
             side: m.side,
             creationStep,
             roles: ["trend_filter"],
@@ -1874,6 +1922,8 @@ function runEventSequenceBacktestWithDriver(
           atr,
           m.side,
           creationStep,
+          true,
+          atrFull,
         );
         if (isPatternReject(detected)) {
           const comboEval = seq.combination
@@ -1882,6 +1932,7 @@ function runEventSequenceBacktestWithDriver(
                 window,
                 bar: i,
                 atr,
+                atrByBar: atrFull,
                 side: m.side,
                 creationStep,
                 stage: "pattern_creation",
@@ -1928,6 +1979,9 @@ function runEventSequenceBacktestWithDriver(
             zoneHigh: detected.zoneHigh,
             zoneLow: detected.zoneLow,
             creationBar: detected.creationBar,
+            fullFillInvalidates:
+              detected.patternType === "fvg" &&
+              detected.detectorParams.fullFillInvalidates === true,
             lineAnchors: detected.lineAnchors,
           };
           if (!seq.combination) {
@@ -2038,6 +2092,7 @@ function runEventSequenceBacktestWithDriver(
             window,
             bar: i,
             atr,
+            atrByBar: atrFull,
             side: m.side,
             creationStep,
             roles: ["entry_zone"],
@@ -2403,6 +2458,7 @@ function runEventSequenceBacktestWithDriver(
             window,
             bar: i,
             atr,
+            atrByBar: atrFull,
             side: m.side,
             creationStep,
             roles: ["confirmation"],
@@ -2553,6 +2609,7 @@ function runEventSequenceBacktestWithDriver(
               window,
               bar: i,
               atr,
+              atrByBar: atrFull,
               side: m.side,
               creationStep,
               roles: ["stop_placement", "take_profit"],
@@ -2638,7 +2695,8 @@ function runEventSequenceBacktestWithDriver(
     }
   }
 
-  // Force-close any open positions at end
+  // Force-close open positions only after the full candle walk has completed.
+  const forceCloseOpenPositionsAtEnd = () => {
   for (const m of machines) {
     if (m.phase !== "in_position" || !m.geo || m.entryPrice == null) continue;
     const last = candles[candles.length - 1];
@@ -2761,6 +2819,7 @@ function runEventSequenceBacktestWithDriver(
       combinationPriority: m.combinationPriority,
     });
     equityCurve.push(equity);
+  }
   };
 
   const loopResult = driver.run(
@@ -2768,13 +2827,16 @@ function runEventSequenceBacktestWithDriver(
     candles.length,
     processEventSequenceWalkerBar,
   );
-  const finalize = (): EventSequenceBacktestResult => ({
-    trades,
-    equityCurve,
-    endingBalance: equity,
-    rejectedSetups,
-    assumptionsKo: ASSUMPTIONS_KO,
-  });
+  const finalize = (): EventSequenceBacktestResult => {
+    forceCloseOpenPositionsAtEnd();
+    return {
+      trades,
+      equityCurve,
+      endingBalance: equity,
+      rejectedSetups,
+      assumptionsKo: ASSUMPTIONS_KO,
+    };
+  };
   if (loopResult && typeof (loopResult as Promise<void>).then === "function") {
     return (loopResult as Promise<void>).then(finalize);
   }

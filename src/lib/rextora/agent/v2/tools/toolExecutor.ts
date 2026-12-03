@@ -18,7 +18,8 @@ import {
 import { writeToolAudit } from "./toolAudit";
 import { emitToolEvent } from "./toolEvents";
 import { getToolById } from "./registry";
-import { readToolIdempotency, writeToolIdempotency } from "./toolIdempotency";
+import { claimToolIdempotency, writeToolIdempotency } from "./toolIdempotency";
+import { recordToolStartLifecycle } from "../lifecycle";
 
 export interface ExecuteToolOptions {
   toolId: string;
@@ -36,8 +37,11 @@ export async function executeTool(
   const input = options.input ?? {};
   const ctx: ToolContext = {
     sessionId: options.context?.sessionId ?? null,
+    userId: options.context?.userId ?? null,
+    userRole: options.context?.userRole ?? null,
     approved: options.context?.approved ?? false,
     approvalId: options.context?.approvalId ?? null,
+    toolIdempotencyKey: options.context?.toolIdempotencyKey ?? null,
     lifecycleContext: options.context?.lifecycleContext ?? null,
     entityMemory: options.context?.entityMemory ?? null,
     now: options.context?.now,
@@ -131,14 +135,43 @@ export async function executeTool(
   }
 
   try {
-    const idempotencyKey = tool!.executionMode === "write" && typeof input.idempotencyKey === "string"
-      ? input.idempotencyKey.trim()
+    const idempotencyKey = tool!.executionMode === "write"
+      ? (typeof input.idempotencyKey === "string" && input.idempotencyKey.trim()) || ctx.toolIdempotencyKey || ""
       : "";
-    const replay = idempotencyKey
-      ? readToolIdempotency({ toolId, sessionId: ctx.sessionId, idempotencyKey, arguments: input })
-      : { hit: false as const };
-    const data = replay.hit ? replay.data : await tool!.handler(input, ctx);
-    if (!replay.hit && idempotencyKey) {
+    const claim = idempotencyKey
+      ? claimToolIdempotency({ toolId, sessionId: ctx.sessionId, idempotencyKey, arguments: input })
+      : null;
+    if (claim?.kind !== "completed") {
+      recordToolStartLifecycle({
+        sessionId: ctx.sessionId,
+        toolId,
+        approvalId: ctx.approvalId,
+        idempotencyKey: idempotencyKey || null,
+      });
+    }
+    let data: unknown;
+    if (claim?.kind === "completed") {
+      data = claim.data;
+    } else if (claim?.kind === "in_flight") {
+      // Recovery runs only through the tool's explicit, narrowly scoped
+      // recoverInFlight contract. A miss remains unknown; it never falls
+      // through to the ordinary handler by default.
+      const recovered = await tool!.recoverInFlight?.(input, ctx);
+      if (recovered == null) throw new Error("IDEMPOTENCY_OUTCOME_UNKNOWN");
+      data = recovered;
+      if (idempotencyKey) {
+        writeToolIdempotency({
+          toolId,
+          sessionId: ctx.sessionId,
+          idempotencyKey,
+          arguments: input,
+          data,
+        });
+      }
+    } else {
+      data = await tool!.handler(input, ctx);
+    }
+    if (claim?.kind === "claimed" && idempotencyKey) {
       writeToolIdempotency({
         toolId,
         sessionId: ctx.sessionId,
