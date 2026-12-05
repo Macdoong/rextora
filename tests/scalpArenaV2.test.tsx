@@ -119,6 +119,81 @@ describe("Scalp Arena V2 presentation boundaries", () => {
     expect(markup).not.toMatch(/승률\s*[0-9]|수익 확률\s*[0-9]|적중률\s*[0-9]/);
   });
 
+  it("keeps a compact authoritative observation instrument and both side conditions in the mobile tree", () => {
+    const session = createArenaSession({ ownerUserId: "step31-mobile-gauge", mode: "virtual", now, practice: newPracticeContext("virtual", "free_manual") });
+    tickArena(session, now, buildFixtureMarkets("long", session.symbols, now), null);
+    const view = viewArena(session, now);
+    const quote = view.session.quotes[view.session.selectedSymbol];
+    const markup = renderToStaticMarkup(<ArenaV2RadialHUD view={view} quote={quote} />);
+    expect(markup).toContain('data-testid="arena-v2-horizontal-gauge"');
+    expect(markup).toContain(`data-score="${quote.score}"`);
+    expect(markup).toContain('data-testid="arena-v2-mobile-score-marker"');
+    expect(markup).toContain('data-testid="arena-v2-side-conditions"');
+    expect(markup).toContain('data-side="long"');
+    expect(markup).toContain('data-side="short"');
+    expect(markup).toContain("조건 충족");
+    expect(markup).toContain("미충족");
+    expect(markup).toContain("미확인");
+    expect(markup).toContain('data-testid="arena-v2-signal-components"');
+    expect(markup).toContain("호가 잔량 불균형");
+    expect(markup).toContain("최근 체결 방향");
+    expect(markup).toContain("VWAP 관계");
+    expect(markup).toContain("수익률 변동성");
+    expect(markup).toContain("예상 움직임 · 왕복 비용");
+    expect(markup).not.toMatch(/승률\s*[0-9]|수익 확률\s*[0-9]|적중률\s*[0-9]/);
+  });
+
+  it("shows the mobile position, actual quantity when supplied, and conservative protection status", () => {
+    const session = createArenaSession({ ownerUserId: "step31-mobile-position", mode: "virtual", now, practice: newPracticeContext("virtual", "free_manual") });
+    tickArena(session, now, buildFixtureMarkets("long", session.symbols, now), null);
+    expect(enterArena(session, { side: "long", actionId: "mobile-position", now }).ok).toBe(true);
+    const view = viewArena(session, now);
+    const markup = renderToStaticMarkup(<ArenaV2TradeView view={view} grade={null} busy={false} message={null} cue={null} displayNow={now}
+      onAct={() => undefined} onEnd={() => undefined} onOpenSessions={() => undefined} onOpenSettings={() => undefined}
+      fixturesEnabled={false} effects={effectsForLevel("normal")} reduceMotion={false} claimChartEvent={() => false} />);
+    expect(markup).toContain('data-testid="arena-v2-mobile-position-summary"');
+    expect(markup).not.toContain("수량 정보 없음");
+    expect(markup).toMatch(/BTCUSDT · [0-9.,]+ BTC/);
+    expect(markup).toContain("미실현");
+    expect(markup).toContain("세션 보호 기준 설정");
+    expect(markup).toContain("진입가");
+    expect(markup).toContain("익절 기준");
+    expect(markup).toContain("손절 기준");
+  });
+
+  it("keeps mobile gate totals and source-backed component details expandable", () => {
+    const hud = fs.readFileSync("components/rextora/scalpArenaV2/ArenaV2RadialHUD.tsx", "utf8");
+    const css = fs.readFileSync("app/scalp-arena/arena-responsive.css", "utf8");
+    expect(hud).toContain("keyChecks.filter((item) => item.state === \"충족\")");
+    expect(hud).toContain("keyChecks.filter((item) => item.state === \"미충족\")");
+    expect(hud).toContain("keyChecks.filter((item) => item.state === \"확인 불가\")");
+    expect(hud).toContain("quote.direction === side");
+    expect(hud).toContain("score >= JUDGMENT_LONG_THRESHOLD");
+    expect(hud).toContain("score <= JUDGMENT_SHORT_THRESHOLD");
+    expect(css).toContain(".v2-mobile-observation { display: grid");
+    expect(css).toContain(".v2-gate-disclosure>summary");
+    expect(css).toContain(".v2-mobile-position-summary { display: block");
+    expect(css).toContain("grid-template-columns: repeat(5,minmax(0,1fr))");
+    expect(css).toContain("@media (prefers-reduced-motion: reduce)");
+    expect(css).toContain("@media (min-width: 681px) and (max-width: 1024px) and (pointer: coarse)");
+    expect(css).toContain(".arena-v2-root .arena-protection-price-strip { display: none !important; }");
+  });
+
+  it("uses independent visible long/short ambient cycles and bounded marker geometry", () => {
+    const chart = fs.readFileSync("components/rextora/scalpArena/ArenaChart.tsx", "utf8");
+    const css = fs.readFileSync("app/scalp-arena-v2/arena-v2-polish.css", "utf8");
+    expect(chart).toContain('className="arena-ambient-flow" data-direction="long"');
+    expect(chart).toContain('className="arena-ambient-flow" data-direction="short"');
+    expect(chart).toContain("arena-trade-marker-leader");
+    expect(css).toContain("arena-holding-drift 6.2s");
+    expect(css).toContain("arena-holding-second-drift 4.8s");
+    expect(css).toContain("arena-holding-wave 5.6s");
+    expect(css).toContain("pointer-events: none");
+    expect(css).toContain("max-width: 16px; max-height: 16px");
+    expect(css).toContain(".arena-trade-marker::after { content: none !important; }");
+    expect(css).toContain("prefers-reduced-motion: reduce");
+  });
+
   it("explains blocked entry using current session conditions", () => {
     const session = createArenaSession({ ownerUserId: "v2-test", mode: "virtual", now });
     const view = viewArena(session, now);
@@ -222,7 +297,8 @@ describe("Scalp Arena V2 presentation boundaries", () => {
     expect(markup).toContain('aria-describedby="arena-reason-long"');
     expect(markup).toContain('id="arena-reason-long"');
     expect(markup).toContain("요청을 처리하고 있습니다.");
-    expect(markup).toContain("<em>요청을 처리하고 있습니다.</em>");
+    expect(markup).not.toContain("<em>요청을 처리하고 있습니다.</em>");
+    expect(markup).toContain('id="arena-reason-long" class="v2-visually-hidden">요청을 처리하고 있습니다.');
     expect(markup).toContain('aria-busy="true"');
   });
 
@@ -293,7 +369,10 @@ describe("Scalp Arena V2 presentation boundaries", () => {
     expect(markup).toContain("모의 실행");
     expect(markup).toContain("먼저 확인");
     expect(markup).toContain('<details class="v2-gate-disclosure"');
-    expect(markup).toContain("세부 조건 8개 보기");
+    expect(markup).toContain("조건 충족 3 · 미충족 0 · 미확인 5 · 세부 보기");
+    expect(markup).toContain('data-side="long"');
+    expect(markup).toContain('aria-label="롱 · 시세 확인 필요 · 진입 차단"');
+    expect(markup).toContain('data-execution="blocked"');
     expect(markup.match(/class="v2-gate-list"/g)).toHaveLength(1);
     expect(markup).toContain("검증된 승률이나 수익 추천이 아닙니다");
   });

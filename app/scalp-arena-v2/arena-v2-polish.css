@@ -1277,7 +1277,8 @@
 .arena-v2-root .arena-ambient-tint {
   position: absolute; inset: 0; overflow: hidden;
   opacity: 0; transition: opacity 500ms ease-out;
-  background: color-mix(in srgb, var(--ambient-ink) 5%, transparent);
+  background: color-mix(in srgb, var(--ambient-ink) 8%, transparent);
+  --ambient-strength: 18%;
 }
 .arena-v2-root .arena-ambient-tint[data-direction="long"] { --ambient-ink: #25d69a; --ambient-origin: 28% 82%; --ambient-other: 85% 18%; }
 .arena-v2-root .arena-ambient-tint[data-direction="short"] { --ambient-ink: #f35478; --ambient-origin: 72% 18%; --ambient-other: 15% 82%; }
@@ -1285,24 +1286,51 @@
 .arena-v2-root .arena-position-ambient[data-side="short"] > [data-direction="short"] { opacity: 1; }
 .arena-v2-root .arena-position-ambient:not([data-level="minimal"]) .arena-ambient-tint::before {
   content: ""; position: absolute; inset: -12%;
-  background: radial-gradient(ellipse at var(--ambient-origin), color-mix(in srgb, var(--ambient-ink) var(--ambient-strength, 13%), transparent), transparent 59%);
-  animation: arena-holding-drift 7s ease-in-out infinite;
+  background: radial-gradient(ellipse at var(--ambient-origin), color-mix(in srgb, var(--ambient-ink) var(--ambient-strength), transparent), transparent 58%);
+  animation: arena-holding-drift 6.2s ease-in-out infinite;
   animation-play-state: paused;
 }
-.arena-v2-root .arena-position-ambient[data-level="rich"] .arena-ambient-tint { --ambient-strength: 20%; }
-.arena-v2-root .arena-position-ambient[data-level="rich"] .arena-ambient-tint::before {
-  background: radial-gradient(ellipse at var(--ambient-origin), color-mix(in srgb, var(--ambient-ink) var(--ambient-strength), transparent), transparent 59%),
-    radial-gradient(ellipse at var(--ambient-other), color-mix(in srgb, var(--ambient-ink) 12%, transparent), transparent 56%);
+.arena-v2-root .arena-position-ambient:not([data-level="minimal"]) .arena-ambient-tint::after {
+  content: ""; position: absolute; inset: -14%;
+  background: radial-gradient(ellipse at var(--ambient-other), color-mix(in srgb, var(--ambient-ink) 17%, transparent), transparent 54%);
+  animation: arena-holding-second-drift 4.8s ease-in-out infinite;
+  animation-play-state: paused;
 }
 .arena-v2-root .arena-position-ambient[data-side="long"] > [data-direction="long"]::before,
 .arena-v2-root .arena-position-ambient[data-side="short"] > [data-direction="short"]::before { animation-play-state: running; }
+.arena-v2-root .arena-position-ambient[data-side="long"] > [data-direction="long"]::after,
+.arena-v2-root .arena-position-ambient[data-side="short"] > [data-direction="short"]::after { animation-play-state: running; }
+.arena-v2-root .arena-position-ambient[data-level="rich"] .arena-ambient-tint { --ambient-strength: 27%; background: color-mix(in srgb, var(--ambient-ink) 12%, transparent); }
+.arena-v2-root .arena-ambient-flow {
+  position: absolute; inset: -28% -48%; display: block; opacity: 0; pointer-events: none;
+  background: linear-gradient(112deg, transparent 34%, color-mix(in srgb, var(--ambient-ink, #25d69a) 9%, transparent) 46%, color-mix(in srgb, var(--ambient-ink, #25d69a) 20%, transparent) 50%, color-mix(in srgb, var(--ambient-ink, #25d69a) 8%, transparent) 54%, transparent 67%);
+  transform: translate3d(-12%, 4%, 0) rotate(-8deg);
+  animation: arena-holding-wave 5.6s ease-in-out infinite paused;
+}
+.arena-v2-root .arena-ambient-flow[data-direction="long"] { --ambient-ink: #25d69a; }
+.arena-v2-root .arena-ambient-flow[data-direction="short"] { --ambient-ink: #f35478; background: linear-gradient(112deg, transparent 34%, color-mix(in srgb, var(--ambient-ink) 8%, transparent) 46%, color-mix(in srgb, var(--ambient-ink) 19%, transparent) 50%, color-mix(in srgb, var(--ambient-ink) 8%, transparent) 54%, transparent 67%); }
+.arena-v2-root .arena-position-ambient[data-side="long"] > .arena-ambient-flow[data-direction="long"],
+.arena-v2-root .arena-position-ambient[data-side="short"] > .arena-ambient-flow[data-direction="short"] { opacity: .42; animation-play-state: running; }
+.arena-v2-root .arena-position-ambient[data-level="rich"][data-side="long"] > .arena-ambient-flow[data-direction="long"],
+.arena-v2-root .arena-position-ambient[data-level="rich"][data-side="short"] > .arena-ambient-flow[data-direction="short"] { opacity: .76; }
 @keyframes arena-holding-drift {
-  0%, 100% { transform: translate(-3%, 2%); opacity: .56; }
-  50% { transform: translate(4%, -3%); opacity: .94; }
+  0%, 100% { transform: translate3d(-5%, 3%, 0); opacity: .72; }
+  50% { transform: translate3d(6%, -5%, 0); opacity: 1; }
+}
+@keyframes arena-holding-second-drift {
+  0%, 100% { transform: translate3d(4%, -3%, 0); opacity: .48; }
+  50% { transform: translate3d(-6%, 5%, 0); opacity: .9; }
+}
+@keyframes arena-holding-wave {
+  0%, 100% { transform: translate3d(-12%, 4%, 0) rotate(-8deg); }
+  50% { transform: translate3d(12%, -3%, 0) rotate(-8deg); }
 }
 @media (prefers-reduced-motion: reduce) {
   .arena-v2-root .arena-position-ambient .arena-ambient-tint { transition: none; }
-  .arena-v2-root .arena-position-ambient .arena-ambient-tint::before { content: none; animation: none; }
+  .arena-v2-root .arena-position-ambient .arena-ambient-tint::before,
+  .arena-v2-root .arena-position-ambient .arena-ambient-tint::after { content: none; animation: none; }
+  .arena-v2-root .arena-position-ambient .arena-ambient-flow { animation: none; opacity: 0; }
+  .arena-v2-root .arena-position-ambient[data-level="minimal"] .arena-ambient-tint { opacity: 1; }
 }
 
 .arena-v2-root .arena-execution-burst:not([hidden]) {
@@ -1329,8 +1357,16 @@
 .arena-v2-root .arena-burst-region { position: absolute; inset-inline: 0; top: var(--burst-region-top, 0); height: var(--burst-region-height, 0); background: color-mix(in srgb, var(--burst-color) 13%, transparent); }
 .arena-v2-root .arena-burst-level:not([hidden]) { position: absolute; inset-inline: 0; border-top: 1px dashed color-mix(in srgb, var(--burst-color) 55%, transparent); }
 .arena-v2-root .arena-execution-burst:not([data-exit="true"]) .arena-burst-level { display: none; }
-.arena-v2-root .arena-trade-marker { width: var(--arena-marker-size, 12px); height: var(--arena-marker-size, 12px); border-radius: 3px; }
-.arena-v2-root .arena-trade-marker svg { width: 100%; height: 100%; }
+.arena-v2-root .arena-trade-marker-anchor { display: contents; }
+.arena-v2-root .arena-trade-marker-leader { position: absolute; z-index: 2; width: 1px; min-height: 0; padding: 0; border: 0; translate: -50% 0; background: currentColor; opacity: .72; pointer-events: none; }
+.arena-v2-root .arena-trade-marker-anchor[data-marker-kind="entry-long"] .arena-trade-marker-leader,
+.arena-v2-root .arena-trade-marker-anchor[data-marker-kind="exit-take-profit"] .arena-trade-marker-leader { color: #68e1bf; }
+.arena-v2-root .arena-trade-marker-anchor[data-marker-kind="entry-short"] .arena-trade-marker-leader,
+.arena-v2-root .arena-trade-marker-anchor[data-marker-kind="exit-stop-loss"] .arena-trade-marker-leader { color: #f18da3; }
+.arena-v2-root .arena-trade-marker-anchor[data-marker-kind^="exit-"]:not([data-marker-kind="exit-take-profit"]):not([data-marker-kind="exit-stop-loss"]) .arena-trade-marker-leader { color: #e9c37e; }
+.arena-v2-root .arena-trade-marker { box-sizing: border-box; display: grid; place-items: center; width: var(--arena-marker-size, 12px); height: var(--arena-marker-size, 12px); min-width: var(--arena-marker-size, 12px); min-height: var(--arena-marker-size, 12px); max-width: 16px; max-height: 16px; flex: 0 0 var(--arena-marker-size, 12px); padding: 0; border-radius: 3px; }
+.arena-v2-root .arena-trade-marker::after { content: none !important; }
+.arena-v2-root .arena-trade-marker svg { display: block; width: 100%; height: 100%; min-width: 0; min-height: 0; }
 .arena-v2-root .v2-action:is(:hover,:active,[data-pending="true"]) { transform: none; }
 .arena-v2-root.has-motion .v2-action:active:not(:disabled) { transform: none; }
 .arena-v2-root.has-motion .v2-action :is(.v2-action-mark,.v2-action-copy) { transition: transform 80ms ease-out; }

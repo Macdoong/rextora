@@ -89,14 +89,17 @@ function useTouchChartSpace(active: boolean) {
       const plotRect = plot.getBoundingClientRect();
       const canvas = plot.closest<HTMLElement>(".v2-chart-canvas");
       const chartTail = canvas ? Math.max(0, canvas.getBoundingClientRect().bottom - plotRect.bottom) : 0;
-      const height = Math.floor(dock.getBoundingClientRect().top - plotRect.top - window.scrollY - chartTail - 5);
+      const chartPanel = plot.closest<HTMLElement>(".v2-chart-panel");
+      const workspace = plot.closest<HTMLElement>(".arena-v2-workspace");
+      const compactRows = chartPanel && workspace ? Math.max(0, workspace.getBoundingClientRect().bottom - chartPanel.getBoundingClientRect().bottom) : 0;
+      const height = Math.floor(dock.getBoundingClientRect().top - plotRect.top - window.scrollY - chartTail - compactRows - 5);
       arena.style.setProperty("--arena-available-plot", `${Math.max(0, height)}px`);
     };
     const queue = () => { if (!frame) frame = requestAnimationFrame(size); };
     const observer = new ResizeObserver(queue);
     observer.observe(dock, { box: "border-box" });
     // Safe-area insets change padding and dock position without changing its content box.
-    arena.querySelectorAll(".arena-v2-header,.arena-v2-account,.arena-v2-watchlist,.v2-chart-header,.arena-v2-mobile-nav")
+    arena.querySelectorAll(".arena-v2-header,.arena-v2-account,.arena-v2-watchlist,.v2-chart-header,.v2-instrument-panel,.v2-mobile-position-summary,.v2-order-panel,.arena-v2-mobile-nav")
       .forEach((node) => observer.observe(node, { box: "border-box" }));
     window.addEventListener("resize", queue);
     window.visualViewport?.addEventListener("resize", queue);

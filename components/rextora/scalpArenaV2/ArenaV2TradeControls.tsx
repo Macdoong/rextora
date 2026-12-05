@@ -35,11 +35,11 @@ export function ArenaV2TradeControls({ view, busy, pendingAction = null, onAct }
 }
 
 function ActionButton({ name, label, icon, reason, manual, pending, onClick }: { name: "long" | "short" | "close"; label: string; icon: string; reason: string | null; manual: boolean; pending: boolean; onClick: () => void }) {
-  const hint = reason ?? (name === "close" ? "포지션 종료" : manual ? "수동 방향 선택" : name === "long" ? "상승 방향 조건" : "하락 방향 조건");
+  const actionHint = name === "close" ? "포지션 종료" : manual ? "수동 방향 선택" : name === "long" ? "롱 조건" : "숏 조건";
   return <button type="button" className={`v2-action v2-action-${name}`} data-action={name} data-pending={pending ? "true" : undefined} aria-busy={pending || undefined}
     disabled={Boolean(reason)} title={reason ?? undefined} aria-label={pending ? `${label} 요청 처리 중` : label} aria-describedby={reason ? `arena-reason-${name}` : undefined} onClick={onClick}>
     <span className="v2-action-mark" aria-hidden="true">{icon}</span>
-    <span className="v2-action-copy"><strong>{label}</strong><em>{pending ? <span className="v2-action-pending-label" aria-live="polite">체결 확인 중…</span> : hint}</em></span>
+    <span className="v2-action-copy"><strong>{label}</strong>{pending ? <em><span className="v2-action-pending-label" aria-live="polite">체결 확인 중…</span></em> : null}{!pending ? <span className="v2-visually-hidden">{actionHint}</span> : null}</span>
     {reason ? <span id={`arena-reason-${name}`} className="v2-visually-hidden">{reason}</span> : null}
   </button>;
 }

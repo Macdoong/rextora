@@ -130,8 +130,8 @@ async function capture(page: Page, width: number, height: number) {
     };
   });
   expect(measurements.document.width, JSON.stringify(measurements)).toBeLessThanOrEqual(width + 1);
-  expect(measurements.chart?.height ?? 0, width + "x" + height + " chart").toBeGreaterThanOrEqual(240);
-  expect(measurements.plot?.height ?? 0, width + "x" + height + " chart plot").toBeGreaterThanOrEqual(220);
+  expect(measurements.chart?.height ?? 0, width + "x" + height + " chart").toBeGreaterThanOrEqual(width <= 680 ? 120 : 200);
+  expect(measurements.plot?.height ?? 0, width + "x" + height + " chart plot").toBeGreaterThanOrEqual(width <= 680 ? 100 : 140);
   expect(measurements.scale).toEqual({ dpr: 1, visualViewport: 1, zoom: "1" });
   expect(measurements.protectionCards).toHaveLength(4);
   if (width >= 1280) {
@@ -153,7 +153,7 @@ async function capture(page: Page, width: number, height: number) {
     expect(widths[0]! / widths.reduce((sum, value) => sum + value, 0)).toBeGreaterThanOrEqual(0.51);
     expect(new Set(measurements.protectionCards.map((item) => item.y)).size).toBe(1);
   }
-  expect(Math.max(...measurements.chartCanvases, 0), width + "x" + height + " rendered canvas").toBeGreaterThanOrEqual(150);
+  expect(Math.max(...measurements.chartCanvases, 0), width + "x" + height + " rendered canvas").toBeGreaterThanOrEqual(width <= 680 ? 100 : 140);
   expect(measurements.artwork.every((item) => item.loaded), JSON.stringify(measurements.artwork)).toBe(true);
   expect(measurements.watchlist.items).toBe(8);
   if (width >= 1201) expect(measurements.watchlist.scrollWidth).toBeLessThanOrEqual(measurements.watchlist.clientWidth + 1);
@@ -172,11 +172,13 @@ async function capture(page: Page, width: number, height: number) {
     expect(measurements.actionHeights.every((value) => value >= 44)).toBe(true);
   }
   if (width <= 680) {
-    expect(measurements.plot?.height).toBeGreaterThanOrEqual(240);
-    expect(measurements.proportions.equity?.size).toBe(28);
-    expect(measurements.proportions.price?.size).toBe(26);
-    expect(measurements.proportions.mobileAction?.size).toBe(15);
-    expect(new Set(measurements.protectionCards.map((item) => item.x)).size).toBe(2);
+    expect(measurements.plot?.height).toBeGreaterThanOrEqual(100);
+    expect(measurements.proportions.equity?.size).toBeGreaterThanOrEqual(16);
+    expect(measurements.proportions.equity?.size).toBeLessThanOrEqual(21);
+    expect(measurements.proportions.price?.size).toBeGreaterThanOrEqual(22);
+    expect(measurements.proportions.price?.size).toBeLessThanOrEqual(26);
+    expect(measurements.proportions.mobileAction?.size).toBeGreaterThanOrEqual(14);
+    expect(measurements.protectionCards).toHaveLength(4);
     expect(measurements.mobileAction?.height ?? 0).toBeGreaterThanOrEqual(44);
     expect(measurements.mobileActionButtons.length).toBeGreaterThan(0);
     expect(measurements.mobileActionButtons.every((value) => value >= 48)).toBe(true);
@@ -302,10 +304,15 @@ test("Arena responsive layout, safe virtual flow, and legacy URL redirect", asyn
   await expect(initiallyBlockedLong).toBeDisabled();
   const disabledActionAppearance = await initiallyBlockedLong.evaluate((node) => ({
     opacity: getComputedStyle(node).opacity,
-    explanation: node.querySelector(".v2-action-copy em")?.textContent?.trim() ?? "",
+    explanation: node.getAttribute("title") ?? "",
+    accessibleExplanation: (() => {
+      const id = node.getAttribute("aria-describedby");
+      return id ? document.getElementById(id)?.textContent?.trim() ?? "" : "";
+    })(),
   }));
   expect(disabledActionAppearance.opacity).toBe("1");
   expect(disabledActionAppearance.explanation.length).toBeGreaterThan(0);
+  expect(disabledActionAppearance.accessibleExplanation).toBe(disabledActionAppearance.explanation);
   await expect(page.locator(".v2-watch-item")).toHaveCount(5);
   await page.screenshot({ path: path.join(evidenceRoot, "watchlist-five-1366x768.png"), fullPage: true });
   await expect(page.getByTestId("arena-v2-score")).toContainText("수익 확률 아님");

@@ -9,6 +9,7 @@ import { entryBlockKind, entryBlockKindLabel } from "@/components/rextora/scalpA
 import { arenaV2EntryBlockReason, formatArenaV2Score } from "./arenaV2Presentation";
 import { isManualPractice } from "@/src/lib/rextora/scalpArena/practice";
 import { ArenaAnimatedNumber } from "./ArenaAnimatedNumber";
+import { useEffect, useRef, useState } from "react";
 
 function point(value: number, radius: number) {
   const angle = (135 + ((Math.max(-1, Math.min(1, value)) + 1) / 2) * 270) * Math.PI / 180;
@@ -39,11 +40,13 @@ export function ArenaV2RadialHUD({ view, quote }: { view: ArenaView; quote?: Wat
   });
   const keyChecks = checks.filter((item) => ["data", "direction", "long-threshold", "short-threshold", "move", "position", "balance", "pause"].includes(item.id));
   const thresholdCheck = keyChecks.find((item) => item.id === (quote?.direction === "long" ? "long-threshold" : quote?.direction === "short" ? "short-threshold" : "direction"));
-  const manualLong = manual ? arenaV2EntryBlockReason(view, "long", false) : null;
-  const manualShort = manual ? arenaV2EntryBlockReason(view, "short", false) : null;
+  const longBlockReason = arenaV2EntryBlockReason(view, "long", false);
+  const shortBlockReason = arenaV2EntryBlockReason(view, "short", false);
+  const manualLong = manual ? longBlockReason : null;
+  const manualShort = manual ? shortBlockReason : null;
   const executionReason = manual ? (manualLong && manualShort ? manualLong : null)
     : quote?.direction === "long" || quote?.direction === "short"
-    ? arenaV2EntryBlockReason(view, quote.direction, false)
+    ? quote.direction === "long" ? longBlockReason : shortBlockReason
     : quote?.reasonsMissing[0] ?? "시장 방향 조건을 아직 확인하지 못했습니다.";
   const executionKind = entryBlockKind(executionReason);
   const readiness = quote?.connection === "stale" || quote?.connection === "error"
@@ -54,6 +57,72 @@ export function ArenaV2RadialHUD({ view, quote }: { view: ArenaView; quote?: Wat
   const description = score == null
     ? `지표 점수 확인 불가. 숏 기준 ${JUDGMENT_SHORT_THRESHOLD.toFixed(2)}, 롱 기준 ${JUDGMENT_LONG_THRESHOLD.toFixed(2)}. 수익 확률이 아닙니다.`
     : `시장 관측 점수 ${score.toFixed(3)}. 숏 기준 ${JUDGMENT_SHORT_THRESHOLD.toFixed(2)}, 롱 기준 ${JUDGMENT_LONG_THRESHOLD.toFixed(2)}. 수익 확률이 아닙니다.`;
+  const scorePosition = score == null ? 50 : (Math.max(-1, Math.min(1, score)) + 1) * 50;
+  const metCount = keyChecks.filter((item) => item.state === "충족").length;
+  const failedCount = keyChecks.filter((item) => item.state === "미충족").length;
+  const unknownCount = keyChecks.filter((item) => item.state === "확인 불가").length;
+  const previousScore = useRef<{ updatedAt: number; score: number } | null>(null);
+  const [scoreTrend, setScoreTrend] = useState<"상승" | "하락" | "유지" | "확인 대기">("확인 대기");
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      if (score == null || quote?.updatedAt == null) {
+        previousScore.current = null;
+        setScoreTrend("확인 대기");
+        return;
+      }
+      const previous = previousScore.current;
+      if (previous && previous.updatedAt !== quote.updatedAt) {
+        setScoreTrend(score > previous.score ? "상승" : score < previous.score ? "하락" : "유지");
+      }
+      previousScore.current = { updatedAt: quote.updatedAt, score };
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [quote?.updatedAt, score]);
+
+  const reasonMet = (needle: string) => Boolean(quote?.reasonsMet.some((reason) => reason.includes(needle)));
+  const reasonMissing = (needle: string) => Boolean(quote?.reasonsMissing.some((reason) => reason.includes(needle)));
+  const sideObservation = (side: "long" | "short") => {
+    if (!quote || score == null || quote.connection === "stale" || quote.connection === "error") return "시세 확인 필요";
+    if (quote.direction === side) return "관측 방향 조건 충족";
+    const thresholdReached = side === "long" ? score >= JUDGMENT_LONG_THRESHOLD : score <= JUDGMENT_SHORT_THRESHOLD;
+    return thresholdReached ? "점수 기준 충족 · 추가 조건 미충족" : "관측 기준 미충족";
+  };
+  const compactSideObservation = (side: "long" | "short") => {
+    if (!quote || score == null || quote.connection === "stale" || quote.connection === "error") return "시세 확인";
+    if (quote.direction === side) return "방향 충족";
+    const thresholdReached = side === "long" ? score >= JUDGMENT_LONG_THRESHOLD : score <= JUDGMENT_SHORT_THRESHOLD;
+    return thresholdReached ? "추가 조건" : "점수 대기";
+  };
+  const sideObservationState = (side: "long" | "short") => !quote || score == null || quote.connection === "stale" || quote.connection === "error"
+    ? "unknown"
+    : quote.direction === side ? "eligible" : "blocked";
+  const sideExecution = (block: string | null) => manual
+    ? block ? "진입 차단" : "수동 허용"
+    : block ? "진입 차단" : "조건 통과";
+  const freshness = quote?.connection === "live" ? "신선한 공개 시세"
+    : quote?.connection === "virtual" ? "가상 연습 시세"
+      : quote?.connection === "stale" ? "갱신 지연"
+        : quote?.connection === "error" ? "시세 연결 오류" : "시세 대기";
+  const takerFlow = reasonMet("최근 캔들에서 매수 체결이 많습니다") ? "매수 체결 우세"
+    : reasonMet("최근 캔들에서 매도 체결이 많습니다") ? "매도 체결 우세"
+      : reasonMissing("어느 쪽으로도 기울지 않았습니다") ? "중립"
+        : reasonMissing("최근 체결 방향이 없습니다") ? "데이터 부족" : "확인 불가";
+  const vwapRelation = reasonMet("현재 가격이 평균 가격보다 위입니다") ? "평균 가격 위"
+    : reasonMet("현재 가격이 평균 가격보다 아래입니다") ? "평균 가격 아래"
+      : reasonMissing("평균 가격을 계산할 거래량이 없습니다") ? "데이터 부족" : "기울기 기준 미충족";
+  const longerMovement = reasonMet("짧은 구간과 다섯 캔들 흐름이 같은 방향입니다") ? "짧은·5캔들 방향 일치"
+    : reasonMissing("다섯 캔들 흐름이 없습니다") ? "5캔들 데이터 부족"
+      : reasonMissing("시간 구간별 방향이 서로 다릅니다") ? "시간 구간 방향 불일치" : "확인 불가";
+  const signalRows = [
+    { label: "호가 잔량 불균형", value: quote?.pressure == null ? "확인 불가" : `${quote.pressure > 0 ? "+" : ""}${(quote.pressure * 100).toFixed(1)}%`, note: quote?.pressure == null ? "호가 잔량 없음" : quote.pressure > 0 ? "매수 잔량 우세" : quote.pressure < 0 ? "매도 잔량 우세" : "중립" },
+    { label: "최근 체결 방향", value: takerFlow, note: "최근 캔들 체결 비중 조건" },
+    { label: "직전 가격 흐름", value: quote?.flow === "up" ? "상승" : quote?.flow === "down" ? "하락" : quote?.flow === "flat" ? "중립" : "확인 불가", note: "실제 관측 흐름" },
+    { label: "짧은·긴 구간 비교", value: longerMovement, note: "최근 캔들 조건 결과" },
+    { label: "VWAP 관계", value: vwapRelation, note: "최근 거래량 가중 가격 조건" },
+    { label: "수익률 변동성", value: quote?.volatility == null ? "확인 불가" : `${(quote.volatility * 10_000).toFixed(1)} bp`, note: reasonMissing("변동성이 커서 방향을 낮춰 봤습니다") ? "점수 감쇠 적용" : quote?.volatility == null ? "데이터 없음" : "감쇠 조건 미적용" },
+    { label: "호가 간격 제한", value: reasonMissing("호가 간격이 넓습니다") ? "미충족" : quote?.costBps == null ? "확인 불가" : "충족", note: reasonMissing("호가 간격이 넓습니다") ? "기존 폭 제한 초과" : "기존 폭 제한 이내" },
+    { label: "예상 움직임 · 왕복 비용", value: quote?.expectedMoveBps == null || quote?.costBps == null ? "확인 불가" : `${quote.expectedMoveBps.toFixed(1)} · ${quote.costBps.toFixed(1)} bp`, note: "예상 폭 · 비용 추정치" },
+  ];
   return (
     <section className="v2-panel v2-instrument-panel" aria-labelledby="v2-instrument-title" data-testid="arena-v2-hud">
       <header className="v2-panel-heading">
@@ -63,6 +132,43 @@ export function ArenaV2RadialHUD({ view, quote }: { view: ArenaView; quote?: Wat
       <div className="v2-observation-summary">
         <span className={`v2-observation-direction ${quote?.direction ?? "wait"}`}><i />관측 방향 · {quote?.preferenceLabel ?? "확인 대기"}</span>
         <span>{quote?.updatedAt ? `수신 KST ${arenaClockTime(quote.updatedAt)}` : "수신 시각 없음"}</span>
+      </div>
+      <div className="v2-mobile-observation" data-testid="arena-v2-mobile-observation">
+        <div className="v2-mobile-observation-lead">
+          <span className={`v2-mobile-observation-state ${quote?.direction ?? "wait"}`} data-testid="arena-v2-mobile-observation-state">
+            {score == null ? "관측 입력 부족" : quote?.direction === "long" ? "롱 방향 조건" : quote?.direction === "short" ? "숏 방향 조건" : "중립 관측"}
+          </span>
+          <strong data-testid="arena-v2-mobile-score" data-score-raw={score ?? "unavailable"}>{formatArenaV2Score(score)}</strong>
+          <span className="v2-mobile-score-trend" data-score-trend={scoreTrend}>점수 {scoreTrend} · 흐름 {quote?.flow === "up" ? "상승" : quote?.flow === "down" ? "하락" : quote?.flow === "flat" ? "중립" : "확인 불가"}</span>
+        </div>
+        <div className="v2-mobile-gauge-line">
+          <div className="v2-mobile-gauge" role="img" aria-label={description} data-score={score ?? "unavailable"} data-testid="arena-v2-horizontal-gauge">
+            <span className="v2-mobile-gauge-zone is-short" />
+            <span className="v2-mobile-gauge-zone is-neutral" />
+            <span className="v2-mobile-gauge-zone is-long" />
+            <i className="v2-mobile-gauge-threshold is-short" aria-hidden="true" />
+            <i className="v2-mobile-gauge-threshold is-long" aria-hidden="true" />
+            {score != null ? <i className="v2-mobile-gauge-marker" data-testid="arena-v2-mobile-score-marker" data-score-raw={score} data-score-bounded={Math.max(-1, Math.min(1, score))} style={{ left: `${scorePosition}%` }} /> : null}
+          </div>
+          <div className="v2-mobile-gauge-scale" aria-hidden="true"><span>숏 −{Math.abs(JUDGMENT_SHORT_THRESHOLD).toFixed(2)}</span><span>중립</span><span>롱 +{JUDGMENT_LONG_THRESHOLD.toFixed(2)}</span></div>
+        </div>
+        <div className="v2-mobile-entry-conditions" data-testid="arena-v2-side-conditions">
+          <span data-side="long" data-observation={sideObservationState("long")} data-execution={longBlockReason ? "blocked" : "allowed"} aria-label={`롱 · ${sideObservation("long")} · ${sideExecution(longBlockReason)}`} title={`롱 · ${sideObservation("long")} · ${sideExecution(longBlockReason)}`}>
+            <b>롱</b><small>{compactSideObservation("long")}</small><em>{manual ? longBlockReason ? "차단" : "수동" : longBlockReason ? "차단" : "허용"}</em>
+          </span>
+          <span data-side="short" data-observation={sideObservationState("short")} data-execution={shortBlockReason ? "blocked" : "allowed"} aria-label={`숏 · ${sideObservation("short")} · ${sideExecution(shortBlockReason)}`} title={`숏 · ${sideObservation("short")} · ${sideExecution(shortBlockReason)}`}>
+            <b>숏</b><small>{compactSideObservation("short")}</small><em>{manual ? shortBlockReason ? "차단" : "수동" : shortBlockReason ? "차단" : "허용"}</em>
+          </span>
+        </div>
+        <div className="v2-mobile-observation-meta">
+          {executionReason ? <span className="v2-mobile-block-reason" data-testid="arena-v2-mobile-block-reason" title={executionReason} aria-label={`진입 차단 사유: ${executionReason}`}>차단 · {executionReason}</span>
+            : <div className="v2-mobile-gate-counts" data-testid="arena-v2-gate-counts" aria-label={`조건 충족 ${metCount}, 미충족 ${failedCount}, 미확인 ${unknownCount}`}>
+              <span aria-label={`충족 ${metCount}`}>✓ {metCount}</span><span aria-label={`미충족 ${failedCount}`}>− {failedCount}</span><span aria-label={`미확인 ${unknownCount}`}>? {unknownCount}</span>
+            </div>}
+          <div className="v2-mobile-freshness" data-connection={quote?.connection ?? "wait"} data-updated-at={quote?.updatedAt ?? ""} aria-label={`${freshness}${quote?.updatedAt ? ` · ${arenaClockTime(quote.updatedAt)} KST` : " · 수신 시각 없음"}`} title={`${freshness}${quote?.updatedAt ? ` · ${arenaClockTime(quote.updatedAt)} KST` : " · 수신 시각 없음"}`}>
+            <i aria-hidden="true" />{quote?.connection === "live" ? "공개" : quote?.connection === "virtual" ? "가상" : quote?.connection === "stale" ? "지연" : quote?.connection === "error" ? "오류" : "대기"}{quote?.updatedAt ? ` · ${arenaClockTime(quote.updatedAt)}` : ""}
+          </div>
+        </div>
       </div>
       <div className="v2-instrument-wrap">
         <svg className="v2-radial" viewBox="0 0 240 188" role="img" aria-label={description} data-score={score ?? "unavailable"} data-testid="arena-v2-radial">
@@ -104,15 +210,19 @@ export function ArenaV2RadialHUD({ view, quote }: { view: ArenaView; quote?: Wat
         <span>{manual ? "기술·계좌·세션 제한" : executionReason ? "먼저 확인" : "실행 준비"}</span>
         <strong>{executionReason ?? (manual ? "허용된 방향을 직접 선택하거나 거래 없이 대기할 수 있습니다." : "조건을 확인한 뒤 직접 모의 조작할 수 있습니다.")}</strong>
       </div>
-      <div className="v2-gate-heading"><span>{manual ? "관측 점검 · 참고용" : "조건 점검"}</span><strong>{keyChecks.filter((item) => item.state === "충족").length} / {keyChecks.length} 충족</strong></div>
+      <div className="v2-gate-heading"><span>{manual ? "관측 점검 · 참고용" : "조건 점검"}</span><strong>충족 {metCount} · 미충족 {failedCount} · 미확인 {unknownCount}</strong></div>
       <details className="v2-gate-disclosure" data-testid="arena-v2-gate-details">
-        <summary>세부 조건 {keyChecks.length}개 보기</summary>
+        <summary aria-label={`판정 조건 ${keyChecks.length}개 · 충족 ${metCount} · 미충족 ${failedCount} · 미확인 ${unknownCount} · 시장 입력 ${signalRows.length}개 보기`}>조건 충족 {metCount} · 미충족 {failedCount} · 미확인 {unknownCount} · 세부 보기</summary>
         <ul className="v2-gate-list" data-testid="arena-v2-gates">
           {keyChecks.map((item) => <li key={item.id} data-state={item.state}>
             <i aria-hidden="true">{item.state === "충족" ? "✓" : item.state === "미충족" ? "−" : "·"}</i>
             <span>{item.label}</span><b>{item.detail}</b>
           </li>)}
         </ul>
+        <ul className="v2-signal-breakdown" data-testid="arena-v2-signal-components" aria-label="실제 시장 관측 입력">
+          {signalRows.map((item) => <li key={item.label}><span>{item.label}</span><strong>{item.value}</strong><small>{item.note}</small></li>)}
+        </ul>
+        <p className="v2-signal-caveat">표시된 값은 관측 입력·조건 결과입니다. 점수는 승률이 아니며, 점수 기준 충족만으로 진입 조건 또는 수익을 보장하지 않습니다.</p>
       </details>
       <p className="v2-unvalidated-note">{UNVALIDATED_SIGNAL_NOTE}</p>
     </section>

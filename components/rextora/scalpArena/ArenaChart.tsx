@@ -484,6 +484,8 @@ export function ArenaChart({
               data-level={ambient.level} data-side={band?.side ?? "flat"}>
               <i className="arena-ambient-tint" data-direction="long" />
               <i className="arena-ambient-tint" data-direction="short" />
+              <i className="arena-ambient-flow" data-direction="long" />
+              <i className="arena-ambient-flow" data-direction="short" />
             </div>
           ) : null}
           <div className="arena-execution-burst" hidden ref={burst}><i className="arena-burst-sweep" /><i className="arena-burst-region" /><i className="arena-burst-level" /><i className="arena-burst-level" /><i className="arena-burst-level" /></div>
@@ -501,15 +503,19 @@ export function ArenaChart({
         </div>
         <div className="arena-chart-trade-markers" ref={markerLayer} role="group" aria-label="실제 체결 가격 거래 마커">
           {placedMarkers.map((marker) => {
-            const displayPrice = candleRef.current?.priceFormatter().format(marker.price) ?? String(marker.price);
+            const displayPrice = marker.price.toLocaleString("en-US", { maximumFractionDigits: 12, useGrouping: false });
             const realized = marker.realizedNetPnl == null ? "" : ` · 실현 순손익 ${marker.realizedNetPnl > 0 ? "+" : ""}${marker.realizedNetPnl.toLocaleString("ko-KR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USDT`;
             const title = `${marker.label} · ${displayPrice} · ${arenaClockTime(marker.time)} KST${realized}`;
             const icon = { "entry-long": "M2 7l4-4 4 4M6 3v7", "entry-short": "M2 5l4 4 4-4M6 2v7", "exit-manual": "M3 3l6 6m0-6L3 9", "exit-take-profit": "m2 6 3 3 5-6", "exit-stop-loss": "M6 2v5m0 2v1", "exit-breakeven": "M3 4h6M3 8h6", "exit-trailing": "m2 8 3-4 2 3 3-4", "exit-time": "M6 2v4l3 2M6 1a5 5 0 1 0 0 10A5 5 0 0 0 6 1Z" }[marker.kind];
-            return <button key={marker.key} type="button" className={`arena-trade-marker is-${marker.kind}${marker.offsetY < 0 ? " is-offset-up" : marker.offsetY > 0 ? " is-offset-down" : ""}`} title={title} aria-label={title}
-              style={{ left: `${marker.x}px`, top: `${marker.y + marker.offsetY}px`, "--arena-marker-leader-height": `${Math.abs(marker.offsetY)}px` } as CSSProperties}
+            return <span key={marker.key} className="arena-trade-marker-anchor" data-marker-kind={marker.kind}>
+              {marker.offsetY !== 0 ? <i aria-hidden="true" className={`arena-trade-marker-leader${marker.offsetY < 0 ? " is-up" : " is-down"}`}
+                style={{ left: `${marker.x}px`, top: `${Math.min(marker.y, marker.y + marker.offsetY)}px`, height: `${Math.abs(marker.offsetY)}px` }} /> : null}
+              <button type="button" className={`arena-trade-marker is-${marker.kind}`} title={title} aria-label={title}
+                style={{ left: `${marker.x}px`, top: `${marker.y + marker.offsetY}px` }}
               onPointerDown={(pointer) => pointer.stopPropagation()}>
               <svg aria-hidden="true" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d={icon} /></svg>
-            </button>;
+              </button>
+            </span>;
           })}
         </div>
       </div>

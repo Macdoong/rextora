@@ -296,6 +296,8 @@ export function ArenaV2TradeView({
 
         <ArenaV2RadialHUD view={view} quote={quote} />
 
+        <MobilePositionSummary position={position} protectionNote={session.protectionNote} />
+
         <aside className="v2-panel v2-order-panel" aria-labelledby="v2-order-title">
           <header className="v2-panel-heading v2-order-heading">
             <div><span className="v2-eyebrow">모의 조작</span><h2 id="v2-order-title">매매 설정 및 실행</h2></div>
@@ -380,6 +382,43 @@ function ProtectionPriceStrip({ position, outOfRangeLevels }: { position: NonNul
       {position.trailArmed ? <span data-testid="arena-protection-chip-trailing">추적 보호 활성</span> : null}
     </div>
   </section>;
+}
+
+function MobilePositionSummary({ position, protectionNote }: {
+  position: ArenaView["openPositions"][number] | null;
+  protectionNote: string | null;
+}) {
+  const quantity = position?.quantity != null && Number.isFinite(position.quantity)
+    ? `${position.quantity.toLocaleString("ko-KR", { maximumFractionDigits: 8 })} ${position.symbol.replace(/USDT$/, "")}`
+    : "수량 정보 없음";
+  const protection = protectionNote
+    ? "보호 확인 필요"
+    : position && Number.isFinite(position.tpPrice) && Number.isFinite(position.slPrice)
+      ? "세션 보호 기준 설정"
+      : "보호 기준 확인 필요";
+  return <details className="v2-mobile-position-summary" data-testid="arena-v2-mobile-position-summary">
+    <summary>
+      {position ? <>
+        <span className={`v2-mobile-position-side ${position.side}`} data-side={position.side}>{position.side === "long" ? "롱" : "숏"}</span>
+        <strong>{position.symbol} · {quantity}</strong>
+        <b className={position.unrealized === 0 ? "flat" : position.unrealized > 0 ? "positive" : "negative"}>
+          미실현 {position.unrealized > 0 ? "+" : ""}{money(position.unrealized)} USDT
+        </b>
+        <small data-protection={protectionNote ? "attention" : "configured"}>{protection}</small>
+      </> : <>
+        <span className="v2-mobile-position-side is-empty">포지션</span>
+        <strong>열린 포지션 없음</strong>
+        <small>보호 대기</small>
+      </>}
+    </summary>
+    {position ? <div className="v2-mobile-position-detail">
+      <span>수량 <b>{quantity}</b></span>
+      <span>진입가 <b>{price(position.entryPrice)}</b></span>
+      <span>익절 기준 <b>{price(position.tpPrice)}</b></span>
+      <span>손절 기준 <b>{price(position.slPrice)}</b></span>
+      {protectionNote ? <p role="status">{protectionNote}</p> : null}
+    </div> : null}
+  </details>;
 }
 
 function DataRow({ label, value, highlight }: { label: string; value: ReactNode; highlight?: boolean }) {
