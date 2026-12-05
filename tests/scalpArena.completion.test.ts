@@ -63,12 +63,12 @@ describe("scalp arena completion", () => {
     expect(closeArena(session, { positionId: position.id, actionId: "close", now: now + 1000 }).ok).toBe(true);
     const trade = session.closed[0]!;
     expect(trade.exitPrice).toBe(101);
-    expect(trade.exitFee).toBe(0.08);
+    expect(trade.exitFee).toBe(0.08078384);
     expect(trade.funding).toBe(0);
     expect(trade.grossPnl).toBe(1.95960808);
     expect(trade.grossPnl).toBe(pricePnl("long", 100.02, 101, 200));
-    expect(trade.netPnl).toBe(roundMoney(1.95960808 - 0.08));
-    expect(session.cash).toBe(roundMoney(10000 - 0.08 - 0.08 + 1.95960808));
+    expect(trade.netPnl).toBe(roundMoney(1.95960808 - 0.08 - 0.08078384));
+    expect(session.cash).toBe(roundMoney(10000 - 0.08 + 1.95960808 - 0.08078384));
     expect(session.positions).toHaveLength(0);
   });
 
@@ -88,7 +88,8 @@ describe("scalp arena completion", () => {
     const closed = closeArena(session, { positionId: session.positions[0]!.id, actionId: "close-short", now: now + 1000 });
     expect(closed.ok).toBe(true);
     expect(session.closed[0]?.grossPnl).toBe(2);
-    expect(session.cash).toBe(10001.84);
+    expect(session.closed[0]?.exitFee).toBe(0.0792);
+    expect(session.cash).toBe(10001.8408);
     const again = closeArena(session, { positionId: "arena_pos_1", actionId: "close-short-2", now: now + 1000 });
     expect(again.ok).toBe(false);
     expect(session.closed).toHaveLength(1);

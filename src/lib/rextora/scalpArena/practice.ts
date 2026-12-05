@@ -1,7 +1,7 @@
 import type { ArenaGameplayMode, ArenaMode, ArenaPracticeContext, ArenaSession, ArenaSyntheticScenario } from "./types";
 
 export const ARENA_SOURCE_LABELS: Record<ArenaMode, string> = {
-  virtual: "가상 연습", live_paper: "실시간 모의매매",
+  virtual: "가상 연습", live_paper: "Paper Trading",
 };
 
 export const ARENA_GAMEPLAY_LABELS: Record<ArenaGameplayMode, string> = {

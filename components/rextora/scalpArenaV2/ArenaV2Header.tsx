@@ -3,7 +3,6 @@
 import Image from "next/image";
 import Link from "next/link";
 import type { WatchQuote, ArenaMode } from "@/src/lib/rextora/scalpArena/types";
-import { ARENA_SOURCE_LABELS } from "@/src/lib/rextora/scalpArena/practice";
 import type { ArenaV2Page } from "./ArenaV2SecondaryViews";
 
 const NAV: Array<{ id: ArenaV2Page; label: string }> = [
@@ -21,9 +20,11 @@ export function ArenaV2Header({
   quote,
   dataSource,
   gameplayLabel,
+  sessionState,
   canSwitchMode,
   onMode,
   onOpenSettings,
+  onOpenLiveAccount,
 }: {
   page: ArenaV2Page;
   onPage: (page: ArenaV2Page) => void;
@@ -31,13 +32,19 @@ export function ArenaV2Header({
   quote?: WatchQuote;
   dataSource: string;
   gameplayLabel: string;
+  sessionState: string;
   canSwitchMode: boolean;
   onMode: (mode: ArenaMode) => void;
   onOpenSettings: () => void;
+  onOpenLiveAccount: () => void;
 }) {
   const connection = quote?.connection ?? "error";
   const status = connection === "live" ? "공개 시세 연결" : connection === "virtual" ? "가상 시세" : connection === "stale" ? "갱신 지연" : connection === "error" ? "연결 확인 필요" : "시세 대기";
   const nextMode: ArenaMode = mode === "virtual" ? "live_paper" : "virtual";
+  const modeLabel = "모의매매";
+  const modeDescription = mode === "live_paper"
+    ? "Binance 공개 시세 기반 Paper · 별도 Live 세션은 명시적 승인 후 사용"
+    : "기존 합성 기록 경로 · 새 합성 세션은 격리 내부 시험에서만 허용";
   return (
     <header className="arena-v2-header" data-testid="arena-v2-header">
       <Link className="arena-v2-brand" href="/scalp-arena" aria-label="Rextora Arena 홈">
@@ -48,10 +55,11 @@ export function ArenaV2Header({
         {NAV.map((item) => <button key={item.id} type="button" className={page === item.id ? "is-active" : ""} aria-current={page === item.id ? "page" : undefined} onClick={() => onPage(item.id)}>{item.label}</button>)}
       </nav>
       <div className="arena-v2-header-actions">
-        <button className="v2-mode-chip" type="button" disabled={!canSwitchMode} title={status} aria-label={`현재 ${ARENA_SOURCE_LABELS[mode]} · ${gameplayLabel}. ${canSwitchMode ? "다른 시세 출처로 전환" : "열린 포지션 또는 처리 중인 요청이 있어 전환할 수 없습니다"}`} onClick={() => onMode(nextMode)}>
+        <button className="v2-live-account-trigger" type="button" onClick={onOpenLiveAccount}>Live Trading</button>
+        <button className="v2-mode-chip" type="button" disabled={!canSwitchMode} title={`${status} · ${modeDescription}`} aria-label={`${sessionState} · ${modeLabel} · ${gameplayLabel}. ${modeDescription}${canSwitchMode ? " 내부 시험 시세 출처 전환" : ""}`} onClick={() => onMode(nextMode)}>
           <span className={`v2-status-light ${connection}`} />
-          <span><strong>{ARENA_SOURCE_LABELS[mode]}</strong><small>{gameplayLabel}</small></span>
-          <i aria-hidden="true">⌄</i>
+          <span data-testid="arena-active-modes"><small>{sessionState}</small><strong>{modeLabel} · {gameplayLabel}</strong><small>{mode === "live_paper" ? "바이낸스 실제 시세 · 모의 자금" : "기존 가상 시세 · 모의 자금"}</small></span>
+          {canSwitchMode ? <i aria-hidden="true">⌄</i> : null}
         </button>
         <button className="arena-v2-settings-shortcut" type="button" onClick={onOpenSettings} aria-label="매매 설정 바로 열기">설정</button>
         <span className="arena-v2-source-tip" title={dataSource}>주문 없음</span>

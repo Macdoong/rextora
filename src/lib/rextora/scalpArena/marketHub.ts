@@ -1,8 +1,9 @@
 import { publicGet } from "../binance/binanceHttpClient";
-import type { BinanceKline, BinancePremiumIndex } from "../binance/binanceTypes";
+import type { BinanceFundingRateHistory, BinanceKline, BinancePremiumIndex } from "../binance/binanceTypes";
 import { assessBook } from "./book";
 import { ARENA_STALE_MS } from "./constants";
 import type { CandleBar, SymbolMarket } from "./types";
+import { ArenaCandleAccumulator, type ArenaChartInterval, type ArenaTradeEvent } from "./arenaCandleAggregation";
 
 /**
  * Public market sockets for the arena.
@@ -42,6 +43,7 @@ interface BookPayload {
 interface TradePayload {
   s?: string;
   E?: number;
+  T?: number;
   a?: number;
   p?: string;
   q?: string;
@@ -81,10 +83,20 @@ interface SymbolState {
   depthAsk: number | null;
   depthOk: boolean;
   depthIssue: string | null;
+  depthBids: Array<[number, number]>;
+  depthAsks: Array<[number, number]>;
+  depthEventAt: number;
+  depthReceivedAt: number;
+  depthUpdateId: number;
   candles: CandleBar[];
   markPrice: number | null;
+  markPriceAt: number | null;
   indexPrice: number | null;
   fundingRate: number | null;
+  fundingHistoryAvailable: boolean;
+  fundingHistoryFetchedAt: number;
+  fundingHistoryOldestAt: number | null;
+  fundingSettlements: Array<{ symbol: string; fundingTime: number; fundingRate: number; markPrice: number; rateType?: string }>;
   trades: Array<{ at: number; buy: number; sell: number; id: number }>;
   seenTrades: number[];
 }
@@ -98,6 +110,7 @@ export interface LiveFeedResult {
 }
 
 const states = new Map<string, SymbolState>();
+const publicCandleHistory = new Map<string, { generation: string; accumulator: ArenaCandleAccumulator }>();
 const seeded = new Set<string>();
 let listedAt = 0;
 let listed = new Set<string>();
@@ -120,7 +133,9 @@ let droppedTrades = 0;
 let lastError: string | null = null;
 let socketFactory: (url: string) => SocketLike = (url) => new WebSocket(url) as unknown as SocketLike;
 const rawListeners = new Set<(raw: string, receivedAt: number) => void>();
+const tradeListeners = new Set<(event: ArenaTradeEvent) => void>();
 const feedStatusListeners = new Set<(event: { kind: "open" | "close"; socket: "public" | "market"; at: number }) => void>();
+let marketConnectionGeneration = 0;
 
 function notifyFeed(kind: "open" | "close", socket: "public" | "market"): void {
   const at = Date.now();
@@ -152,6 +167,12 @@ export function subscribeArenaRawMarket(listener: (raw: string, receivedAt: numb
   return () => {
     rawListeners.delete(listener);
   };
+}
+
+/** Real public aggregate trades from the existing shared Binance market socket. */
+export function subscribeArenaTradeEvents(listener: (event: ArenaTradeEvent) => void): () => void {
+  tradeListeners.add(listener);
+  return () => { tradeListeners.delete(listener); };
 }
 
 function hardCloseSharedSockets(): void {
@@ -201,10 +222,20 @@ function emptyState(): SymbolState {
     depthAsk: null,
     depthOk: false,
     depthIssue: null,
+    depthBids: [],
+    depthAsks: [],
+    depthEventAt: 0,
+    depthReceivedAt: 0,
+    depthUpdateId: 0,
     candles: [],
     markPrice: null,
+    markPriceAt: null,
     indexPrice: null,
     fundingRate: null,
+    fundingHistoryAvailable: false,
+    fundingHistoryFetchedAt: 0,
+    fundingHistoryOldestAt: null,
+    fundingSettlements: [],
     trades: [],
     seenTrades: [],
   };
@@ -254,6 +285,11 @@ function applyDepth(payload: DepthPayload): void {
   const asks = rows(payload.a ?? payload.asks);
   const assessment = assessBook(bids, asks);
   const state = stateFor(symbol);
+  state.depthBids = assessment.ok ? bids : [];
+  state.depthAsks = assessment.ok ? asks : [];
+  state.depthEventAt = payload.E ?? Date.now();
+  state.depthReceivedAt = Date.now();
+  state.depthUpdateId = (payload as DepthPayload & { u?: number }).u ?? state.depthUpdateId;
   state.depthBid = bids.reduce((sum, row) => sum + row[1], 0);
   state.depthAsk = asks.reduce((sum, row) => sum + row[1], 0);
   state.depthOk = assessment.ok;
@@ -289,6 +325,31 @@ function applyTrade(payload: TradePayload): void {
   state.trades.push({ at: payload.E ?? Date.now(), buy, sell, id });
   const cutoff = Date.now() - 8_000;
   state.trades = state.trades.filter((trade) => trade.at >= cutoff);
+  const price = Number(payload.p);
+  if (id > 0 && price > 0 && Number.isFinite(price)) {
+    const event: ArenaTradeEvent = {
+      id: `binance:${symbol}:${id}`,
+      sequence: id,
+      symbol,
+      eventTime: payload.T ?? payload.E ?? Date.now(),
+      receivedAt: Date.now(),
+      price,
+      quantity: qty,
+      aggressor: payload.m === true ? "sell" : "buy",
+      source: "binance-public",
+      generation: `binance-market-${marketConnectionGeneration}`,
+    };
+    let history = publicCandleHistory.get(symbol);
+    if (!history || history.generation !== event.generation) {
+      history = { generation: event.generation, accumulator: new ArenaCandleAccumulator({ maxCandles: 600, maxSeen: 20_000 }) };
+      publicCandleHistory.set(symbol, history);
+      while (publicCandleHistory.size > 32) publicCandleHistory.delete(publicCandleHistory.keys().next().value!);
+    }
+    history.accumulator.add(event);
+    for (const listener of tradeListeners) {
+      try { listener(event); } catch { /* A chart subscriber cannot interrupt public market processing. */ }
+    }
+  }
 }
 
 function applyKline(payload: KlinePayload): void {
@@ -320,6 +381,7 @@ function applyMark(payload: MarkPayload): void {
   const index = Number(payload.i);
   const funding = Number(payload.r);
   state.markPrice = Number.isFinite(mark) ? mark : null;
+  state.markPriceAt = Number.isSafeInteger(payload.E) ? payload.E! : null;
   state.indexPrice = Number.isFinite(index) ? index : null;
   state.fundingRate = Number.isFinite(funding) ? funding : null;
 }
@@ -389,6 +451,7 @@ function openSocket(kind: "public" | "market"): void {
   } else {
     marketSocket = socket;
     openedMarket += 1;
+    marketConnectionGeneration += 1;
   }
   socket.onmessage = (event) => handleMessage(event.data);
   socket.onopen = () => {
@@ -497,6 +560,34 @@ async function bootstrap(symbols: string[]): Promise<void> {
   }));
 }
 
+const FUNDING_HISTORY_REFRESH_MS = 60_000;
+
+async function refreshFundingHistory(symbols: string[], now: number): Promise<void> {
+  await Promise.all(symbols.map(async (symbol) => {
+    const state = stateFor(symbol);
+    if (now - state.fundingHistoryFetchedAt < FUNDING_HISTORY_REFRESH_MS) return;
+    state.fundingHistoryFetchedAt = now;
+    try {
+      const rows = await publicGet<BinanceFundingRateHistory[]>("/fapi/v1/fundingRate", { symbol, limit: 100 });
+      const valid = rows.filter((row) => row.symbol === symbol && Number.isFinite(row.fundingTime)
+        && Number.isFinite(Number(row.fundingRate)) && Number(row.markPrice) > 0)
+        .map((row) => ({
+          symbol: row.symbol,
+          fundingTime: row.fundingTime,
+          fundingRate: Number(row.fundingRate),
+          markPrice: Number(row.markPrice),
+          ...(row.rateType ? { rateType: row.rateType } : {}),
+        }))
+        .sort((left, right) => left.fundingTime - right.fundingTime);
+      state.fundingSettlements = valid;
+      state.fundingHistoryOldestAt = valid[0]?.fundingTime ?? null;
+      state.fundingHistoryAvailable = true;
+    } catch {
+      state.fundingHistoryAvailable = false;
+    }
+  }));
+}
+
 function flow(state: SymbolState, now: number): { buy: number | null; sell: number | null; previous: number | null } {
   const recent = state.trades.filter((trade) => trade.at >= now - 3_000);
   const prior = state.trades.filter((trade) => trade.at < now - 3_000 && trade.at >= now - 6_000);
@@ -520,6 +611,11 @@ export function arenaBootstrappedCandles(symbols: string[]): Array<{ symbol: str
   return rows;
 }
 
+/** Bounded public Binance sub-minute history shared across paper sessions. */
+export function snapshotArenaPublicCandles(symbol: string, interval: ArenaChartInterval): CandleBar[] {
+  return publicCandleHistory.get(symbol.toUpperCase())?.accumulator.snapshot(interval) ?? [];
+}
+
 export function snapshotArenaMarkets(symbols: string[], now: number): SymbolMarket[] {
   const markets: SymbolMarket[] = [];
   for (const symbol of symbols) {
@@ -540,7 +636,12 @@ export function snapshotArenaMarkets(symbols: string[], now: number): SymbolMark
       last: (state.bid + state.ask) / 2,
       candles: state.candles.slice(-180),
       fundingRate: state.fundingRate,
+      fundingHistoryAvailable: state.fundingHistoryAvailable,
+      fundingHistoryFetchedAt: state.fundingHistoryFetchedAt || null,
+      fundingHistoryOldestAt: state.fundingHistoryOldestAt,
+      fundingSettlements: state.fundingSettlements.slice(),
       markPrice: state.markPrice,
+      markPriceAt: state.markPriceAt,
       indexPrice: state.indexPrice,
       openInterest: null,
       bookValid: fresh && book.ok,
@@ -549,6 +650,15 @@ export function snapshotArenaMarkets(symbols: string[], now: number): SymbolMark
       source: "binance-public",
       depthBidQty: state.depthBid,
       depthAskQty: state.depthAsk,
+      ...(state.depthOk && state.depthReceivedAt > 0 ? {
+        bookDepth: {
+          bids: state.depthBids.map(([price, quantity]) => [price, quantity] as [number, number]),
+          asks: state.depthAsks.map(([price, quantity]) => [price, quantity] as [number, number]),
+          receivedAt: state.depthReceivedAt,
+          eventAt: state.depthEventAt,
+          ...(state.depthUpdateId > 0 ? { updateId: state.depthUpdateId } : {}),
+        },
+      } : {}),
       tradeBuyQty: trades.buy,
       tradeSellQty: trades.sell,
       previousTradeImbalance: trades.previous,
@@ -582,6 +692,7 @@ export async function readArenaLiveMarkets(
     ensureArenaMarketSockets(tradable);
   }
   await bootstrap(tradable).catch(() => undefined);
+  await refreshFundingHistory(tradable, Date.now());
   const markets = snapshotArenaMarkets(tradable, Date.now());
   const ages = markets.map((market) => market.eventAgeMs).filter((age): age is number => age != null);
   const waiting = tradable.filter((symbol) => !markets.some((market) => market.symbol === symbol));
@@ -654,6 +765,7 @@ export function __resetArenaMarketHubForTests(): void {
   publicTimer = null;
   marketTimer = null;
   states.clear();
+  publicCandleHistory.clear();
   seeded.clear();
   listed = new Set();
   listedAt = 0;
@@ -661,11 +773,13 @@ export function __resetArenaMarketHubForTests(): void {
   productionClaims = 0;
   researchClaims = 0;
   rawListeners.clear();
+  tradeListeners.clear();
   feedStatusListeners.clear();
   publicAttempts = 0;
   marketAttempts = 0;
   openedPublic = 0;
   openedMarket = 0;
+  marketConnectionGeneration = 0;
   appliedBookUpdates = 0;
   droppedBookUpdates = 0;
   appliedTrades = 0;

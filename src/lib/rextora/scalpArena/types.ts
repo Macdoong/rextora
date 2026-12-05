@@ -17,6 +17,7 @@ export type CloseReason =
   | "stop_loss"
   | "breakeven"
   | "trail"
+  | "liquidation"
   | "max_hold"
   | "close_all";
 
@@ -48,6 +49,8 @@ export interface CandleBar {
 }
 
 export interface SymbolMarket {
+  /** Set by the deterministic scenario generator; never inferred from a posted price. */
+  syntheticGeneration?: string;
   symbol: string;
   bid: number;
   ask: number;
@@ -57,6 +60,8 @@ export interface SymbolMarket {
   candles: CandleBar[];
   fundingRate: number | null;
   markPrice: number | null;
+  /** Binance mark-price event timestamp; absent when source cannot prove it. */
+  markPriceAt?: number | null;
   indexPrice: number | null;
   openInterest: number | null;
   bookValid: boolean;
@@ -69,6 +74,112 @@ export interface SymbolMarket {
   tradeSellQty?: number | null;
   previousTradeImbalance?: number | null;
   eventAgeMs?: number | null;
+  /** Observed depth snapshot only; absent levels are never inferred or extrapolated. */
+  bookDepth?: {
+    bids: Array<[number, number]>;
+    asks: Array<[number, number]>;
+    receivedAt: number;
+    eventAt: number;
+    updateId?: number;
+  };
+  fundingHistoryAvailable?: boolean;
+  fundingHistoryFetchedAt?: number | null;
+  fundingHistoryOldestAt?: number | null;
+  fundingSettlements?: Array<{ symbol: string; fundingTime: number; fundingRate: number; markPrice: number; rateType?: string }>;
+}
+
+export interface ArenaPaperFundingEvent {
+  id: string;
+  positionId: string;
+  symbol: string;
+  side: Side;
+  fundingTime: number;
+  fundingRate: number;
+  markPrice: number;
+  quantity: number;
+  amount: number;
+  source: "binance-settled-funding-history";
+}
+
+export type ArenaPaperOrderLifecycle = "REQUESTED" | "PENDING" | "PARTIALLY_FILLED" | "FILLED" | "CANCELED" | "REJECTED";
+
+export interface ArenaPaperOrder {
+  id: string;
+  action: "entry" | "exit";
+  symbol: string;
+  side: "BUY" | "SELL";
+  status: ArenaPaperOrderLifecycle;
+  transitions: Array<{ status: ArenaPaperOrderLifecycle; at: number }>;
+  requestedAt: number;
+  /** Modeled execution timestamp; null only for legacy/unconfigured records. */
+  modeledExecutionAt?: number | null;
+  executedAt: number | null;
+  /** Null means latency has not been modeled; this must not be presented as measured latency. */
+  modeledLatencyMs: number | null;
+  latencyAssumption: "unconfigured" | "same-snapshot" | "observed-book-at-modeled-execution-time";
+  requestedQuantity: number;
+  executedQuantity: number;
+  remainingQuantity: number;
+  fills: Array<{ price: number; quantity: number; notional: number }>;
+  averagePrice: number | null;
+  referenceBid: number;
+  referenceAsk: number;
+  referenceMidpoint: number;
+  spreadCost: number | null;
+  depthSlippage: number | null;
+  /** Attribution only; already reflected in the execution price and never deducted a second time. */
+  latencyPriceMovementCost: number | null;
+  marketSnapshotAt: number;
+  availableLiquidity: number;
+  reason: string | null;
+}
+
+export interface ArenaPaperMarketObservation {
+  symbol: string;
+  bid: number;
+  ask: number;
+  bidQty: number;
+  askQty: number;
+  receivedAt: number;
+  source: "binance-public";
+  bookValid: boolean;
+  bookIssue: string | null;
+  bookDepth?: NonNullable<SymbolMarket["bookDepth"]>;
+}
+
+export interface ArenaPendingPaperOrder {
+  id: string;
+  actionId: string;
+  action: "entry" | "exit";
+  symbol: string;
+  orderSide: "buy" | "sell";
+  requestedAt: number;
+  modeledExecutionAt: number;
+  modeledLatencyMs: number;
+  requestMidpoint: number;
+  requestedQuantity: number;
+  maxMarketAgeMs: number;
+  positionId: string | null;
+  positionSide: Side | null;
+  closeReason: CloseReason | null;
+  fillNote: string;
+  /** Snapshotted entry settings ensure later setting edits do not rewrite a submitted request. */
+  entrySettings: null | {
+    orderMargin: number;
+    leverage: number;
+    tpReturnPct: number;
+    slReturnPct: number;
+    tpBasis: ExitBasis;
+    slBasis: ExitBasis;
+    breakevenTriggerPct: number;
+    trailGapPct: number | null;
+    trailActivationPct: number;
+    maxHoldMs: number | null;
+    judgment: Judgment;
+    entryReasons: string[];
+    entryObservation?: ArenaObservation;
+    practice?: ArenaPracticeContext;
+  };
 }
 
 export interface Judgment {
@@ -141,6 +252,7 @@ export interface ArenaPosition {
   margin: number;
   leverage: number;
   notional: number;
+  quantity?: number;
   entryFee: number;
   openedAt: number;
   tpPrice: number;
@@ -161,6 +273,11 @@ export interface ArenaPosition {
   entryReasons: string[];
   entryObservation?: ArenaObservation;
   practice?: ArenaPracticeContext;
+  entryExecution?: ArenaPaperOrder;
+  partialCloseCount?: number;
+  fundingAccrued?: number;
+  appliedFundingSettlementIds?: string[];
+  fundingHistoryIncomplete?: boolean;
   worstPrice?: number;
   status: "open";
 }
@@ -185,6 +302,9 @@ export interface ClosedTrade {
   fillNote: string;
   experimental: true;
   notional?: number;
+  quantity?: number;
+  entryExecution?: ArenaPaperOrder;
+  exitExecution?: ArenaPaperOrder;
   entryObservation?: ArenaObservation;
   practice?: ArenaPracticeContext;
   favorableExcursionBps?: number | null;
@@ -204,8 +324,27 @@ export interface RiskLimits {
 
 export interface FeeModel {
   rate: number;
-  source: "assumed";
+  source: "assumed" | "exchange-current-assumption";
   label: string;
+  observedAt?: number;
+  symbol?: string;
+  /** Simulated BNB payment eligibility snapshot; never charges the real account. */
+  bnbDiscount?: {
+    status: "eligible" | "disabled" | "insufficient-balance" | "unavailable";
+    discountRate: number;
+    initialBalance: number | null;
+    remainingBalance: number | null;
+    bnbUsdtPrice: number | null;
+    observedAt: number | null;
+  };
+}
+
+export interface ArenaPaperLeverageBracket {
+  bracket: number;
+  notionalFloor: number;
+  notionalCap: number;
+  maintMarginRatio: number;
+  cum: number;
 }
 
 export interface EquityPoint {
@@ -217,6 +356,7 @@ export interface ActionResult {
   ok: boolean;
   message: string;
   positionId?: string;
+  pending?: boolean;
 }
 
 export interface ArenaSession {
@@ -224,6 +364,8 @@ export interface ArenaSession {
   id: string;
   ownerUserId: string;
   mode: ArenaMode;
+  /** New sessions use the 200ms deterministic synthetic event path; absent means legacy v1. */
+  syntheticMarketVersion?: 1 | 2;
   practice?: ArenaPracticeContext;
   status: "running" | "ended";
   startedAt: number;
@@ -249,6 +391,21 @@ export interface ArenaSession {
   fee: FeeModel;
   positions: ArenaPosition[];
   closed: ClosedTrade[];
+  /** Optional additive ledger; older persisted sessions hydrate to an empty list. */
+  paperOrders?: ArenaPaperOrder[];
+  pendingPaperOrders?: ArenaPendingPaperOrder[];
+  paperMarketHistory?: Record<string, ArenaPaperMarketObservation[]>;
+  /** User-configured latency assumption in milliseconds; 0 preserves immediate execution. */
+  paperExecutionLatencyMs?: number;
+  /** A session end requested while delayed close-only Paper orders are pending. */
+  endingRequestedAt?: number | null;
+  /** Present on newly created Binance-public Paper sessions; old sessions retain legacy funding semantics. */
+  paperExecutionVersion?: 2;
+  /** Only new sessions opt into the isolated per-position estimate; legacy records are not reinterpreted. */
+  paperLiquidationVersion?: 1;
+  paperLeverageBrackets?: Record<string, { observedAt: number; notionalCoefficient?: number; brackets: ArenaPaperLeverageBracket[] }>;
+  paperFundingEvents?: ArenaPaperFundingEvent[];
+  fundingDataWarning?: string | null;
   skips: Array<{ opportunityId: string; at: number }>;
   skippedOpportunityIds: string[];
   opportunities: Opportunity[];

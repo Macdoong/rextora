@@ -28,6 +28,12 @@ export interface LiveExecutionContext {
   serverTpSlSatisfied: boolean;
 
   emergency?: boolean;
+  /** Allows only risk-reducing exchange requests; never authorizes entry or account-setting changes. */
+  closeOnly?: boolean;
+  /** Allows only a durable, previously authorized missing TP/SL leg to be restored. */
+  protectionRecovery?: boolean;
+  protectionAuthorizationReference?: string;
+  protectionRevision?: number;
 
 }
 
@@ -185,7 +191,7 @@ export function getTpSlBlockReasons(): string[] {
 
 
 
-export function createLiveExecutionContext(_confirmationText?: string, options?: { emergency?: boolean; preflightPassed?: boolean; riskPassed?: boolean }): LiveExecutionContext | null {
+export function createLiveExecutionContext(_confirmationText?: string, options?: { emergency?: boolean; preflightPassed?: boolean; riskPassed?: boolean; closeOnly?: boolean }): LiveExecutionContext | null {
 
   if (options?.emergency) {
 
@@ -216,14 +222,15 @@ export function createLiveExecutionContext(_confirmationText?: string, options?:
   const gate = evaluateLiveSafetyGate({
     mode: "LIVE",
     operatorLiveStartRequested: true,
-    executionInProgress: true
+    executionInProgress: true,
+    ...(options?.closeOnly ? { fatalOnly: true, closeOnly: true } : {}),
   });
 
   if (!gate.passed) return null;
 
 
 
-  const tpSl = validateServerTpSlRequired("LIVE");
+  const tpSl = options?.closeOnly ? { ok: true } : validateServerTpSlRequired("LIVE");
 
   return {
 
@@ -239,7 +246,8 @@ export function createLiveExecutionContext(_confirmationText?: string, options?:
 
     riskPassed: options?.riskPassed ?? true,
 
-    serverTpSlSatisfied: tpSl.ok
+    serverTpSlSatisfied: tpSl.ok,
+    ...(options?.closeOnly ? { closeOnly: true } : {}),
 
   };
 

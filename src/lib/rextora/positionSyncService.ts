@@ -2,10 +2,11 @@ import {
   getFuturesAccountBalanceReadOnly,
   getFuturesAccountInfoReadOnly,
   getExchangeInfo,
+  getOpenOrders,
+  getPositionRisk,
   getServerTime
 } from "./binance/binanceReadOnlyService";
-import { signedGet } from "./binance/binanceHttpClient";
-import type { BinanceOrderResponse, BinancePositionRisk } from "./binance/binanceTypes";
+import type { BinanceOrderResponse } from "./binance/binanceTypes";
 import { hasBinanceCredentials } from "./env";
 import { updateAccountFromBinance } from "./accountStateStore";
 import { appendAuditLog } from "./storage/auditStore";
@@ -15,25 +16,33 @@ let lastError: string | null = null;
 
 export async function syncPositionsFromBinance(): Promise<{ ok: boolean; message: string; count: number }> {
   if (!hasBinanceCredentials()) {
-    return { ok: true, message: "mock position sync", count: 0 };
+    lastError = "인증 정보가 없어 실제 Binance 포지션을 동기화할 수 없습니다.";
+    return { ok: false, message: lastError, count: 0 };
   }
 
   try {
     const [balance, positions] = await Promise.all([
       getFuturesAccountBalanceReadOnly(),
-      signedGet<BinancePositionRisk[]>("/fapi/v2/positionRisk")
+      getPositionRisk()
     ]);
 
+    if (!balance.ok || !balance.data || !positions.ok || !positions.data) {
+      throw new Error("Binance 잔액 또는 포지션을 확인할 수 없어 동기화를 완료하지 않았습니다.");
+    }
+
     const usdt = balance.data?.find((b) => b.asset === "USDT");
+    if (!usdt || !Number.isFinite(Number(usdt.balance)) || !Number.isFinite(Number(usdt.availableBalance))) {
+      throw new Error("Binance USDT 잔액 필드가 없어 계좌 동기화를 완료하지 않았습니다.");
+    }
     updateAccountFromBinance({
-      balanceUsdt: Number(usdt?.balance ?? 0),
-      availableBalanceUsdt: Number(usdt?.availableBalance ?? 0),
-      positions,
+      balanceUsdt: Number(usdt.balance),
+      availableBalanceUsdt: Number(usdt.availableBalance),
+      positions: positions.data,
       source: "polling"
     });
     lastSyncAt = new Date().toISOString();
     lastError = null;
-    const active = positions.filter((p) => Math.abs(Number(p.positionAmt)) > 0).length;
+    const active = positions.data.filter((p) => Math.abs(Number(p.positionAmt)) > 0).length;
     return { ok: true, message: "position sync ok", count: active };
   } catch (error) {
     lastError = error instanceof Error ? error.message : "position sync failed";
@@ -68,8 +77,9 @@ export async function verifyBinanceReadiness(): Promise<{
 
   const serverTimeOk = serverTime.ok;
   const exchangeInfoOk = exchangeInfo.ok;
-  const balanceOk = !hasBinanceCredentials() || balance.ok;
-  const accountOk = !hasBinanceCredentials() || account.ok;
+  const credentialsAvailable = hasBinanceCredentials();
+  const balanceOk = credentialsAvailable && balance.ok;
+  const accountOk = credentialsAvailable && account.ok;
 
   return {
     serverTimeOk,
@@ -81,7 +91,7 @@ export async function verifyBinanceReadiness(): Promise<{
 }
 
 export async function getOpenOrdersFromBinance(symbol?: string): Promise<BinanceOrderResponse[]> {
-  if (!hasBinanceCredentials()) return [];
-  const params = symbol ? { symbol } : {};
-  return signedGet<BinanceOrderResponse[]>("/fapi/v1/openOrders", params);
+  const result = await getOpenOrders(symbol);
+  if (!result.ok || !result.data) throw new Error(result.message);
+  return result.data;
 }

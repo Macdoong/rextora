@@ -13,6 +13,7 @@ import {
 } from "../src/lib/rextora/scalpArena/marketHub";
 import { flatAccountMatches } from "../src/lib/rextora/scalpArena/journal";
 import { arenaPerformance, profitFactorText } from "../src/lib/rextora/scalpArena/performance";
+import { newPracticeContext } from "../src/lib/rextora/scalpArena/practice";
 import { ARENA_RESEARCH_STATUS } from "../src/lib/rextora/scalpArena/researchStatus";
 import {
   closeArena,
@@ -239,8 +240,10 @@ describe("step 19 arena acceptance", () => {
     expect(next.closed).toHaveLength(0);
     expect(next.protectionNote).toContain("자동 청산을 실행하지 않았습니다");
     expect(next.quotes.BTCUSDT?.connection).toBe("virtual");
-    const live = run(now + 20_000, "long", ["long"]);
-    const liveMarket = live.markets.BTCUSDT!;
+    const live = createArenaSession({ ownerUserId: "step19", mode: "live_paper", now: now + 20_000, symbols: ["BTCUSDT"], practice: newPracticeContext("live_paper") });
+    const liveMarket = { ...market, source: "binance-public" as const, receivedAt: now + 20_000 };
+    tickArena(live, now + 20_000, [liveMarket], null);
+    expect(enterArena(live, { side: "long", now: now + 20_000, actionId: "public-entry" }).ok).toBe(true);
     tickArena(live, now + 30_000, [{ ...liveMarket, source: "binance-public", bid: 1, ask: 1.01, receivedAt: now + 30_000 - 10_000 }], null);
     expect(live.positions).toHaveLength(1);
     expect(live.closed).toHaveLength(0);

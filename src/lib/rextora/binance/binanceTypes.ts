@@ -44,6 +44,73 @@ export interface BinancePremiumIndex {
   interestRate: string;
 }
 
+export interface BinanceFundingRateHistory {
+  symbol: string;
+  fundingTime: number;
+  fundingRate: string;
+  markPrice: string;
+  rateType?: "Regular" | "Special";
+}
+
+/** Exchange-confirmed USDⓈ-M fill; commissionAsset is authoritative for the charged asset. */
+export interface BinanceUserTrade {
+  symbol: string;
+  id: number;
+  orderId: number;
+  side: "BUY" | "SELL";
+  positionSide: "BOTH" | "LONG" | "SHORT";
+  price: string;
+  qty: string;
+  realizedPnl: string;
+  commission: string;
+  commissionAsset: string;
+  maker: boolean;
+  buyer: boolean;
+  time: number;
+}
+
+export interface BinanceIncomeRecord {
+  symbol: string;
+  incomeType: string;
+  income: string;
+  asset: string;
+  info: string;
+  time: number;
+  tranId: number;
+  tradeId?: string;
+}
+
+export interface BinanceCommissionRate {
+  symbol: string;
+  makerCommissionRate: string;
+  takerCommissionRate: string;
+  rpiCommissionRate?: string;
+}
+
+export interface BinanceLeverageBracket {
+  symbol: string;
+  notionalCoef?: number;
+  brackets: Array<{
+    bracket: number;
+    initialLeverage: number;
+    notionalFloor: number;
+    notionalCap: number;
+    maintMarginRatio: number;
+    cum: number;
+  }>;
+}
+
+export interface BinanceFeeBurnStatus {
+  feeBurn: boolean;
+}
+
+export interface BinanceSpotAggregateTrade {
+  a: number;
+  p: string;
+  q: string;
+  T: number;
+}
+
 export interface BinanceExchangeSymbol {
   symbol: string;
   status: string;
@@ -71,6 +138,12 @@ export interface BinanceFuturesAccountInfo {
   totalUnrealizedProfit: string;
   totalMarginBalance: string;
   availableBalance: string;
+  totalInitialMargin?: string;
+  totalMaintMargin?: string;
+  totalPositionInitialMargin?: string;
+  totalOpenOrderInitialMargin?: string;
+  canDeposit?: boolean;
+  canWithdraw?: boolean;
   positions: Array<{
     symbol: string;
     positionAmt: string;
@@ -78,6 +151,9 @@ export interface BinanceFuturesAccountInfo {
     unrealizedProfit: string;
     leverage: string;
     positionSide: string;
+    marginType?: string;
+    isolatedMargin?: string;
+    liquidationPrice?: string;
   }>;
   canTrade: boolean;
 }
@@ -90,19 +166,45 @@ export interface BinancePositionRisk {
   unRealizedProfit: string;
   leverage: string;
   positionSide: string;
+  marginType?: string;
+  isolatedMargin?: string;
+  liquidationPrice?: string;
+  isolatedWallet?: string;
 }
 
 export interface BinanceOrderResponse {
   orderId: number;
+  clientOrderId?: string;
   symbol: string;
   status: string;
   side: "BUY" | "SELL";
   type: string;
   origQty: string;
+  executedQty?: string;
+  avgPrice?: string;
+  cumQuote?: string;
   price: string;
+  positionSide?: "LONG" | "SHORT" | "BOTH";
   stopPrice?: string;
   reduceOnly?: boolean;
   closePosition?: boolean;
+}
+
+export interface BinanceAlgoOrderResponse {
+  algoId: number;
+  clientAlgoId: string;
+  algoType: "CONDITIONAL";
+  orderType: string;
+  symbol: string;
+  side: "BUY" | "SELL";
+  positionSide: "LONG" | "SHORT" | "BOTH";
+  algoStatus: string;
+  triggerPrice: string;
+  closePosition: boolean;
+  workingType?: "MARK_PRICE" | "CONTRACT_PRICE" | string;
+  actualOrderId?: string | number;
+  triggerTime?: number;
+  updateTime?: number;
 }
 
 export interface BinanceListenKeyResponse {

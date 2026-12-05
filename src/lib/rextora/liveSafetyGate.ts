@@ -23,6 +23,8 @@ export interface LiveGateOptions {
   executionInProgress?: boolean;
   /** Personal UX: only fatal blockers (ignore permission warnings, balance rows, etc.) */
   fatalOnly?: boolean;
+  /** Reduce-risk-only checks: no strategy entry gate or required entry protection. */
+  closeOnly?: boolean;
 }
 
 export interface LiveGateResult {
@@ -153,7 +155,10 @@ export function evaluateLiveSafetyGate(options: LiveGateOptions = {}): LiveGateR
     reasons.push("실전 거래 모드가 선택되지 않았습니다.");
   }
 
-  if (!isLiveTradingAllowed()) {
+  // Turning off new Live exposure must not strand an already-open position.
+  // The close-only context remains constrained by authenticated account access,
+  // exchange readiness, server ownership, and the trade adapter's reduce-only contract.
+  if (!isLiveTradingAllowed() && options.closeOnly !== true) {
     reasons.push(LIVE_BLOCK_REASON_ALLOW_LIVE_OFF);
   }
 
@@ -167,7 +172,7 @@ export function evaluateLiveSafetyGate(options: LiveGateOptions = {}): LiveGateR
     reasons.push("실전 자동매매 시작 버튼을 눌러야 합니다.");
   }
 
-  if (checklist.emergencyStopActive) {
+  if (checklist.emergencyStopActive && options.closeOnly !== true) {
     reasons.push("긴급 중단 상태입니다.");
   }
 
@@ -203,7 +208,7 @@ export function evaluateLiveSafetyGate(options: LiveGateOptions = {}): LiveGateR
     }
   }
 
-  if ((config.serverTpSlRequired || settings.tpSl.serverTpSlRequired) && !checklist.serverTpSlEnabled) {
+  if (!options.closeOnly && (config.serverTpSlRequired || settings.tpSl.serverTpSlRequired) && !checklist.serverTpSlEnabled) {
     reasons.push("서버 TP/SL 보호가 아직 준비되지 않았습니다.");
   }
 

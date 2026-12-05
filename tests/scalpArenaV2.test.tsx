@@ -4,23 +4,110 @@ import { describe, expect, it } from "vitest";
 import { ARENA_CHART_THEME_DEFAULT } from "../components/rextora/scalpArena/ArenaChart";
 import { arenaChartTickTime, arenaClockTime, arenaDateTime, arenaIsoTime } from "../components/rextora/scalpArena/arenaDisplay";
 import { ArenaAnalyticsView } from "../components/rextora/scalpArena/ArenaAnalyticsView";
+import { ArenaTradeSettings } from "../components/rextora/scalpArena/ArenaTradeSettings";
 import { ArenaV2App } from "../components/rextora/scalpArenaV2/ArenaV2App";
+import { ArenaAnimatedNumber } from "../components/rextora/scalpArenaV2/ArenaAnimatedNumber";
 import { ArenaV2RadialHUD } from "../components/rextora/scalpArenaV2/ArenaV2RadialHUD";
-import { ArenaV2MobileActions } from "../components/rextora/scalpArenaV2/ArenaV2TradeControls";
+import { ArenaV2TradeControls } from "../components/rextora/scalpArenaV2/ArenaV2TradeControls";
+import { ArenaV2TradeView } from "../components/rextora/scalpArenaV2/ArenaV2TradeView";
+import { ArenaV2SecondaryViews } from "../components/rextora/scalpArenaV2/ArenaV2SecondaryViews";
 import { ArenaV2SymbolManager, normalizeArenaV2Symbol } from "../components/rextora/scalpArenaV2/ArenaV2SymbolManager";
-import { arenaV2EntryBlockReason, arenaV2MarginReturnPct, formatArenaV2Score } from "../components/rextora/scalpArenaV2/arenaV2Presentation";
-import { createArenaSession, tickArena, viewArena } from "../src/lib/rextora/scalpArena/sessionEngine";
+import { arenaTweenNumber, arenaV2EntryBlockReason, arenaV2MarginReturnPct, formatArenaV2Score, setArenaModeInUrl } from "../components/rextora/scalpArenaV2/arenaV2Presentation";
+import { closeArena, createArenaSession, enterArena, tickArena, viewArena } from "../src/lib/rextora/scalpArena/sessionEngine";
+import { arenaAmbientLevel, effectsForLevel } from "../components/rextora/scalpArena/arenaEffects";
+import { buildFixtureMarkets } from "../src/lib/rextora/scalpArena/fixtures";
+import { newPracticeContext } from "../src/lib/rextora/scalpArena/practice";
 
 describe("Scalp Arena V2 presentation boundaries", () => {
   const now = 1_800_000_000_000;
 
+  it.each(["long", "short"] as const)("restores %s ambient from the selected open position without an execution cue", (side) => {
+    const session = createArenaSession({ ownerUserId: "ambient-test", mode: "virtual", now, practice: newPracticeContext("virtual", "free_manual") });
+    const symbol = session.selectedSymbol;
+    tickArena(session, now, buildFixtureMarkets(side, session.symbols, now), null);
+    expect(enterArena(session, { side, actionId: "ambient-entry", now }).ok).toBe(true);
+    const render = (effects = effectsForLevel("rich"), reduceMotion = false) => renderToStaticMarkup(<ArenaV2TradeView
+      view={viewArena(session, now)} grade={null} busy={false} message={null} cue={null} displayNow={now}
+      onAct={() => undefined} onEnd={() => undefined} onOpenSessions={() => undefined} onOpenSettings={() => undefined}
+      fixturesEnabled={false} effects={effects} reduceMotion={reduceMotion} claimChartEvent={() => false}
+    />);
+    expect(render()).toContain(`data-testid="arena-position-ambient" data-level="rich" data-side="${side}"`);
+    expect(render()).not.toContain("data-event-id=");
+    expect(render(effectsForLevel("rich"), true)).toContain(`data-level="minimal" data-side="${side}"`);
+    expect(render({ ...effectsForLevel("rich"), chart: false })).not.toContain('data-testid="arena-position-ambient"');
+    session.selectedSymbol = session.symbols.find((entry) => entry !== symbol)!;
+    expect(render()).toContain('data-testid="arena-position-ambient" data-level="rich" data-side="flat"');
+    session.selectedSymbol = symbol;
+    expect(closeArena(session, { all: true, actionId: "ambient-close", now }).ok).toBe(true);
+    expect(render()).toContain('data-testid="arena-position-ambient" data-level="rich" data-side="flat"');
+  });
+
+  it("keeps ambient intensity gated by the independent chart and motion preferences", () => {
+    for (const level of ["off", "minimal", "normal", "rich"] as const) {
+      expect(arenaAmbientLevel(effectsForLevel(level), false)).toBe(level);
+      expect(arenaAmbientLevel(effectsForLevel(level), true)).toBe(level === "off" ? "off" : "minimal");
+    }
+    expect(arenaAmbientLevel({ ...effectsForLevel("rich"), motion: false }, false)).toBe("minimal");
+    expect(arenaAmbientLevel({ ...effectsForLevel("minimal"), chart: false }, false)).toBe("off");
+  });
+
+  it("exposes bounded Paper latency assumptions and clearly labeled cancellable pending orders", () => {
+    const session = createArenaSession({ ownerUserId: "paper-latency-ui", mode: "live_paper", now, practice: newPracticeContext("live_paper", "free_manual") });
+    session.paperExecutionLatencyMs = 750;
+    session.pendingPaperOrders = [{
+      id: "paper-pending-1", actionId: "paper-entry-1", action: "entry", symbol: "BTCUSDT", orderSide: "buy",
+      requestedAt: now, modeledExecutionAt: now + 750, modeledLatencyMs: 750, requestMidpoint: 50_000,
+      requestedQuantity: 0.01, maxMarketAgeMs: 2_000, positionId: null, positionSide: "long", closeReason: null,
+      fillNote: "수동 진입", entrySettings: null,
+    }];
+    const settings = renderToStaticMarkup(<ArenaTradeSettings session={viewArena(session, now).session} openToken={0} onConfigure={() => undefined} />);
+    expect(settings).toContain('name="paperExecutionLatencyMs"');
+    expect(settings).toContain("시뮬레이션 가정");
+    expect(settings).toContain("실제 거래소 지연 측정값이 아닙니다");
+    const markup = renderToStaticMarkup(<ArenaV2TradeView view={viewArena(session, now)} grade={null} busy={false} message={null} cue={null} displayNow={now}
+      onAct={() => undefined} onEnd={() => undefined} onOpenSessions={() => undefined} onOpenSettings={() => undefined}
+      fixturesEnabled={false} effects={effectsForLevel("normal")} reduceMotion={false} claimChartEvent={() => false} />);
+    expect(markup).toContain('data-testid="arena-pending-paper-orders"');
+    expect(markup).toContain("750ms 가정");
+    expect(markup).toContain('aria-label="BTCUSDT 대기 Paper 주문 취소"');
+    expect(markup).toContain('data-testid="arena-paper-liquidation-estimate"');
+    expect(markup).toContain("신선한 공개 Mark Price");
+    expect(markup).not.toContain("모의 강제청산은 아직 계산·실행되지 않습니다");
+  });
+
   it("waits for an explicit user action before an Arena session is started", () => {
     const markup = renderToStaticMarkup(<ArenaV2App />);
     expect(markup).toContain('data-testid="arena-v2-start"');
-    expect(markup).toContain("가상 세션 시작");
+    expect(markup).toContain("Paper Trading 시작");
+    expect(markup).toContain('data-testid="arena-paper-mode"');
+    expect(markup).toContain('data-testid="arena-live-mode"');
+    expect(markup).toContain("Live Trading · 실계좌 확인 및 별도 승인");
+    expect(markup).toContain("모의매매 · 조건 기반 매매");
+    expect(markup).toContain("바이낸스 실제 시세 · 모의 자금");
+    expect(markup).not.toContain("가상 세션 시작");
     expect(markup).not.toContain('data-testid="arena-v2-ready"');
     expect(markup).not.toMatch(/\b(?:V1|V2)\b|클래식/);
     expect(markup).toContain('href="/scalp-arena"');
+  });
+
+  it("keeps legacy-session management reachable while normal sessions default to Binance Paper", () => {
+    const url = setArenaModeInUrl(new URL("http://localhost/scalp-arena"), "virtual");
+    expect(url.searchParams.get("market")).toBe("virtual");
+    expect(url.searchParams.get("lab")).toBeNull();
+    setArenaModeInUrl(url, "live_paper");
+    expect(url.searchParams.get("market")).toBe("live_paper");
+    const app = fs.readFileSync("components/rextora/scalpArenaV2/ArenaV2App.tsx", "utf8");
+    expect(app).toContain("setArenaModeInUrl(new URL(window.location.href), next)");
+    expect(app).toContain('get("market") === "virtual" ? "virtual" : "live_paper"');
+    expect(app).toContain('mode === "virtual" && !internalLabMode');
+  });
+
+  it("keeps persisted Live exchange accounting visibly separate from the Paper journal", () => {
+    const session = createArenaSession({ ownerUserId: "journal-live-scope", mode: "live_paper", now, practice: newPracticeContext("live_paper", "free_manual") });
+    const markup = renderToStaticMarkup(<ArenaV2SecondaryViews page="journal" view={viewArena(session, now)} now={now} grade={null} history={[]} cue={null}
+      onAct={() => undefined} onEnd={() => undefined} onStart={() => undefined} onOpenSettings={() => undefined} onRefreshHistory={() => undefined} />);
+    expect(markup).toContain('data-testid="arena-live-accounting-journal"');
+    expect(markup).toContain("Live 거래소 회계 · Paper 장부와 분리");
   });
 
   it("labels the observed signal as a score rather than a win or return probability", () => {
@@ -47,10 +134,23 @@ describe("Scalp Arena V2 presentation boundaries", () => {
     const quote = session.quotes[session.selectedSymbol]!;
     quote.direction = "wait";
     quote.reasonsMissing = ["체결 방향이 어느 쪽으로도 기울지 않았습니다."];
-    const markup = renderToStaticMarkup(<ArenaV2MobileActions view={viewArena(session, now)} busy={false} onAct={() => undefined} />);
-    expect(markup).toContain("관망 · 체결 방향이 어느 쪽으로도 기울지 않았습니다.");
-    expect(markup).toContain("비활성화 사유: 체결 방향이 어느 쪽으로도 기울지 않았습니다.");
+    const markup = renderToStaticMarkup(<ArenaV2TradeControls view={viewArena(session, now)} busy={false} onAct={() => undefined} />);
+    expect(markup).toContain("체결 방향이 어느 쪽으로도 기울지 않았습니다.");
+    expect(markup).toContain('id="arena-reason-long"');
     expect(markup).not.toContain("진입 가능");
+  });
+
+  it("shows immediate pending feedback without presenting it as a confirmed fill", () => {
+    const session = createArenaSession({ ownerUserId: "v2-pending-test", mode: "virtual", now });
+    tickArena(session, now, null, null);
+    const markup = renderToStaticMarkup(<ArenaV2TradeControls view={viewArena(session, now)} busy pendingAction="long" onAct={() => undefined} />);
+    expect(markup).toContain('data-action="long" data-pending="true" aria-busy="true"');
+    expect(markup).toContain('aria-label="롱 진입 요청 처리 중"');
+    expect(markup).toContain("체결 확인 중");
+    expect(markup).not.toContain("체결 완료");
+    const app = fs.readFileSync("components/rextora/scalpArenaV2/ArenaV2App.tsx", "utf8");
+    expect(app).toContain("setPendingAction(pending)");
+    expect(app).toContain("json.data.result?.ok ? json.data.result.positionId");
   });
 
   it("formats quote, candle, journal, and session timestamps in Seoul time while retaining UTC instants", () => {
@@ -75,7 +175,14 @@ describe("Scalp Arena V2 presentation boundaries", () => {
     expect(formatArenaV2Score(null)).toBe("—");
     const source = fs.readFileSync("components/rextora/scalpArenaV2/ArenaV2RadialHUD.tsx", "utf8");
     expect(source).toContain("data-score-raw={score}");
-    expect(source).toContain("formatArenaV2Score(score)");
+    expect(source).toContain("format={formatArenaV2Score}");
+    expect(arenaTweenNumber(100, 200, 0)).toBe(100);
+    expect(arenaTweenNumber(100, 200, 0.5)).toBe(150);
+    expect(arenaTweenNumber(100, 200, 1)).toBe(200);
+    expect(arenaTweenNumber(100, 200, 5)).toBe(200);
+    const animated = renderToStaticMarkup(<ArenaAnimatedNumber value={123.456} format={(value) => value.toFixed(2)} />);
+    expect(animated).toContain('aria-label="123.46"');
+    expect(animated).toContain('data-authoritative-value="123.456"');
   });
 
   it("preserves the existing eight-symbol watchlist cap and protects symbols with open positions", () => {
@@ -110,10 +217,13 @@ describe("Scalp Arena V2 presentation boundaries", () => {
   });
 
   it("keeps disabled entry reasons available to assistive technology", () => {
-    const source = fs.readFileSync("components/rextora/scalpArenaV2/ArenaV2TradeControls.tsx", "utf8");
-    expect(source).toContain('aria-describedby={reason ? `v2-reason-${side}` : undefined}');
-    expect(source).toContain("비활성화 사유:");
-    expect(source).toContain('data-testid="arena-v2-actions" aria-busy={busy}');
+    const session = createArenaSession({ ownerUserId: "v2-test", mode: "virtual", now });
+    const markup = renderToStaticMarkup(<ArenaV2TradeControls view={viewArena(session, now)} busy onAct={() => undefined} />);
+    expect(markup).toContain('aria-describedby="arena-reason-long"');
+    expect(markup).toContain('id="arena-reason-long"');
+    expect(markup).toContain("요청을 처리하고 있습니다.");
+    expect(markup).toContain("<em>요청을 처리하고 있습니다.</em>");
+    expect(markup).toContain('aria-busy="true"');
   });
 
   it("keeps the protection display tied to actual prices, thresholds, and explicit lifecycle states", () => {
@@ -164,8 +274,9 @@ describe("Scalp Arena V2 presentation boundaries", () => {
 
   it("keeps the lab controls behind both the server fixture capability and explicit lab query", () => {
     const source = fs.readFileSync("components/rextora/scalpArenaV2/ArenaV2App.tsx", "utf8");
-    expect(source).toContain('fixturesEnabled && mode === "virtual" && typeof window !== "undefined"');
-    expect(source).toContain('.get("lab") === "1"');
+    expect(source).toContain('fixturesEnabled && mode === "virtual" && internalLabMode');
+    expect(source).toContain('params.get("lab") === "1"');
+    expect(source).toContain('arenaIsolationId(params.get("isolation"))');
   });
 
   it("synchronizes live V1 trade settings through an effect without changing the draft while typing", () => {
@@ -199,11 +310,95 @@ describe("Scalp Arena V2 presentation boundaries", () => {
   });
 
   it("keeps immediate close and skip available in the mobile action dock and exposes the existing ended-session start path", () => {
-    const controls = fs.readFileSync("components/rextora/scalpArenaV2/ArenaV2TradeControls.tsx", "utf8");
+    const session = createArenaSession({ ownerUserId: "v2-test", mode: "virtual", now });
+    const controls = renderToStaticMarkup(<ArenaV2TradeControls view={viewArena(session, now)} busy={false} onAct={() => undefined} />);
     const trade = fs.readFileSync("components/rextora/scalpArenaV2/ArenaV2TradeView.tsx", "utf8");
-    expect(controls).toContain('className="v2-sticky-action is-skip"');
-    expect(controls).toContain('className="v2-sticky-action is-close"');
+    expect(controls).toContain('data-action="skip"');
+    expect(controls.match(/data-action="close"/g)).toHaveLength(1);
+    expect(controls).toMatch(/data-action="close" disabled=""/);
+    expect(controls).toContain("열린 포지션 없음");
     expect(trade).toContain('session.status === "ended" ? onAct({ action: "start" }) : onEnd()');
-    expect(trade).toContain("session.status === \"ended\" ? \"새 모의 세션 시작\"");
+    expect(trade).toContain("session.status === \"ended\" ? \"새 세션 시작\"");
+  });
+
+  it("exposes five selectable event-time intervals and clearly labels sub-minute warm-up", () => {
+    const session = createArenaSession({ ownerUserId: "v2-timeframe-test", mode: "virtual", now });
+    tickArena(session, now, null, null);
+    const markup = renderToStaticMarkup(<ArenaV2TradeView
+      view={viewArena(session, now)} grade={null} busy={false} message={null} cue={null} displayNow={now}
+      onAct={() => undefined} onEnd={() => undefined} onOpenSessions={() => undefined} onOpenSettings={() => undefined}
+      fixturesEnabled={false} effects={{ level: "off", sound: false, haptic: false, motion: false, numbers: false, opportunity: false, result: false, screen: false, chart: false, particles: false, volume: .4 }}
+      reduceMotion={true} claimChartEvent={() => false}
+    />);
+    expect(markup).toContain('aria-label="차트 캔들 간격"');
+    expect(markup).toContain('<option value="1000">1초</option>');
+    expect(markup).toContain('<option value="5000" selected="">5초</option>');
+    expect(markup).toContain('<option value="15000">15초</option>');
+    expect(markup).toContain('<option value="30000">30초</option>');
+    expect(markup).toContain('<option value="60000">1분</option>');
+    expect(markup).toContain("실제 체결 캔들 워밍업 · 0/5");
+    expect(markup).toContain("이 이력은 Paper 세션과 분리되어 유지되며, 빈 구간은 생성하지 않습니다.");
+    expect(fs.readFileSync("components/rextora/scalpArenaV2/ArenaV2TradeView.tsx", "utf8")).toContain("chartCandles.length < 5");
+    expect(markup).toContain("차트 데이터 준비 중");
+  });
+
+  it("keeps session actions explicit, context-labeled, and at least 56px for reachable controls", () => {
+    const trade = fs.readFileSync("components/rextora/scalpArenaV2/ArenaV2TradeView.tsx", "utf8");
+    const responsive = fs.readFileSync("app/scalp-arena/arena-responsive.css", "utf8");
+    const secondary = fs.readFileSync("components/rextora/scalpArenaV2/ArenaV2SecondaryViews.tsx", "utf8");
+    const polish = fs.readFileSync("app/scalp-arena-v2/arena-v2-polish.css", "utf8");
+    expect(trade).toContain("세션 종료");
+    expect(trade).toContain("결과 보기");
+    expect(trade).toContain("새 세션 시작");
+    expect(responsive).toContain(".v2-end-session");
+    expect(responsive).toContain("min-height: 56px");
+    expect(responsive).toContain(".arena-v2-root .v2-primary-actions .v2-action { min-height: 56px");
+    expect(responsive).toContain(".v2-opportunity-skip { min-height: 56px");
+    expect(polish).toContain(".arena-v2-root .v2-end-session { min-height: 56px");
+    expect(polish).toContain(".arena-v2-root .v2-session-controls .v2-end-session {");
+    expect(polish).toContain("border: 1px solid rgba(233,195,126,.38)");
+    expect(polish).toContain(".arena-v2-root .v2-session-controls .v2-end-session:focus-visible");
+    expect(secondary).toContain("<summary>결과 보기</summary>");
+  });
+
+  it("keeps authoritative protection prices outside the plot and removes floating out-of-range boxes", () => {
+    const session = createArenaSession({ ownerUserId: "v2-protection-strip", mode: "virtual", now, symbols: ["BTCUSDT"], practice: newPracticeContext("virtual") });
+    tickArena(session, now, buildFixtureMarkets("long", ["BTCUSDT"], now), null);
+    expect(enterArena(session, { side: "long", actionId: "protection-strip-entry", now }).ok).toBe(true);
+    const position = session.positions[0]!;
+    position.breakevenArmed = true;
+    position.slPrice = position.entryPrice;
+    const markup = renderToStaticMarkup(<ArenaV2TradeView
+      view={viewArena(session, now)} grade={null} busy={false} message={null} cue={null} displayNow={now}
+      onAct={() => undefined} onEnd={() => undefined} onOpenSessions={() => undefined} onOpenSettings={() => undefined}
+      fixturesEnabled={false} effects={{ level: "off", sound: false, haptic: false, motion: false, numbers: false, opportunity: false, result: false, screen: false, chart: false, particles: false, volume: .4 }}
+      reduceMotion claimChartEvent={() => false}
+    />);
+    const chart = fs.readFileSync("components/rextora/scalpArena/ArenaChart.tsx", "utf8");
+    const trade = fs.readFileSync("components/rextora/scalpArenaV2/ArenaV2TradeView.tsx", "utf8");
+    const polish = fs.readFileSync("app/scalp-arena-v2/arena-v2-polish.css", "utf8");
+    expect(markup).toContain('data-testid="arena-protection-price-strip"');
+    expect(markup).toContain('data-testid="arena-protection-price-take-profit"');
+    expect(markup).toContain('data-testid="arena-protection-price-entry"');
+    expect(markup).toContain('data-testid="arena-protection-price-executable"');
+    expect(markup).toContain("본전 보호가");
+    expect(markup).toContain('data-testid="arena-protection-chip-breakeven"');
+    expect(chart).not.toContain("arena-chart-offscreen");
+    expect(polish).not.toContain(".arena-chart-offscreen");
+    expect(trade.indexOf("className=\"v2-chart-canvas\"")).toBeLessThan(trade.indexOf("<ProtectionPriceStrip"));
+  });
+
+  it("keeps event rendering separate from execution and does not recreate the chart on interval changes", () => {
+    const chart = fs.readFileSync("components/rextora/scalpArena/ArenaChart.tsx", "utf8");
+    const trade = fs.readFileSync("components/rextora/scalpArenaV2/ArenaV2TradeView.tsx", "utf8");
+    const supervisor = fs.readFileSync("src/lib/rextora/scalpArena/supervisor.ts", "utf8");
+    expect(trade).toContain("requestAnimationFrame");
+    expect(trade).toContain("new EventSource(`/api/rextora/scalp-arena/stream?");
+    expect(trade).toContain("accumulator.snapshot(intervalRef.current)");
+    expect(chart).toContain("chart.timeScale().applyOptions({ secondsVisible: interval < 60_000 });");
+    expect(chart).toContain("}, [interval, ready, rows.length]);");
+    expect(chart).toContain("}, [theme]);");
+    expect(supervisor).toContain("ARENA_SYNTHETIC_EVENT_INTERVAL_MS");
+    expect(supervisor).toContain("now - state.lastMaintenanceAt < 1000");
   });
 });

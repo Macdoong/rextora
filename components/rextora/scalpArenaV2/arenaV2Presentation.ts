@@ -2,6 +2,18 @@ import type { ArenaView } from "@/src/lib/rextora/scalpArena/sessionEngine";
 import type { Side } from "@/src/lib/rextora/scalpArena/types";
 import { isManualPractice } from "@/src/lib/rextora/scalpArena/practice";
 
+/** Keeps explicit legacy-session navigation available without exposing it as a user mode picker. */
+export function setArenaModeInUrl(url: URL, mode: "virtual" | "live_paper"): URL {
+  url.searchParams.set("market", mode);
+  return url;
+}
+
+export function arenaV2CloseBlock(view: ArenaView, busy: boolean) {
+  const position = view.openPositions.find((item) => item.symbol === view.session.selectedSymbol) ?? view.openPositions[0];
+  const closeReason = busy ? "요청 처리 중" : !position ? "열린 포지션 없음" : view.closeBlocks?.[position.id] ?? null;
+  return { position, closeReason };
+}
+
 export function arenaV2MarginReturnPct(position: { margin: number; unrealized: number } | null | undefined): number | null {
   return position && Number.isFinite(position.margin) && position.margin > 0 && Number.isFinite(position.unrealized)
     ? (position.unrealized / position.margin) * 100
@@ -13,6 +25,13 @@ export function formatArenaV2Score(value: number | null): string {
   if (value == null || !Number.isFinite(value)) return "—";
   const rounded = Number(value.toFixed(3));
   return Object.is(rounded, -0) ? "0.000" : rounded.toFixed(3);
+}
+
+/** Presentation-only tween between two authoritative samples; never used by the execution engine. */
+export function arenaTweenNumber(from: number, to: number, progress: number): number {
+  const t = Math.min(1, Math.max(0, progress));
+  const eased = t * t * (3 - 2 * t);
+  return from + (to - from) * eased;
 }
 
 /** Customer-facing explanation only; the API/session engine remains authoritative. */

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LiveTradeBlockedError, placeFuturesOrder, queryOrder } from "../src/lib/rextora/binance/binanceTradeService";
 import { readExchangeOrderAttempts } from "../src/lib/rextora/binance/exchangeOrderAttemptLedger";
 import { createLiveExecutionContext } from "../src/lib/rextora/serverTpSlManager";
+import { getAlgoOrderByClientAlgoIdReadOnly } from "../src/lib/rextora/binance/binanceReadOnlyService";
 
 describe("binanceBoundary", () => {
   let dataRoot = "";
@@ -62,6 +63,28 @@ describe("binanceBoundary", () => {
 
     await expect(queryOrder("BTCUSDT", 7, context!)).resolves.toMatchObject({ orderId: 7 });
     expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(readExchangeOrderAttempts()).toEqual([]);
+  });
+
+  it("queries an existing Algo protection client ID read-only using the official USD-M endpoint", async () => {
+    vi.stubEnv("BINANCE_API_KEY", "isolated-fixture-key");
+    vi.stubEnv("BINANCE_API_SECRET", "isolated-fixture-secret");
+    vi.stubEnv("BINANCE_FUTURES_BASE_URL", "https://mocked-binance.invalid");
+    const response = {
+      algoId: 7, clientAlgoId: "rxtrecover-sl", algoType: "CONDITIONAL", orderType: "STOP_MARKET",
+      symbol: "BTCUSDT", side: "SELL", positionSide: "BOTH", algoStatus: "NEW", triggerPrice: "99.5",
+      closePosition: true, workingType: "MARK_PRICE",
+    };
+    const fetchSpy = vi.fn(async () => new Response(JSON.stringify(response), { status: 200, headers: { "content-type": "application/json" } }));
+    vi.stubGlobal("fetch", fetchSpy);
+
+    const result = await getAlgoOrderByClientAlgoIdReadOnly("BTCUSDT", "rxtrecover-sl");
+
+    expect(result).toMatchObject({ ok: true, data: response });
+    const url = new URL(String(fetchSpy.mock.calls[0]?.[0]));
+    expect(url.pathname).toBe("/fapi/v1/algoOrder");
+    expect(url.searchParams.get("symbol")).toBe("BTCUSDT");
+    expect(url.searchParams.get("clientAlgoId")).toBe("rxtrecover-sl");
     expect(readExchangeOrderAttempts()).toEqual([]);
   });
 

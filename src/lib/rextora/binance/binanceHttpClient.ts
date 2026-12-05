@@ -82,6 +82,17 @@ export async function publicGet<T>(
   throw lastError instanceof Error ? lastError : new BinanceHttpError("Binance public request failed");
 }
 
+/** Public Spot market-data read used only for timestamped historical asset valuation. */
+export async function publicSpotGet<T>(
+  path: "/api/v3/aggTrades" | "/api/v3/ticker/price",
+  params: Record<string, string | number | boolean | undefined> = {},
+): Promise<T> {
+  const query = buildQueryString(params);
+  const url = `https://api.binance.com${path}${query ? `?${query}` : ""}`;
+  const response = await fetchWithTimeout(url, { method: "GET" }, 7_000);
+  return parseJson<T>(response);
+}
+
 /**
  * GET a signed, API-key-authenticated read-only endpoint (account/balance/position info).
  * Retries on transient failures — safe because reads have no side effects.

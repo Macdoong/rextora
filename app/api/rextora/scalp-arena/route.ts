@@ -1,9 +1,11 @@
 import { apiErrorResponse, apiJsonResponse } from "@/src/lib/rextora/apiResponse";
 import { requireAuthenticatedUser } from "@/src/lib/rextora/auth/requireUser";
+import { getFuturesAccountBalanceReadOnly, getFuturesCommissionRateReadOnly, getFuturesFeeBurnStatusReadOnly, getFuturesLeverageBracketsReadOnly, getSpotTickerPriceReadOnly } from "@/src/lib/rextora/binance/binanceReadOnlyService";
 import { explainArena } from "@/src/lib/rextora/scalpArena/arenaExplain";
 import { gradeArena } from "@/src/lib/rextora/scalpArena/grade";
 import {
   closeArena,
+  cancelPendingArenaPaperOrder,
   configureArena,
   createArenaSession,
   endArena,
@@ -14,6 +16,8 @@ import {
 } from "@/src/lib/rextora/scalpArena/sessionEngine";
 import { arenaMarketHubDebug, dropArenaMarketSocketsForLab } from "@/src/lib/rextora/scalpArena/marketHub";
 import { newPracticeContext, validGameplay, validScenario } from "@/src/lib/rextora/scalpArena/practice";
+import { buildPaperFeeAssumption } from "@/src/lib/rextora/scalpArena/paperFeeAssumption";
+import { arenaRequestOwner, canStartArenaSyntheticSession } from "@/src/lib/rextora/scalpArena/requestScope";
 import { syncArenaSession } from "@/src/lib/rextora/scalpArena/sync";
 import { startArenaSupervisor } from "@/src/lib/rextora/scalpArena/supervisor";
 import {
@@ -27,6 +31,29 @@ import type { ActionResult, ArenaFixture, ArenaMode, Side } from "@/src/lib/rext
 
 export const dynamic = "force-dynamic";
 
+async function refreshPaperLiquidationTiers(session: ReturnType<typeof readArenaSession>, symbols: string[], now: number): Promise<void> {
+  if (!session || session.mode !== "live_paper" || session.paperLiquidationVersion !== 1) return;
+  session.paperLeverageBrackets ??= {};
+  for (const symbol of [...new Set(symbols.map((item) => item.toUpperCase()))]) {
+    const prior = session.paperLeverageBrackets[symbol];
+    if (prior && now >= prior.observedAt && now - prior.observedAt < 5 * 60_000) continue;
+    const result = await getFuturesLeverageBracketsReadOnly(symbol);
+    if (result.ok && result.data) {
+      session.paperLeverageBrackets[symbol] = {
+        observedAt: result.observedAt ?? now,
+        ...(result.data.notionalCoef == null ? {} : { notionalCoefficient: result.data.notionalCoef }),
+        brackets: result.data.brackets.map((bracket) => ({
+          bracket: bracket.bracket,
+          notionalFloor: bracket.notionalFloor,
+          notionalCap: bracket.notionalCap,
+          maintMarginRatio: bracket.maintMarginRatio,
+          cum: bracket.cum,
+        })),
+      };
+    }
+  }
+}
+
 startArenaSupervisor();
 
 function fixturesEnabled(): boolean {
@@ -34,13 +61,34 @@ function fixturesEnabled(): boolean {
 }
 
 function modeOf(value: unknown): ArenaMode {
-  return value === "live_paper" ? "live_paper" : "virtual";
+  return value === "virtual" ? "virtual" : "live_paper";
 }
 
-function ownerFor(userId: string, mode: ArenaMode, isolation: unknown): string {
-  if (mode !== "virtual" || typeof isolation !== "string") return userId;
-  const cleaned = isolation.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 24);
-  return cleaned ? `${userId}__${cleaned}` : userId;
+async function readPaperFeeAssumption(symbol: string, now: number) {
+  const [commission, feeBurn] = await Promise.all([
+    getFuturesCommissionRateReadOnly(symbol),
+    getFuturesFeeBurnStatusReadOnly(now),
+  ]);
+  if (!commission.ok || !commission.data || !feeBurn.ok || !feeBurn.data) return null;
+  const takerRate = Number(commission.data.takerCommissionRate);
+  if (!feeBurn.data.feeBurn) return buildPaperFeeAssumption({ symbol, takerRate, feeBurnEnabled: false, observedAt: feeBurn.observedAt ?? now });
+
+  const [balances, price] = await Promise.all([
+    getFuturesAccountBalanceReadOnly(),
+    getSpotTickerPriceReadOnly("BNBUSDT"),
+  ]);
+  if (!balances.ok || !balances.data || !price.ok || !price.data) return null;
+  const bnb = balances.data.find((item) => item.asset === "BNB");
+  const bnbAvailableBalance = bnb ? Number(bnb.availableBalance) : 0;
+  if (!Number.isFinite(bnbAvailableBalance)) return null;
+  return buildPaperFeeAssumption({
+    symbol,
+    takerRate,
+    feeBurnEnabled: true,
+    bnbAvailableBalance,
+    bnbUsdtPrice: price.data.price,
+    observedAt: Math.min(commission.observedAt ?? now, feeBurn.observedAt ?? now, balances.observedAt ?? now, price.observedAt ?? now),
+  });
 }
 
 export async function GET(request: Request) {
@@ -49,13 +97,12 @@ export async function GET(request: Request) {
   const started = Date.now();
   const url = new URL(request.url);
   const mode = modeOf(url.searchParams.get("mode"));
-  const ownerUserId = ownerFor(auth.user.userId, mode, url.searchParams.get("isolation"));
+  const ownerUserId = arenaRequestOwner(auth.user.userId, url.searchParams.get("isolation"));
   const history = url.searchParams.get("history");
-  const isolation = url.searchParams.get("isolation");
   if (history === "1" || history === "all") {
     const modes: ArenaMode[] = history === "all" ? ["virtual", "live_paper"] : [mode];
     return apiJsonResponse(
-      { history: modes.flatMap((source) => readArenaHistory(ownerFor(auth.user.userId, source, isolation), source))
+      { history: modes.flatMap((source) => readArenaHistory(ownerUserId, source))
         .sort((a, b) => (b.endedAt ?? b.startedAt) - (a.endedAt ?? a.startedAt))
         .map((session) => ({ ...viewArena(session, session.endedAt ?? Date.now()), grade: gradeArena(session, session.endedAt ?? Date.now()) })) },
       { source: "scalp-arena", cached: false, durationMs: Date.now() - started },
@@ -84,6 +131,7 @@ export async function POST(request: Request) {
     symbol?: string;
     opportunityId?: string;
     positionId?: string;
+    orderId?: string;
     symbols?: string[];
     orderMargin?: number;
     leverage?: number;
@@ -94,6 +142,7 @@ export async function POST(request: Request) {
     trailActivationPct?: number;
     usePaidAi?: boolean;
     maxHoldMs?: number | null;
+    paperExecutionLatencyMs?: number;
     tpPrice?: number;
     slPrice?: number;
     risk?: {
@@ -132,11 +181,11 @@ export async function POST(request: Request) {
   if (body.action === "enter" && body.side !== "long" && body.side !== "short") {
     return apiErrorResponse("모의 진입 방향을 선택하세요.", Date.now() - started, 400);
   }
-  if (["enter", "skip", "close"].includes(body.action) &&
+  if (["enter", "skip", "close", "cancel-paper-order"].includes(body.action) &&
     (typeof body.actionId !== "string" || !/^[a-zA-Z0-9_-]{1,120}$/.test(body.actionId) || body.actionId === "__proto__")) {
     return apiErrorResponse("모의 조작 요청 식별자가 필요합니다.", Date.now() - started, 400);
   }
-  const ownerUserId = ownerFor(auth.user.userId, mode, body.isolation);
+  const ownerUserId = arenaRequestOwner(auth.user.userId, body.isolation);
   try {
     const payload = await withArenaUserLock(ownerUserId, async () => {
       const now = Date.now();
@@ -148,7 +197,60 @@ export async function POST(request: Request) {
         if (session && (session.status === "running" || session.positions.length > 0)) {
           return { view: viewArena(session, now), grade: gradeArena(session, now), message: "진행 중인 세션을 유지했습니다." };
         }
+        if (session?.status === "ended" && session.positions.length === 0) {
+          archiveArenaSession(session);
+        }
+        const otherMode: ArenaMode = mode === "virtual" ? "live_paper" : "virtual";
+        const incompatible = readArenaSession(ownerUserId, otherMode);
+        if (incompatible?.positions.length) {
+          return {
+            sourceSwitchBlocked: {
+              legacyMode: otherMode,
+              legacySessionId: incompatible.id,
+              legacyStatus: incompatible.status,
+              openPositionCount: incompatible.positions.length,
+            } as const,
+          };
+        }
+        if (incompatible?.status === "running") {
+          // A flat legacy synthetic session has no executable exposure to mark.
+          // End it under its original source without fetching Binance prices,
+          // then retain both the current record and its history before Paper starts.
+          if (mode === "live_paper" && otherMode === "virtual") {
+            const endedLegacy = endArena(incompatible, now);
+            if (endedLegacy.status !== "ended" || endedLegacy.positions.length > 0) {
+              return {
+                sourceSwitchBlocked: {
+                  legacyMode: otherMode,
+                  legacySessionId: incompatible.id,
+                  legacyStatus: incompatible.status,
+                  openPositionCount: incompatible.positions.length,
+                } as const,
+              };
+            }
+            endedLegacy.revision += 1;
+            archiveArenaSession(endedLegacy);
+            writeArenaSession(endedLegacy);
+          } else {
+            return {
+              sourceSwitchBlocked: {
+                legacyMode: otherMode,
+                legacySessionId: incompatible.id,
+                legacyStatus: incompatible.status,
+                openPositionCount: 0,
+              } as const,
+            };
+          }
+        }
+        if (mode === "virtual" && !canStartArenaSyntheticSession(fixturesEnabled(), body.isolation)) {
+          return { syntheticStartBlocked: true as const };
+        }
         session = createArenaSession({ ownerUserId, mode, now, symbols: body.symbols, practice: newPracticeContext(mode, gameplay, scenario) });
+        if (mode === "live_paper") {
+          const paperFeeAssumption = await readPaperFeeAssumption(session.selectedSymbol, now);
+          if (paperFeeAssumption) session.fee = paperFeeAssumption;
+        }
+        await refreshPaperLiquidationTiers(session, [session.selectedSymbol], now);
         await syncArenaSession(session, now);
       }
       if (!session) return { missing: true as const };
@@ -156,8 +258,12 @@ export async function POST(request: Request) {
         return { view: viewArena(session, now), grade: gradeArena(session, now), result: { ok: false, message: "세션이 변경되었습니다. 현재 세션에서 다시 확인하세요." } };
       }
       if (body.action === "tick" || body.action === "start") {
-        if (body.action === "tick") await syncArenaSession(session, now);
+        if (body.action === "tick") {
+          await refreshPaperLiquidationTiers(session, [session.selectedSymbol, ...session.positions.map((position) => position.symbol)], now);
+          await syncArenaSession(session, now);
+        }
       } else if (body.action === "enter") {
+        await refreshPaperLiquidationTiers(session, [typeof body.symbol === "string" ? body.symbol : session.selectedSymbol, ...session.positions.map((position) => position.symbol)], now);
         await syncArenaSession(session, now);
         result = enterArena(session, {
           side: body.side === "short" ? "short" : "long",
@@ -170,6 +276,11 @@ export async function POST(request: Request) {
       } else if (body.action === "close") {
         await syncArenaSession(session, now);
         result = closeArena(session, { positionId: body.positionId, actionId: body.actionId ?? "", now: Date.now(), all: body.positionId == null });
+      } else if (body.action === "cancel-paper-order") {
+        if (typeof body.orderId !== "string" || !body.orderId || body.orderId.length > 200) {
+          return { view: viewArena(session, now), grade: gradeArena(session, now), result: { ok: false, message: "Paper 대기 주문 식별자가 올바르지 않습니다." } };
+        }
+        result = cancelPendingArenaPaperOrder(session, { orderId: body.orderId, actionId: body.actionId ?? "", now });
       } else if (body.action === "fixture") {
         if (!fixturesEnabled() || mode !== "virtual") throw new Error("이 세션에서 시험 시세를 사용할 수 없습니다.");
         configureArena(session, { fixture: body.fixture ?? null });
@@ -184,13 +295,29 @@ export async function POST(request: Request) {
       } else if (body.action === "protect" && body.positionId) {
         updateProtection(session, { ...body, positionId: body.positionId });
       } else if (body.action === "configure") {
-        configureArena(session, body);
+        result = configureArena(session, body);
+      } else if (body.action === "apply-paper-fee-assumption") {
+        if (session.mode !== "live_paper") {
+          result = { ok: false, message: "계정 수수료율은 Binance 공개시장 Paper 시뮬레이션에서만 가정으로 적용할 수 있습니다." };
+        } else if (session.status !== "running" || session.positions.length > 0 || (session.pendingPaperOrders?.length ?? 0) > 0) {
+          result = { ok: false, message: "현재 세션에 포지션 또는 대기 주문이 있습니다. 기존 기록 의미를 보존하기 위해 비어 있는 Paper 세션에서만 수수료 가정을 적용할 수 있습니다." };
+        } else {
+          const fee = await readPaperFeeAssumption(session.selectedSymbol, now);
+          if (!fee) {
+            result = { ok: false, message: "계정 수수료율·BNB 할인 상태·필요한 가용 잔액 정보를 모두 검증하지 못했습니다. 기존 Paper 수수료 가정을 유지했습니다." };
+          } else {
+            session.fee = fee;
+            result = { ok: true, message: "읽기 전용 계정 상태를 새 Paper 수수료 가정으로 저장했습니다. BNB는 가상 예산으로만 계산하며 실제 거래 수수료·BNB 차감은 발생하지 않습니다." };
+          }
+        }
       } else if (body.action === "end") {
         if (session.status === "running") {
           await syncArenaSession(session, now);
           const ended = endArena(session, Date.now());
           if (ended.status === "ended") archiveArenaSession(ended);
-          else result = { ok: false, message: "열린 포지션의 최신 호가가 없어 세션을 종료하지 않았습니다." };
+          else if ((ended.pendingPaperOrders?.length ?? 0) > 0) {
+            result = { ok: true, pending: true, message: `세션 종료를 위해 Paper 포지션을 정리하는 대기 주문이 있습니다. ${ended.paperExecutionLatencyMs ?? 0}ms는 시뮬레이션 가정이며, 확인된 체결 전까지 세션과 잔여 포지션은 유지됩니다.` };
+          } else result = { ok: false, message: "열린 포지션의 최신 호가가 없어 세션을 종료하지 않았습니다." };
         } else {
           message = "이미 종료된 세션입니다.";
         }
@@ -202,6 +329,21 @@ export async function POST(request: Request) {
       const responseTime = Date.now();
       return { view: viewArena(session, responseTime), grade: gradeArena(session, responseTime), feed, result, message };
     });
+    if ("sourceSwitchBlocked" in payload && payload.sourceSwitchBlocked) {
+      const legacy = payload.sourceSwitchBlocked;
+      const message = legacy.openPositionCount > 0
+        ? "기존 가상 세션에 열린 포지션이 있습니다. 원래 synthetic 시세 경로에서 먼저 안전하게 정리하세요."
+        : "다른 시세 출처의 세션이 실행 중입니다. 해당 세션을 종료한 뒤 다시 시도하세요.";
+      return apiJsonResponse({
+        code: "arena_legacy_session_requires_resolution",
+        message,
+        legacyMode: legacy.legacyMode,
+        legacySessionId: legacy.legacySessionId,
+        legacyStatus: legacy.legacyStatus,
+        openPositionCount: legacy.openPositionCount,
+      }, { source: "scalp-arena", cached: false, durationMs: Date.now() - started, ok: false }, { status: 409 });
+    }
+    if ("syntheticStartBlocked" in payload) return apiErrorResponse("새 합성 세션은 격리된 내부 시험 환경에서만 시작할 수 있습니다.", Date.now() - started, 403);
     if ("missing" in payload) return apiErrorResponse("세션이 없습니다.", Date.now() - started, 404);
     return apiJsonResponse(payload, { source: "scalp-arena", cached: false, durationMs: Date.now() - started });
   } catch (error) {

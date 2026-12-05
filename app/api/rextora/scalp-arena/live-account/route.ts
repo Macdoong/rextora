@@ -1,0 +1,167 @@
+import { apiJsonResponse } from "@/src/lib/rextora/apiResponse";
+import { requireAuthenticatedUser } from "@/src/lib/rextora/auth/requireUser";
+import { roleHasPermission } from "@/src/lib/rextora/auth/permissions";
+import { getConfig } from "@/src/lib/rextora/config";
+import { evaluateLiveSafetyGate } from "@/src/lib/rextora/liveSafetyGate";
+import { getRextoraSettings } from "@/src/lib/rextora/settings/settingsService";
+import { getServerTpSlReadiness, initializeServerTpSlManagerReadiness } from "@/src/lib/rextora/serverTpSlReadiness";
+import { getArenaLiveAccountBindingHash, getArenaLiveAccountSnapshot } from "@/src/lib/rextora/scalpArena/liveAccount";
+import { getArenaLiveSession, publicArenaLiveSession, reconcileArenaLiveSession } from "@/src/lib/rextora/scalpArena/liveSessionStore";
+import { getOpenOrders, getOrderByClientOrderIdReadOnly } from "@/src/lib/rextora/binance/binanceReadOnlyService";
+import { validateSettings } from "@/src/lib/rextora/settings/settingsValidation";
+import { recoverArenaLiveProtection } from "@/src/lib/rextora/scalpArena/liveProtectionRecovery";
+
+export const dynamic = "force-dynamic";
+
+/** Authenticated Binance account snapshot plus server-derived Live capabilities. */
+export async function GET(request: Request) {
+  const auth = requireAuthenticatedUser(request);
+  if (!auth.ok) return auth.response;
+  const started = Date.now();
+  const snapshot = await getArenaLiveAccountSnapshot();
+  const protectionReadiness = snapshot.status === "connected"
+    ? await initializeServerTpSlManagerReadiness()
+    : getServerTpSlReadiness();
+  const settings = getRextoraSettings();
+  const config = getConfig();
+  let session = getArenaLiveSession(auth.user.userId);
+  if (session?.status === "recovery_required" && snapshot.status === "connected" && snapshot.account) {
+    const [openOrders, pendingOrderResults] = await Promise.all([
+      session.pendingOrderIdentifiers.length ? getOpenOrders() : Promise.resolve(null),
+      Promise.all(session.pendingOrderIdentifiers.map(async (pending) => {
+        const result = await getOrderByClientOrderIdReadOnly(pending.symbol, pending.clientOrderId);
+        if (!result.ok || !result.data) return null;
+        const isOpen = result.data.status === "NEW" || result.data.status === "PARTIALLY_FILLED";
+        return {
+          clientOrderId: result.data.clientOrderId ?? pending.clientOrderId,
+          symbol: result.data.symbol,
+          status: result.data.status,
+          executedQuantity: Number(result.data.executedQty),
+          averagePrice: Number(result.data.avgPrice),
+          orderId: result.data.orderId,
+          isOpen,
+        };
+      })),
+    ]);
+    session = reconcileArenaLiveSession({
+      ownerUserId: auth.user.userId,
+      environment: config.binance.testnet ? "testnet" : "mainnet",
+      accountBindingHash: getArenaLiveAccountBindingHash(),
+      positions: snapshot.account.positions.map((position) => ({
+        symbol: position.symbol,
+        positionSide: position.positionSide,
+        quantity: position.quantity,
+        entryPrice: position.entryPrice,
+        protection: position.protection === "verified" ? "verified" as const : "missing" as const,
+        protectionOrderIds: position.protectionOrderIds,
+      })),
+      ordersAvailable: snapshot.sources?.openOrders === "available" && snapshot.sources?.protectiveOrders === "available"
+        && (!session.pendingOrderIdentifiers.length || openOrders?.ok === true),
+      pendingOrderResults: pendingOrderResults.filter((item): item is NonNullable<typeof item> => item != null).map((item) => ({
+        ...item,
+        isOpen: item.isOpen || Boolean(openOrders?.data?.some((open) => open.clientOrderId === item.clientOrderId)),
+      })),
+    });
+  }
+  const latestProtectionIntent = session?.protectionIntents?.slice().reverse().find((intent) => intent.recoveryStatus !== "POSITION_CLOSED");
+  if (session && latestProtectionIntent && snapshot.status === "connected"
+    && (session.status === "recovery_required" || latestProtectionIntent.recoveryStatus !== "VERIFIED")) {
+    const binding = getArenaLiveAccountBindingHash();
+    if (binding) {
+      await recoverArenaLiveProtection({
+        ownerUserId: auth.user.userId,
+        sessionId: session.id,
+        accountBindingHash: binding,
+        environment: config.binance.testnet ? "testnet" : "mainnet",
+      });
+      session = getArenaLiveSession(auth.user.userId);
+    }
+  }
+  const hasStartPermission = roleHasPermission(auth.user.role, "live:start");
+  const hasClosePermission = roleHasPermission(auth.user.role, "live:emergency_stop");
+  const currentAccountBindingHash = getArenaLiveAccountBindingHash();
+  const accountBindingMatches = Boolean(session && currentAccountBindingHash
+    && session.accountOwnership.credentialBindingHash === currentAccountBindingHash);
+  const isArenaTrackedPosition = (position: { symbol: string; positionSide: string }) => Boolean(accountBindingMatches
+    && session?.trackedPositions.some((tracked) => tracked.symbol === position.symbol
+      && (tracked.positionSide === position.positionSide || tracked.positionSide === "BOTH")));
+  const accountForUi = snapshot.account ? {
+    ...snapshot.account,
+    positions: snapshot.account.positions.map((position) => ({ ...position, arenaTracked: isArenaTrackedPosition(position) })),
+  } : undefined;
+  const settingsValid = validateSettings(settings).ok;
+  const gate = evaluateLiveSafetyGate({ mode: "LIVE", readinessOnly: true });
+  const reasons = [...gate.blockedReasons];
+  if (config.binance.testnet) reasons.push("Binance 연결이 Testnet이므로 실전 주문을 허용하지 않습니다.");
+  if (!(settings.trading.allowLiveTrading || settings.trading.liveTradingEnabled)) reasons.push("거래 설정에서 실전매매 허용을 켜야 합니다.");
+  if (!settings.risk.riskSettingsConfirmed) reasons.push("위험 한도를 검토하고 확인해야 합니다.");
+  if (!protectionReadiness.managerReady && settings.tpSl.serverTpSlRequired) reasons.push(protectionReadiness.reason);
+  if (!snapshot.account?.canTrade) reasons.push("Binance 계정이 현재 주문 가능 상태가 아닙니다.");
+  if (!snapshot.account) reasons.push("인증된 계좌 스냅샷을 사용할 수 없습니다.");
+  if (snapshot.account?.openPositionCount) reasons.push("기존 실제 포지션이 있어 신규 진입은 차단됩니다.");
+  if (snapshot.account?.openOrderCount) reasons.push("일반 주문 또는 보호 주문이 남아 있어 신규 세션 승인을 할 수 없습니다.");
+  if (snapshot.account?.positions.some((position) => !isArenaTrackedPosition(position))) reasons.push("Arena가 이 계정 세션에서 추적하지 않는 포지션은 자동 채택하거나 Arena에서 종료하지 않습니다. 기존 포지션 관리 경로를 사용하세요.");
+  if (snapshot.account?.openPositionCount && !hasClosePermission) reasons.push("실제 포지션은 있지만 현재 계정에 Live 안전 종료 권한이 없습니다.");
+  if (!hasStartPermission) reasons.push("계정에 Live 세션 실행 권한이 없습니다.");
+  if (!settingsValid) reasons.push("설정된 위험·거래 한도가 유효하지 않습니다.");
+  if (!session) reasons.push("신규 노출 전에 Live 세션을 명시적으로 시작해야 합니다.");
+  if (session?.status === "recovery_required") reasons.push(session.recoveryMessage ?? "서버 재시작 후 거래소 상태 대조가 필요합니다.");
+  const recoveryReauthorizationPermitted = Boolean(session?.status === "recovery_required" && session.recoveryStatus === "verified"
+    && snapshot.account?.openPositionCount === 0 && snapshot.account.openOrderCount === 0 && session.executionState === "idle");
+  const sessionStartPermitted = Boolean(snapshot.status === "connected" && snapshot.account?.canTrade
+    && hasStartPermission && !config.binance.testnet && settings.risk.riskSettingsConfirmed && settingsValid
+    && snapshot.account.openPositionCount === 0 && snapshot.account.openOrderCount === 0
+    && (!session || recoveryReauthorizationPermitted)
+    && (settings.trading.allowLiveTrading || settings.trading.liveTradingEnabled)
+    && (!settings.tpSl.serverTpSlRequired || protectionReadiness.managerReady) && gate.passed);
+  const newExposurePermitted = Boolean(snapshot.status === "connected" && snapshot.account?.canTrade
+    && snapshot.account.openPositionCount === 0 && session?.status === "active" && session.authorizationScope === "new_exposure_and_close"
+    && session.recoveryStatus === "ready" && session.executionState === "idle" && hasStartPermission
+    && !config.binance.testnet && settings.risk.riskSettingsConfirmed
+    && (settings.trading.allowLiveTrading || settings.trading.liveTradingEnabled)
+    && (!settings.tpSl.serverTpSlRequired || protectionReadiness.managerReady)
+    && gate.passed);
+  const positionClosurePermitted = Boolean(snapshot.status === "connected" && snapshot.account?.positions.some(isArenaTrackedPosition)
+    && hasClosePermission && !config.binance.testnet);
+  return apiJsonResponse({
+    ...snapshot,
+    ...(accountForUi ? { account: accountForUi } : {}),
+    liveModeSelectable: true,
+    accountConnected: snapshot.status === "connected",
+    liveSessionAuthorized: Boolean(session?.status === "active" && session.authorizationScope === "new_exposure_and_close"),
+    sessionRecoveryRequired: session?.status === "recovery_required",
+    sessionRecoveryStatus: session?.recoveryStatus ?? null,
+    sessionRecoveryMessage: session?.recoveryMessage ?? null,
+    liveExecutionReady: newExposurePermitted,
+    liveExecutionEnabled: newExposurePermitted,
+    newExposurePermitted,
+    positionClosurePermitted,
+    sessionStartPermitted,
+    sessionEndPermitted: Boolean(snapshot.status === "connected" && snapshot.account?.openPositionCount === 0
+      && snapshot.account.openOrderCount === 0 && session && session.trackedPositions.length === 0 && session.executionState === "idle"
+      && (session.status === "active" || session.recoveryStatus === "verified")),
+    executionPendingOrUncertain: session?.executionState === "pending_or_uncertain",
+    liveEnvironment: config.binance.testnet ? "testnet" as const : "mainnet" as const,
+    session: publicArenaLiveSession(session),
+    capabilityBlockReasons: Array.from(new Set(reasons)),
+    protectionReady: protectionReadiness.managerReady,
+    closePermission: hasClosePermission,
+    riskSettings: {
+      confirmed: settings.risk.riskSettingsConfirmed,
+      liveAllowed: settings.trading.allowLiveTrading || settings.trading.liveTradingEnabled,
+      orderSizeMode: settings.execution.positionSizeMode,
+      orderSize: settings.execution.positionSizeMode === "BALANCE_PERCENT" ? settings.execution.positionSizePct : settings.execution.fixedOrderUsdt,
+      maxPositionNotionalUsdt: settings.risk.maxPositionNotionalUsdt,
+      maxPositionSizePct: settings.risk.maxPositionSizePct,
+      maxDailyLossPct: settings.risk.maxDailyLossPct,
+      maxTotalLossPct: settings.risk.maxTotalLossPct,
+      maxLeverage: settings.trading.maxLeverage,
+      takeProfitPct: settings.tpSl.takeProfitPct,
+      stopLossPct: settings.tpSl.stopLossPct,
+      protectionRequired: settings.tpSl.serverTpSlRequired,
+    },
+    message: newExposurePermitted
+      ? "실전 세션이 승인되어 신규 노출이 허용됩니다. 실제 계좌 데이터와 보호 상태를 계속 확인합니다."
+      : reasons[0] ?? (session ? "실전 세션은 실행 중이나 신규 진입 조건을 충족하지 않습니다." : "Live 모드는 선택 가능하며 읽기 전용 계좌를 확인할 수 있습니다. 주문에는 별도의 명시적 세션 승인이 필요합니다."),
+  }, { source: "scalp-arena-live-account", cached: false, durationMs: Date.now() - started });
+}

@@ -15,7 +15,7 @@ const newSession = (mode: ArenaMode, gameplayMode?: ArenaGameplayMode) => create
 });
 const neutral = (mode: ArenaMode): SymbolMarket => ({
   ...buildVirtualMarkets([symbol], now, 23)[0]!,
-  source: mode === "live_paper" ? "binance-public" : "virtual",
+  source: mode === "live_paper" ? "binance-public" : "fixture",
 });
 const allow = (session: ArenaSession, at = now) => assessArenaEntry(session, { side: "long", now: at });
 

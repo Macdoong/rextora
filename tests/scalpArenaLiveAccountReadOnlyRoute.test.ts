@@ -1,0 +1,93 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const mocked = vi.hoisted(() => ({
+  authenticated: vi.fn(),
+  hasCredentials: vi.fn(),
+  getAccount: vi.fn(),
+  getBalance: vi.fn(),
+  getConfiguration: vi.fn(),
+  getOpenOrders: vi.fn(),
+  getAlgoOrders: vi.fn(),
+  getPositions: vi.fn(),
+  getFeeBurn: vi.fn(),
+  initializeProtection: vi.fn(),
+  readiness: vi.fn(),
+  permissions: vi.fn(),
+}));
+
+vi.mock("../src/lib/rextora/auth/requireUser", () => ({ requireAuthenticatedUser: mocked.authenticated }));
+vi.mock("../src/lib/rextora/env", () => ({ hasBinanceCredentials: mocked.hasCredentials, getEnv: () => ({ BINANCE_API_KEY: null, BINANCE_API_SECRET: null }) }));
+vi.mock("../src/lib/rextora/binance/binanceReadOnlyService", () => ({
+  getFuturesAccountInfoReadOnly: mocked.getAccount,
+  getFuturesAccountBalanceReadOnly: mocked.getBalance,
+  getFuturesAccountConfigurationReadOnly: mocked.getConfiguration,
+  getOpenOrders: mocked.getOpenOrders,
+  getOpenAlgoOrders: mocked.getAlgoOrders,
+  getPositionRisk: mocked.getPositions,
+  getFuturesFeeBurnStatusReadOnly: mocked.getFeeBurn,
+}));
+vi.mock("../src/lib/rextora/serverTpSlReadiness", () => ({
+  initializeServerTpSlManagerReadiness: mocked.initializeProtection,
+  getServerTpSlReadiness: mocked.readiness,
+}));
+vi.mock("../src/lib/rextora/auth/permissions", () => ({ roleHasPermission: mocked.permissions }));
+vi.mock("../src/lib/rextora/config", () => ({ getConfig: () => ({ binance: { testnet: false } }) }));
+vi.mock("../src/lib/rextora/liveSafetyGate", () => ({ evaluateLiveSafetyGate: () => ({ passed: false, blockedReasons: ["not ready"] }) }));
+vi.mock("../src/lib/rextora/settings/settingsService", () => ({ getRextoraSettings: () => ({
+  trading: { allowLiveTrading: false, liveTradingEnabled: false, maxLeverage: 2 },
+  risk: { riskSettingsConfirmed: false, maxPositionNotionalUsdt: 500, maxPositionSizePct: 3, maxDailyLossPct: -5, maxTotalLossPct: -10 },
+  execution: { positionSizeMode: "FIXED_USDT", fixedOrderUsdt: 50, positionSizePct: 2, maxConcurrentPositions: 3 },
+  tpSl: { serverTpSlRequired: true, takeProfitPct: 0.8, stopLossPct: 0.4 },
+  market: { allowedSymbols: ["BTCUSDT"], excludedSymbols: [] },
+}) }));
+vi.mock("../src/lib/rextora/settings/settingsValidation", () => ({ validateSettings: () => ({ ok: true }) }));
+
+import { GET } from "../app/api/rextora/scalp-arena/live-account/route";
+
+describe("Arena Live account read-only route", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocked.authenticated.mockReturnValue({ ok: true, user: { userId: "isolated-user", username: "isolated", role: "ceo" } });
+    mocked.hasCredentials.mockReturnValue(false);
+    mocked.permissions.mockReturnValue(true);
+    mocked.readiness.mockReturnValue({ managerReady: false, reason: "not initialized" });
+    mocked.initializeProtection.mockResolvedValue({ managerReady: true, reason: "ready" });
+    mocked.getAlgoOrders.mockResolvedValue({ ok: true, data: [] });
+    mocked.getFeeBurn.mockResolvedValue({ ok: true, data: { feeBurn: true } });
+  });
+
+  it("shows an explicit unavailable state and never falls back to simulated account values", async () => {
+    const response = await GET(new Request("http://localhost/api/rextora/scalp-arena/live-account"));
+    const body = await response.json();
+    expect(body.data).toMatchObject({ status: "unavailable", source: "unavailable", liveExecutionReady: false, liveExecutionEnabled: false, liveModeSelectable: true, accountConnected: false });
+    expect(body.data.capabilityBlockReasons).toContain("거래 설정에서 실전매매 허용을 켜야 합니다.");
+    expect(body.data.capabilityBlockReasons).toContain("위험 한도를 검토하고 확인해야 합니다.");
+    expect(JSON.stringify(body)).not.toContain("10000");
+    expect(mocked.getAccount).not.toHaveBeenCalled();
+    expect(mocked.getBalance).not.toHaveBeenCalled();
+  });
+
+  it("returns real account fields only from complete authenticated read responses", async () => {
+    mocked.hasCredentials.mockReturnValue(true);
+    mocked.getAccount.mockResolvedValue({ ok: true, data: {
+      totalWalletBalance: "1000", totalMarginBalance: "1020", totalUnrealizedProfit: "20", availableBalance: "800", canTrade: true,
+    } });
+    mocked.getBalance.mockResolvedValue({ ok: true, data: [{ asset: "USDT", balance: "1000", availableBalance: "800" }] });
+    mocked.getPositions.mockResolvedValue({ ok: true, data: [{
+      symbol: "BTCUSDT", positionAmt: "0.01", entryPrice: "50000", markPrice: "50100", unRealizedProfit: "1", leverage: "3", positionSide: "BOTH", marginType: "isolated", liquidationPrice: "30000",
+    }] });
+    mocked.getOpenOrders.mockResolvedValue({ ok: true, data: [] });
+    mocked.getConfiguration.mockResolvedValue({ ok: true, data: { canTrade: true, dualSidePosition: false, multiAssetsMargin: false } });
+
+    const response = await GET(new Request("http://localhost/api/rextora/scalp-arena/live-account"));
+    const body = await response.json();
+    expect(body.data).toMatchObject({
+      status: "connected", liveExecutionReady: false, liveExecutionEnabled: false,
+      source: "Binance authenticated read-only",
+      account: { equity: 1020, availableBalance: 800, unrealizedPnl: 20, unit: "USDT", positionMode: "one-way", multiAssetsMargin: false, openPositionCount: 1, positions: [{ symbol: "BTCUSDT", leverage: 3 }] },
+    });
+    expect(body.data.account.positions[0].arenaTracked).toBe(false);
+    expect(body.data.positionClosurePermitted).toBe(false);
+    expect(body.data.capabilityBlockReasons).toContain("Arena가 이 계정 세션에서 추적하지 않는 포지션은 자동 채택하거나 Arena에서 종료하지 않습니다. 기존 포지션 관리 경로를 사용하세요.");
+  });
+});

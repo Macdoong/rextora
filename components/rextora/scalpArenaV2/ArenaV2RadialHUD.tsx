@@ -8,6 +8,7 @@ import { eligibilityChecks, JUDGMENT_LONG_THRESHOLD, JUDGMENT_SHORT_THRESHOLD } 
 import { entryBlockKind, entryBlockKindLabel } from "@/components/rextora/scalpArena/arenaEligibility";
 import { arenaV2EntryBlockReason, formatArenaV2Score } from "./arenaV2Presentation";
 import { isManualPractice } from "@/src/lib/rextora/scalpArena/practice";
+import { ArenaAnimatedNumber } from "./ArenaAnimatedNumber";
 
 function point(value: number, radius: number) {
   const angle = (135 + ((Math.max(-1, Math.min(1, value)) + 1) / 2) * 270) * Math.PI / 180;
@@ -87,7 +88,7 @@ export function ArenaV2RadialHUD({ view, quote }: { view: ArenaView; quote?: Wat
         </svg>
         <div className="v2-instrument-value" data-testid="arena-v2-score">
           <span className="v2-instrument-status">{readiness}</span>
-          <strong>{formatArenaV2Score(score)}</strong>
+          <strong><ArenaAnimatedNumber value={score} format={formatArenaV2Score} durationMs={180} /></strong>
           <small>시장 관측 점수 · 수익 확률 아님</small>
         </div>
         <div className="v2-threshold-label v2-threshold-short"><b>−{Math.abs(JUDGMENT_SHORT_THRESHOLD).toFixed(2)}</b><span>숏 기준</span></div>

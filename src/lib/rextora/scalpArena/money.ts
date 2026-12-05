@@ -1,4 +1,4 @@
-import type { Side } from "./types";
+import type { FeeModel, Side } from "./types";
 
 export function roundMoney(value: number): number {
   if (!Number.isFinite(value)) return 0;
@@ -27,6 +27,34 @@ export function tradeFee(notional: number, rate: number): number {
   return roundMoney(Math.max(0, notional) * Math.max(0, rate));
 }
 
+/**
+ * Simulates one confirmed Paper fill's commission. Eligible BNB is a per-session
+ * virtual budget; no Binance balance is changed. The base taker rate remains the
+ * conservative rate for all estimates and is discounted once only when this
+ * simulated BNB budget can cover the fill.
+ */
+export function paperTradeFee(notional: number, fee: FeeModel): number {
+  const baseFee = tradeFee(notional, fee.rate);
+  const bnb = fee.bnbDiscount;
+  if (!bnb || bnb.status !== "eligible" || !(bnb.discountRate > 0)
+    || !(bnb.remainingBalance != null && bnb.remainingBalance >= 0)
+    || !(bnb.bnbUsdtPrice != null && Number.isFinite(bnb.bnbUsdtPrice) && bnb.bnbUsdtPrice > 0)) {
+    return baseFee;
+  }
+  const discountedFee = tradeFee(notional, fee.rate * (1 - bnb.discountRate));
+  const bnbRequired = discountedFee / bnb.bnbUsdtPrice;
+  if (!Number.isFinite(bnbRequired) || bnbRequired > bnb.remainingBalance + 1e-12) {
+    bnb.status = "insufficient-balance";
+    return baseFee;
+  }
+  bnb.remainingBalance = Math.max(0, bnb.remainingBalance - bnbRequired);
+  if (bnb.remainingBalance <= 1e-12) {
+    bnb.remainingBalance = 0;
+    bnb.status = "insufficient-balance";
+  }
+  return discountedFee;
+}
+
 /** Positive funding rate is a cost for longs and a credit for shorts. */
 export function fundingCost(
   side: Side,
@@ -38,6 +66,18 @@ export function fundingCost(
   const periods = holdMs / (8 * 60 * 60 * 1000);
   const signed = side === "long" ? rate : -rate;
   return roundMoney(notional * signed * periods);
+}
+
+/** Settled funding from the exchange's historical funding event; null means unusable evidence. */
+export function settledFundingAmount(
+  side: Side,
+  quantity: number,
+  markPrice: number,
+  rate: number,
+): number | null {
+  if (![quantity, markPrice, rate].every(Number.isFinite) || quantity <= 0 || markPrice <= 0) return null;
+  const signedRate = side === "long" ? rate : -rate;
+  return roundMoney(quantity * markPrice * signedRate);
 }
 
 export function priceForPriceMove(

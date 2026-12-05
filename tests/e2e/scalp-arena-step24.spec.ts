@@ -29,7 +29,7 @@ function observeSafety(page: Page) {
 }
 
 async function endFromTrade(page: Page) {
-  await page.getByRole("button", { name: "세션 종료 및 결과 보기" }).click();
+  await page.getByRole("button", { name: "세션 종료", exact: true }).click();
   await page.getByRole("button", { name: "세션 종료 확인" }).click();
   await expect(page.getByTestId("arena-v2-current-session")).toContainText("종료");
 }
@@ -52,8 +52,8 @@ async function inspectLayout(page: Page) {
     });
     expect(metric.documentWidth).toBe(width);
     if (width <= 390) {
-      expect(metric.chart).toBeGreaterThanOrEqual(240);
-      expect(metric.buttons).toHaveLength(2);
+      expect(metric.chart).toBeGreaterThanOrEqual(190);
+      expect(metric.buttons).toHaveLength(3);
       for (const button of metric.buttons) expect(button).toBeGreaterThanOrEqual(48);
     }
     if (width >= 1280) {
@@ -73,7 +73,7 @@ test("synthetic manual and conditional sessions: score, execution, reload, archi
   await loginAsE2eCeo(page);
   await page.setViewportSize({ width: 1366, height: 768 });
   const isolation = `s24-${Date.now()}`;
-  const canonical = `/scalp-arena?isolation=${isolation}&lab=1`;
+  const canonical = `/scalp-arena?market=virtual&isolation=${isolation}&lab=1`;
   await page.goto(canonical);
   const gameplay = page.getByLabel("매매 방식", { exact: true });
   const scenario = page.getByLabel("시장 시나리오", { exact: true });
@@ -81,9 +81,10 @@ test("synthetic manual and conditional sessions: score, execution, reload, archi
   await expect(scenario).toHaveValue("mixed");
   await scenario.selectOption("range");
   await page.screenshot({ path: path.join(shots, "synthetic-setup.png") });
-  await page.getByRole("button", { name: "가상 세션 시작" }).click();
+  await page.getByRole("button", { name: "격리 내부 시험만 허용" }).click();
   await expect(page.getByTestId("arena-v2-ready")).toBeVisible();
-  await expect(page.getByTestId("arena-v2-header")).toContainText("자유 매매");
+  await expect(page.getByTestId("arena-v2-header")).toContainText("기존 가상 세션");
+  await expect.poll(async () => (await call(page, "virtual", isolation)).data?.view.session.practice.gameplayMode).toBe("free_manual");
   await expect(page.getByTestId("arena-v2-hud")).toContainText("수동 진입 가능 여부");
   const manual = (await call(page, "virtual", isolation)).data!.view;
   const sid = manual.session.id;
@@ -151,8 +152,9 @@ test("synthetic manual and conditional sessions: score, execution, reload, archi
   await expect(gameplay).toBeEnabled();
   await gameplay.selectOption("condition_based");
   await page.getByRole("button", { name: "세션", exact: true }).click();
-  await page.getByRole("button", { name: "새 모의 세션 시작" }).click();
-  await expect(page.getByTestId("arena-v2-header")).toContainText("조건 기반 매매");
+  await page.getByRole("button", { name: "새 세션 시작" }).click();
+  await expect(page.getByTestId("arena-v2-header")).toContainText("기존 가상 세션");
+  await expect.poll(async () => (await call(page, "virtual", isolation)).data?.view.session.practice.gameplayMode).toBe("condition_based");
   await expect(action("long")).toBeDisabled();
   await expect(action("short")).toBeDisabled();
   const conditioned = (await call(page, "virtual", isolation)).data!.view.session;
@@ -200,11 +202,11 @@ test("Binance public simulation: manual and condition modes share actual quotes 
   await page.screenshot({ path: path.join(shots, "public-setup.png") });
   if (existing) {
     await page.getByRole("button", { name: "세션", exact: true }).click();
-    await page.getByRole("button", { name: "새 모의 세션 시작" }).click();
+    await page.getByRole("button", { name: "새 세션 시작" }).click();
   } else {
-    await page.getByRole("button", { name: "실시간 모의매매 시작" }).click();
+    await page.getByRole("button", { name: "Paper Trading 시작" }).click();
   }
-  await expect(page.getByTestId("arena-v2-header")).toContainText("실시간 모의매매");
+  await expect(page.getByTestId("arena-v2-header")).toContainText("Paper Trading");
   const fresh = () => call(page, "live_paper", "");
   const feedStatus = async () => (await call(page, "live_paper", "", { action: "feed-status" })).data!.feed!;
   const expectFeedRecovery = async (before: Feed) => {
@@ -215,14 +217,21 @@ test("Binance public simulation: manual and condition modes share actual quotes 
         feed.appliedBookUpdates > before.appliedBookUpdates, feed.appliedTrades > before.appliedTrades];
     }, { timeout: 30_000 }).toEqual([true, true, true, true]);
     const feed = await feedStatus();
+    console.log("STEP24_RECONNECT_COUNTS " + JSON.stringify({ before, after: feed, publicDelta: feed.openedPublic - before.openedPublic, marketDelta: feed.openedMarket - before.openedMarket }));
     expect(feed.openedPublic - before.openedPublic).toBe(1);
     expect(feed.openedMarket - before.openedMarket).toBe(1);
     return feed;
   };
-  await expect.poll(async () => (await fresh()).data?.view.entryBlocks?.long, { timeout: 30_000 }).toBeNull();
+  await expect.poll(async () => (await fresh()).data?.view?.entryBlocks?.long, { timeout: 30_000 }).toBeNull();
   const active = (await fresh()).data!.view;
   expect(active.session.practice).toEqual({ marketSource: "live_paper", gameplayMode: "free_manual", syntheticScenario: null });
   expect(active.session.markets[active.session.selectedSymbol]?.source).toBe("binance-public");
+  const beforeResize = await feedStatus();
+  await page.setViewportSize({ width: 390, height: 616 });
+  await page.setViewportSize({ width: 720, height: 900 });
+  await page.setViewportSize({ width: 1366, height: 768 });
+  const afterResize = await feedStatus();
+  expect([afterResize.openedPublic, afterResize.openedMarket]).toEqual([beforeResize.openedPublic, beforeResize.openedMarket]);
   await page.locator('[data-testid="arena-v2-actions"] [data-action="long"]').click();
   const close = page.locator('[data-testid="arena-v2-actions"] [data-action="close"]');
   await expect(close).toBeEnabled();
@@ -230,7 +239,7 @@ test("Binance public simulation: manual and condition modes share actual quotes 
   await expect.poll(async () => (await fresh()).data?.view.session.closed.length).toBe(1);
 
   const before = await feedStatus();
-  await call(page, "live_paper", "", { action: "drop-feed" });
+  expect((await call(page, "live_paper", "", { action: "drop-feed" })).status).toBe(200);
   await expect.poll(async () => (await fresh()).data?.view.entryBlocks?.long?.category,
     { timeout: 9_000, intervals: [250] }).toBe("technical");
   const deny = await call(page, "live_paper", "", { action: "enter", side: "long", actionId: "step24-disconnected" });
@@ -238,14 +247,16 @@ test("Binance public simulation: manual and condition modes share actual quotes 
   await expect.poll(async () => (await fresh()).data?.view.entryBlocks?.long, { timeout: 30_000 }).toBeNull();
   await expectFeedRecovery(before);
   await page.reload();
-  await expect(page.getByTestId("arena-v2-header")).toContainText("자유 매매");
+  await expect(page.getByTestId("arena-v2-header")).toContainText("Paper Trading");
+  await expect.poll(async () => (await fresh()).data?.view.session.practice.gameplayMode).toBe("free_manual");
   await expect(page).toHaveURL(/market=live_paper/);
   await endFromTrade(page);
   await page.getByRole("button", { name: "설정", exact: true }).click();
   await gameplay.selectOption("condition_based");
   await page.getByRole("button", { name: "세션", exact: true }).click();
-  await page.getByRole("button", { name: "새 모의 세션 시작" }).click();
-  await expect(page.getByTestId("arena-v2-header")).toContainText("조건 기반 매매");
+  await page.getByRole("button", { name: "새 세션 시작" }).click();
+  await expect(page.getByTestId("arena-v2-header")).toContainText("Paper Trading");
+  await expect.poll(async () => (await fresh()).data?.view.session.practice.gameplayMode).toBe("condition_based");
   await expect.poll(async () => (await fresh()).data?.view.session.markets.BTCUSDT?.bookValid, { timeout: 30_000 }).toBe(true);
   const conditioned = (await fresh()).data!.view;
   expect(conditioned.session.practice).toEqual({ marketSource: "live_paper", gameplayMode: "condition_based", syntheticScenario: null });
@@ -254,7 +265,7 @@ test("Binance public simulation: manual and condition modes share actual quotes 
   if (observed !== "short") expect(conditioned.entryBlocks?.short?.category).toBe("observation");
   await page.screenshot({ path: path.join(shots, "public-conditional.png") });
   const beforeConditionDrop = await feedStatus();
-  await call(page, "live_paper", "", { action: "drop-feed" });
+  expect((await call(page, "live_paper", "", { action: "drop-feed" })).status).toBe(200);
   await expect.poll(async () => {
     const view = (await fresh()).data?.view;
     return [view?.entryBlocks?.long?.category, view?.entryBlocks?.short?.category];

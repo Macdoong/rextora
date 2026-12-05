@@ -24,8 +24,8 @@ function mapOrder(order: BinanceOrderResponse): AccountOrder {
 
 export async function syncOpenOrders(symbol?: string): Promise<{ ok: boolean; message: string; count: number }> {
   if (!hasBinanceCredentials()) {
-    updateOpenOrders([]);
-    return { ok: true, message: "mock order sync", count: 0 };
+    lastError = "인증 정보가 없어 실제 Binance 미체결 주문을 확인할 수 없습니다.";
+    return { ok: false, message: lastError, count: 0 };
   }
 
   try {

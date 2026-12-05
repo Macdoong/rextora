@@ -49,13 +49,18 @@ export const DEFAULT_EFFECTS: ArenaEffectSettings = {
 
 const LEVELS: Record<EffectLevel, Omit<ArenaEffectSettings, "level" | "volume">> = {
   off: { sound: false, haptic: false, motion: false, numbers: false, opportunity: false, result: false, screen: false, chart: false, particles: false },
-  minimal: { sound: false, haptic: true, motion: false, numbers: false, opportunity: true, result: false, screen: true, chart: false, particles: false },
+  minimal: { sound: false, haptic: true, motion: false, numbers: false, opportunity: true, result: false, screen: true, chart: true, particles: false },
   normal: { sound: true, haptic: true, motion: true, numbers: true, opportunity: true, result: true, screen: true, chart: true, particles: false },
   rich: { sound: true, haptic: true, motion: true, numbers: true, opportunity: true, result: true, screen: true, chart: true, particles: true },
 };
 
 export function effectsForLevel(level: EffectLevel, volume = DEFAULT_EFFECTS.volume): ArenaEffectSettings {
   return { level, volume, ...LEVELS[level] };
+}
+
+export function arenaAmbientLevel(effects: Pick<ArenaEffectSettings, "level" | "chart" | "motion">, reduced: boolean): EffectLevel {
+  if (!effects.chart || effects.level === "off") return "off";
+  return reduced || !effects.motion ? "minimal" : effects.level;
 }
 
 function mergeEffects(parsed: Partial<ArenaEffectSettings>): ArenaEffectSettings {
@@ -95,7 +100,8 @@ export function subscribeEffectSettings(onChange: () => void): () => void {
 }
 
 export function readEffectSettingsSnapshot(): string {
-  return window.localStorage.getItem(EFFECT_STORAGE_KEY) ?? "";
+  try { return window.localStorage.getItem(EFFECT_STORAGE_KEY) ?? ""; }
+  catch { return ""; }
 }
 
 export function parseEffectSettings(raw: string): ArenaEffectSettings {
@@ -161,13 +167,13 @@ export const HAPTIC = {
   tap: 12,
   pending: [8, 24, 8],
   opportunity: [16, 40, 16],
-  long: [20, 30, 20],
-  short: [28, 20, 28],
-  close: 24,
-  takeProfit: [14, 30, 14],
-  stop: [40, 30, 40],
-  breakeven: [18, 22, 18],
-  trail: [22, 26, 22],
+  long: [25],
+  short: [20, 25, 20],
+  close: 35,
+  takeProfit: [25, 35, 35],
+  stop: [50],
+  breakeven: [15, 25, 15],
+  trail: [15, 25, 15],
   risk: [50, 40, 50],
   end: [18, 40, 18],
   error: [60],

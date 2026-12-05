@@ -28,6 +28,12 @@ function hydrate(session: ArenaSession): ArenaSession {
   session.slBasis = session.slBasis ?? "margin";
   session.protectionNote = session.protectionNote ?? null;
   session.lastExplanation = session.lastExplanation ?? null;
+  session.paperOrders = session.paperOrders ?? [];
+  if (session.mode === "live_paper") {
+    session.pendingPaperOrders = session.pendingPaperOrders ?? [];
+    session.paperMarketHistory = session.paperMarketHistory ?? {};
+    session.paperExecutionLatencyMs = Number.isFinite(session.paperExecutionLatencyMs) ? Math.max(0, Math.min(5_000, Math.trunc(session.paperExecutionLatencyMs!))) : 0;
+  }
   session.maxHoldMs = session.maxHoldMs ?? null;
   session.trailActivationPct = session.trailActivationPct ?? ARENA_DEFAULT_TRAIL_ACTIVATION_PCT;
   for (const position of session.positions ?? []) {
@@ -83,18 +89,23 @@ export function readArenaHistory(ownerUserId: string, mode: ArenaMode): ArenaSes
 
 export function archiveArenaSession(session: ArenaSession): void {
   const history = readArenaHistory(session.ownerUserId, session.mode);
+  if (history.some((item) => item.id === session.id)) return;
   history.unshift(session);
   const file = historyFile(session.ownerUserId, session.mode);
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify(history.slice(0, 30)));
+  // Session transitions must not trim older financial records as a side effect.
+  fs.writeFileSync(file, JSON.stringify(history));
 }
 
-const chains = new Map<string, Promise<unknown>>();
+const processScope = globalThis as typeof globalThis & { __rextoraArenaWriteChains?: Map<string, Promise<unknown>> };
+const chains = processScope.__rextoraArenaWriteChains ??= new Map<string, Promise<unknown>>();
 
 export function withArenaUserLock<T>(ownerUserId: string, work: () => Promise<T>): Promise<T> {
-  const key = safeOwner(ownerUserId);
+  const key = rootFor(ownerUserId);
   const previous = chains.get(key) ?? Promise.resolve();
   const run = previous.then(work, work);
-  chains.set(key, run.then(() => undefined, () => undefined));
+  const fence = run.then(() => undefined, () => undefined);
+  chains.set(key, fence);
+  void fence.then(() => { if (chains.get(key) === fence) chains.delete(key); });
   return run;
 }

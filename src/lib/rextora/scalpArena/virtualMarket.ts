@@ -1,4 +1,5 @@
 import { assessBook } from "./book";
+import type { ArenaTradeEvent } from "./arenaCandleAggregation";
 import type { ArenaSyntheticScenario, CandleBar, SymbolMarket } from "./types";
 
 const BASES: Record<string, number> = {
@@ -82,6 +83,7 @@ export function buildVirtualMarkets(symbols: string[], now: number, seed: number
 
 type Regime = "uptrend" | "downtrend" | "range" | "expansion";
 const REGIME_SECONDS = 180;
+export const ARENA_SYNTHETIC_EVENT_INTERVAL_MS = 200;
 // Basis points per second plus volatility and liquidity parameters.
 const REGIMES: Record<Regime, { drift: number; noise: number; arrivals: number }> = {
   uptrend: { drift: .44, noise: 1.3, arrivals: 14 },
@@ -117,7 +119,65 @@ export function arenaSyntheticRegime(scenario: ArenaSyntheticScenario, elapsedSe
   return sequence[wrap(Math.floor(elapsedSeconds / REGIME_SECONDS), sequence.length)]!;
 }
 
+function scenarioPriceAt(symbol: string, eventTime: number, seed: number, scenario: ArenaSyntheticScenario, startedAt: number): number {
+  const key = hash(`${seed}:${symbol}`);
+  const base = baseOf(symbol);
+  const relative = eventTime / 1000 - Math.floor(startedAt / 1000);
+  const sequence = SEQUENCES[scenario];
+  const driftSum = sequence.reduce((sum, regime) => sum + REGIMES[regime].drift, 0);
+  const block = Math.floor(relative / REGIME_SECONDS);
+  const index = wrap(block, sequence.length);
+  let elapsedDrift = Math.floor(block / sequence.length) * driftSum * REGIME_SECONDS;
+  for (let i = 0; i < index; i += 1) elapsedDrift += REGIMES[sequence[i]!].drift * REGIME_SECONDS;
+  elapsedDrift += REGIMES[sequence[index]!].drift * wrap(relative, REGIME_SECONDS);
+  const current = REGIMES[arenaSyntheticRegime(scenario, relative)];
+  const previous = REGIMES[arenaSyntheticRegime(scenario, relative - REGIME_SECONDS)];
+  const weight = clamp(wrap(relative, REGIME_SECONDS) / 24, 0, 1);
+  const volatility = blend(previous.noise, current.noise, weight);
+  const logMove = 0.62 * Math.tanh(elapsedDrift / 6200)
+    + (volatility * (2.5 * noiseAt(key, eventTime / 1000, 22, 19) + noiseAt(key, eventTime / 1000, 3, 173))
+      + noiseAt(key, eventTime / 1000, 90, 357) * 6) / 10_000;
+  return base * Math.exp(logMove);
+}
+
+/** One deterministic, time-normalized virtual tape event on the shared 200ms market clock. */
+export function buildScenarioTradeEvent(
+  symbol: string,
+  now: number,
+  seed: number,
+  scenario: ArenaSyntheticScenario,
+  startedAt: number,
+): ArenaTradeEvent {
+  const eventTime = Math.floor(now / ARENA_SYNTHETIC_EVENT_INTERVAL_MS) * ARENA_SYNTHETIC_EVENT_INTERVAL_MS;
+  const ordinal = Math.floor(eventTime / ARENA_SYNTHETIC_EVENT_INTERVAL_MS);
+  const price = scenarioPriceAt(symbol, eventTime, seed, scenario, startedAt);
+  const previous = scenarioPriceAt(symbol, eventTime - ARENA_SYNTHETIC_EVENT_INTERVAL_MS, seed, scenario, startedAt);
+  const moveBps = (price / previous - 1) * 10_000;
+  const regime = REGIMES[arenaSyntheticRegime(scenario, eventTime / 1000 - Math.floor(startedAt / 1000))];
+  const key = hash(`${seed}:${symbol}`);
+  const quantity = (1_000 / baseOf(symbol)) * (regime.arrivals * (ARENA_SYNTHETIC_EVENT_INTERVAL_MS / 1000)
+    * (0.45 + randomAt(key, ordinal, 793)) + Math.abs(moveBps) * 0.4);
+  const buyShare = clamp(0.5 + 0.31 * Math.tanh(moveBps / 1.1)
+    + 0.09 * noiseAt(key, eventTime / 1000, 31, 123) + 0.06 * (randomAt(key, ordinal, 297) - 0.5), 0.06, 0.94);
+  const generation = arenaSyntheticGeneration(seed, scenario, startedAt, 2);
+  return {
+    id: `${generation}:${symbol}:${eventTime}`,
+    symbol,
+    eventTime,
+    receivedAt: now,
+    price,
+    quantity,
+    aggressor: buyShare >= 0.5 ? "buy" : "sell",
+    source: "virtual",
+    generation,
+  };
+}
+
 const finishedCandles = new Map<string, CandleBar>();
+
+export function arenaSyntheticGeneration(seed: number, scenario: ArenaSyntheticScenario, startedAt: number, version: 1 | 2 = 2): string {
+  return `scenario-v${version}:${seed}:${scenario}:${startedAt}`;
+}
 
 /**
  * A time-indexed simulated tape: every bucket is independent of user activity.
@@ -126,7 +186,7 @@ const finishedCandles = new Map<string, CandleBar>();
  * candle and the order-flow window. The current candle stops at now's bucket.
  */
 export function buildScenarioMarkets(
-  symbols: string[], now: number, seed: number, scenario: ArenaSyntheticScenario, startedAt: number,
+  symbols: string[], now: number, seed: number, scenario: ArenaSyntheticScenario, startedAt: number, version: 1 | 2 = 2,
 ): SymbolMarket[] {
   const lastSecond = Math.floor(now / 1000);
   const origin = Math.floor(startedAt / 1000);
@@ -216,6 +276,7 @@ export function buildScenarioMarkets(
       [[ask, askQty], [ask * 1.001, depthAskQty - askQty]]);
     return {
       symbol, last, bid, ask, bidQty, askQty, candles, bookValid: book.ok, bookIssue: book.issue,
+      syntheticGeneration: arenaSyntheticGeneration(seed, scenario, startedAt, version),
       receivedAt: now, eventAgeMs: 0, source: "virtual", markPrice: last,
       indexPrice: null, openInterest: null, fundingRate: null, depthBidQty, depthAskQty,
       tradeBuyQty: current.buy, tradeSellQty: current.sell, previousTradeImbalance: flow(lastSecond - 3).imbalance,

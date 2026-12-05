@@ -34,6 +34,7 @@ interface Draft {
   dailyLoss: number;
   maxDrawdown: number;
   paused: boolean;
+  paperExecutionLatencyMs: number;
 }
 
 function fromSession(session: Session): Draft {
@@ -56,6 +57,7 @@ function fromSession(session: Session): Draft {
     dailyLoss: session.risk.dailyLossLimitUsdt,
     maxDrawdown: session.risk.maxDrawdownPct,
     paused: session.risk.entriesPaused,
+    paperExecutionLatencyMs: session.paperExecutionLatencyMs ?? 0,
   };
 }
 
@@ -82,7 +84,7 @@ export function ArenaTradeSettings({
 }: {
   session: Session;
   openToken: number;
-  onConfigure: (body: Record<string, unknown>) => void;
+  onConfigure: (body: Record<string, unknown>) => void | Promise<unknown>;
   onCancel?: () => void;
 }) {
   const sessionRef = useRef(session);
@@ -90,6 +92,7 @@ export function ArenaTradeSettings({
     sessionRef.current = session;
   }, [session]);
   const [draft, setDraft] = useState<Draft>(() => fromSession(session));
+  const [save, setSave] = useState<{ state: "idle" | "dirty" | "saving" | "saved" | "failed"; error?: string }>({ state: "idle" });
   useEffect(() => {
     setDraft(fromSession(sessionRef.current));
   }, [openToken]);
@@ -102,9 +105,13 @@ export function ArenaTradeSettings({
     <form
       className="arena-settings arena-material"
       data-testid="scalp-trade-settings"
-      onSubmit={(event) => {
+      onChange={() => setSave({ state: "dirty" })}
+      onSubmit={async (event) => {
         event.preventDefault();
-        onConfigure({
+        if (save.state === "saving") return;
+        setSave({ state: "saving" });
+        try {
+        const result = onConfigure({
           action: "configure",
           orderMargin: draft.orderMargin,
           leverage: draft.leverage,
@@ -116,6 +123,7 @@ export function ArenaTradeSettings({
           tpBasis: draft.tpBasis,
           slBasis: draft.slBasis,
           maxHoldMs: draft.maxHoldMin > 0 ? draft.maxHoldMin * 60_000 : null,
+          ...(session.mode === "live_paper" ? { paperExecutionLatencyMs: draft.paperExecutionLatencyMs } : {}),
           risk: {
             maxLossPerTradeUsdt: draft.maxLoss,
             maxMarginUsdt: draft.maxMargin,
@@ -127,8 +135,15 @@ export function ArenaTradeSettings({
             entriesPaused: draft.paused,
           },
         });
+        if (result === undefined) { setSave({ state: "idle" }); return; }
+        if (await result === false) throw new Error("서버가 저장을 확인하지 않았습니다.");
+        setSave({ state: "saved" });
+        } catch (error) {
+          setSave({ state: "failed", error: error instanceof Error ? error.message : String(error) });
+        }
       }}
     >
+      <fieldset disabled={save.state === "saving"} style={{ display: "contents" }}>
       <p className="arena-note">저장한 값은 다음 진입부터 적용됩니다. 이미 열린 포지션의 익절·손절·증거금은 바꾸지 않습니다.</p>
       <p>시작 가상 잔액 {session.startingBalance.toLocaleString("ko-KR")} USDT. 이 세션의 시작 잔액은 여기서 바꾸지 않습니다.</p>
       <label>주문 증거금
@@ -157,6 +172,12 @@ export function ArenaTradeSettings({
       <label>추적 손절 시작 %<input name="trailActivationPct" type="number" step="0.1" value={draft.trailActivationPct} onChange={(event) => setNumber("trailActivationPct", event.target.value)} /></label>
       <label>추적 간격 %<input name="trailGapPct" type="number" step="0.05" value={draft.trailGapPct} onChange={(event) => setNumber("trailGapPct", event.target.value)} /></label>
       <label>최대 보유 분<input name="maxHoldMin" type="number" value={draft.maxHoldMin} onChange={(event) => setNumber("maxHoldMin", event.target.value)} /></label>
+      {session.mode === "live_paper" ? <>
+        <label>Paper 체결 지연 가정 (ms)
+          <input name="paperExecutionLatencyMs" type="number" min="0" max="5000" step="100" value={draft.paperExecutionLatencyMs} onChange={(event) => setNumber("paperExecutionLatencyMs", event.target.value)} />
+        </label>
+        <p>0–5000ms 범위의 시뮬레이션 가정입니다. 실제 거래소 지연 측정값이 아닙니다. 체결 시각에 이용 가능한 Binance 공개 호가가 없으면 주문을 취소합니다.</p>
+      </> : null}
       <label>최대 동시 보유<input name="maxPositions" type="number" value={draft.maxPositions} onChange={(event) => setNumber("maxPositions", event.target.value)} /></label>
       <label>거래당 허용 손실<input name="maxLoss" type="number" value={draft.maxLoss} onChange={(event) => setNumber("maxLoss", event.target.value)} /></label>
       <label>최대 주문 금액<input name="maxMargin" type="number" value={draft.maxMargin} onChange={(event) => setNumber("maxMargin", event.target.value)} /></label>
@@ -168,9 +189,11 @@ export function ArenaTradeSettings({
       <p data-testid="scalp-fee-estimate">{session.fee.label} 예상 진입 수수료 {entryFee.toFixed(4)} USDT, 같은 명목의 청산 수수료까지 { (entryFee * 2).toFixed(4) } USDT.</p>
       <div className="arena-inline">
         <button type="submit">저장</button>
-        <button type="button" onClick={() => setDraft(defaults(session))}>기본값</button>
+        <button type="button" onClick={() => { setDraft(defaults(session)); setSave({ state: "dirty" }); }}>기본값</button>
         {onCancel ? <button type="button" onClick={onCancel}>취소</button> : null}
       </div>
+      </fieldset>
+      <p role={save.state === "failed" ? "alert" : "status"}>{save.state === "dirty" ? "저장하지 않은 변경사항" : save.state === "saving" ? "저장 중" : save.state === "saved" ? "저장 완료 · 현재 세션의 다음 진입부터 적용" : save.state === "failed" ? `저장 실패 · ${save.error}` : ""}</p>
     </form>
   );
 }

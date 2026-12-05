@@ -55,13 +55,14 @@ function chartTimeMs(time: Time): number | null {
   return Number.isFinite(date.getTime()) ? date.getTime() : null;
 }
 
-export function arenaChartTickTime(time: Time): string | null {
+export function arenaChartTickTime(time: Time, seconds = false): string | null {
   const milliseconds = chartTimeMs(time);
   if (milliseconds == null) return null;
   return new Intl.DateTimeFormat("ko-KR", {
     timeZone: ARENA_DISPLAY_TIME_ZONE,
     hour: "2-digit",
     minute: "2-digit",
+    ...(seconds ? { second: "2-digit" as const } : {}),
     hourCycle: "h23",
   }).format(milliseconds);
 }

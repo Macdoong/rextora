@@ -15,22 +15,26 @@ import {
   subscribeEffectSettings,
   unlockArenaEffects,
   writeEffectSettings,
-  type ArenaCue,
 } from "@/components/rextora/scalpArena/arenaEffects";
+import { arenaEventDurationMs, arenaVisualChanges, type ArenaVisualCue } from "@/components/rextora/scalpArena/arenaChartPresentation";
 import { ArenaArtwork } from "@/components/rextora/scalpArena/ArenaArtwork";
 import { ArenaV2Header } from "./ArenaV2Header";
+import { ArenaLiveAccountReadOnly } from "./ArenaLiveAccountReadOnly";
+import { ArenaAnimatedNumber } from "./ArenaAnimatedNumber";
 import { ArenaV2TradeView } from "./ArenaV2TradeView";
-import { ArenaV2MobileActions } from "./ArenaV2TradeControls";
+import { arenaV2CloseBlock, setArenaModeInUrl } from "./arenaV2Presentation";
 import { ArenaV2SecondaryViews, type ArenaV2Page } from "./ArenaV2SecondaryViews";
 import { ArenaV2Settings } from "./ArenaV2Settings";
 import { ArenaV2SymbolManager } from "./ArenaV2SymbolManager";
 import { ArenaPracticeSelection } from "./ArenaPracticeControls";
 import { ARENA_MAX_WATCH } from "@/src/lib/rextora/scalpArena/constants";
 import { arenaClockTime } from "@/components/rextora/scalpArena/arenaDisplay";
+import { closeReasonLabel } from "@/components/rextora/scalpArena/arenaLabels";
+import { arenaIsolationId } from "@/src/lib/rextora/scalpArena/requestScope";
 
 type Payload = { view: ArenaView | null; grade: ArenaGrade | null; fixturesEnabled?: boolean };
 export type ArenaHistoryItem = ArenaView & { grade: ArenaGrade };
-export type ArenaV2Cue = { id: number; type: ArenaCue } | null;
+export type ArenaV2Cue = ({ id: number } & ArenaVisualCue) | null;
 
 function hapticPattern(pattern: number | readonly number[]): number | number[] {
   return typeof pattern === "number" ? pattern : [...pattern];
@@ -41,8 +45,19 @@ function isolationId(): string {
   return new URLSearchParams(window.location.search).get("isolation") ?? "";
 }
 
+function paperGameplayStorageKey() {
+  const isolation = arenaIsolationId(isolationId());
+  return isolation ? `rextora-arena-next-paper-gameplay:${isolation}` : "rextora-arena-next-paper-gameplay";
+}
+
+function isIsolatedLabMode(): boolean {
+  if (typeof window === "undefined") return false;
+  const params = new URLSearchParams(window.location.search);
+  return params.get("lab") === "1" && arenaIsolationId(params.get("isolation")).length > 0;
+}
+
 function sourceFromUrl(): ArenaMode {
-  return typeof window !== "undefined" && new URLSearchParams(window.location.search).get("market") === "live_paper" ? "live_paper" : "virtual";
+  return typeof window !== "undefined" && new URLSearchParams(window.location.search).get("market") === "virtual" ? "virtual" : "live_paper";
 }
 
 function subscribeMarketSource(onChange: () => void) {
@@ -59,9 +74,58 @@ function formatMoney(value: number | null | undefined, digits = 2): string {
   return new Intl.NumberFormat("ko-KR", { minimumFractionDigits: digits, maximumFractionDigits: digits }).format(value);
 }
 
+function useTouchChartSpace(active: boolean) {
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const arena = root.current;
+    const plot = arena?.querySelector<HTMLElement>(".arena-plot");
+    const dock = arena?.querySelector<HTMLElement>(".v2-primary-actions");
+    if (!arena || !active || !plot || !dock) return;
+    let frame = 0;
+    const size = () => {
+      frame = 0;
+      if (getComputedStyle(dock).position !== "fixed") return;
+      // Use the document's initial view even when the user has scrolled to details.
+      const plotRect = plot.getBoundingClientRect();
+      const canvas = plot.closest<HTMLElement>(".v2-chart-canvas");
+      const chartTail = canvas ? Math.max(0, canvas.getBoundingClientRect().bottom - plotRect.bottom) : 0;
+      const height = Math.floor(dock.getBoundingClientRect().top - plotRect.top - window.scrollY - chartTail - 5);
+      arena.style.setProperty("--arena-available-plot", `${Math.max(0, height)}px`);
+    };
+    const queue = () => { if (!frame) frame = requestAnimationFrame(size); };
+    const observer = new ResizeObserver(queue);
+    observer.observe(dock, { box: "border-box" });
+    // Safe-area insets change padding and dock position without changing its content box.
+    arena.querySelectorAll(".arena-v2-header,.arena-v2-account,.arena-v2-watchlist,.v2-chart-header,.arena-v2-mobile-nav")
+      .forEach((node) => observer.observe(node, { box: "border-box" }));
+    window.addEventListener("resize", queue);
+    window.visualViewport?.addEventListener("resize", queue);
+    queue();
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", queue);
+      window.visualViewport?.removeEventListener("resize", queue);
+      if (frame) cancelAnimationFrame(frame);
+      arena.style.removeProperty("--arena-available-plot");
+    };
+  }, [active]);
+  return root;
+}
+
 export function ArenaV2App() {
-  const mode = useSyncExternalStore(subscribeMarketSource, sourceFromUrl, (): ArenaMode => "virtual");
+  const mode = useSyncExternalStore(subscribeMarketSource, sourceFromUrl, (): ArenaMode => "live_paper");
+  const internalLabMode = useSyncExternalStore(subscribeMarketSource, isIsolatedLabMode, (): boolean => false);
   const [gameplayDraft, setGameplayDraft] = useState<Partial<Record<ArenaMode, ArenaGameplayMode>>>({});
+  const [savedGameplay, setSavedGameplay] = useState<ArenaGameplayMode>();
+  const [gameplayError, setGameplayError] = useState<string>();
+  useEffect(() => {
+    let timer: number | undefined;
+    try {
+      const value = window.localStorage.getItem(paperGameplayStorageKey());
+      if (value === "free_manual" || value === "condition_based") timer = window.setTimeout(() => setSavedGameplay(value), 0);
+    } catch { /* Storage may be unavailable. */ }
+    return () => { if (timer != null) window.clearTimeout(timer); };
+  }, []);
   const [scenarioDraft, setScenarioDraft] = useState<ArenaSyntheticScenario | null>(null);
   const [payload, setPayload] = useState<Payload | null>(null);
   const [page, setPage] = useState<ArenaV2Page>("trade");
@@ -69,10 +133,18 @@ export function ArenaV2App() {
   const [history, setHistory] = useState<ArenaHistoryItem[]>([]);
   const [historyLoaded, setHistoryLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [pendingAction, setPendingAction] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [legacyTransitionRequired, setLegacyTransitionRequired] = useState<{
+    mode: ArenaMode;
+    sessionId: string;
+    openPositionCount: number;
+  } | null>(null);
+  const [entryReceipt, setEntryReceipt] = useState<{ sessionId: string; positionId: string } | null>(null);
   const [endConfirm, setEndConfirm] = useState(false);
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
+  const [liveAccountOpen, setLiveAccountOpen] = useState(false);
   const [symbolManageOpen, setSymbolManageOpen] = useState(false);
   const [cue, setCue] = useState<ArenaV2Cue>(null);
   const [payloadReadAt, setPayloadReadAt] = useState(0);
@@ -85,15 +157,24 @@ export function ArenaV2App() {
   const actionNonce = useRef(globalThis.crypto.randomUUID());
   const previousView = useRef<{ mode: ArenaMode; session: ArenaSession } | null>(null);
   const cueCount = useRef(0);
-  const cueQueue = useRef<ArenaCue[]>([]);
+  const cueQueue = useRef<ArenaVisualCue[]>([]);
   const cueTimer = useRef<number | null>(null);
   const playedCueId = useRef(0);
+  const claimedChartEvents = useRef(new Set<string>());
+  const claimChartEvent = useCallback((key: string) => {
+    const seen = claimedChartEvents.current;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    if (seen.size > 128) seen.delete(seen.values().next().value!);
+    return true;
+  }, []);
   const effectSnapshot = useSyncExternalStore(subscribeEffectSettings, readEffectSettingsSnapshot, () => "");
   const effects = useMemo(() => parseEffectSettings(effectSnapshot), [effectSnapshot]);
   const fixturesEnabled = payload?.fixturesEnabled === true;
 
-  const enqueueCues = useCallback((events: ArenaCue[]) => {
+  const enqueueCues = useCallback((events: ArenaVisualCue[]) => {
     if (events.length === 0) return;
+    if (events.some((event) => event.type === "trailUpdate")) cueQueue.current = cueQueue.current.filter((event) => event.type !== "trailUpdate");
     cueQueue.current.push(...events);
     if (cueTimer.current != null) return;
     const showNext = () => {
@@ -103,11 +184,11 @@ export function ArenaV2App() {
         setCue(null);
         return;
       }
-      setCue({ id: ++cueCount.current, type: next });
+      setCue({ id: ++cueCount.current, ...next });
       cueTimer.current = window.setTimeout(() => {
         setCue(null);
         cueTimer.current = window.setTimeout(showNext, 24);
-      }, reduceMotion ? 48 : 520);
+      }, reduceMotion ? 48 : next.type === "trailUpdate" ? 370 : next.point ? Math.max(750, arenaEventDurationMs(next.point.kind) + 24) : 520);
     };
     showNext();
   }, [reduceMotion]);
@@ -138,7 +219,7 @@ export function ArenaV2App() {
     getBusy.current = true;
     const selectedMode = mode;
     try {
-      const isolation = selectedMode === "virtual" ? isolationId() : "";
+      const isolation = isolationId();
       const suffix = isolation ? `&isolation=${encodeURIComponent(isolation)}` : "";
       const response = await fetch(`/api/rextora/scalp-arena?mode=${selectedMode}${suffix}`, { cache: "no-store" });
       const json = await response.json() as { ok?: boolean; data?: Payload; error?: string };
@@ -192,31 +273,14 @@ export function ArenaV2App() {
     if (!session) return;
     const before = previousView.current;
     previousView.current = { mode, session };
-    if (!before || before.mode !== mode || before.session.id !== session.id) return;
-    const opened = session.positions.find((item) => !before.session.positions.some((old) => old.id === item.id));
-    const closed = session.closed.find((item) => !before.session.closed.some((old) => old.id === item.id && old.closedAt === item.closedAt));
-    const activatedBreakeven = session.positions.find((item) => {
-      const old = before.session.positions.find((candidate) => candidate.id === item.id);
-      return old && !old.breakevenArmed && item.breakevenArmed;
-    });
-    const activatedTrail = session.positions.find((item) => {
-      const old = before.session.positions.find((candidate) => candidate.id === item.id);
-      return old && !old.trailActivationArmed && item.trailActivationArmed;
-    });
-    const events: ArenaCue[] = [];
-    if (opened) events.push(opened.side);
-    if (closed) events.push(closed.reason === "take_profit" ? "takeProfit" : closed.reason === "manual" || closed.reason === "close_all" ? "close" : closed.reason === "breakeven" ? "breakevenExit" : closed.reason === "trail" ? "trailExit" : "stop");
-    if (activatedBreakeven) events.push("breakeven");
-    if (activatedTrail) events.push("trail");
-    if (session.status === "ended" && before.session.status !== "ended") events.push("end");
-    enqueueCues(events);
+    enqueueCues(arenaVisualChanges(before?.mode === mode ? before.session : undefined, session));
   }, [enqueueCues, mode, payload]);
 
   useEffect(() => {
     if (!cue) return;
     if (cue.id === playedCueId.current) return;
     playedCueId.current = cue.id;
-    if (effects.level === "off") return;
+    if (effects.level === "off" || cue.type === "trailUpdate") return;
     if (effects.sound) playCue(effects, cue.type);
     const pattern = cue.type === "long" ? HAPTIC.long
       : cue.type === "short" ? HAPTIC.short
@@ -232,16 +296,25 @@ export function ArenaV2App() {
   }, [cue, effects]);
 
   const activeSessionId = payload?.view?.session.mode === mode ? payload.view.session.id : undefined;
-  const act = useCallback(async (body: Record<string, unknown>) => {
-    if (actionBusy.current) return false;
+  const act = useCallback(async (body: Record<string, unknown>, reportFailure = false) => {
+    if (body.action === "start" && mode === "virtual" && !isIsolatedLabMode()) {
+      setMessage("기존 가상 세션은 보존됩니다. 새 합성 세션은 격리된 내부 시험에서만 시작할 수 있습니다.");
+      return false;
+    }
+    if (actionBusy.current) {
+      if (reportFailure) throw new Error("다른 요청을 처리하고 있습니다.");
+      return false;
+    }
     actionBusy.current = true;
     setBusy(true);
+    const pending = body.action === "enter" ? String(body.side ?? "entry") : body.action === "close" ? "close" : String(body.action ?? "action");
+    setPendingAction(pending);
     unlockArenaEffects();
     pulseHaptic(effects, HAPTIC.tap, "tap");
     if (effects.sound) playCue(effects, "pending");
     const selectedMode = mode;
     try {
-      const isolation = selectedMode === "virtual" ? isolationId() : "";
+      const isolation = isolationId();
       actionCount.current += 1;
       const response = await fetch("/api/rextora/scalp-arena", {
         method: "POST",
@@ -254,22 +327,57 @@ export function ArenaV2App() {
           ...body,
         }),
       });
-      const json = await response.json() as { ok?: boolean; data?: Payload & { message?: string; result?: { ok: boolean; message: string } }; error?: string };
+      const json = await response.json() as {
+        ok?: boolean;
+        data?: Partial<Payload> & {
+          code?: string;
+          message?: string;
+          legacyMode?: ArenaMode;
+          legacySessionId?: string;
+          openPositionCount?: number;
+          result?: { ok: boolean; message: string; positionId?: string };
+        };
+        error?: string;
+      };
       if (!response.ok || !json.data?.view) {
+        if (response.status === 409 && json.data?.code === "arena_legacy_session_requires_resolution"
+          && json.data.legacyMode === "virtual" && json.data.legacySessionId) {
+          setLegacyTransitionRequired({
+            mode: "virtual",
+            sessionId: json.data.legacySessionId,
+            openPositionCount: Math.max(0, json.data.openPositionCount ?? 0),
+          });
+          setMessage(json.data.message ?? "기존 가상 세션을 먼저 정리하세요.");
+          return false;
+        }
+        if (reportFailure) throw new Error(json.error ?? `요청을 완료하지 못했습니다. (HTTP ${response.status})`);
         setMessage(json.error ?? "요청을 완료하지 못했습니다.");
         return false;
       }
-      acceptPayload(json.data, selectedMode);
-      setMessage(json.data.message ?? json.data.result?.message ?? null);
+      acceptPayload({ view: json.data.view, grade: json.data.grade ?? null, fixturesEnabled: json.data.fixturesEnabled ?? fixturesEnabled }, selectedMode);
+      if (reportFailure) {
+        if (json.data.result?.ok !== true) throw new Error(json.data.result?.message ?? "서버가 저장을 확인하지 않았습니다.");
+        const matches = (saved: Record<string, unknown>, requested: Record<string, unknown>) =>
+          Object.entries(requested).every(([key, value]) => key === "action" || (key === "risk"
+            ? Object.entries(value as Record<string, unknown>).every(([riskKey, riskValue]) => json.data!.view!.session.risk[riskKey as keyof ArenaSession["risk"]] === riskValue)
+            : saved[key] === value));
+        if (!matches(json.data.view.session as unknown as Record<string, unknown>, body)) throw new Error("요청한 설정 중 일부가 세션에 반영되지 않았습니다.");
+      }
+      if (body.action === "start" && selectedMode === "live_paper") setLegacyTransitionRequired(null);
+      const fill = body.action === "enter" && json.data.result?.ok ? json.data.result.positionId : undefined;
+      setEntryReceipt(fill ? { sessionId: json.data.view.session.id, positionId: fill } : null);
+      setMessage(fill ? null : json.data.message ?? json.data.result?.message ?? null);
       return json.data.result?.ok !== false;
     } catch (error) {
+      if (reportFailure) throw error;
       setMessage(error instanceof Error ? error.message : "요청 중 연결 오류가 발생했습니다.");
       return false;
     } finally {
       actionBusy.current = false;
       setBusy(false);
+      setPendingAction(null);
     }
-  }, [acceptPayload, activeSessionId, effects, mode]);
+  }, [acceptPayload, activeSessionId, effects, fixturesEnabled, mode]);
 
   const loadHistory = useCallback(async (force = false) => {
     if (!force && historyLoaded) return;
@@ -298,21 +406,39 @@ export function ArenaV2App() {
   const session = view?.session ?? null;
   const quote = session?.quotes[session.selectedSymbol];
   const position = view?.openPositions.find((item) => item.symbol === session?.selectedSymbol) ?? view?.openPositions[0] ?? null;
+  const receiptPosition = entryReceipt && session?.id === entryReceipt.sessionId ? session.positions.find((item) => item.id === entryReceipt.positionId) : undefined;
+  const receiptClose = entryReceipt && session?.id === entryReceipt.sessionId ? session.closed.find((item) => item.id === entryReceipt.positionId) : undefined;
+  const receiptMessage = receiptClose ? `최근 체결 · ${receiptClose.symbol} ${closeReasonLabel(receiptClose.reason)} 청산 · ${receiptClose.exitPrice.toLocaleString("ko-KR", { maximumFractionDigits: receiptClose.exitPrice < 1 ? 6 : 2 })} · 실현 순손익 ${receiptClose.netPnl > 0 ? "+" : ""}${formatMoney(receiptClose.netPnl)} USDT`
+    : receiptPosition ? `최근 체결 · ${receiptPosition.symbol} ${receiptPosition.side === "long" ? "롱" : "숏"} 진입` : null;
+  const rootRef = useTouchChartSpace(page === "trade" && Boolean(session));
   const lockedModeSwitch = Boolean(view?.openPositions.length);
-  const dataSource = mode === "virtual" ? "가상 연습 시세 · 거래소 시세 아님"
-    : quote?.connection === "live" ? "실시간 모의매매 · 거래소 주문 없음"
+  const dataSource = mode === "virtual" ? "기존 가상 세션 · 실제 시장 시세가 아닙니다"
+    : quote?.connection === "live" ? "Binance USDⓈ-M 공개 시세 · Paper 시뮬레이션 · 거래소 주문 없음"
       : quote?.connection === "stale" || quote?.connection === "error" ? "공개 시세 연결 확인 필요"
-        : "실시간 모의매매 · 연결 대기";
-  const draft = newPracticeContext(mode, gameplayDraft[mode] ?? session?.practice?.gameplayMode,
+        : "Binance 공개 시세 연결 대기 · Paper 시뮬레이션";
+  const draft = newPracticeContext(mode, gameplayDraft[mode] ?? (mode === "live_paper" ? savedGameplay : undefined) ?? session?.practice?.gameplayMode,
     scenarioDraft ?? session?.practice?.syntheticScenario ?? undefined);
-  const practiceLocked = session?.status === "running" || lockedModeSwitch || busy;
-  const practiceSelection = <ArenaPracticeSelection source={mode}
+  const practiceLocked = busy || (mode === "virtual" && (session?.status === "running" || lockedModeSwitch));
+  const practiceSelection = <section aria-label="다음 세션 구성">
+    <p>다음 세션 · {mode === "live_paper" ? "모의매매 · 바이낸스 실제 시세 · 모의 자금" : "모의매매 · 가상 시세"}</p>
+    <ArenaPracticeSelection source={mode}
     gameplay={practiceLocked && session ? session.practice?.gameplayMode ?? "legacy" : draft.gameplayMode}
     scenario={practiceLocked && session ? session.practice?.syntheticScenario ?? "legacy" : draft.syntheticScenario ?? "legacy"}
     locked={practiceLocked}
     lockReason={lockedModeSwitch ? "열린 포지션이 있어 변경할 수 없습니다. 청산 후 세션을 종료하세요."
       : session?.status === "running" ? "새 세션을 시작할 때 변경할 수 있습니다." : undefined}
-    onGameplay={(value) => setGameplayDraft((old) => ({ ...old, [mode]: value }))} onScenario={setScenarioDraft} />;
+    onGameplay={(value) => { setGameplayError(undefined); setGameplayDraft((old) => ({ ...old, [mode]: value })); }} onScenario={setScenarioDraft} />
+    {mode === "live_paper" ? <>
+      <button className="v2-button" type="button" disabled={busy || gameplayDraft.live_paper === undefined || gameplayDraft.live_paper === savedGameplay} onClick={() => {
+        try {
+          window.localStorage.setItem(paperGameplayStorageKey(), draft.gameplayMode);
+          setSavedGameplay(draft.gameplayMode);
+          setGameplayError(undefined);
+        } catch (error) { setGameplayError(error instanceof Error ? error.message : String(error)); }
+      }}>다음 세션 설정 저장</button>
+      <p role={gameplayError ? "alert" : "status"}>{gameplayError ? `저장 실패 · ${gameplayError}` : gameplayDraft.live_paper !== undefined && gameplayDraft.live_paper !== savedGameplay ? "저장하지 않은 변경사항" : savedGameplay ? "저장 완료 · 다음 세션부터 적용 (이 브라우저)" : ""}</p>
+    </> : null}
+  </section>;
 
   const startPractice = async () => {
     if (await act({ action: "start", gameplayMode: draft.gameplayMode,
@@ -320,19 +446,25 @@ export function ArenaV2App() {
   };
 
   const changeMode = (next: ArenaMode) => {
-    if (next === mode || lockedModeSwitch || busy) return;
+    const virtualSession = payload?.view?.session.mode === "virtual" ? payload.view.session : null;
+    const normalLegacyTransition = !internalLabMode && (
+      (mode === "live_paper" && next === "virtual" && legacyTransitionRequired?.mode === "virtual")
+      || (mode === "virtual" && next === "live_paper" && virtualSession?.status === "ended" && virtualSession.positions.length === 0)
+    );
+    if (next === mode || (!internalLabMode && !normalLegacyTransition) || lockedModeSwitch || busy
+      || (payload?.view?.session.status === "running" && !normalLegacyTransition)) return;
     previousView.current = null;
     historyRequestId.current += 1;
     historyBusy.current = false;
     setPayload(null);
     setLoadError(null);
     setMessage(null);
+    setEntryReceipt(null);
+    setLegacyTransitionRequired(null);
     setHistory([]);
     setHistoryLoaded(false);
     setPage("trade");
-    const url = new URL(window.location.href);
-    if (next === "virtual") url.searchParams.delete("market");
-    else url.searchParams.set("market", next);
+    const url = setArenaModeInUrl(new URL(window.location.href), next);
     window.history.replaceState(window.history.state, "", url);
     window.dispatchEvent(new Event("arena-market-source"));
   };
@@ -343,13 +475,19 @@ export function ArenaV2App() {
   };
 
   const selectPage = (next: ArenaV2Page) => {
+    if (next !== page) window.scrollTo({ top: 0, behavior: "instant" });
     setPage(next);
     if (next === "sessions" || next === "journal" || next === "analytics") void loadHistory();
   };
 
-  const supportsFixtures = fixturesEnabled && mode === "virtual" && typeof window !== "undefined" && new URLSearchParams(window.location.search).get("lab") === "1";
+  const supportsFixtures = fixturesEnabled && mode === "virtual" && internalLabMode;
+  const legacyCleanupComplete = !internalLabMode && mode === "virtual"
+    && payload?.view?.session.mode === "virtual"
+    && payload.view.session.status === "ended"
+    && payload.view.session.positions.length === 0;
   return (
     <div
+      ref={rootRef}
       className={`arena-v2-root${effects.level !== "off" && effects.motion && !reduceMotion ? " has-motion" : ""}`}
       data-testid="arena-v2"
       data-v2-ready={session ? "true" : "false"}
@@ -357,27 +495,47 @@ export function ArenaV2App() {
       data-gameplay={session?.practice?.gameplayMode ?? "condition_based"}
       data-page={page}
       data-effect-level={effects.level}
+      data-open-position={position ? "true" : "false"}
       data-motion-cue={effects.level !== "off" && effects.screen ? cue?.type ?? "" : ""}
     >
       <ArenaV2Header page={page} onPage={selectPage} mode={mode} quote={quote} dataSource={dataSource}
+        sessionState={!session ? "다음 세션" : session.status === "ended" ? "종료된 세션" : "현재 세션"}
         gameplayLabel={session ? session.practice ? ARENA_GAMEPLAY_LABELS[session.practice.gameplayMode] : "기존 조건 기반" : ARENA_GAMEPLAY_LABELS[draft.gameplayMode]}
-        canSwitchMode={!lockedModeSwitch && !busy} onMode={changeMode} onOpenSettings={() => { setSettingsTab("trading"); selectPage("settings"); }} />
+        canSwitchMode={internalLabMode && !lockedModeSwitch && !busy && payload?.view?.session.status !== "running"} onMode={changeMode} onOpenSettings={() => { setSettingsTab("trading"); selectPage("settings"); }} onOpenLiveAccount={() => setLiveAccountOpen(true)} />
       <main className="arena-v2-main">
+        {legacyTransitionRequired && mode === "live_paper" ? (
+          <section className="arena-v2-error" role="alert" data-testid="arena-legacy-transition-block">
+            <strong>기존 합성 포지션을 먼저 정리해야 합니다</strong>
+            <p>열린 포지션 {legacyTransitionRequired.openPositionCount}개 · 원래 synthetic 시세 경로에서만 정리할 수 있습니다. 기록은 변경하거나 버리지 않습니다.</p>
+            <button className="v2-button v2-button-primary" type="button" disabled={busy}
+              onClick={() => changeMode("virtual")}>기존 포지션 안전 정리</button>
+          </section>
+        ) : null}
+        {legacyCleanupComplete ? (
+          <section className="arena-v2-legacy-source" role="status" data-testid="arena-legacy-transition-complete">
+            <span>기존 synthetic 세션을 원래 시세 경로로 종료했습니다. 거래 기록은 보존되었습니다.</span>
+            <button className="v2-button v2-button-primary" type="button" disabled={busy}
+              onClick={() => changeMode("live_paper")}>Binance Paper Trading으로 돌아가기</button>
+          </section>
+        ) : null}
         {!session ? (
           <section className="arena-v2-welcome" data-testid="arena-v2-start">
             <div className="arena-v2-welcome-art"><ArenaArtwork name="brand" className="v2-welcome-crystal" /></div>
             <div className="arena-v2-welcome-copy">
               <p className="arena-v2-eyebrow">REXTORA ARENA</p>
-              <h1>모의 시장을 준비합니다</h1>
-              <p>세션 시작을 누르면 기존 Arena 모의 세션과 동일한 저장·판정·보호 엔진을 사용합니다. 실거래 주문은 전송하지 않습니다.</p>
+              <h1>{mode === "virtual" ? "기존 가상 세션" : "Paper Trading 준비"}</h1>
+              <p>{mode === "virtual" ? "기존 합성 세션과 기록을 원래 시세 경로에 그대로 보존합니다. 신규 합성 세션은 일반 사용자 화면에서 시작할 수 없습니다." : "Binance USDⓈ-M 공개 선물 시세를 읽기 전용으로 사용합니다. Paper 잔고는 모의 잔고이며 Binance 계좌 잔액이 아니고, 거래소 주문은 전송하지 않습니다."}</p>
               {loadError ? <p className="arena-v2-error" role="alert">{loadError}</p> : null}
-              <div className="arena-v2-mode-picker" role="group" aria-label="모의 시세 유형">
+              {internalLabMode ? <div className="arena-v2-mode-picker" role="group" aria-label="내부 시험 시세 유형">
                 <button type="button" aria-pressed={mode === "virtual"} onClick={() => changeMode("virtual")}>{ARENA_SOURCE_LABELS.virtual}</button>
-                <button type="button" aria-pressed={mode === "live_paper"} onClick={() => changeMode("live_paper")}>{ARENA_SOURCE_LABELS.live_paper}</button>
-              </div>
-              {practiceSelection}
-              <button className="v2-button v2-button-primary v2-start-button" type="button" disabled={busy} onClick={() => void startPractice()}>
-                {busy ? "세션을 여는 중…" : mode === "virtual" ? "가상 세션 시작" : "실시간 모의매매 시작"}
+                <button type="button" aria-pressed={mode === "live_paper"} onClick={() => changeMode("live_paper")}>Paper Trading</button>
+              </div> : mode === "virtual" ? <p className="arena-v2-legacy-source" role="status"><Link href="/scalp-arena">Paper Trading으로 이동</Link> · 기존 합성 기록은 수정하거나 변환하지 않았습니다.</p> : <div className="arena-v2-mode-picker" role="group" aria-label="거래 모드">
+                <button type="button" aria-pressed="true" data-testid="arena-paper-mode" disabled>Paper Trading · Binance 공개 시세</button>
+                <button type="button" aria-pressed={liveAccountOpen} data-testid="arena-live-mode" onClick={() => setLiveAccountOpen(true)}>Live Trading · 실계좌 확인 및 별도 승인</button>
+              </div>}
+              {mode !== "virtual" || internalLabMode ? practiceSelection : null}
+              <button className="v2-button v2-button-primary v2-start-button" type="button" disabled={busy || (mode === "virtual" && !internalLabMode)} onClick={() => void startPractice()}>
+                {busy ? "세션을 여는 중…" : mode === "virtual" ? "격리 내부 시험만 허용" : "Paper Trading 시작"}
               </button>
               {message ? <p role="status">{message}</p> : null}
               <span className="arena-v2-safe-caption">이 화면은 실험용이며 수익성이 검증되지 않았습니다.</span>
@@ -389,20 +547,21 @@ export function ArenaV2App() {
               <div className="v2-account-hero">
                 <div className="v2-crystal-stage"><ArenaArtwork name="brand" /></div>
                 <div className="v2-account-primary">
-                  <span>모의 계좌 평가액</span>
-                  <strong data-testid="arena-v2-equity">{formatMoney(view?.equity)} <small>USDT</small></strong>
+                <span>{mode === "live_paper" ? "Paper 모의 잔고" : "기존 가상 잔고"}</span>
+                  <strong data-testid="arena-v2-equity"><ArenaAnimatedNumber value={view?.equity} format={formatMoney} /> <small>USDT</small></strong>
                   <em>{session.notice ?? dataSource}</em>
                 </div>
               </div>
-              <Metric label="세션 순손익" value={formatMoney(view?.netPnl)} unit="USDT" sign={view?.netPnl ?? null} testId="arena-v2-net" />
-              <Metric label="미실현 손익" value={formatMoney(view?.unrealized)} unit="USDT" sign={view?.unrealized ?? null} testId="arena-v2-unrealized" />
+              <Metric label="세션 순손익" value={view?.netPnl ?? null} unit="USDT" sign={view?.netPnl ?? null} testId="arena-v2-net" />
+              <Metric label="미실현 손익" value={view?.unrealized ?? null} unit="USDT" sign={view?.unrealized ?? null} testId="arena-v2-unrealized" />
               <Metric label="완료 거래" value={String(session.closed.length)} unit="건" sign={null} />
-              <div className="v2-data-health">
+              <div className="v2-data-health" data-connection={quote?.connection ?? "wait"}>
                 <span className={`v2-health-dot state-${quote?.connection ?? "wait"}`} />
                 <div><strong>{quote?.connection === "live" ? "공개 시세 연결" : quote?.connection === "virtual" ? "가상 시세 준비" : quote?.connection === "stale" || quote?.connection === "error" ? "시세 확인 필요" : "시세 대기"}</strong><small>{quote?.updatedAt ? `수신 KST ${arenaClockTime(quote.updatedAt)}` : "수신 시각 없음"}</small></div>
                 <button type="button" className="v2-icon-button" aria-label="현재 화면 새로고침" onClick={() => void refresh()}>↻</button>
               </div>
             </section>
+            {view?.fundingWarning ? <p className="v2-funding-data-warning" role="status" data-testid="arena-funding-data-warning">펀딩 데이터 제한 · {view.fundingWarning}</p> : null}
             <section className="arena-v2-watchlist" aria-label="감시 종목" data-testid="arena-v2-watchlist">
               <div className="v2-watch-caption"><span>시장 감시</span><small>{session.symbols.length}개 종목</small></div>
               <div className="v2-watch-strip">
@@ -419,18 +578,21 @@ export function ArenaV2App() {
               <button type="button" className="v2-watch-manage" onClick={() => setSymbolManageOpen(true)}>종목 관리</button>
             </section>
 
-            {page === "trade" && view ? <ArenaV2MobileActions view={view} busy={busy} onAct={act} /> : null}
-
             {page === "trade" ? (
               <ArenaV2TradeView
                 view={view!}
                 grade={payload?.grade ?? null}
                 busy={busy}
-                message={message}
-                cue={cue}
+                pendingAction={pendingAction}
+                message={message ?? receiptMessage}
+                cue={cue?.point && !cue.point.key.startsWith(`${session.id}:`) ? null : cue}
+                effects={effects}
+                reduceMotion={reduceMotion}
+                claimChartEvent={claimChartEvent}
                 displayNow={payloadReadAt || session.startedAt}
-                onAct={act}
+                onAct={(body) => body.action === "start" ? void startPractice() : void act(body)}
                 onEnd={() => setEndConfirm(true)}
+                onOpenSessions={() => selectPage("sessions")}
                 onOpenSettings={() => { setSettingsTab("trading"); selectPage("settings"); }}
                 fixturesEnabled={supportsFixtures}
               />
@@ -440,7 +602,7 @@ export function ArenaV2App() {
                 settingsTab={settingsTab}
                 effects={effects}
                 onSettingsTab={setSettingsTab}
-                onConfigure={act}
+                onConfigure={(body) => act(body, true)}
                 onSaveEffects={writeEffectSettings}
                 busy={busy}
                 practiceSelection={practiceSelection}
@@ -460,7 +622,7 @@ export function ArenaV2App() {
                 onRefreshHistory={() => void loadHistory(true)}
               />
             )}
-            {page !== "trade" && position ? <button type="button" className="arena-v2-quick-close" disabled={busy} onClick={() => void act({ action: "close", positionId: position.id })}>열린 포지션 즉시 청산 <span aria-hidden="true">×</span></button> : null}
+            {page !== "trade" && position && view ? <button type="button" className="arena-v2-quick-close" disabled={Boolean(arenaV2CloseBlock(view, busy).closeReason)} title={arenaV2CloseBlock(view, busy).closeReason ?? undefined} onClick={() => void act({ action: "close", positionId: position.id })}>{position.symbol} 포지션 즉시 청산 <span aria-hidden="true">×</span></button> : null}
           </>
         )}
       </main>
@@ -492,6 +654,7 @@ export function ArenaV2App() {
             <h2 id="v2-more-title">Arena 메뉴</h2>
             <button type="button" onClick={() => { setMobileMoreOpen(false); selectPage("sessions"); }}>세션 및 결과 보기 <span>›</span></button>
             <button type="button" onClick={() => { setMobileMoreOpen(false); selectPage("settings"); }}>매매 · 환경 설정 <span>›</span></button>
+            <button type="button" onClick={() => { setMobileMoreOpen(false); setLiveAccountOpen(true); }}>Live Trading · 계좌 및 수동 매매 <span>›</span></button>
             <Link className="v2-more-link" href="/dashboard" onClick={() => setMobileMoreOpen(false)}>운영센터로 돌아가기 <span aria-hidden="true">↗</span></Link>
             <button type="button" className="v2-more-dismiss" onClick={() => setMobileMoreOpen(false)}>닫기</button>
           </section>
@@ -511,13 +674,15 @@ export function ArenaV2App() {
           </section>
         </div>
       ) : null}
+      {liveAccountOpen ? <ArenaLiveAccountReadOnly onClose={() => setLiveAccountOpen(false)} /> : null}
     </div>
   );
 }
 
-function Metric({ label, value, unit, sign, testId }: { label: string; value: string; unit: string; sign: number | null; testId?: string }) {
+function Metric({ label, value, unit, sign, testId }: { label: string; value: string | number | null; unit: string; sign: number | null; testId?: string }) {
   const tone = sign == null || sign === 0 ? "flat" : sign > 0 ? "positive" : "negative";
+  const display = typeof value === "number" || value == null ? <ArenaAnimatedNumber value={value} format={formatMoney} /> : value;
   return <div className={`v2-account-metric ${tone}`}>
-    <span>{label}</span><strong data-testid={testId}>{value}<small> {unit}</small></strong><i aria-hidden="true" />
+    <span>{label}</span><strong data-testid={testId}>{display}<small> {unit}</small></strong><i aria-hidden="true" />
   </div>;
 }

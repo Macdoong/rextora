@@ -33,7 +33,7 @@ async function capture(page: Page, width: number, height: number) {
       price: ".v2-current-price strong", heading: ".v2-panel-heading h2", score: ".v2-instrument-value strong",
       blocker: ".v2-primary-blocker>strong", settingLabel: ".v2-order-essentials .v2-data-row>span",
       settingValue: ".v2-order-essentials .v2-data-row>strong", action: ".v2-action-copy strong",
-      mobileAction: ".v2-sticky-action", protectionValue: ".v2-protection-state>strong", warning: ".v2-unvalidated-note",
+      mobileAction: ".v2-primary-actions .v2-action-copy strong", protectionValue: ".v2-protection-state>strong", warning: ".v2-unvalidated-note",
     };
     const proportions = Object.fromEntries(Object.entries(samples).map(([key, selector]) => {
       const node = document.querySelector(selector);
@@ -181,9 +181,19 @@ async function capture(page: Page, width: number, height: number) {
     expect(measurements.mobileActionButtons.length).toBeGreaterThan(0);
     expect(measurements.mobileActionButtons.every((value) => value >= 48)).toBe(true);
     const actionEnd = (measurements.mobileAction?.y ?? 0) + (measurements.mobileAction?.height ?? 0);
-    if (measurements.mobileActionPosition === "fixed") expect((measurements.chart?.y ?? 0) + (measurements.chart?.height ?? 0)).toBeLessThanOrEqual(measurements.mobileAction?.y ?? 0);
-    else expect(actionEnd).toBeLessThanOrEqual(measurements.chart?.y ?? 0);
-    expect(actionEnd).toBeLessThanOrEqual(measurements.nav?.y ?? 0);
+    expect((measurements.chart?.y ?? 0) + (measurements.chart?.height ?? 0)).toBeLessThanOrEqual(measurements.mobileAction?.y ?? 0);
+    if (measurements.mobileActionPosition === "fixed") {
+      expect(actionEnd).toBeLessThanOrEqual(measurements.nav?.y ?? 0);
+    } else {
+      await page.locator("[data-testid='arena-v2-mobile-actionbar']").evaluate((node) => node.scrollIntoView({ block: "center", behavior: "instant" }));
+      const actionAndNavigation = await page.evaluate(() => {
+        const action = document.querySelector<HTMLElement>("[data-testid='arena-v2-mobile-actionbar']")?.getBoundingClientRect();
+        const nav = document.querySelector<HTMLElement>("[data-testid='arena-v2-bottom-nav']")?.getBoundingClientRect();
+        return { actionBottom: action?.bottom ?? Infinity, navTop: nav?.top ?? 0 };
+      });
+      expect(actionAndNavigation.actionBottom).toBeLessThanOrEqual(actionAndNavigation.navTop);
+      await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
+    }
   }
   fs.mkdirSync(evidenceRoot, { recursive: true });
   await page.screenshot({ path: path.join(evidenceRoot, "trade-" + width + "x" + height + ".png") });
@@ -257,7 +267,7 @@ test("Arena responsive layout, safe virtual flow, and legacy URL redirect", asyn
   fs.mkdirSync(motionRoot, { recursive: true });
   await loginAsE2eCeo(page);
   const isolation = "step22-review-" + Date.now();
-  const v2Path = "/scalp-arena?isolation=" + encodeURIComponent(isolation) + "&lab=1";
+  const v2Path = "/scalp-arena?market=virtual&isolation=" + encodeURIComponent(isolation) + "&lab=1";
   const postRequests: string[] = [];
   const externalRequests: string[] = [];
   const pageErrors: string[] = [];
@@ -267,18 +277,25 @@ test("Arena responsive layout, safe virtual flow, and legacy URL redirect", asyn
     if (!["127.0.0.1:3100", "localhost:3100"].includes(url.host) && !["data:", "blob:"].includes(url.protocol)) externalRequests.push(request.url());
   });
   page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.addInitScript(() => {
+    const disableDevIndicatorHitTesting = () => {
+      document.querySelectorAll("nextjs-portal").forEach((portal) => { (portal as HTMLElement).style.pointerEvents = "none"; });
+    };
+    new MutationObserver(disableDevIndicatorHitTesting).observe(document, { childList: true, subtree: true });
+    document.addEventListener("DOMContentLoaded", disableDevIndicatorHitTesting);
+  });
 
   const welcomeStart = Date.now();
   await page.goto(v2Path);
   await expect(page.getByTestId("arena-v2-start")).toBeVisible();
   const welcomeReadyMs = Date.now() - welcomeStart;
   expect(postRequests).toHaveLength(0);
-  await expect(page.getByRole("button", { name: "가상 세션 시작" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "격리 내부 시험만 허용" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Rextora Arena 홈" })).toHaveAttribute("href", "/scalp-arena");
   await expect(page.getByTestId("arena-v2-header")).not.toContainText(/\bV[12]\b|클래식/);
   await page.getByLabel("매매 방식", { exact: true }).selectOption("condition_based");
   await page.getByLabel("시장 시나리오", { exact: true }).selectOption("range");
-  await page.getByRole("button", { name: "가상 세션 시작" }).click();
+  await page.getByRole("button", { name: "격리 내부 시험만 허용" }).click();
   await expect(page.getByTestId("arena-v2-ready")).toBeVisible({ timeout: 20_000 });
   await page.setViewportSize({ width: 1366, height: 768 });
   const initiallyBlockedLong = page.locator('[data-testid="arena-v2-actions"] [data-action="long"]');
@@ -496,9 +513,10 @@ test("Arena responsive layout, safe virtual flow, and legacy URL redirect", asyn
   await expect(page.getByTestId("arena-v2-journal")).toBeVisible();
   await captureSecondary(page, "journal-desktop-1366x768", "[data-testid='arena-v2-journal']");
   await page.locator("[data-testid='scalp-journal'] tbody button").first().click();
-  await expect(page.getByTestId("scalp-trade-detail")).toBeVisible();
-  await page.getByTestId("scalp-trade-detail").scrollIntoViewIfNeeded();
-  await captureSecondary(page, "trade-detail-desktop-1366x768", "[data-testid='scalp-trade-detail']");
+  const selectedTradeDetail = page.locator(".v2-desktop-trade-detail [data-testid='scalp-trade-detail']");
+  await expect(selectedTradeDetail).toBeVisible();
+  await selectedTradeDetail.scrollIntoViewIfNeeded();
+  await captureSecondary(page, "trade-detail-desktop-1366x768", ".v2-desktop-trade-detail [data-testid='scalp-trade-detail']");
   await page.getByRole("button", { name: "설정", exact: true }).click();
   await expect(page.getByTestId("arena-v2-settings")).toBeVisible();
   await page.getByRole("tab", { name: "화면 · 효과" }).click();
@@ -527,6 +545,40 @@ test("Arena responsive layout, safe virtual flow, and legacy URL redirect", asyn
   };
 
   await enterLong();
+  const frameTiming = await page.evaluate(() => new Promise<{
+    durationMs: number;
+    frameCount: number;
+    observedFps: number;
+    meanFrameMs: number;
+    p50FrameMs: number;
+    p95FrameMs: number;
+    maxFrameMs: number;
+  }>((resolve) => {
+    const timestamps: number[] = [];
+    const startedAt = performance.now();
+    const sample = (timestamp: number) => {
+      timestamps.push(timestamp);
+      if (timestamp - startedAt < 1_200) {
+        requestAnimationFrame(sample);
+        return;
+      }
+      const intervals = timestamps.slice(1).map((value, index) => value - timestamps[index]).sort((a, b) => a - b);
+      const durationMs = timestamps.at(-1)! - timestamps[0];
+      const meanFrameMs = intervals.reduce((sum, value) => sum + value, 0) / Math.max(1, intervals.length);
+      resolve({
+        durationMs,
+        frameCount: timestamps.length,
+        observedFps: timestamps.length * 1_000 / durationMs,
+        meanFrameMs,
+        p50FrameMs: intervals[Math.floor(intervals.length * 0.5)] ?? 0,
+        p95FrameMs: intervals[Math.min(intervals.length - 1, Math.floor(intervals.length * 0.95))] ?? 0,
+        maxFrameMs: intervals.at(-1) ?? 0,
+      });
+    };
+    requestAnimationFrame(sample);
+  }));
+  console.log("ARENA_FRAME_TIMING " + JSON.stringify(frameTiming));
+  expect(frameTiming.observedFps).toBeGreaterThanOrEqual(30);
   await chooseFixture(page, "take_profit");
   await expect.poll(async () => (await readVirtualProtectionState(page, isolation)).closedReasons.at(-1)).toBe("take_profit");
   await expect(page.locator(".v2-position-card.is-open")).toHaveCount(0);
@@ -603,10 +655,10 @@ test("Arena responsive layout, safe virtual flow, and legacy URL redirect", asyn
   await expect.poll(async () => (await readVirtualProtectionState(page, isolation)).closedReasons.at(-1)).toBe("trail");
   await expect(page.locator(".v2-position-card.is-open")).toHaveCount(0);
 
-  await page.getByRole("button", { name: "세션 종료 및 결과 보기" }).click();
+  await page.getByRole("button", { name: "세션 종료", exact: true }).click();
   await expect(page.getByRole("dialog", { name: /현재 모의 세션/ })).toBeVisible();
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "세션 종료 및 결과 보기" }).click();
+  await page.getByRole("button", { name: "세션 종료", exact: true }).click();
   await page.getByRole("button", { name: "세션 종료 확인" }).click();
   await expect(page.getByTestId("arena-v2-sessions")).toBeVisible({ timeout: 10_000 });
   await expect(page.getByTestId("arena-v2-current-session")).toContainText("종료");
@@ -669,9 +721,8 @@ test("STEP 22 public market mode receives real read-only quotes in disposable E2
   const isolation = `step22-public-${Date.now()}`;
   await page.goto(`/scalp-arena?isolation=${encodeURIComponent(isolation)}`);
   await expect(page.getByTestId("arena-v2-start")).toBeVisible();
-  await page.getByRole("button", { name: "실시간 모의매매", exact: true }).click();
   const startAt = Date.now();
-  await page.getByRole("button", { name: "실시간 모의매매 시작" }).click();
+  await page.getByRole("button", { name: "Paper Trading 시작" }).click();
   await expect(page.getByTestId("arena-v2-ready")).toBeVisible({ timeout: 30_000 });
   await expect.poll(() => readPublicMarketState(page, isolation), { timeout: 60_000, intervals: [1_000, 2_000, 3_000] })
     .toMatchObject({ mode: "live_paper", status: "running", source: "binance-public" });
