@@ -22,7 +22,8 @@ import { ArenaV2Header } from "./ArenaV2Header";
 import { ArenaLiveAccountReadOnly } from "./ArenaLiveAccountReadOnly";
 import { ArenaAnimatedNumber } from "./ArenaAnimatedNumber";
 import { ArenaV2TradeView } from "./ArenaV2TradeView";
-import { arenaV2CloseBlock, setArenaModeInUrl } from "./arenaV2Presentation";
+import { ArenaV2AccessibleSheet } from "./ArenaV2AccessibleSheet";
+import { arenaPresentationForViewport, arenaV2CloseBlock, loadArenaPresentationPreference, saveArenaPresentationPreference, setArenaModeInUrl, type ArenaPresentationPreference } from "./arenaV2Presentation";
 import { ArenaV2SecondaryViews, type ArenaV2Page } from "./ArenaV2SecondaryViews";
 import { ArenaV2Settings } from "./ArenaV2Settings";
 import { ArenaV2SymbolManager } from "./ArenaV2SymbolManager";
@@ -69,37 +70,98 @@ function subscribeMarketSource(onChange: () => void) {
   };
 }
 
+const PRESENTATION_PREFERENCE_EVENT = "arena-presentation-preference-change";
+
+function subscribePresentationPreference(onChange: () => void) {
+  window.addEventListener("storage", onChange);
+  window.addEventListener(PRESENTATION_PREFERENCE_EVENT, onChange);
+  return () => {
+    window.removeEventListener("storage", onChange);
+    window.removeEventListener(PRESENTATION_PREFERENCE_EVENT, onChange);
+  };
+}
+
+function presentationPreferenceSnapshot(): ArenaPresentationPreference {
+  return loadArenaPresentationPreference();
+}
+
+function updatePresentationPreference(value: unknown): ArenaPresentationPreference {
+  const next = saveArenaPresentationPreference(value);
+  window.dispatchEvent(new Event(PRESENTATION_PREFERENCE_EVENT));
+  return next;
+}
+
 function formatMoney(value: number | null | undefined, digits = 2): string {
   if (value == null || !Number.isFinite(value)) return "—";
   return new Intl.NumberFormat("ko-KR", { minimumFractionDigits: digits, maximumFractionDigits: digits }).format(value);
+}
+
+function formatWatchPrice(value: number | null | undefined): string {
+  if (value == null || !Number.isFinite(value)) return "—";
+  return new Intl.NumberFormat("ko-KR", { maximumSignificantDigits: 5 }).format(value);
 }
 
 function useTouchChartSpace(active: boolean) {
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const arena = root.current;
-    const plot = arena?.querySelector<HTMLElement>(".arena-plot");
-    const dock = arena?.querySelector<HTMLElement>(".v2-primary-actions");
-    if (!arena || !active || !plot || !dock) return;
+    if (!arena) return;
     let frame = 0;
     const size = () => {
       frame = 0;
-      if (getComputedStyle(dock).position !== "fixed") return;
-      // Use the document's initial view even when the user has scrolled to details.
-      const plotRect = plot.getBoundingClientRect();
-      const canvas = plot.closest<HTMLElement>(".v2-chart-canvas");
-      const chartTail = canvas ? Math.max(0, canvas.getBoundingClientRect().bottom - plotRect.bottom) : 0;
-      const chartPanel = plot.closest<HTMLElement>(".v2-chart-panel");
-      const workspace = plot.closest<HTMLElement>(".arena-v2-workspace");
-      const compactRows = chartPanel && workspace ? Math.max(0, workspace.getBoundingClientRect().bottom - chartPanel.getBoundingClientRect().bottom) : 0;
-      const height = Math.floor(dock.getBoundingClientRect().top - plotRect.top - window.scrollY - chartTail - compactRows - 5);
-      arena.style.setProperty("--arena-available-plot", `${Math.max(0, height)}px`);
+      if (!active) {
+        arena.removeAttribute("data-presentation");
+        arena.style.removeProperty("--arena-plot-area-height");
+        arena.style.removeProperty("--arena-viewport-height");
+        return;
+      }
+      const visual = window.visualViewport;
+      const width = Math.min(arena.clientWidth || window.innerWidth, visual?.width ?? window.innerWidth);
+      const height = visual?.height ?? window.innerHeight;
+      const presentation = arenaPresentationForViewport(width, height);
+      if (arena.dataset.presentation !== presentation) arena.dataset.presentation = presentation;
+      arena.style.setProperty("--arena-viewport-height", `${Math.round(height)}px`);
+      const plot = arena.querySelector<HTMLElement>(".arena-plot");
+      const dock = arena.querySelector<HTMLElement>(".v2-primary-actions");
+      const nav = arena.querySelector<HTMLElement>(".arena-v2-mobile-nav");
+      const canvas = plot?.closest<HTMLElement>(".v2-chart-canvas");
+      const credit = canvas?.querySelector<HTMLElement>(".arena-chart-credit");
+      if (presentation !== "desktop" && dock && nav) {
+        const setMeasuredLength = (property: string, value: number) => {
+          const next = `${Math.ceil(value)}px`;
+          if (arena.style.getPropertyValue(property) !== next) arena.style.setProperty(property, next);
+        };
+        // The layout adds the safe-area inset separately when reserving space.
+        // Measure only the navigation's content track here so a device gesture
+        // inset is not reserved twice on physical phones.
+        const navSafeInset = Number.parseFloat(getComputedStyle(nav).paddingBottom) || 0;
+        setMeasuredLength("--arena-nav", Math.max(0, nav.getBoundingClientRect().height - navSafeInset));
+        setMeasuredLength("--arena-dock", dock.getBoundingClientRect().height);
+      } else {
+        arena.style.removeProperty("--arena-nav");
+        arena.style.removeProperty("--arena-dock");
+        arena.style.removeProperty("--arena-plot-area-height");
+      }
+      if (!plot || !canvas || !dock || getComputedStyle(dock).position !== "fixed") return;
+      // The chart-card grid has already reserved a fixed canvas track between its
+      // header and the gauge/position area. Use that independent track directly;
+      // deriving a second remaining-height value from plot coordinates fed the
+      // current plot size back into itself and collapsed short views to pixels.
+      // Lightweight Charts' attribution is a sibling in the same flex host, so
+      // the plot budget is the canvas track less that footer exactly once.
+      const canvasHeight = canvas.getBoundingClientRect().height;
+      const creditHeight = credit && getComputedStyle(credit).display !== "none"
+        ? credit.getBoundingClientRect().height
+        : 0;
+      const plotArea = Math.max(0, Math.floor(canvasHeight - creditHeight));
+      arena.style.setProperty("--arena-plot-area-height", String(plotArea) + "px");
     };
     const queue = () => { if (!frame) frame = requestAnimationFrame(size); };
     const observer = new ResizeObserver(queue);
-    observer.observe(dock, { box: "border-box" });
-    // Safe-area insets change padding and dock position without changing its content box.
-    arena.querySelectorAll(".arena-v2-header,.arena-v2-account,.arena-v2-watchlist,.v2-chart-header,.v2-instrument-panel,.v2-mobile-position-summary,.v2-order-panel,.arena-v2-mobile-nav")
+    observer.observe(arena, { box: "border-box" });
+    // Observe layout participants because the available plot is the remaining
+    // space after the header, account, watchlist, gauge/position row and dock.
+    arena.querySelectorAll(".v2-primary-actions,.arena-v2-header,.arena-v2-account,.arena-v2-watchlist,.v2-chart-panel,.v2-chart-canvas,.v2-chart-header,.arena-chart-credit,.v2-chart-footnote,.v2-instrument-panel,.v2-mobile-position-summary,.v2-order-panel,.arena-v2-mobile-nav")
       .forEach((node) => observer.observe(node, { box: "border-box" }));
     window.addEventListener("resize", queue);
     window.visualViewport?.addEventListener("resize", queue);
@@ -109,7 +171,8 @@ function useTouchChartSpace(active: boolean) {
       window.removeEventListener("resize", queue);
       window.visualViewport?.removeEventListener("resize", queue);
       if (frame) cancelAnimationFrame(frame);
-      arena.style.removeProperty("--arena-available-plot");
+      arena.style.removeProperty("--arena-plot-area-height");
+      arena.style.removeProperty("--arena-viewport-height");
     };
   }, [active]);
   return root;
@@ -118,6 +181,7 @@ function useTouchChartSpace(active: boolean) {
 export function ArenaV2App() {
   const mode = useSyncExternalStore(subscribeMarketSource, sourceFromUrl, (): ArenaMode => "live_paper");
   const internalLabMode = useSyncExternalStore(subscribeMarketSource, isIsolatedLabMode, (): boolean => false);
+  const presentationPreference = useSyncExternalStore(subscribePresentationPreference, presentationPreferenceSnapshot, (): ArenaPresentationPreference => "standard");
   const [gameplayDraft, setGameplayDraft] = useState<Partial<Record<ArenaMode, ArenaGameplayMode>>>({});
   const [savedGameplay, setSavedGameplay] = useState<ArenaGameplayMode>();
   const [gameplayError, setGameplayError] = useState<string>();
@@ -147,6 +211,7 @@ export function ArenaV2App() {
   const [entryReceipt, setEntryReceipt] = useState<{ sessionId: string; positionId: string } | null>(null);
   const [endConfirm, setEndConfirm] = useState(false);
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
+  const [focusSymbolOpen, setFocusSymbolOpen] = useState(false);
   const [liveAccountOpen, setLiveAccountOpen] = useState(false);
   const [symbolManageOpen, setSymbolManageOpen] = useState(false);
   const [cue, setCue] = useState<ArenaV2Cue>(null);
@@ -259,17 +324,18 @@ export function ArenaV2App() {
   }, []);
 
   useEffect(() => {
-    if (!endConfirm && !mobileMoreOpen && !symbolManageOpen) return;
+    if (!endConfirm && !mobileMoreOpen && !symbolManageOpen && !focusSymbolOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         setEndConfirm(false);
         setMobileMoreOpen(false);
         setSymbolManageOpen(false);
+        setFocusSymbolOpen(false);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [endConfirm, mobileMoreOpen, symbolManageOpen]);
+  }, [endConfirm, focusSymbolOpen, mobileMoreOpen, symbolManageOpen]);
 
   useEffect(() => {
     const session = payload?.view?.session;
@@ -472,9 +538,10 @@ export function ArenaV2App() {
     window.dispatchEvent(new Event("arena-market-source"));
   };
 
-  const changeSymbol = (symbol: string) => {
-    if (!session || symbol === session.selectedSymbol || busy) return;
-    void act({ action: "configure", selectedSymbol: symbol });
+  const changeSymbol = async (symbol: string): Promise<boolean> => {
+    if (!session || busy) return false;
+    if (symbol === session.selectedSymbol) return true;
+    return await act({ action: "configure", selectedSymbol: symbol });
   };
 
   const selectPage = (next: ArenaV2Page) => {
@@ -493,6 +560,7 @@ export function ArenaV2App() {
       ref={rootRef}
       className={`arena-v2-root${effects.level !== "off" && effects.motion && !reduceMotion ? " has-motion" : ""}`}
       data-testid="arena-v2"
+      data-presentation-preference={presentationPreference}
       data-v2-ready={session ? "true" : "false"}
       data-mode={mode}
       data-gameplay={session?.practice?.gameplayMode ?? "condition_based"}
@@ -504,7 +572,7 @@ export function ArenaV2App() {
       <ArenaV2Header page={page} onPage={selectPage} mode={mode} quote={quote} dataSource={dataSource}
         sessionState={!session ? "다음 세션" : session.status === "ended" ? "종료된 세션" : "현재 세션"}
         gameplayLabel={session ? session.practice ? ARENA_GAMEPLAY_LABELS[session.practice.gameplayMode] : "기존 조건 기반" : ARENA_GAMEPLAY_LABELS[draft.gameplayMode]}
-        canSwitchMode={internalLabMode && !lockedModeSwitch && !busy && payload?.view?.session.status !== "running"} onMode={changeMode} onOpenSettings={() => { setSettingsTab("trading"); selectPage("settings"); }} onOpenLiveAccount={() => setLiveAccountOpen(true)} />
+        canSwitchMode={internalLabMode && !lockedModeSwitch && !busy && payload?.view?.session.status !== "running"} onMode={changeMode} onOpenSettings={() => { setSettingsTab("trading"); selectPage("settings"); }} onOpenLiveAccount={() => setLiveAccountOpen(true)} presentationPreference={presentationPreference} menuOpen={mobileMoreOpen} onOpenMenu={() => setMobileMoreOpen(true)} />
       <main className="arena-v2-main">
         {legacyTransitionRequired && mode === "live_paper" ? (
           <section className="arena-v2-error" role="alert" data-testid="arena-legacy-transition-block">
@@ -550,7 +618,7 @@ export function ArenaV2App() {
               <div className="v2-account-hero">
                 <div className="v2-crystal-stage"><ArenaArtwork name="brand" /></div>
                 <div className="v2-account-primary">
-                <span>{mode === "live_paper" ? "Paper 모의 잔고" : "기존 가상 잔고"}</span>
+                <span>{mode === "live_paper" ? "모의 잔고" : "가상 잔고"}</span>
                   <strong data-testid="arena-v2-equity"><ArenaAnimatedNumber value={view?.equity} format={formatMoney} /> <small>USDT</small></strong>
                   <em>{session.notice ?? dataSource}</em>
                 </div>
@@ -573,7 +641,7 @@ export function ArenaV2App() {
                   const tone = item?.changePct == null || item.changePct === 0 ? "flat" : item.changePct > 0 ? "positive" : "negative";
                   return <button key={symbol} type="button" className={`v2-watch-item${session.selectedSymbol === symbol ? " is-selected" : ""}`} aria-pressed={session.selectedSymbol === symbol} onClick={() => changeSymbol(symbol)}>
                     <strong>{symbol.replace("USDT", "")}<small>/ USDT</small></strong>
-                    <span className="v2-watch-price">{formatMoney(item?.price, item?.price && item.price < 1 ? 5 : 2)}</span>
+                    <span className="v2-watch-price">{formatWatchPrice(item?.price)}</span>
                     <span className={`v2-watch-change ${tone}`}>{item?.changePct == null ? "—" : `${item.changePct > 0 ? "+" : ""}${item.changePct.toFixed(2)}%`}</span>
                   </button>;
                 })}
@@ -597,6 +665,7 @@ export function ArenaV2App() {
                 onEnd={() => setEndConfirm(true)}
                 onOpenSessions={() => selectPage("sessions")}
                 onOpenSettings={() => { setSettingsTab("trading"); selectPage("settings"); }}
+                onOpenSymbolSelector={() => setFocusSymbolOpen(true)}
                 fixturesEnabled={supportsFixtures}
               />
             ) : page === "settings" ? (
@@ -641,6 +710,44 @@ export function ArenaV2App() {
         onRemove={async (symbol) => await act({ action: "configure", symbols: session.symbols.filter((item) => item !== symbol) })}
       /> : null}
 
+      {session ? <ArenaV2AccessibleSheet
+        open={focusSymbolOpen}
+        titleId="arena-focus-symbol-title"
+        className="v2-more-backdrop"
+        panelClassName="v2-more-sheet v2-focus-symbol-sheet"
+        onClose={() => setFocusSymbolOpen(false)}
+      >
+        <div className="v2-more-grip" aria-hidden="true" />
+        <header className="v2-focus-sheet-header">
+          <div><span className="v2-eyebrow">WATCHED MARKETS</span><h2 id="arena-focus-symbol-title">종목 선택</h2></div>
+          <button type="button" className="v2-button" onClick={() => setFocusSymbolOpen(false)}>닫기</button>
+        </header>
+        <p className="v2-focus-sheet-note">현재 세션의 감시 종목입니다. 선택해도 세션, 보유 포지션, 차트 간격은 유지됩니다.</p>
+        <div className="v2-focus-symbol-list" role="listbox" aria-label="감시 종목" aria-activedescendant={`arena-focus-symbol-${session.selectedSymbol}`} onKeyDown={(event) => {
+          if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+          const options = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("[role='option']:not(:disabled)")];
+          if (!options.length) return;
+          event.preventDefault();
+          const current = options.indexOf(document.activeElement as HTMLButtonElement);
+          const offset = event.key === "ArrowDown" ? 1 : -1;
+          options[(current + offset + options.length) % options.length]?.focus();
+        }}>
+          {session.symbols.map((symbol) => {
+            const item = session.quotes[symbol];
+            const tone = item?.changePct == null || item.changePct === 0 ? "flat" : item.changePct > 0 ? "positive" : "negative";
+            const connection = item?.connection === "live" ? "실시간 수신" : item?.connection === "virtual" ? "격리 가상 시세" : item?.connection === "stale" ? "갱신 지연" : item?.connection === "error" ? "시세 오류" : "시세 대기";
+            return <button key={symbol} id={`arena-focus-symbol-${symbol}`} type="button" role="option" aria-selected={session.selectedSymbol === symbol} disabled={busy}
+              className={`v2-focus-symbol-option${session.selectedSymbol === symbol ? " is-selected" : ""}`}
+              onClick={async () => { if (await changeSymbol(symbol)) setFocusSymbolOpen(false); }}>
+              <span className="v2-focus-symbol-identity"><strong>{symbol}</strong>{session.selectedSymbol === symbol ? <small>선택됨</small> : null}</span>
+              <span className="v2-focus-symbol-quote"><b>{formatWatchPrice(item?.price)}</b><small className={tone}>{item?.changePct == null ? "변동 —" : `${item.changePct > 0 ? "+" : ""}${item.changePct.toFixed(2)}%`}</small></span>
+              <span className="v2-focus-symbol-availability" data-connection={item?.connection ?? "wait"}>{connection}</span>
+            </button>;
+          })}
+        </div>
+        <button type="button" className="v2-focus-manage-symbols" onClick={() => { setFocusSymbolOpen(false); setSymbolManageOpen(true); }}>감시 종목 관리 <span aria-hidden="true">›</span></button>
+      </ArenaV2AccessibleSheet> : null}
+
       {session ? (
         <nav className="arena-v2-mobile-nav" aria-label="Arena 메뉴" data-testid="arena-v2-bottom-nav">
           <button type="button" aria-current={page === "trade" ? "page" : undefined} onClick={() => selectPage("trade")}><span>◈</span>매매</button>
@@ -650,19 +757,26 @@ export function ArenaV2App() {
         </nav>
       ) : null}
 
-      {mobileMoreOpen ? (
-        <div className="v2-more-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setMobileMoreOpen(false); }}>
-          <section className="v2-more-sheet" role="dialog" aria-modal="true" aria-labelledby="v2-more-title">
-            <div className="v2-more-grip" aria-hidden="true" />
-            <h2 id="v2-more-title">Arena 메뉴</h2>
-            <button type="button" onClick={() => { setMobileMoreOpen(false); selectPage("sessions"); }}>세션 및 결과 보기 <span>›</span></button>
-            <button type="button" onClick={() => { setMobileMoreOpen(false); selectPage("settings"); }}>매매 · 환경 설정 <span>›</span></button>
-            <button type="button" onClick={() => { setMobileMoreOpen(false); setLiveAccountOpen(true); }}>Live Trading · 계좌 및 수동 매매 <span>›</span></button>
-            <Link className="v2-more-link" href="/dashboard" onClick={() => setMobileMoreOpen(false)}>운영센터로 돌아가기 <span aria-hidden="true">↗</span></Link>
-            <button type="button" className="v2-more-dismiss" onClick={() => setMobileMoreOpen(false)}>닫기</button>
-          </section>
-        </div>
-      ) : null}
+      <ArenaV2AccessibleSheet open={mobileMoreOpen} titleId="v2-more-title" className="v2-more-backdrop" panelClassName="v2-more-sheet" onClose={() => setMobileMoreOpen(false)}>
+        <div className="v2-more-grip" aria-hidden="true" />
+        <h2 id="v2-more-title">Arena 메뉴</h2>
+        <nav className="v2-focus-menu-destinations" aria-label="Arena 화면 이동">
+          <button type="button" aria-current={page === "trade" ? "page" : undefined} onClick={() => { setMobileMoreOpen(false); selectPage("trade"); }}>매매 <span>›</span></button>
+          <button type="button" aria-current={page === "journal" ? "page" : undefined} onClick={() => { setMobileMoreOpen(false); selectPage("journal"); }}>기록 <span>›</span></button>
+          <button type="button" aria-current={page === "analytics" ? "page" : undefined} onClick={() => { setMobileMoreOpen(false); selectPage("analytics"); }}>분석 <span>›</span></button>
+          <button type="button" aria-current={page === "settings" ? "page" : undefined} onClick={() => { setMobileMoreOpen(false); selectPage("settings"); }}>설정 <span>›</span></button>
+          <button type="button" aria-current={page === "sessions" ? "page" : undefined} onClick={() => { setMobileMoreOpen(false); selectPage("sessions"); }}>세션 관리 · 결과 <span>›</span></button>
+        </nav>
+        <fieldset className="v2-presentation-choice">
+          <legend>매매 화면 구성</legend>
+          <button type="button" aria-pressed={presentationPreference === "standard"} onClick={() => { updatePresentationPreference("standard"); setMobileMoreOpen(false); }}>표준 모드</button>
+          <button type="button" aria-pressed={presentationPreference === "focus"} onClick={() => { updatePresentationPreference("focus"); setMobileMoreOpen(false); }}>집중 매매 모드</button>
+          <small>집중 매매 모드는 짧은 세로 화면에서만 watchlist와 하단 메뉴를 접습니다.</small>
+        </fieldset>
+        <button type="button" onClick={() => { setMobileMoreOpen(false); setLiveAccountOpen(true); }}>Live Trading · 계좌 확인 <span>›</span></button>
+        <Link className="v2-more-link" href="/dashboard" onClick={() => setMobileMoreOpen(false)}>운영센터로 돌아가기 <span aria-hidden="true">↗</span></Link>
+        <button type="button" className="v2-more-dismiss" onClick={() => setMobileMoreOpen(false)}>닫기</button>
+      </ArenaV2AccessibleSheet>
 
       {endConfirm ? (
         <div className="arena-v2-dialog-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setEndConfirm(false); }}>

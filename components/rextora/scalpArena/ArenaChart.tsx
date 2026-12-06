@@ -56,15 +56,17 @@ export function ArenaChart({
   symbol,
   candles,
   quoteUpdatedAt,
+  quoteSource = "midpoint",
   lines,
   markers = NO_MARKERS,
   theme = ARENA_CHART_THEME_DEFAULT,
-  band, event, claimEvent, motion = false, particles = false, numbers = false, pnl, executionIntensity, showResult = true,
+  band, event, claimEvent, motion = false, particles = false, numbers = false, executionIntensity,
   interval = 60_000, onOffscreenLevels, ambient,
 }: {
   symbol: string;
   candles: CandleBar[];
   quoteUpdatedAt?: number | null;
+  quoteSource?: "virtual" | "midpoint";
   lines: ArenaChartLine[];
   markers?: ArenaChartMarker[];
   theme?: ArenaChartTheme;
@@ -72,12 +74,10 @@ export function ArenaChart({
   particles?: boolean;
   numbers?: boolean;
   executionIntensity?: "minimal" | "normal" | "rich" | "off";
-  showResult?: boolean;
   ambient?: { sessionId: string; level: EffectLevel };
   band?: ArenaChartBand;
   event?: ArenaChartEvent;
   claimEvent?: (key: string) => boolean;
-  pnl?: string;
   interval?: ArenaChartInterval;
   onOffscreenLevels?: (levels: ArenaOffscreenLevel[]) => void;
 }) {
@@ -139,6 +139,9 @@ export function ArenaChart({
           background: { type: charts.ColorType.VerticalGradient, topColor: "#121d2d", bottomColor: theme.background },
           textColor: theme.textColor,
           fontSize: 12,
+          // Keep the library attribution in the normal-flow chart footer below.
+          // The native pane logo is painted over candle/volume content at small sizes.
+          attributionLogo: false,
           ...(theme.fontFamily ? { fontFamily: theme.fontFamily } : {}),
         },
         grid: {
@@ -151,6 +154,7 @@ export function ArenaChart({
           timeVisible: true,
           secondsVisible: intervalRef.current < 60_000,
           rightOffset: 1.25,
+          fixLeftEdge: true,
           lockVisibleTimeRangeOnResize: true,
           tickMarkFormatter: (time: Time) => arenaChartTickTime(time, intervalRef.current < 60_000),
         },
@@ -283,17 +287,14 @@ export function ArenaChart({
     nativeLast.current = !nearLast;
     const rank = (label: string) => (/손절|추적/.test(label) ? 0 : /익절/.test(label) ? 1 : 2);
     const ordered = [...finite].sort((a, b) => rank(a.label) - rank(b.label));
-    const shown: number[] = [];
     for (const line of ordered) {
-      const clash = shown.some((price) => Math.abs(price - line.price) / Math.max(Math.abs(price), 1e-9) < 0.003);
-      if (!clash) shown.push(line.price);
       const options = {
         price: line.price,
         color: line.color,
         lineWidth: 1 as const,
         lineStyle: 2 as const,
-        axisLabelVisible: !clash,
-        title: clash ? "" : line.label,
+        axisLabelVisible: false,
+        title: "",
       };
       const signature = JSON.stringify(options);
       const previous = priceLines.current.get(line.label);
@@ -448,11 +449,6 @@ export function ArenaChart({
     cancelEventAnimation.current();
     pin.hidden = time == null;
     const duration = arenaEventDurationMs(event.kind);
-    const receipt = pin.querySelector<HTMLElement>(".arena-event-receipt");
-    if (receipt) {
-      receipt.hidden = !showResult || event.realizedNetPnl == null;
-      receipt.textContent = event.realizedNetPnl == null ? "" : `${event.closeLabel ?? "청산"} · ${event.realizedNetPnl > 0 ? "+" : ""}${event.realizedNetPnl.toLocaleString("ko-KR", { maximumFractionDigits: 8 })} USDT`;
-    }
     cancelEventAnimation.current = animateArenaProgress(duration, (progress) => {
       const eased = progress * progress * (3 - 2 * progress);
       pin.style.setProperty("--arena-progress", String(progress));
@@ -473,7 +469,7 @@ export function ArenaChart({
       }
     });
     return () => { cancelEventAnimation.current(); pin.hidden = true; field.hidden = true; burstEvent.current = null; delete pin.dataset.event; delete pin.dataset.eventId; };
-  }, [event, symbol, ready, claimEvent, motion, interval, executionIntensity, showResult]);
+  }, [event, symbol, ready, claimEvent, motion, interval, executionIntensity]);
 
   return (
     <div className="arena-chart" data-testid="scalp-chart" data-candle-count={candles.length} data-candle-renderer={ready ? "arena-custom-material" : undefined}>
@@ -497,9 +493,7 @@ export function ArenaChart({
             <i className="arena-event-line" />
             <i className="arena-event-core" />
             {particles ? <i className="arena-event-sparks" /> : null}
-            <span className="arena-event-receipt" hidden />
           </span>
-          {pnl ? <span className="arena-chart-pnl">{pnl}</span> : null}
         </div>
         <div className="arena-chart-trade-markers" ref={markerLayer} role="group" aria-label="실제 체결 가격 거래 마커">
           {placedMarkers.map((marker) => {
@@ -520,16 +514,19 @@ export function ArenaChart({
         </div>
       </div>
       <p className="arena-chart-credit">
-        <span>{ARENA_CHART_INTERVAL_LABELS[interval]} 캔들</span>
+        <span className="arena-chart-credit-interval">{ARENA_CHART_INTERVAL_LABELS[interval]} 캔들</span>
         <time
           data-testid="scalp-chart-time"
           data-time-ms={latestCandle?.time ?? ""}
           dateTime={arenaIsoTime(latestCandle?.time)}
+          aria-label={`봉 시작 KST ${arenaClockTime(latestCandle?.time)}`}
         >
-          봉 시작 KST {arenaClockTime(latestCandle?.time)}
+          <span className="arena-chart-time-prefix">봉 시작 KST </span>{arenaClockTime(latestCandle?.time)}
         </time>
-        <span className="arena-chart-library">Lightweight Charts</span>
-        {quoteUpdatedAt != null ? <span className="arena-chart-source-note">호가 중앙값과 시각 기준이 다릅니다.</span> : null}
+        <a className="arena-chart-library" href="https://www.tradingview.com/" target="_blank" rel="noreferrer" aria-label="Lightweight Charts by TradingView">
+          Lightweight Charts
+        </a>
+        {quoteUpdatedAt != null && quoteSource === "midpoint" ? <span className="arena-chart-source-note" title="호가 중앙값과 캔들 종가는 서로 다른 가격 기준입니다.">호가 중앙값 ≠ 캔들 종가</span> : null}
       </p>
     </div>
   );

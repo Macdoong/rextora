@@ -6,7 +6,7 @@ import { arenaClockTime } from "@/components/rextora/scalpArena/arenaDisplay";
 import type { WatchQuote } from "@/src/lib/rextora/scalpArena/types";
 import { eligibilityChecks, JUDGMENT_LONG_THRESHOLD, JUDGMENT_SHORT_THRESHOLD } from "@/components/rextora/scalpArena/arenaEligibility";
 import { entryBlockKind, entryBlockKindLabel } from "@/components/rextora/scalpArena/arenaEligibility";
-import { arenaV2EntryBlockReason, formatArenaV2Score } from "./arenaV2Presentation";
+import { arenaGaugeIndicatorPlacement, arenaV2EntryBlockReason, formatArenaV2Score } from "./arenaV2Presentation";
 import { isManualPractice } from "@/src/lib/rextora/scalpArena/practice";
 import { ArenaAnimatedNumber } from "./ArenaAnimatedNumber";
 import { useEffect, useRef, useState } from "react";
@@ -57,7 +57,7 @@ export function ArenaV2RadialHUD({ view, quote }: { view: ArenaView; quote?: Wat
   const description = score == null
     ? `지표 점수 확인 불가. 숏 기준 ${JUDGMENT_SHORT_THRESHOLD.toFixed(2)}, 롱 기준 ${JUDGMENT_LONG_THRESHOLD.toFixed(2)}. 수익 확률이 아닙니다.`
     : `시장 관측 점수 ${score.toFixed(3)}. 숏 기준 ${JUDGMENT_SHORT_THRESHOLD.toFixed(2)}, 롱 기준 ${JUDGMENT_LONG_THRESHOLD.toFixed(2)}. 수익 확률이 아닙니다.`;
-  const scorePosition = score == null ? 50 : (Math.max(-1, Math.min(1, score)) + 1) * 50;
+  const scorePosition = score == null ? null : arenaGaugeIndicatorPlacement(score);
   const metCount = keyChecks.filter((item) => item.state === "충족").length;
   const failedCount = keyChecks.filter((item) => item.state === "미충족").length;
   const unknownCount = keyChecks.filter((item) => item.state === "확인 불가").length;
@@ -126,7 +126,7 @@ export function ArenaV2RadialHUD({ view, quote }: { view: ArenaView; quote?: Wat
   return (
     <section className="v2-panel v2-instrument-panel" aria-labelledby="v2-instrument-title" data-testid="arena-v2-hud">
       <header className="v2-panel-heading">
-        <h2 id="v2-instrument-title">시장 관측 계기</h2>
+        <h2 id="v2-instrument-title">시장 관측</h2>
         <span className="v2-live-marker"><i />{quote?.connection === "live" ? "공개 시세" : quote?.connection === "virtual" ? "가상 시세" : quote?.connection === "stale" ? "갱신 지연" : "시세 확인"}</span>
       </header>
       <div className="v2-observation-summary">
@@ -139,7 +139,10 @@ export function ArenaV2RadialHUD({ view, quote }: { view: ArenaView; quote?: Wat
             {score == null ? "관측 입력 부족" : quote?.direction === "long" ? "롱 방향 조건" : quote?.direction === "short" ? "숏 방향 조건" : "중립 관측"}
           </span>
           <strong data-testid="arena-v2-mobile-score" data-score-raw={score ?? "unavailable"}>{formatArenaV2Score(score)}</strong>
-          <span className="v2-mobile-score-trend" data-score-trend={scoreTrend}>점수 {scoreTrend} · 흐름 {quote?.flow === "up" ? "상승" : quote?.flow === "down" ? "하락" : quote?.flow === "flat" ? "중립" : "확인 불가"}</span>
+          <span className="v2-mobile-score-trend" data-score-trend={scoreTrend} aria-label={`점수 ${scoreTrend} · 흐름 ${quote?.flow === "up" ? "상승" : quote?.flow === "down" ? "하락" : quote?.flow === "flat" ? "중립" : "확인 불가"}`}>
+            <span className="v2-mobile-score-trend-full">점수 {scoreTrend} · 흐름 {quote?.flow === "up" ? "상승" : quote?.flow === "down" ? "하락" : quote?.flow === "flat" ? "중립" : "확인 불가"}</span>
+            <span className="v2-mobile-score-trend-compact" aria-hidden="true">흐름 {scoreTrend === "상승" ? "↑" : scoreTrend === "하락" ? "↓" : scoreTrend === "유지" ? "→" : "·"}</span>
+          </span>
         </div>
         <div className="v2-mobile-gauge-line">
           <div className="v2-mobile-gauge" role="img" aria-label={description} data-score={score ?? "unavailable"} data-testid="arena-v2-horizontal-gauge">
@@ -148,7 +151,7 @@ export function ArenaV2RadialHUD({ view, quote }: { view: ArenaView; quote?: Wat
             <span className="v2-mobile-gauge-zone is-long" />
             <i className="v2-mobile-gauge-threshold is-short" aria-hidden="true" />
             <i className="v2-mobile-gauge-threshold is-long" aria-hidden="true" />
-            {score != null ? <i className="v2-mobile-gauge-marker" data-testid="arena-v2-mobile-score-marker" data-score-raw={score} data-score-bounded={Math.max(-1, Math.min(1, score))} style={{ left: `${scorePosition}%` }} /> : null}
+            {score != null && scorePosition ? <i className="v2-mobile-gauge-marker" data-testid="arena-v2-mobile-score-marker" data-score-raw={score} data-score-bounded={Math.max(-1, Math.min(1, score))} data-position-percent={scorePosition.percent} data-edge-offset={scorePosition.edgeOffsetPx} style={{ left: `calc(${scorePosition.percent}% + ${scorePosition.edgeOffsetPx}px)` }} /> : null}
           </div>
           <div className="v2-mobile-gauge-scale" aria-hidden="true"><span>숏 −{Math.abs(JUDGMENT_SHORT_THRESHOLD).toFixed(2)}</span><span>중립</span><span>롱 +{JUDGMENT_LONG_THRESHOLD.toFixed(2)}</span></div>
         </div>
@@ -161,10 +164,10 @@ export function ArenaV2RadialHUD({ view, quote }: { view: ArenaView; quote?: Wat
           </span>
         </div>
         <div className="v2-mobile-observation-meta">
-          {executionReason ? <span className="v2-mobile-block-reason" data-testid="arena-v2-mobile-block-reason" title={executionReason} aria-label={`진입 차단 사유: ${executionReason}`}>차단 · {executionReason}</span>
-            : <div className="v2-mobile-gate-counts" data-testid="arena-v2-gate-counts" aria-label={`조건 충족 ${metCount}, 미충족 ${failedCount}, 미확인 ${unknownCount}`}>
-              <span aria-label={`충족 ${metCount}`}>✓ {metCount}</span><span aria-label={`미충족 ${failedCount}`}>− {failedCount}</span><span aria-label={`미확인 ${unknownCount}`}>? {unknownCount}</span>
-            </div>}
+          <div className="v2-mobile-gate-counts" data-testid="arena-v2-gate-counts" aria-label={`조건 충족 ${metCount}, 미충족 ${failedCount}, 미확인 ${unknownCount}`}>
+            <span aria-label={`충족 ${metCount}`}>충족 <b>{metCount}</b></span><span aria-label={`미충족 ${failedCount}`}>미충족 <b>{failedCount}</b></span><span aria-label={`미확인 ${unknownCount}`}>미확인 <b>{unknownCount}</b></span>
+          </div>
+          {executionReason ? <span className="v2-mobile-block-reason" data-testid="arena-v2-mobile-block-reason" title={executionReason} aria-label={`진입 차단 사유: ${executionReason}`}>차단 · {executionReason}</span> : null}
           <div className="v2-mobile-freshness" data-connection={quote?.connection ?? "wait"} data-updated-at={quote?.updatedAt ?? ""} aria-label={`${freshness}${quote?.updatedAt ? ` · ${arenaClockTime(quote.updatedAt)} KST` : " · 수신 시각 없음"}`} title={`${freshness}${quote?.updatedAt ? ` · ${arenaClockTime(quote.updatedAt)} KST` : " · 수신 시각 없음"}`}>
             <i aria-hidden="true" />{quote?.connection === "live" ? "공개" : quote?.connection === "virtual" ? "가상" : quote?.connection === "stale" ? "지연" : quote?.connection === "error" ? "오류" : "대기"}{quote?.updatedAt ? ` · ${arenaClockTime(quote.updatedAt)}` : ""}
           </div>
@@ -188,6 +191,10 @@ export function ArenaV2RadialHUD({ view, quote }: { view: ArenaView; quote?: Wat
             const inner = point(value, value === JUDGMENT_SHORT_THRESHOLD || value === JUDGMENT_LONG_THRESHOLD ? 81 : 86);
             return <line key={value} x1={outer.x} y1={outer.y} x2={inner.x} y2={inner.y} className={value === JUDGMENT_SHORT_THRESHOLD || value === JUDGMENT_LONG_THRESHOLD ? "v2-gauge-threshold" : "v2-gauge-tick"} />;
           })}
+          <text x="37" y="43" textAnchor="middle" className="v2-gauge-svg-threshold-value">−{Math.abs(JUDGMENT_SHORT_THRESHOLD).toFixed(2)}</text>
+          <text x="37" y="55" textAnchor="middle" className="v2-gauge-svg-threshold-label">숏 기준</text>
+          <text x="203" y="43" textAnchor="middle" className="v2-gauge-svg-threshold-value">+{JUDGMENT_LONG_THRESHOLD.toFixed(2)}</text>
+          <text x="203" y="55" textAnchor="middle" className="v2-gauge-svg-threshold-label">롱 기준</text>
           <path d="M120 20v12m-6-6h12" className="v2-gauge-axis" />
           {indicator ? <g filter="url(#v2-gauge-glow)"><circle cx={indicator.x} cy={indicator.y} r="9" className="v2-gauge-pointer-halo"/><circle cx={indicator.x} cy={indicator.y} r="4.2" className="v2-gauge-pointer" data-testid="arena-v2-score-marker" data-score-raw={score} data-score-bounded={Math.max(-1, Math.min(1, score ?? 0))} /></g> : null}
           <circle cx="120" cy="104" r="4" className="v2-gauge-pivot" />
@@ -210,9 +217,9 @@ export function ArenaV2RadialHUD({ view, quote }: { view: ArenaView; quote?: Wat
         <span>{manual ? "기술·계좌·세션 제한" : executionReason ? "먼저 확인" : "실행 준비"}</span>
         <strong>{executionReason ?? (manual ? "허용된 방향을 직접 선택하거나 거래 없이 대기할 수 있습니다." : "조건을 확인한 뒤 직접 모의 조작할 수 있습니다.")}</strong>
       </div>
-      <div className="v2-gate-heading"><span>{manual ? "관측 점검 · 참고용" : "조건 점검"}</span><strong>충족 {metCount} · 미충족 {failedCount} · 미확인 {unknownCount}</strong></div>
+      <div className="v2-gate-heading"><span>{manual ? "관측 조건 · 참고용" : "진입 조건"}</span><strong>충족 {metCount} · 미충족 {failedCount} · 미확인 {unknownCount}</strong></div>
       <details className="v2-gate-disclosure" data-testid="arena-v2-gate-details">
-        <summary aria-label={`판정 조건 ${keyChecks.length}개 · 충족 ${metCount} · 미충족 ${failedCount} · 미확인 ${unknownCount} · 시장 입력 ${signalRows.length}개 보기`}>조건 충족 {metCount} · 미충족 {failedCount} · 미확인 {unknownCount} · 세부 보기</summary>
+        <summary aria-label={`진입 조건 ${keyChecks.length}개와 시장 입력 ${signalRows.length}개 상세 보기`}>조건과 시장 입력 상세 보기</summary>
         <ul className="v2-gate-list" data-testid="arena-v2-gates">
           {keyChecks.map((item) => <li key={item.id} data-state={item.state}>
             <i aria-hidden="true">{item.state === "충족" ? "✓" : item.state === "미충족" ? "−" : "·"}</i>

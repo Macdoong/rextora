@@ -159,7 +159,8 @@ test("confirmed chart effects use exact coordinates, respect preferences and nev
   await long.click();
   await frame("long", 100.02);
   await expect(pin.locator("b")).toHaveCount(0);
-  await expect(page.locator(".arena-chart-pnl")).toContainText("미실현 손익");
+  await expect(page.locator(".arena-chart-pnl")).toHaveCount(0);
+  await expect(page.getByTestId("arena-v2-unrealized")).toBeVisible();
   await close.click();
   await frame("close", 100);
   await setting("rich");
@@ -188,7 +189,8 @@ test("confirmed chart effects use exact coordinates, respect preferences and nev
     await expect(page.getByTestId("arena-v2-current-price")).toHaveText("100.0100");
     await long.click();
     await expect(close).toBeEnabled();
-    await expect(page.locator(".arena-chart-pnl")).toBeVisible();
+    await expect(page.locator(".arena-chart-pnl")).toHaveCount(0);
+    await expect(page.getByTestId("arena-v2-unrealized")).toBeVisible();
     await expect(pin).not.toHaveAttribute("data-event", /./);
     await close.click();
     await expect(close).toBeDisabled();

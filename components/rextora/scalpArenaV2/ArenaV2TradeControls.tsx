@@ -4,10 +4,11 @@ import type { ArenaView } from "@/src/lib/rextora/scalpArena/sessionEngine";
 import { isManualPractice } from "@/src/lib/rextora/scalpArena/practice";
 import { arenaV2CloseBlock, arenaV2EntryBlockReason, arenaV2SkipBlockReason } from "./arenaV2Presentation";
 
-export function ArenaV2TradeControls({ view, busy, pendingAction = null, onAct }: {
+export function ArenaV2TradeControls({ view, busy, pendingAction = null, statusMessage = null, onAct }: {
   view: ArenaView;
   busy: boolean;
   pendingAction?: string | null;
+  statusMessage?: string | null;
   onAct: (body: Record<string, unknown>) => void;
 }) {
   const { session } = view;
@@ -25,6 +26,7 @@ export function ArenaV2TradeControls({ view, busy, pendingAction = null, onAct }
       <ActionButton name="short" label="숏 진입" icon="↘" reason={short} manual={manual} pending={pendingAction === "short"} onClick={() => onAct({ action: "enter", side: "short", symbol: session.selectedSymbol })} />
       <ActionButton name="close" label="즉시 청산" icon="×" reason={closeReason} manual={manual} pending={pendingAction === "close"} onClick={() => { if (position) onAct({ action: "close", positionId: position.id }); }} />
     </div>
+    {statusMessage ? <p className="v2-action-message" role="status" data-testid="arena-v2-execution-result">{statusMessage}</p> : null}
     <div className="v2-execution-status" role="status">
       <span>{position ? `${position.symbol} ${position.side === "long" ? "롱" : "숏"} · ${closeReason ?? `미실현 순손익 ${position.unrealized > 0 ? "+" : ""}${position.unrealized.toFixed(2)} USDT`}` : closeReason}</span>
       <span>{blocked ?? "롱·숏 진입 가능"}</span>

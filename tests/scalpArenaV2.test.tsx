@@ -12,7 +12,7 @@ import { ArenaV2TradeControls } from "../components/rextora/scalpArenaV2/ArenaV2
 import { ArenaV2TradeView } from "../components/rextora/scalpArenaV2/ArenaV2TradeView";
 import { ArenaV2SecondaryViews } from "../components/rextora/scalpArenaV2/ArenaV2SecondaryViews";
 import { ArenaV2SymbolManager, normalizeArenaV2Symbol } from "../components/rextora/scalpArenaV2/ArenaV2SymbolManager";
-import { arenaTweenNumber, arenaV2EntryBlockReason, arenaV2MarginReturnPct, formatArenaV2Score, setArenaModeInUrl } from "../components/rextora/scalpArenaV2/arenaV2Presentation";
+import { arenaFocusPresentationActive, arenaGaugeIndicatorPlacement, arenaPresentationForViewport, parseArenaPresentationPreference, arenaTweenNumber, arenaV2EntryBlockReason, arenaV2MarginReturnPct, formatArenaV2Score, setArenaModeInUrl } from "../components/rextora/scalpArenaV2/arenaV2Presentation";
 import { closeArena, createArenaSession, enterArena, tickArena, viewArena } from "../src/lib/rextora/scalpArena/sessionEngine";
 import { arenaAmbientLevel, effectsForLevel } from "../components/rextora/scalpArena/arenaEffects";
 import { buildFixtureMarkets } from "../src/lib/rextora/scalpArena/fixtures";
@@ -20,6 +20,46 @@ import { newPracticeContext } from "../src/lib/rextora/scalpArena/practice";
 
 describe("Scalp Arena V2 presentation boundaries", () => {
   const now = 1_800_000_000_000;
+
+  it("keeps TradingView attribution in the footer instead of painting a logo over the candle pane", () => {
+    const chart = fs.readFileSync("components/rextora/scalpArena/ArenaChart.tsx", "utf8");
+    expect(chart).toMatch(/attributionLogo:\s*false/);
+    expect(chart).toContain('href="https://www.tradingview.com/"');
+    expect(chart).toContain("Lightweight Charts by TradingView");
+  });
+
+  it.each([-1, -0.766, -0.45, -0.037, 0, 0.45, 0.766, 1])("keeps the horizontal observation marker inside the track at score %s", (score) => {
+    const placement = arenaGaugeIndicatorPlacement(score);
+    const centerAt100pxTrack = placement.percent + placement.edgeOffsetPx;
+    expect(placement.percent).toBeGreaterThanOrEqual(0);
+    expect(placement.percent).toBeLessThanOrEqual(100);
+    expect(centerAt100pxTrack).toBeGreaterThanOrEqual(5);
+    expect(centerAt100pxTrack).toBeLessThanOrEqual(95);
+  });
+
+  it.each([
+    [360, 568, "compact-portrait"], [412, 850, "compact-portrait"],
+    [540, 720, "wide-portrait"], [720, 900, "wide-portrait"],
+    [720, 540, "wide-landscape"], [960, 720, "wide-landscape"],
+    [1366, 768, "desktop"],
+  ] as const)("chooses a responsive presentation from viewport geometry: %sx%s", (width, height, expected) => {
+    expect(arenaPresentationForViewport(width, height)).toBe(expected);
+  });
+
+  it("keeps standard as a safe default and scopes focus presentation to short compact trading", () => {
+    expect(parseArenaPresentationPreference(null)).toBe("standard");
+    expect(parseArenaPresentationPreference("invalid")).toBe("standard");
+    expect(parseArenaPresentationPreference("focus")).toBe("focus");
+    expect(arenaFocusPresentationActive("focus", "compact-portrait", "trade", 568)).toBe(true);
+    expect(arenaFocusPresentationActive("standard", "compact-portrait", "trade", 568)).toBe(false);
+    expect(arenaFocusPresentationActive("focus", "compact-portrait", "trade", 844)).toBe(false);
+    expect(arenaFocusPresentationActive("focus", "wide-portrait", "trade", 616)).toBe(false);
+    expect(arenaFocusPresentationActive("focus", "compact-portrait", "settings", 568)).toBe(false);
+    const css = fs.readFileSync("app/scalp-arena/arena-responsive.css", "utf8");
+    expect(css).toMatch(/orientation:\s*portrait\) and \(max-height:\s*660px\)/);
+    expect(css).toMatch(/data-presentation="compact-portrait"\]\[data-presentation-preference="focus"\]\[data-page="trade"\].*arena-v2-watchlist/s);
+    expect(css).toMatch(/data-presentation="compact-portrait"\]\[data-presentation-preference="focus"\]\[data-page="trade"\].*arena-v2-mobile-nav/s);
+  });
 
   it.each(["long", "short"] as const)("restores %s ambient from the selected open position without an execution cue", (side) => {
     const session = createArenaSession({ ownerUserId: "ambient-test", mode: "virtual", now, practice: newPracticeContext("virtual", "free_manual") });
@@ -153,12 +193,30 @@ describe("Scalp Arena V2 presentation boundaries", () => {
       fixturesEnabled={false} effects={effectsForLevel("normal")} reduceMotion={false} claimChartEvent={() => false} />);
     expect(markup).toContain('data-testid="arena-v2-mobile-position-summary"');
     expect(markup).not.toContain("수량 정보 없음");
-    expect(markup).toMatch(/BTCUSDT · [0-9.,]+ BTC/);
+    expect(markup).toContain("BTCUSDT");
+    expect(markup).toMatch(/수량<\/small><b>[0-9.,]+ BTC<\/b>/);
     expect(markup).toContain("미실현");
     expect(markup).toContain("세션 보호 기준 설정");
     expect(markup).toContain("진입가");
     expect(markup).toContain("익절 기준");
     expect(markup).toContain("손절 기준");
+  });
+
+  it("keeps per-position unrealized PnL available in expandable details only when positions are multiple", () => {
+    const session = createArenaSession({ ownerUserId: "step32-multi-position-pnl", mode: "virtual", now, practice: newPracticeContext("virtual", "free_manual") });
+    tickArena(session, now, buildFixtureMarkets("long", session.symbols, now), null);
+    expect(enterArena(session, { side: "long", actionId: "multi-position-pnl-entry", now }).ok).toBe(true);
+    const view = viewArena(session, now);
+    const render = (candidate: typeof view) => renderToStaticMarkup(<ArenaV2TradeView view={candidate} grade={null} busy={false} message={null} cue={null} displayNow={now}
+      onAct={() => undefined} onEnd={() => undefined} onOpenSessions={() => undefined} onOpenSettings={() => undefined}
+      fixturesEnabled={false} effects={effectsForLevel("normal")} reduceMotion={false} claimChartEvent={() => false} />);
+    expect(render(view)).not.toContain('data-testid="arena-v2-position-specific-pnl"');
+    const multiPositionView = { ...view, openPositions: [...view.openPositions, { ...view.openPositions[0]!, id: "second-position", symbol: "ETHUSDT", unrealized: -12.5 }] };
+    const markup = render(multiPositionView);
+    expect(markup).toContain('data-testid="arena-v2-position-specific-pnl"');
+    expect(markup).toContain("포지션 미실현 손익");
+    expect(markup).toContain(Math.abs(view.openPositions[0]!.unrealized).toFixed(2));
+    expect(markup).not.toContain("12.50");
   });
 
   it("keeps mobile gate totals and source-backed component details expandable", () => {
@@ -170,13 +228,15 @@ describe("Scalp Arena V2 presentation boundaries", () => {
     expect(hud).toContain("quote.direction === side");
     expect(hud).toContain("score >= JUDGMENT_LONG_THRESHOLD");
     expect(hud).toContain("score <= JUDGMENT_SHORT_THRESHOLD");
-    expect(css).toContain(".v2-mobile-observation { display: grid");
+    expect(css).toContain('data-presentation="compact-portrait"');
+    expect(css).toContain('data-presentation="wide-portrait"');
+    expect(css).toContain('data-presentation="wide-landscape"');
     expect(css).toContain(".v2-gate-disclosure>summary");
-    expect(css).toContain(".v2-mobile-position-summary { display: block");
+    expect(css).toContain(".v2-mobile-position-summary");
     expect(css).toContain("grid-template-columns: repeat(5,minmax(0,1fr))");
     expect(css).toContain("@media (prefers-reduced-motion: reduce)");
-    expect(css).toContain("@media (min-width: 681px) and (max-width: 1024px) and (pointer: coarse)");
-    expect(css).toContain(".arena-v2-root .arena-protection-price-strip { display: none !important; }");
+    expect(css).toContain(".v2-mobile-gate-counts");
+    expect(css).toContain(".v2-primary-blocker");
   });
 
   it("uses independent visible long/short ambient cycles and bounded marker geometry", () => {
@@ -369,7 +429,9 @@ describe("Scalp Arena V2 presentation boundaries", () => {
     expect(markup).toContain("모의 실행");
     expect(markup).toContain("먼저 확인");
     expect(markup).toContain('<details class="v2-gate-disclosure"');
-    expect(markup).toContain("조건 충족 3 · 미충족 0 · 미확인 5 · 세부 보기");
+    expect(markup).toContain("충족 3 · 미충족 0 · 미확인 5");
+    expect(markup).toContain("조건과 시장 입력 상세 보기");
+    expect(markup).not.toContain("세부 보기</summary>");
     expect(markup).toContain('data-side="long"');
     expect(markup).toContain('aria-label="롱 · 시세 확인 필요 · 진입 차단"');
     expect(markup).toContain('data-execution="blocked"');
@@ -432,7 +494,7 @@ describe("Scalp Arena V2 presentation boundaries", () => {
     expect(responsive).toContain(".v2-end-session");
     expect(responsive).toContain("min-height: 56px");
     expect(responsive).toContain(".arena-v2-root .v2-primary-actions .v2-action { min-height: 56px");
-    expect(responsive).toContain(".v2-opportunity-skip { min-height: 56px");
+    expect(responsive).toContain(".arena-v2-root .v2-opportunity-skip { min-height: 56px");
     expect(polish).toContain(".arena-v2-root .v2-end-session { min-height: 56px");
     expect(polish).toContain(".arena-v2-root .v2-session-controls .v2-end-session {");
     expect(polish).toContain("border: 1px solid rgba(233,195,126,.38)");

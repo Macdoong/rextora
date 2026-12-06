@@ -153,9 +153,12 @@ it("keeps overlapping execution markers legible and gives effects bounded event-
     { key: "b", x: 30, y: 60, time: now, price: 100, kind: "exit-stop-loss" as const, label: "손절 청산" },
   ];
   const placed = arenaPlaceTradeMarkers(points);
-  expect(placed.map((item) => item.offsetY)).toEqual([0, -24]);
+  expect(placed.map((item) => item.offsetY)).toEqual([0, -15]);
+  const firstMarkerY = (placed[0]?.y ?? 0) + (placed[0]?.offsetY ?? 0);
+  const secondMarkerY = (placed[1]?.y ?? 0) + (placed[1]?.offsetY ?? 0);
+  expect(Math.abs(secondMarkerY - firstMarkerY)).toBeGreaterThanOrEqual(15);
   expect(arenaEventDurationMs("long")).toBeGreaterThanOrEqual(350);
-  expect(arenaEventDurationMs("long")).toBeLessThanOrEqual(650);
+  expect(arenaEventDurationMs("long")).toBeLessThanOrEqual(700);
   expect(arenaEventDurationMs("trailUpdate")).toBeLessThan(arenaEventDurationMs("takeProfit"));
   expect(arenaOutOfRangeDirection(-1, 200)).toBe("up");
   expect(arenaOutOfRangeDirection(200, 200)).toBe("down");

@@ -67,6 +67,7 @@ export function ArenaV2TradeView({
   onEnd,
   onOpenSessions,
   onOpenSettings,
+  onOpenSymbolSelector,
   fixturesEnabled,
   effects, reduceMotion, claimChartEvent,
 }: {
@@ -81,6 +82,7 @@ export function ArenaV2TradeView({
   onEnd: () => void;
   onOpenSessions: () => void;
   onOpenSettings: () => void;
+  onOpenSymbolSelector?: () => void;
   fixturesEnabled: boolean;
   effects: ArenaEffectSettings;
   reduceMotion: boolean;
@@ -245,6 +247,9 @@ export function ArenaV2TradeView({
   const chartMotion = effects.level !== "off" && effects.chart && effects.motion && !reduceMotion;
   const quoteTime = quote?.updatedAt ? arenaClockTime(quote.updatedAt) : "수신 대기";
   const quoteTone = quote?.changePct == null || quote.changePct === 0 ? "flat" : quote.changePct > 0 ? "positive" : "negative";
+  const executionStatus = message ?? (effects.result && cue?.point?.realizedNetPnl != null
+    ? `${cue.point.closeLabel ?? "청산"} · 실현 순손익 ${cue.point.realizedNetPnl > 0 ? "+" : ""}${cue.point.realizedNetPnl.toLocaleString("ko-KR", { maximumFractionDigits: 8 })} USDT`
+    : null);
 
   return (
     <>
@@ -253,12 +258,13 @@ export function ArenaV2TradeView({
           <header className="v2-chart-header">
             <div className="v2-market-heading">
               <span className="v2-market-symbol-icon" aria-hidden="true">{selected.slice(0, 3)}</span>
-              <div><span className="v2-eyebrow">시장 · {ARENA_CHART_INTERVAL_LABELS[chartInterval]}</span><h1>{selected}</h1></div>
+              <div><span className="v2-eyebrow">시장 · {ARENA_CHART_INTERVAL_LABELS[chartInterval]}</span><h1>{selected}<button type="button" className="v2-chart-symbol-trigger" aria-label={`종목 선택 · 현재 ${selected}`} aria-haspopup="dialog" onClick={onOpenSymbolSelector}>⌄</button></h1></div>
               <span className={`v2-price-change ${quoteTone}`}>{quote?.changePct == null ? "—" : `${quote.changePct > 0 ? "+" : ""}${quote.changePct.toFixed(2)}%`}</span>
             </div>
             <div className="v2-current-price">
-              <strong data-testid="arena-v2-current-price"><ArenaAnimatedNumber value={quote?.price} format={price} /></strong>
-              <span>호가 중앙값 · 수신 KST <time data-testid="arena-v2-quote-time" data-time-ms={quote?.updatedAt ?? ""}>{quoteTime}</time></span>
+              <strong data-testid="arena-v2-current-price" data-symbol={quote?.symbol ?? "unavailable"} data-source={session.mode === "virtual" ? "virtual" : "binance-public-midpoint"}><ArenaAnimatedNumber key={selected} value={quote?.price} format={price} /></strong>
+              <span className="v2-price-source" title={session.mode === "virtual" ? "연습용 가상 가격이며 거래소 시세가 아닙니다." : "현재 기준 가격은 매수·매도 호가의 중앙값이며 캔들 종가와 다를 수 있습니다."}>{session.mode === "virtual" ? "가상 기준가" : "호가 중앙값"}</span>
+              <time className="v2-price-time" data-testid="arena-v2-quote-time" data-time-ms={quote?.updatedAt ?? ""}>수신 KST {quoteTime}</time>
             </div>
             <label className="v2-chart-interval-control">
               <span>차트 간격</span>
@@ -273,11 +279,10 @@ export function ArenaV2TradeView({
             </label>
           </header>
           <div className="v2-chart-canvas" data-testid="arena-v2-chart">
-            <ArenaChart symbol={selected} candles={chartCandles} interval={chartInterval} quoteUpdatedAt={quote?.updatedAt ?? null} lines={chartLines} markers={markers} theme={V2_CHART_THEME}
+            <ArenaChart symbol={selected} candles={chartCandles} interval={chartInterval} quoteUpdatedAt={quote?.updatedAt ?? null} quoteSource={session.mode === "virtual" ? "virtual" : "midpoint"} lines={chartLines} markers={markers} theme={V2_CHART_THEME}
               band={chartPosition ? { entry: chartPosition.entryPrice, target: chartPosition.tpPrice, stop: chartPosition.slPrice, mark: chartPosition.mark, side: chartPosition.side } : undefined}
-              pnl={chartPosition ? `미실현 손익 ${chartPosition.unrealized > 0 ? "+" : ""}${money(chartPosition.unrealized)} USDT` : undefined}
               event={cue?.point} claimEvent={claimChartEvent} motion={chartMotion}
-              executionIntensity={effects.level} showResult={effects.result}
+              executionIntensity={effects.level}
               ambient={{ sessionId: session.id, level: arenaAmbientLevel(effects, reduceMotion) }}
               numbers={chartMotion && effects.numbers} particles={chartMotion && effects.level === "rich" && effects.particles}
               onOffscreenLevels={updateOffscreenLevels} />
@@ -286,7 +291,7 @@ export function ArenaV2TradeView({
           <footer className="v2-chart-footnote">
             <span><i className="v2-source-dot" />{session.mode === "virtual" ? "가상 시세" : quote?.connection === "live" ? "공개 시세" : "공개 시세 확인 중"}</span>
             {chartInterval === 60_000 ? <span>1분 OHLCV · 세션 시세 기록</span> : <span data-testid="arena-chart-stream-status" data-events-per-second={streamStats.perSecond} data-total-events={streamStats.count}>{streamState === "live" && displayNow - streamStats.lastAt < 1_500 ? `체결 이벤트 ${streamStats.perSecond.toFixed(1)}/초` : streamState === "reconnecting" ? "체결 재연결 중" : streamState === "legacy" ? "기존 세션 · 1분 캔들만 제공" : "차트 데이터 준비 중"}</span>}
-            {candleDiagnostics?.state === "incomplete" ? <span role="status" data-testid="arena-candle-continuity" data-state="incomplete">체결 연결 공백 · 일부 데이터 누락 가능{candleDiagnostics.sequenceGaps ? ` (${candleDiagnostics.sequenceGaps}건)` : ""}</span> : null}
+            {candleDiagnostics?.state === "incomplete" ? <span role="status" data-testid="arena-candle-continuity" data-state="incomplete" title="현재 차트 피드 세대에서 Binance aggTrade ID 불연속이 관측됐습니다. 이 숫자만으로 시장 체결 데이터 손실 여부를 확정할 수 없습니다.">체결 ID 불연속 관측 · aggTrade ID 공백 {candleDiagnostics.sequenceGaps}건 · 시장 데이터 누락 여부 미확정</span> : null}
             {candleDiagnostics?.state === "no-trades" ? <span role="status" data-testid="arena-candle-continuity" data-state="no-trades">체결 없는 구간 {candleDiagnostics.emptyBuckets}곳 · 빈 캔들은 생성하지 않음</span> : null}
             <span>수익성 미검증</span>
           </footer>
@@ -296,7 +301,7 @@ export function ArenaV2TradeView({
 
         <ArenaV2RadialHUD view={view} quote={quote} />
 
-        <MobilePositionSummary position={position} protectionNote={session.protectionNote} />
+        <MobilePositionSummary position={position} protectionNote={session.protectionNote} multiplePositions={view.openPositions.length > 1} />
 
         <aside className="v2-panel v2-order-panel" aria-labelledby="v2-order-title">
           <header className="v2-panel-heading v2-order-heading">
@@ -327,9 +332,7 @@ export function ArenaV2TradeView({
               <button type="button" disabled={busy} aria-label={`${order.symbol} 대기 Paper 주문 취소`} onClick={() => onAct({ action: "cancel-paper-order", orderId: order.id })}>취소</button>
             </li>)}</ul>
           </section> : null}
-          <ArenaV2TradeControls view={view} busy={busy} pendingAction={pendingAction} onAct={onAct} />
-          {message ? <p className="v2-action-message" role="status">{message}</p> : null}
-          {effects.level !== "off" && effects.result && cue?.point?.realizedNetPnl != null ? <p className="v2-action-message" role="status">{cue.point.closeLabel} · 실현 순손익 {cue.point.realizedNetPnl.toLocaleString("ko-KR", { maximumFractionDigits: 8 })} USDT</p> : null}
+          <ArenaV2TradeControls view={view} busy={busy} pendingAction={pendingAction} statusMessage={executionStatus} onAct={onAct} />
           <div className="v2-session-controls" aria-label="세션 관리">
             <button type="button" className="v2-end-session" disabled={busy || (session.status !== "running" && session.status !== "ended")} onClick={() => session.status === "ended" ? onAct({ action: "start" }) : onEnd()}>
               {session.status === "ended" ? "새 세션 시작" : "세션 종료"} <span aria-hidden="true">→</span>
@@ -384,9 +387,10 @@ function ProtectionPriceStrip({ position, outOfRangeLevels }: { position: NonNul
   </section>;
 }
 
-function MobilePositionSummary({ position, protectionNote }: {
+function MobilePositionSummary({ position, protectionNote, multiplePositions }: {
   position: ArenaView["openPositions"][number] | null;
   protectionNote: string | null;
+  multiplePositions: boolean;
 }) {
   const quantity = position?.quantity != null && Number.isFinite(position.quantity)
     ? `${position.quantity.toLocaleString("ko-KR", { maximumFractionDigits: 8 })} ${position.symbol.replace(/USDT$/, "")}`
@@ -396,26 +400,35 @@ function MobilePositionSummary({ position, protectionNote }: {
     : position && Number.isFinite(position.tpPrice) && Number.isFinite(position.slPrice)
       ? "세션 보호 기준 설정"
       : "보호 기준 확인 필요";
+  if (!position) return <section className="v2-mobile-position-summary is-empty" data-testid="arena-v2-mobile-position-summary" aria-label="포지션 상태">
+    <div className="v2-mobile-position-empty">
+      <span className="v2-mobile-position-side is-empty">대기</span>
+      <strong>포지션 없음</strong>
+      <span className="v2-mobile-position-protection" data-protection="standby" aria-label="보호 상태: 대기">
+        <i aria-hidden="true" />보호 대기
+      </span>
+    </div>
+  </section>;
   return <details className="v2-mobile-position-summary" data-testid="arena-v2-mobile-position-summary">
     <summary>
-      {position ? <>
+      <span className="v2-mobile-position-primary">
         <span className={`v2-mobile-position-side ${position.side}`} data-side={position.side}>{position.side === "long" ? "롱" : "숏"}</span>
-        <strong>{position.symbol} · {quantity}</strong>
-        <b className={position.unrealized === 0 ? "flat" : position.unrealized > 0 ? "positive" : "negative"}>
-          미실현 {position.unrealized > 0 ? "+" : ""}{money(position.unrealized)} USDT
-        </b>
-        <small data-protection={protectionNote ? "attention" : "configured"}>{protection}</small>
-      </> : <>
-        <span className="v2-mobile-position-side is-empty">포지션</span>
-        <strong>열린 포지션 없음</strong>
-        <small>보호 대기</small>
-      </>}
+        <strong>{position.symbol}</strong>
+      </span>
+      <span className="v2-mobile-position-secondary">
+        {position ? <span className="v2-mobile-position-quantity"><small>수량</small><b>{quantity}</b></span> : null}
+      <span className="v2-mobile-position-protection" data-protection={protectionNote ? "attention" : "configured"} aria-label={`보호 상태: ${protection}`} title={protection}>
+          <i aria-hidden="true" />{protectionNote ? "보호 필요" : position && Number.isFinite(position.tpPrice) && Number.isFinite(position.slPrice) ? "보호 설정됨" : "보호 확인"}
+        </span>
+      </span>
     </summary>
     {position ? <div className="v2-mobile-position-detail">
-      <span>수량 <b>{quantity}</b></span>
+      {multiplePositions ? <span data-testid="arena-v2-position-specific-pnl">포지션 미실현 손익 <b>{position.unrealized > 0 ? "+" : ""}{money(position.unrealized)} USDT</b></span> : null}
       <span>진입가 <b>{price(position.entryPrice)}</b></span>
       <span>익절 기준 <b>{price(position.tpPrice)}</b></span>
       <span>손절 기준 <b>{price(position.slPrice)}</b></span>
+      <span>본전 보호 <b>{position.breakevenArmed ? "활성" : "대기"}</b></span>
+      <span>추적 보호 <b>{position.trailArmed ? "활성" : position.trailActivationArmed ? "감시 중" : "대기"}</b></span>
       {protectionNote ? <p role="status">{protectionNote}</p> : null}
     </div> : null}
   </details>;

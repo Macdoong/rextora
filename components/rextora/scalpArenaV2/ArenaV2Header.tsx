@@ -25,6 +25,9 @@ export function ArenaV2Header({
   onMode,
   onOpenSettings,
   onOpenLiveAccount,
+  presentationPreference,
+  menuOpen,
+  onOpenMenu,
 }: {
   page: ArenaV2Page;
   onPage: (page: ArenaV2Page) => void;
@@ -37,6 +40,9 @@ export function ArenaV2Header({
   onMode: (mode: ArenaMode) => void;
   onOpenSettings: () => void;
   onOpenLiveAccount: () => void;
+  presentationPreference: "standard" | "focus";
+  menuOpen: boolean;
+  onOpenMenu: () => void;
 }) {
   const connection = quote?.connection ?? "error";
   const status = connection === "live" ? "공개 시세 연결" : connection === "virtual" ? "가상 시세" : connection === "stale" ? "갱신 지연" : connection === "error" ? "연결 확인 필요" : "시세 대기";
@@ -62,6 +68,7 @@ export function ArenaV2Header({
           {canSwitchMode ? <i aria-hidden="true">⌄</i> : null}
         </button>
         <button className="arena-v2-settings-shortcut" type="button" onClick={onOpenSettings} aria-label="매매 설정 바로 열기">설정</button>
+        {presentationPreference === "focus" ? <button className="arena-v2-focus-menu-trigger" type="button" aria-haspopup="dialog" aria-expanded={menuOpen} aria-label="집중 매매 메뉴 열기" onClick={onOpenMenu}><span aria-hidden="true">☰</span></button> : null}
         <span className="arena-v2-source-tip" title={dataSource}>주문 없음</span>
         <Link className="arena-v2-return" href="/dashboard"><span aria-hidden="true">←</span><span>운영센터로 돌아가기</span></Link>
       </div>

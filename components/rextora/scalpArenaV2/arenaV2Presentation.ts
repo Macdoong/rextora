@@ -2,6 +2,54 @@ import type { ArenaView } from "@/src/lib/rextora/scalpArena/sessionEngine";
 import type { Side } from "@/src/lib/rextora/scalpArena/types";
 import { isManualPractice } from "@/src/lib/rextora/scalpArena/practice";
 
+export type ArenaPresentation = "compact-portrait" | "wide-portrait" | "wide-landscape" | "desktop";
+export type ArenaPresentationPreference = "standard" | "focus";
+export const ARENA_PRESENTATION_STORAGE_KEY = "rextora.scalpArena.presentation.v1";
+
+/** Invalid or unavailable presentation preferences always fall back to standard. */
+export function parseArenaPresentationPreference(value: unknown): ArenaPresentationPreference {
+  return value === "focus" ? "focus" : "standard";
+}
+
+export function loadArenaPresentationPreference(): ArenaPresentationPreference {
+  if (typeof window === "undefined") return "standard";
+  try { return parseArenaPresentationPreference(window.localStorage.getItem(ARENA_PRESENTATION_STORAGE_KEY)); }
+  catch { return "standard"; }
+}
+
+export function saveArenaPresentationPreference(value: unknown): ArenaPresentationPreference {
+  const safe = parseArenaPresentationPreference(value);
+  if (typeof window !== "undefined") {
+    try { window.localStorage.setItem(ARENA_PRESENTATION_STORAGE_KEY, safe); } catch { /* Presentation choice is optional. */ }
+  }
+  return safe;
+}
+
+/** Focus layout is only applied to short compact portrait; wide layouts keep their normal composition. */
+export function arenaFocusPresentationActive(preference: unknown, presentation: ArenaPresentation, page: string, height: number): boolean {
+  return parseArenaPresentationPreference(preference) === "focus"
+    && presentation === "compact-portrait" && page === "trade" && height <= 660;
+}
+
+/** Keeps the visual marker fully inside the horizontal gauge at either endpoint. */
+export function arenaGaugeIndicatorPlacement(score: number, markerWidth = 10) {
+  const bounded = Math.max(-1, Math.min(1, Number.isFinite(score) ? score : 0));
+  const percent = (bounded + 1) * 50;
+  return {
+    percent,
+    edgeOffsetPx: markerWidth / 2 - (percent / 100) * markerWidth,
+  };
+}
+
+/** Selects presentation from usable viewport geometry, not device identity. */
+export function arenaPresentationForViewport(width: number, height: number): ArenaPresentation {
+  const aspect = width / Math.max(1, height);
+  if (width >= 1200) return "desktop";
+  if (width >= 700 && aspect >= 1.08) return "wide-landscape";
+  if (width >= 500) return "wide-portrait";
+  return "compact-portrait";
+}
+
 /** Keeps explicit legacy-session navigation available without exposing it as a user mode picker. */
 export function setArenaModeInUrl(url: URL, mode: "virtual" | "live_paper"): URL {
   url.searchParams.set("market", mode);

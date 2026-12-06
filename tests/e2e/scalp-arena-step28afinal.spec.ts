@@ -156,7 +156,7 @@ test("STEP 28-A-FINAL: isolated customer Paper uses Binance public data and rend
     expect(session.status).toBe("running");
     expect(Object.values(session.markets).filter((market) => market.source === "binance-public").length).toBeGreaterThan(0);
     expect(Object.values(session.markets).some((market) => market.source === "virtual")).toBe(false);
-    expect(await page.locator(".v2-account-primary").innerText()).toContain("Paper 모의 잔고");
+    expect(await page.locator(".v2-account-primary").innerText()).toContain("모의 잔고");
     await expect(page.getByText(/주문은 거래소로 나가지 않습니다/)).toBeVisible();
 
     const interval = page.getByLabel("차트 캔들 간격");

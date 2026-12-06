@@ -765,6 +765,8 @@
 .v2-eyebrow,
 .v2-live-marker { font-size: var(--v2-font-secondary); }
 .arena-v2-root .v2-chart-canvas .arena-chart-credit { color: var(--v2-readable-muted); font-size: var(--v2-font-small); }
+.arena-v2-root .arena-chart-library { align-self: center; justify-self: start; min-width: 0; min-height: 0; width: max-content; max-width: 100%; color: inherit; line-height: inherit; text-decoration: underline; text-decoration-color: rgb(183 198 220 / 45%); text-underline-offset: 2px; }
+.arena-v2-root .arena-chart-library:focus-visible { outline: 2px solid #a78bfa; outline-offset: 2px; }
 .v2-chart-panel { min-height: 0; }
 
 .v2-instrument-wrap { width: min(100%, 205px); margin: 2px auto 5px; }
@@ -1054,11 +1056,6 @@
   position: absolute; width: 7px; height: 7px; border-radius: 50%; translate: -50% -50%;
   background: #d6fff5; box-shadow: 0 0 0 3px #6ae3ca28, 0 0 9px #5ee4c9a0; opacity: .47;
 }
-.arena-v2-root .arena-chart-pnl {
-  position: absolute; inset: 8px auto auto 8px; padding: 4px 7px;
-  background: #0b1424ec; color: #d7e1f0; border: 1px solid #405473;
-  border-radius: 6px; font-size: 11px; font-variant-numeric: tabular-nums;
-}
 .arena-v2-root .arena-chart-confirmed {
   --arena-event-ink: #edc883;
   position: absolute; z-index: 4; width: 1px; height: 1px; translate: -50% -50%;
@@ -1086,9 +1083,6 @@
 .arena-v2-root .arena-event-sparks::after { content: ""; position: absolute; width: 3px; height: 3px; border-radius: 50%; background: currentColor; opacity: calc(1 - var(--arena-progress, 1)); }
 .arena-v2-root .arena-event-sparks::before { left: 11px; top: -9px; transform: translate(12px, -7px) scale(calc(1 - var(--arena-progress, 1))); }
 .arena-v2-root .arena-event-sparks::after { left: -12px; top: 7px; transform: translate(-9px, 7px) scale(calc(1 - var(--arena-progress, 1))); }
-.arena-v2-root .arena-event-receipt { position: absolute; left: 10px; top: -25px; width: max-content; max-width: 176px; padding: 3px 6px; border: 1px solid currentColor; border-radius: 6px; color: #e4ebf5; background: #0a1322ee; box-shadow: 0 3px 10px #0008; font-size: 10px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.arena-v2-root .arena-chart-confirmed[data-event="takeProfit"] .arena-event-receipt { color: #94f0d2; }
-.arena-v2-root .arena-chart-confirmed:is([data-event="stop"], [data-event="breakevenExit"], [data-event="trailExit"]) .arena-event-receipt { color: #f4a5b5; }
 .arena-v2-root .arena-chart-confirmed:is([data-event="trailUpdate"], [data-event="trail"], [data-event="breakeven"]) .arena-event-wave { border-radius: 2px; width: 22px; height: 3px; }
 .arena-v2-root .arena-chart-confirmed[data-event="trailUpdate"] .arena-event-ring { display: none; }
 .arena-v2-root .arena-chart-trade-markers { position: absolute; z-index: 3; inset: 0; overflow: hidden; pointer-events: none; }
@@ -1145,7 +1139,6 @@
   .arena-v2-root .arena-protection-price { padding-inline: 5px; }
   .arena-v2-root .arena-chart-confirmed { opacity: calc(.8 * (1 - var(--arena-progress, 1))); }
   .arena-v2-root .arena-event-sparks { display: none; }
-  .arena-v2-root .arena-event-receipt { left: 8px; top: -23px; max-width: 142px; font-size: 9px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .arena-v2-root .v2-action { transition: none !important; }
