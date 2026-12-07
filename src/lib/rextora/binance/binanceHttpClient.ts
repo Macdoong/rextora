@@ -7,7 +7,8 @@ export class BinanceHttpError extends Error {
   constructor(
     message: string,
     public readonly status?: number,
-    public readonly code?: number
+    public readonly code?: number,
+    public readonly retryAfterMs?: number,
   ) {
     super(message);
     this.name = "BinanceHttpError";
@@ -46,7 +47,17 @@ async function parseJson<T>(response: Response): Promise<T> {
   if (!response.ok) {
     const message = typeof (payload as { msg?: string })?.msg === "string" ? (payload as { msg: string }).msg : `HTTP ${response.status}`;
     const code = typeof (payload as { code?: number })?.code === "number" ? (payload as { code: number }).code : undefined;
-    throw new BinanceHttpError(message, response.status, code);
+    const retryAfter = response.headers.get("retry-after");
+    const retryAfterSeconds = retryAfter == null ? null : Number(retryAfter);
+    const retryAfterDate = retryAfter != null && retryAfterSeconds != null && Number.isFinite(retryAfterSeconds)
+      ? null
+      : retryAfter == null ? null : Date.parse(retryAfter);
+    const retryAfterMs = retryAfterSeconds != null && Number.isFinite(retryAfterSeconds)
+      ? Math.max(0, retryAfterSeconds * 1_000)
+      : retryAfterDate != null && Number.isFinite(retryAfterDate)
+        ? Math.max(0, retryAfterDate - Date.now())
+        : undefined;
+    throw new BinanceHttpError(message, response.status, code, retryAfterMs);
   }
   return payload as T;
 }
@@ -76,6 +87,9 @@ export async function publicGet<T>(
     } catch (error) {
       lastError = error;
       if (signal?.aborted) throw error;
+      // Binance 418/429 responses carry an exchange-enforced cooldown. Do not
+      // hide it behind generic retries; callers must persist and respect it.
+      if (error instanceof BinanceHttpError && (error.status === 418 || error.status === 429)) throw error;
       if (attempt < config.binance.maxRetries) await sleep(250 * (attempt + 1));
     }
   }

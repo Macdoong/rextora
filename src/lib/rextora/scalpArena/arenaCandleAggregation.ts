@@ -27,11 +27,26 @@ export type ArenaTradeEvent = {
 export interface ArenaCandleDiagnostics {
   /** Missing aggregate-trade sequence IDs observed inside the current feed generation. */
   sequenceGaps: number;
+  /** Explicit unresolved sequence intervals; aggregate ID gaps do not prove lost fills. */
+  sequenceGapRanges: Array<{ from: number; to: number }>;
   /** Empty event-time buckets between observed candles; no candle is synthesized. */
   emptyBuckets: number;
   /** True when the caller observed a reconnect or generation change. */
   interrupted: boolean;
   state: "continuous" | "no-trades" | "incomplete";
+}
+
+export function arenaCandleContinuityMessage(diagnostics: ArenaCandleDiagnostics): string | null {
+  if (diagnostics.state !== "incomplete") return null;
+  const ranges = diagnostics.sequenceGapRanges.map(({ from, to }) => from === to ? `${from}` : `${from}–${to}`).join(", ");
+  const gapLabel = diagnostics.sequenceGaps > 0
+    ? `aggTrade ID ${ranges || "불연속"} (${diagnostics.sequenceGaps} ID)`
+    : "aggTrade ID 범위 미확인";
+  if (diagnostics.interrupted && diagnostics.sequenceGaps > 0) {
+    return `체결 피드 재연결 감지 · ${gapLabel} · 복구 여부 미확정`;
+  }
+  if (diagnostics.interrupted) return "체결 피드 재연결 감지 · 데이터 연속성 확인 중";
+  return `${gapLabel} 불연속 관측 · 실제 체결 누락 여부 미확정`;
 }
 
 type TimedTrade = ArenaTradeEvent;
@@ -75,6 +90,7 @@ export class ArenaCandleAccumulator {
   private readonly eventTimes: number[] = [];
   private readonly maxCandles: number;
   private readonly maxSeen: number;
+  private readonly allowGenerationContinuity: boolean;
   private prunedThrough = Number.NEGATIVE_INFINITY;
   private generation: string | null = null;
   private symbol: string | null = null;
@@ -82,16 +98,17 @@ export class ArenaCandleAccumulator {
   private sequenceGaps = 0;
   private readonly missingSequences = new Set<number>();
 
-  constructor(options: { maxCandles?: number; maxSeen?: number } = {}) {
+  constructor(options: { maxCandles?: number; maxSeen?: number; allowGenerationContinuity?: boolean } = {}) {
     this.maxCandles = Math.max(30, options.maxCandles ?? 600);
     this.maxSeen = Math.max(this.maxCandles, options.maxSeen ?? 20_000);
+    this.allowGenerationContinuity = options.allowGenerationContinuity ?? false;
     for (const interval of ARENA_CHART_INTERVALS) this.buckets.set(interval, new Map());
   }
 
   add(event: ArenaTradeEvent): boolean {
     if (!event.id || !event.symbol || !Number.isFinite(event.eventTime) || !Number.isFinite(event.price) || !(event.price > 0)
       || !(event.quantity >= 0) || !Number.isFinite(event.quantity)) return false;
-    if (this.symbol && (event.symbol !== this.symbol || event.generation !== this.generation)) this.reset();
+    if (this.symbol && (event.symbol !== this.symbol || (!this.allowGenerationContinuity && event.generation !== this.generation))) this.reset();
     this.symbol = event.symbol;
     this.generation = event.generation;
     const key = keyOf(event);
@@ -174,8 +191,16 @@ export class ArenaCandleAccumulator {
       if (delta > interval) emptyBuckets += Math.max(0, Math.round(delta / interval) - 1);
     }
     const sequenceGaps = this.sequenceGaps;
+    const sortedMissing = [...this.missingSequences].sort((a, b) => a - b);
+    const sequenceGapRanges: Array<{ from: number; to: number }> = [];
+    for (const sequence of sortedMissing) {
+      const previous = sequenceGapRanges[sequenceGapRanges.length - 1];
+      if (previous && sequence === previous.to + 1) previous.to = sequence;
+      else sequenceGapRanges.push({ from: sequence, to: sequence });
+    }
     return {
       sequenceGaps,
+      sequenceGapRanges,
       emptyBuckets,
       interrupted,
       state: interrupted || sequenceGaps > 0 ? "incomplete" : emptyBuckets > 0 ? "no-trades" : "continuous",

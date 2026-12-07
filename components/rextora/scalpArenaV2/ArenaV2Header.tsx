@@ -21,6 +21,10 @@ export function ArenaV2Header({
   dataSource,
   gameplayLabel,
   sessionState,
+  sessionActionLabel,
+  sessionActionPending,
+  sessionActionDisabled,
+  onSessionAction,
   canSwitchMode,
   onMode,
   onOpenSettings,
@@ -36,6 +40,10 @@ export function ArenaV2Header({
   dataSource: string;
   gameplayLabel: string;
   sessionState: string;
+  sessionActionLabel: "세션 시작" | "세션 종료";
+  sessionActionPending: boolean;
+  sessionActionDisabled: boolean;
+  onSessionAction: () => void;
   canSwitchMode: boolean;
   onMode: (mode: ArenaMode) => void;
   onOpenSettings: () => void;
@@ -66,6 +74,17 @@ export function ArenaV2Header({
           <span className={`v2-status-light ${connection}`} />
           <span data-testid="arena-active-modes"><small>{sessionState}</small><strong>{modeLabel} · {gameplayLabel}</strong><small>{mode === "live_paper" ? "바이낸스 실제 시세 · 모의 자금" : "기존 가상 시세 · 모의 자금"}</small></span>
           {canSwitchMode ? <i aria-hidden="true">⌄</i> : null}
+        </button>
+        <button
+          type="button"
+          className="arena-v2-session-control"
+          data-testid="arena-v2-session-control"
+          disabled={sessionActionDisabled || sessionActionPending}
+          aria-busy={sessionActionPending}
+          onClick={onSessionAction}
+          title={sessionActionDisabled ? "현재 모드에서는 세션을 시작할 수 없습니다." : undefined}
+        >
+          {sessionActionPending ? "처리 중…" : sessionActionLabel}
         </button>
         <button className="arena-v2-settings-shortcut" type="button" onClick={onOpenSettings} aria-label="매매 설정 바로 열기">설정</button>
         {presentationPreference === "focus" ? <button className="arena-v2-focus-menu-trigger" type="button" aria-haspopup="dialog" aria-expanded={menuOpen} aria-label="집중 매매 메뉴 열기" onClick={onOpenMenu}><span aria-hidden="true">☰</span></button> : null}

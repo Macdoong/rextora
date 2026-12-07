@@ -242,14 +242,22 @@ describe("Scalp Arena V2 presentation boundaries", () => {
   it("uses independent visible long/short ambient cycles and bounded marker geometry", () => {
     const chart = fs.readFileSync("components/rextora/scalpArena/ArenaChart.tsx", "utf8");
     const css = fs.readFileSync("app/scalp-arena-v2/arena-v2-polish.css", "utf8");
+    const responsiveCss = fs.readFileSync("app/scalp-arena/arena-responsive.css", "utf8");
     expect(chart).toContain('className="arena-ambient-flow" data-direction="long"');
     expect(chart).toContain('className="arena-ambient-flow" data-direction="short"');
     expect(chart).toContain("arena-trade-marker-leader");
     expect(css).toContain("arena-holding-drift 6.2s");
     expect(css).toContain("arena-holding-second-drift 4.8s");
     expect(css).toContain("arena-holding-wave 5.6s");
+    expect(css).toContain("--ambient-strength: 22%");
+    expect(css).toContain("--ambient-strength: 34%");
+    expect(css).toContain("opacity: .84; }");
     expect(css).toContain("pointer-events: none");
-    expect(css).toContain("max-width: 16px; max-height: 16px");
+    expect(css).toContain("max-width: 18px; max-height: 18px");
+    expect(css).toContain("width: var(--arena-marker-size, 14px)");
+    expect(responsiveCss).toContain("width: 10px; height: 10px; border: 1px solid #fff; border-radius: 50%");
+    expect(responsiveCss).not.toContain("width: 12px; height: 20px");
+    expect(css).not.toContain("width: 24px; height: 24px");
     expect(css).toContain(".arena-trade-marker::after { content: none !important; }");
     expect(css).toContain("prefers-reduced-motion: reduce");
   });

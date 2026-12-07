@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import type { ArenaGrade } from "@/src/lib/rextora/scalpArena/grade";
 import type { ArenaView } from "@/src/lib/rextora/scalpArena/sessionEngine";
-import { ARENA_CHART_INTERVAL_LABELS, ARENA_CHART_INTERVALS, ArenaCandleAccumulator, arenaIntervalFromValue, type ArenaCandleDiagnostics, type ArenaChartInterval, type ArenaTradeEvent } from "@/src/lib/rextora/scalpArena/arenaCandleAggregation";
+import { ARENA_CHART_INTERVAL_LABELS, ARENA_CHART_INTERVALS, ArenaCandleAccumulator, arenaCandleContinuityMessage, arenaIntervalFromValue, type ArenaCandleDiagnostics, type ArenaChartInterval, type ArenaTradeEvent } from "@/src/lib/rextora/scalpArena/arenaCandleAggregation";
 import type { CandleBar } from "@/src/lib/rextora/scalpArena/types";
 import { protectionChartLines } from "@/components/rextora/scalpArena/arenaChartLevels";
 import { ARENA_CHART_THEME_DEFAULT, ArenaChart, type ArenaOffscreenLevel } from "@/components/rextora/scalpArena/ArenaChart";
@@ -102,8 +102,9 @@ export function ArenaV2TradeView({
   const eventCandles = currentStream?.candles ?? [];
   const streamState: StreamState = currentStream?.state ?? (session.status !== "running" || typeof EventSource === "undefined" ? "unsupported" : "connecting");
   const streamStats = currentStream?.stats ?? { count: 0, perSecond: 0, lastAt: 0 };
-  const accumulatorRef = useRef(new ArenaCandleAccumulator());
+  const accumulatorRef = useRef(new ArenaCandleAccumulator({ allowGenerationContinuity: true }));
   const eventQueue = useRef<ArenaTradeEvent[]>([]);
+  const pendingWhileHiddenRef = useRef(0);
   const frameRef = useRef(0);
   const eventTimesRef = useRef<number[]>([]);
   const intervalRef = useRef<ArenaChartInterval>(chartInterval);
@@ -138,6 +139,7 @@ export function ArenaV2TradeView({
     const accumulator = accumulatorRef.current;
     accumulator.reset();
     eventQueue.current = [];
+    pendingWhileHiddenRef.current = 0;
     eventTimesRef.current = [];
     marketGenerationRef.current = null;
     historyCandlesRef.current = [];
@@ -178,8 +180,40 @@ export function ArenaV2TradeView({
         }));
       } catch { /* A malformed history frame leaves the real-time stream available. */ }
     };
+    const flushTrades = () => {
+      if (frameRef.current) cancelAnimationFrame(frameRef.current);
+      frameRef.current = 0;
+      const batch = eventQueue.current.splice(0);
+      let added = pendingWhileHiddenRef.current;
+      pendingWhileHiddenRef.current = 0;
+      for (const event of batch) if (accumulator.add(event)) {
+        added += 1;
+        eventTimesRef.current.push(event.receivedAt);
+      }
+      if (added === 0) return;
+      const continuity = accumulator.diagnostics(intervalRef.current);
+      if (continuityInterruptedRef.current && continuity.sequenceGaps === 0) continuityInterruptedRef.current = false;
+      setCandleDiagnosticsState({ key: streamKey, value: accumulator.diagnostics(intervalRef.current, continuityInterruptedRef.current) });
+      const cutoff = Date.now() - 10_000;
+      eventTimesRef.current = eventTimesRef.current.filter((time) => time >= cutoff);
+      const times = eventTimesRef.current;
+      const rate = times.length > 1 && times.at(-1)! > times[0]!
+        ? Number(((times.length - 1) * 1000 / (times.at(-1)! - times[0]!)).toFixed(2)) : 0;
+      const liveCandles = accumulator.snapshot(intervalRef.current);
+      const candles = session.mode === "live_paper"
+        ? arenaMergeCandleHistory(historyCandlesRef.current, liveCandles)
+        : liveCandles;
+      setStreamSnapshot((previous) => ({
+        key: streamKey,
+        state: "live",
+        candles,
+        stats: { count: (previous?.key === streamKey ? previous.stats.count : 0) + added, perSecond: rate, lastAt: times.at(-1) ?? Date.now() },
+      }));
+    };
+    const scheduleFlush = () => {
+      if (!frameRef.current) frameRef.current = requestAnimationFrame(flushTrades);
+    };
     const trade = (message: Event) => {
-      if (document.visibilityState === "hidden") return;
       let incoming: ArenaTradeEvent;
       try { incoming = JSON.parse((message as MessageEvent<string>).data) as ArenaTradeEvent; } catch { return; }
       if (incoming.symbol !== selected || incoming.source !== (session.mode === "virtual" ? "virtual" : "binance-public")) return;
@@ -187,34 +221,15 @@ export function ArenaV2TradeView({
         continuityInterruptedRef.current = true;
       }
       marketGenerationRef.current = incoming.generation;
-      eventQueue.current.push(incoming);
-      if (frameRef.current) return;
-      frameRef.current = requestAnimationFrame(() => {
-        frameRef.current = 0;
-        const batch = eventQueue.current.splice(0);
-        let added = 0;
-        for (const event of batch) if (accumulator.add(event)) {
-          added += 1;
-          eventTimesRef.current.push(event.receivedAt);
+      if (document.visibilityState === "hidden") {
+        if (accumulator.add(incoming)) {
+          pendingWhileHiddenRef.current += 1;
+          eventTimesRef.current.push(incoming.receivedAt);
         }
-        setCandleDiagnosticsState({ key: streamKey, value: accumulator.diagnostics(intervalRef.current, continuityInterruptedRef.current) });
-        if (added === 0) return;
-        const cutoff = Date.now() - 10_000;
-        eventTimesRef.current = eventTimesRef.current.filter((time) => time >= cutoff);
-        const times = eventTimesRef.current;
-        const rate = times.length > 1 && times.at(-1)! > times[0]!
-          ? Number(((times.length - 1) * 1000 / (times.at(-1)! - times[0]!)).toFixed(2)) : 0;
-        const liveCandles = accumulator.snapshot(intervalRef.current);
-        const candles = session.mode === "live_paper"
-          ? arenaMergeCandleHistory(historyCandlesRef.current, liveCandles)
-          : liveCandles;
-        setStreamSnapshot((previous) => ({
-          key: streamKey,
-          state: "live",
-          candles,
-          stats: { count: (previous?.key === streamKey ? previous.stats.count : 0) + added, perSecond: rate, lastAt: times.at(-1) ?? Date.now() },
-        }));
-      });
+        return;
+      }
+      eventQueue.current.push(incoming);
+      scheduleFlush();
     };
     const sessionEnd = () => {
       source.close();
@@ -224,6 +239,10 @@ export function ArenaV2TradeView({
     source.addEventListener("history", history);
     source.addEventListener("trade", trade);
     source.addEventListener("session", sessionEnd);
+    const visibilityChange = () => {
+      if (document.visibilityState === "visible" && (pendingWhileHiddenRef.current > 0 || eventQueue.current.length > 0)) flushTrades();
+    };
+    document.addEventListener("visibilitychange", visibilityChange);
     source.onerror = () => {
       continuityInterruptedRef.current = true;
       setCandleDiagnosticsState({ key: streamKey, value: accumulator.diagnostics(intervalRef.current, true) });
@@ -231,8 +250,11 @@ export function ArenaV2TradeView({
     };
     return () => {
       source.close();
+      document.removeEventListener("visibilitychange", visibilityChange);
       if (frameRef.current) cancelAnimationFrame(frameRef.current);
       frameRef.current = 0;
+      eventQueue.current = [];
+      pendingWhileHiddenRef.current = 0;
     };
   }, [chartInterval, selected, session.id, session.mode, session.status, streamKey]);
 
@@ -291,7 +313,7 @@ export function ArenaV2TradeView({
           <footer className="v2-chart-footnote">
             <span><i className="v2-source-dot" />{session.mode === "virtual" ? "가상 시세" : quote?.connection === "live" ? "공개 시세" : "공개 시세 확인 중"}</span>
             {chartInterval === 60_000 ? <span>1분 OHLCV · 세션 시세 기록</span> : <span data-testid="arena-chart-stream-status" data-events-per-second={streamStats.perSecond} data-total-events={streamStats.count}>{streamState === "live" && displayNow - streamStats.lastAt < 1_500 ? `체결 이벤트 ${streamStats.perSecond.toFixed(1)}/초` : streamState === "reconnecting" ? "체결 재연결 중" : streamState === "legacy" ? "기존 세션 · 1분 캔들만 제공" : "차트 데이터 준비 중"}</span>}
-            {candleDiagnostics?.state === "incomplete" ? <span role="status" data-testid="arena-candle-continuity" data-state="incomplete" title="현재 차트 피드 세대에서 Binance aggTrade ID 불연속이 관측됐습니다. 이 숫자만으로 시장 체결 데이터 손실 여부를 확정할 수 없습니다.">체결 ID 불연속 관측 · aggTrade ID 공백 {candleDiagnostics.sequenceGaps}건 · 시장 데이터 누락 여부 미확정</span> : null}
+            {candleDiagnostics?.state === "incomplete" ? <span role="status" data-testid="arena-candle-continuity" data-state="incomplete" title="체결 ID 간격은 ID 연속성 관찰값이며, 정확히 검증된 공개 REST 응답만 복구 데이터에 반영합니다.">{arenaCandleContinuityMessage(candleDiagnostics)}</span> : null}
             {candleDiagnostics?.state === "no-trades" ? <span role="status" data-testid="arena-candle-continuity" data-state="no-trades">체결 없는 구간 {candleDiagnostics.emptyBuckets}곳 · 빈 캔들은 생성하지 않음</span> : null}
             <span>수익성 미검증</span>
           </footer>

@@ -20,6 +20,7 @@ import { buildPaperFeeAssumption } from "@/src/lib/rextora/scalpArena/paperFeeAs
 import { arenaRequestOwner, canStartArenaSyntheticSession } from "@/src/lib/rextora/scalpArena/requestScope";
 import { syncArenaSession } from "@/src/lib/rextora/scalpArena/sync";
 import { startArenaSupervisor } from "@/src/lib/rextora/scalpArena/supervisor";
+import { arenaSessionEndBlockReason } from "@/src/lib/rextora/scalpArena/sessionEndGuard";
 import {
   archiveArenaSession,
   readArenaHistory,
@@ -312,12 +313,14 @@ export async function POST(request: Request) {
         }
       } else if (body.action === "end") {
         if (session.status === "running") {
-          await syncArenaSession(session, now);
-          const ended = endArena(session, Date.now());
-          if (ended.status === "ended") archiveArenaSession(ended);
-          else if ((ended.pendingPaperOrders?.length ?? 0) > 0) {
-            result = { ok: true, pending: true, message: `세션 종료를 위해 Paper 포지션을 정리하는 대기 주문이 있습니다. ${ended.paperExecutionLatencyMs ?? 0}ms는 시뮬레이션 가정이며, 확인된 체결 전까지 세션과 잔여 포지션은 유지됩니다.` };
-          } else result = { ok: false, message: "열린 포지션의 최신 호가가 없어 세션을 종료하지 않았습니다." };
+          const blocked = arenaSessionEndBlockReason(session);
+          if (blocked) {
+            result = { ok: false, message: blocked };
+          } else {
+            const ended = endArena(session, Date.now());
+            if (ended.status === "ended") archiveArenaSession(ended);
+            else result = { ok: false, message: "세션 종료를 확인하지 못했습니다. 세션 상태와 포지션을 유지했습니다." };
+          }
         } else {
           message = "이미 종료된 세션입니다.";
         }

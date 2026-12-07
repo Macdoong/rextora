@@ -134,6 +134,14 @@ export function arenaPersistentTradeMarkers(session: Pick<ArenaSession, "closed"
 export type ArenaMarkerPoint = { key: string; x: number; y: number; time: number; price: number; kind: ArenaTradeMarkerKind; label: string; realizedNetPnl?: number };
 export type ArenaPlacedMarker = ArenaMarkerPoint & { offsetY: number };
 
+/** Shared marker sizing keeps the plotted glyph and collision spacing in lockstep. */
+export function arenaTradeMarkerSize(paneWidth: number, barSpacing: number): number {
+  const safeWidth = Number.isFinite(paneWidth) && paneWidth > 0 ? paneWidth : 0;
+  const safeSpacing = Number.isFinite(barSpacing) && barSpacing >= 0 ? barSpacing : 0;
+  const densityAdjusted = 14 + Math.max(0, safeWidth - 360) / 160 + Math.max(0, safeSpacing - 4) / 12;
+  return Math.round(Math.max(14, Math.min(18, densityAdjusted)));
+}
+
 /** Deterministic small offsets prevent markers at one execution point from stacking. */
 export function arenaPlaceTradeMarkers(points: readonly ArenaMarkerPoint[], minDistance = 15, paneHeight = Infinity): ArenaPlacedMarker[] {
   const placed: ArenaPlacedMarker[] = [];

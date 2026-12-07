@@ -571,6 +571,10 @@ export function ArenaV2App() {
     >
       <ArenaV2Header page={page} onPage={selectPage} mode={mode} quote={quote} dataSource={dataSource}
         sessionState={!session ? "다음 세션" : session.status === "ended" ? "종료된 세션" : "현재 세션"}
+        sessionActionLabel={session?.status === "running" ? "세션 종료" : "세션 시작"}
+        sessionActionPending={busy}
+        sessionActionDisabled={busy || (session?.status !== "running" && mode === "virtual" && !internalLabMode)}
+        onSessionAction={() => session?.status === "running" ? setEndConfirm(true) : void startPractice()}
         gameplayLabel={session ? session.practice ? ARENA_GAMEPLAY_LABELS[session.practice.gameplayMode] : "기존 조건 기반" : ARENA_GAMEPLAY_LABELS[draft.gameplayMode]}
         canSwitchMode={internalLabMode && !lockedModeSwitch && !busy && payload?.view?.session.status !== "running"} onMode={changeMode} onOpenSettings={() => { setSettingsTab("trading"); selectPage("settings"); }} onOpenLiveAccount={() => setLiveAccountOpen(true)} presentationPreference={presentationPreference} menuOpen={mobileMoreOpen} onOpenMenu={() => setMobileMoreOpen(true)} />
       <main className="arena-v2-main">
@@ -783,7 +787,7 @@ export function ArenaV2App() {
           <section className="arena-v2-dialog" role="dialog" aria-modal="true" aria-labelledby="v2-end-title">
             <p className="arena-v2-eyebrow">SESSION CONTROL</p>
             <h2 id="v2-end-title">현재 모의 세션을 종료할까요?</h2>
-            <p>진행 중인 포지션은 기존 엔진의 종료 규칙에 따라 처리됩니다. 결과는 세션 기록에 보관됩니다.</p>
+            <p>세션 종료는 포지션을 자동 청산하지 않습니다. 열린 포지션이나 미확정 Paper 주문이 있으면 세션을 유지하고 먼저 해당 상태를 안전하게 정리해야 합니다. 거래 기록과 세션 결과는 종료 후에도 보관됩니다.</p>
             <div className="v2-dialog-actions">
               <button type="button" className="v2-button" onClick={() => setEndConfirm(false)}>계속 보기</button>
               <button type="button" className="v2-button v2-button-danger" disabled={busy} onClick={async () => { setEndConfirm(false); if (await act({ action: "end" })) { setPage("sessions"); void loadHistory(true); } }}>세션 종료 확인</button>

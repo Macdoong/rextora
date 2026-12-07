@@ -38,6 +38,7 @@ export const MUTATION_ROUTE_PERMISSIONS: MutationRoutePermission[] = [
   { method: "POST", path: "/api/rextora/scalp-arena", permission: "action", sourceFile: "app/api/rextora/scalp-arena/route.ts" },
   { method: "POST", path: "/api/rextora/scalp-arena/live-session", permission: "action", sourceFile: "app/api/rextora/scalp-arena/live-session/route.ts" },
   { method: "POST", path: "/api/rextora/scalp-arena-research/socket-probe", permission: "action", sourceFile: "app/api/rextora/scalp-arena-research/socket-probe/route.ts" },
+  { method: "POST", path: "/api/rextora/scalp-arena-research/shadow", permission: "research:run", sourceFile: "app/api/rextora/scalp-arena-research/shadow/route.ts" },
   { method: "POST", path: "/api/rextora/strategy-search", permission: "research:run", sourceFile: "app/api/rextora/strategy-search/route.ts" },
   { method: "POST", path: "/api/rextora/strategy-search/[jobId]/start", permission: "research:run", sourceFile: "app/api/rextora/strategy-search/[jobId]/start/route.ts" },
   { method: "POST", path: "/api/rextora/strategy-search/[jobId]/resume", permission: "research:run", sourceFile: "app/api/rextora/strategy-search/[jobId]/resume/route.ts" },

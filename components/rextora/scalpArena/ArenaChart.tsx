@@ -7,7 +7,7 @@ import type { CandleBar } from "@/src/lib/rextora/scalpArena/types";
 import { ARENA_CHART_INTERVAL_LABELS, type ArenaChartInterval } from "@/src/lib/rextora/scalpArena/arenaCandleAggregation";
 import { arenaChartDateTime, arenaChartTickTime, arenaClockTime, arenaIsoTime } from "./arenaDisplay";
 import { animateArenaProgress } from "./arenaAnimationClock";
-import { arenaChartPatch, arenaChartRows, arenaChartRowsWithBreaks, arenaEventDurationMs, arenaPlaceTradeMarkers, arenaSafePaneSize, arenaShouldFitWarmup, type ArenaChartEvent, type ArenaChartRow, type ArenaPlacedMarker, type ArenaTradeMarker, type ArenaChartSeriesRow } from "./arenaChartPresentation";
+import { arenaChartPatch, arenaChartRows, arenaChartRowsWithBreaks, arenaEventDurationMs, arenaPlaceTradeMarkers, arenaSafePaneSize, arenaShouldFitWarmup, arenaTradeMarkerSize, type ArenaChartEvent, type ArenaChartRow, type ArenaPlacedMarker, type ArenaTradeMarker, type ArenaChartSeriesRow } from "./arenaChartPresentation";
 import { arenaOutOfRangeDirection } from "./arenaChartLevels";
 import { ArenaCandlePane, arenaVisualAnchor, createArenaPositionBands, type ArenaCandleItem, type ArenaChartBand } from "./arenaChartMaterial";
 import type { EffectLevel } from "./arenaEffects";
@@ -387,7 +387,7 @@ export function ArenaChart({
         if (mx == null || my == null || mx < -10 || mx > pane.width + 10 || my < -10 || my > pane.height + 10) continue;
         markerPoints.push({ key: marker.key, x: mx, y: my, time: marker.time, price: marker.price, kind: marker.kind, label: marker.label, realizedNetPnl: marker.realizedNetPnl });
       }
-      const size = Math.round(Math.max(10, Math.min(16, pane.width < 440 ? 12 : 16, timeScale.options().barSpacing * .55 + 9)));
+      const size = arenaTradeMarkerSize(pane.width, timeScale.options().barSpacing);
       markerLayer.current?.style.setProperty("--arena-marker-size", `${size}px`);
       const nextMarkers = arenaPlaceTradeMarkers(markerPoints, size + 2, pane.height);
       const markerSignature = JSON.stringify(nextMarkers);

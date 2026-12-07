@@ -36,6 +36,22 @@
   box-shadow: inset 0 1px rgba(235, 226, 255, .08), 0 5px 16px rgba(0, 0, 0, .15);
 }
 .arena-v2-header-actions { gap: 10px; }
+.arena-v2-session-control {
+  min-width: 88px;
+  min-height: 44px;
+  padding: 0 11px;
+  border: 1px solid rgba(226, 176, 103, .4);
+  border-radius: 11px;
+  color: #f2d6a5;
+  background: linear-gradient(145deg, rgba(135, 87, 44, .25), rgba(34, 29, 29, .72));
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.arena-v2-session-control:disabled { opacity: .58; cursor: not-allowed; }
+.arena-v2-session-control:not(:disabled):hover { border-color: rgba(245, 198, 125, .7); }
 .v2-live-account-trigger { min-height: 44px; padding: 0 12px; border: 1px solid rgba(197, 175, 255, .34); border-radius: 12px; background: linear-gradient(145deg, rgba(126, 105, 181, .17), rgba(29, 37, 52, .72)); color: #ded6f6; font-size: 11px; font-weight: 650; }
 .v2-live-account-trigger:hover { border-color: rgba(197, 175, 255, .58); }
 .v2-live-account-backdrop { position: fixed; z-index: 120; inset: 0; display: grid; place-items: center; padding: max(14px, env(safe-area-inset-top)) 14px max(14px, env(safe-area-inset-bottom)); background: rgba(3, 7, 13, .78); backdrop-filter: blur(8px); }
@@ -1024,6 +1040,14 @@
   .arena-v2-position-grid:has(.v2-position-card.is-empty) .v2-position-card.is-empty { justify-content: center; }
 }
 
+/* Keep the full session/mode summary readable at common laptop widths. */
+@media (min-width: 1321px) and (max-width: 1440px) {
+  .arena-v2-header {
+    grid-template-columns: minmax(220px, .8fr) auto minmax(390px, 1.2fr);
+    gap: 12px;
+  }
+}
+
 @media (min-width: 1280px) and (max-height: 820px) {
   .arena-v2-root .v2-chart-canvas { height: auto; min-height: 320px; }
 }
@@ -1086,7 +1110,7 @@
 .arena-v2-root .arena-chart-confirmed:is([data-event="trailUpdate"], [data-event="trail"], [data-event="breakeven"]) .arena-event-wave { border-radius: 2px; width: 22px; height: 3px; }
 .arena-v2-root .arena-chart-confirmed[data-event="trailUpdate"] .arena-event-ring { display: none; }
 .arena-v2-root .arena-chart-trade-markers { position: absolute; z-index: 3; inset: 0; overflow: hidden; pointer-events: none; }
-.arena-v2-root .arena-trade-marker { position: absolute; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 1px solid currentColor; border-radius: 50%; color: #cbd5e1; background: #0a1322f2; box-shadow: 0 2px 8px #0009, inset 0 1px #ffffff20; translate: -50% -50%; pointer-events: auto; font-size: 12px; font-weight: 800; line-height: 1; cursor: help; }
+.arena-v2-root .arena-trade-marker { position: absolute; display: grid; place-items: center; box-sizing: border-box; width: var(--arena-marker-size, 14px); height: var(--arena-marker-size, 14px); min-width: var(--arena-marker-size, 14px); min-height: var(--arena-marker-size, 14px); max-width: 18px; max-height: 18px; padding: 0; border: 1px solid currentColor; border-radius: 50%; color: #cbd5e1; background: #0a1322f2; box-shadow: 0 2px 6px #0009, 0 0 5px color-mix(in srgb,currentColor 40%,transparent), inset 0 1px #ffffff20; translate: -50% -50%; pointer-events: auto; font-size: 12px; font-weight: 800; line-height: 1; cursor: help; }
 .arena-v2-root .arena-trade-marker:focus-visible { z-index: 2; outline: 2px solid #f2f5fa; outline-offset: 2px; }
 .arena-v2-root .arena-trade-marker.is-entry-long { color: #68e1bf; background: #0c2b28f2; }
 .arena-v2-root .arena-trade-marker.is-entry-short { color: #f18da3; background: #351a25f2; }
@@ -1270,8 +1294,8 @@
 .arena-v2-root .arena-ambient-tint {
   position: absolute; inset: 0; overflow: hidden;
   opacity: 0; transition: opacity 500ms ease-out;
-  background: color-mix(in srgb, var(--ambient-ink) 8%, transparent);
-  --ambient-strength: 18%;
+  background: color-mix(in srgb, var(--ambient-ink) 10%, transparent);
+  --ambient-strength: 22%;
 }
 .arena-v2-root .arena-ambient-tint[data-direction="long"] { --ambient-ink: #25d69a; --ambient-origin: 28% 82%; --ambient-other: 85% 18%; }
 .arena-v2-root .arena-ambient-tint[data-direction="short"] { --ambient-ink: #f35478; --ambient-origin: 72% 18%; --ambient-other: 15% 82%; }
@@ -1293,7 +1317,7 @@
 .arena-v2-root .arena-position-ambient[data-side="short"] > [data-direction="short"]::before { animation-play-state: running; }
 .arena-v2-root .arena-position-ambient[data-side="long"] > [data-direction="long"]::after,
 .arena-v2-root .arena-position-ambient[data-side="short"] > [data-direction="short"]::after { animation-play-state: running; }
-.arena-v2-root .arena-position-ambient[data-level="rich"] .arena-ambient-tint { --ambient-strength: 27%; background: color-mix(in srgb, var(--ambient-ink) 12%, transparent); }
+.arena-v2-root .arena-position-ambient[data-level="rich"] .arena-ambient-tint { --ambient-strength: 34%; background: color-mix(in srgb, var(--ambient-ink) 15%, transparent); }
 .arena-v2-root .arena-ambient-flow {
   position: absolute; inset: -28% -48%; display: block; opacity: 0; pointer-events: none;
   background: linear-gradient(112deg, transparent 34%, color-mix(in srgb, var(--ambient-ink, #25d69a) 9%, transparent) 46%, color-mix(in srgb, var(--ambient-ink, #25d69a) 20%, transparent) 50%, color-mix(in srgb, var(--ambient-ink, #25d69a) 8%, transparent) 54%, transparent 67%);
@@ -1303,9 +1327,9 @@
 .arena-v2-root .arena-ambient-flow[data-direction="long"] { --ambient-ink: #25d69a; }
 .arena-v2-root .arena-ambient-flow[data-direction="short"] { --ambient-ink: #f35478; background: linear-gradient(112deg, transparent 34%, color-mix(in srgb, var(--ambient-ink) 8%, transparent) 46%, color-mix(in srgb, var(--ambient-ink) 19%, transparent) 50%, color-mix(in srgb, var(--ambient-ink) 8%, transparent) 54%, transparent 67%); }
 .arena-v2-root .arena-position-ambient[data-side="long"] > .arena-ambient-flow[data-direction="long"],
-.arena-v2-root .arena-position-ambient[data-side="short"] > .arena-ambient-flow[data-direction="short"] { opacity: .42; animation-play-state: running; }
+.arena-v2-root .arena-position-ambient[data-side="short"] > .arena-ambient-flow[data-direction="short"] { opacity: .5; animation-play-state: running; }
 .arena-v2-root .arena-position-ambient[data-level="rich"][data-side="long"] > .arena-ambient-flow[data-direction="long"],
-.arena-v2-root .arena-position-ambient[data-level="rich"][data-side="short"] > .arena-ambient-flow[data-direction="short"] { opacity: .76; }
+.arena-v2-root .arena-position-ambient[data-level="rich"][data-side="short"] > .arena-ambient-flow[data-direction="short"] { opacity: .84; }
 @keyframes arena-holding-drift {
   0%, 100% { transform: translate3d(-5%, 3%, 0); opacity: .72; }
   50% { transform: translate3d(6%, -5%, 0); opacity: 1; }
@@ -1357,9 +1381,9 @@
 .arena-v2-root .arena-trade-marker-anchor[data-marker-kind="entry-short"] .arena-trade-marker-leader,
 .arena-v2-root .arena-trade-marker-anchor[data-marker-kind="exit-stop-loss"] .arena-trade-marker-leader { color: #f18da3; }
 .arena-v2-root .arena-trade-marker-anchor[data-marker-kind^="exit-"]:not([data-marker-kind="exit-take-profit"]):not([data-marker-kind="exit-stop-loss"]) .arena-trade-marker-leader { color: #e9c37e; }
-.arena-v2-root .arena-trade-marker { box-sizing: border-box; display: grid; place-items: center; width: var(--arena-marker-size, 12px); height: var(--arena-marker-size, 12px); min-width: var(--arena-marker-size, 12px); min-height: var(--arena-marker-size, 12px); max-width: 16px; max-height: 16px; flex: 0 0 var(--arena-marker-size, 12px); padding: 0; border-radius: 3px; }
+.arena-v2-root .arena-trade-marker { flex: 0 0 var(--arena-marker-size, 14px); border-radius: 3px; }
 .arena-v2-root .arena-trade-marker::after { content: none !important; }
-.arena-v2-root .arena-trade-marker svg { display: block; width: 100%; height: 100%; min-width: 0; min-height: 0; }
+.arena-v2-root .arena-trade-marker svg { display: block; width: 72%; height: 72%; min-width: 0; min-height: 0; }
 .arena-v2-root .v2-action:is(:hover,:active,[data-pending="true"]) { transform: none; }
 .arena-v2-root.has-motion .v2-action:active:not(:disabled) { transform: none; }
 .arena-v2-root.has-motion .v2-action :is(.v2-action-mark,.v2-action-copy) { transition: transform 80ms ease-out; }
