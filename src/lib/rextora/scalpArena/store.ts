@@ -1,8 +1,20 @@
 import fs from "node:fs";
 import path from "node:path";
 import { rextoraDataRoot } from "../storage/runtimePaths";
+import { withCrossProcessWriteLock } from "../storage/crossProcessWriteLock";
 import { ARENA_DEFAULT_TRAIL_ACTIVATION_PCT } from "./constants";
+import {
+  defaultArenaSettingsRecord,
+  defaultArenaTradeConfiguration,
+  validateArenaTradeConfiguration,
+  mergeArenaTradeConfiguration,
+  arenaLivePreferencesFromGlobal,
+  validateArenaLivePreferences,
+  type ArenaLivePreferences,
+  type ArenaSettingsRecord,
+} from "./arenaSettings";
 import type { ArenaMode, ArenaSession } from "./types";
+import type { RextoraSettings } from "../settings/settingsTypes";
 
 function safeOwner(ownerUserId: string): string {
   const cleaned = ownerUserId.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 80);
@@ -20,6 +32,146 @@ function sessionFile(ownerUserId: string, mode: ArenaMode): string {
 
 function historyFile(ownerUserId: string, mode: ArenaMode): string {
   return path.join(rootFor(ownerUserId), `${mode}-history.json`);
+}
+
+function settingsFile(ownerUserId: string): string {
+  return path.join(rootFor(ownerUserId), "settings-v1.json");
+}
+
+export function readArenaSettings(ownerUserId: string): ArenaSettingsRecord {
+  const file = settingsFile(ownerUserId);
+  if (!fs.existsSync(file)) return defaultArenaSettingsRecord(ownerUserId);
+  const parsed = JSON.parse(fs.readFileSync(file, "utf8")) as Partial<ArenaSettingsRecord>;
+  if (parsed.schemaVersion !== 1 || parsed.ownerUserId !== ownerUserId || !Number.isInteger(parsed.revision)
+    || !parsed.defaults || typeof parsed.defaults !== "object") {
+    throw new Error("ARENA_SETTINGS_STORE_INVALID");
+  }
+  const defaults = {
+    virtual: { ...defaultArenaTradeConfiguration(), ...parsed.defaults.virtual },
+    live_paper: { ...defaultArenaTradeConfiguration(), ...parsed.defaults.live_paper },
+  } as ArenaSettingsRecord["defaults"];
+  if (validateArenaTradeConfiguration(defaults.virtual, "virtual").length
+    || validateArenaTradeConfiguration(defaults.live_paper, "live_paper").length) {
+    throw new Error("ARENA_SETTINGS_STORE_INVALID");
+  }
+  const livePreferences = parsed.livePreferences as ArenaLivePreferences | undefined;
+  if (livePreferences && validateArenaLivePreferences(livePreferences).length) throw new Error("ARENA_SETTINGS_STORE_INVALID");
+  const parsedLiveRevision = parsed.livePreferencesRevision;
+  const livePreferencesRevision = livePreferences
+    ? (Number.isInteger(parsedLiveRevision) && (parsedLiveRevision as number) >= 0 ? parsedLiveRevision as number : parsed.revision!)
+    : undefined;
+  return {
+    schemaVersion: 1,
+    ownerUserId,
+    revision: parsed.revision!,
+    updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : new Date(0).toISOString(),
+    defaults,
+    ...(livePreferences ? { livePreferences } : {}),
+    ...(livePreferencesRevision !== undefined ? { livePreferencesRevision } : {}),
+  };
+}
+
+/** One-time, owner-scoped compatibility copy. It preserves the owner's existing effective values without mutating shared settings. */
+export function ensureArenaLivePreferences(ownerUserId: string, legacySettings: RextoraSettings): ArenaSettingsRecord {
+  return withCrossProcessWriteLock({
+    root: rootFor(ownerUserId), id: `arena-settings-${safeOwner(ownerUserId)}`, errorPrefix: "ARENA_SETTINGS_LOCK",
+    work: () => {
+      const current = readArenaSettings(ownerUserId);
+      if (current.livePreferences) return current;
+      const livePreferences = arenaLivePreferencesFromGlobal(legacySettings);
+      const issues = validateArenaLivePreferences(livePreferences);
+      if (issues.length) throw new Error(`ARENA_SETTINGS_MIGRATION_INVALID: ${issues.join(" ")}`);
+      const next = {
+        ...current, revision: current.revision + 1, livePreferencesRevision: 1,
+        updatedAt: new Date().toISOString(), livePreferences,
+      };
+      writeArenaSettings(next);
+      return next;
+    },
+  });
+}
+
+export function saveArenaLivePreferences(input: {
+  ownerUserId: string; patch: Record<string, unknown>; expectedRevision: number; now: number;
+  current: ArenaLivePreferences;
+}): { status: "saved"; settings: ArenaSettingsRecord } | { status: "conflict"; settings: ArenaSettingsRecord } | { status: "invalid"; issues: string[] } {
+  return withCrossProcessWriteLock({
+    root: rootFor(input.ownerUserId), id: `arena-settings-${safeOwner(input.ownerUserId)}`, errorPrefix: "ARENA_SETTINGS_LOCK",
+    work: () => {
+      const latest = readArenaSettings(input.ownerUserId);
+      const currentLiveRevision = latest.livePreferencesRevision ?? (latest.livePreferences ? latest.revision : 0);
+      if (currentLiveRevision !== input.expectedRevision) return { status: "conflict", settings: latest };
+      const allowed = new Set<keyof ArenaLivePreferences>([
+        "positionSizeMode", "fixedOrderUsdt", "positionSizePct", "marginType", "requestedLeverage",
+        "takeProfitPct", "stopLossPct", "useAtrBasedTpSl", "atrTpMultiplier", "atrSlMultiplier",
+        "maxPositionNotionalUsdt", "maxPositionSizePct", "maxPositions", "maxConcurrentPositions",
+        "maxDailyLossPct", "maxTotalLossPct", "maxConsecutiveLosses", "maxTradesPerDay",
+      ]);
+      const unknown = Object.keys(input.patch).filter((key) => !allowed.has(key as keyof ArenaLivePreferences));
+      const merged = { ...(latest.livePreferences ?? input.current), ...input.patch } as ArenaLivePreferences;
+      const issues = validateArenaLivePreferences(merged);
+      if (unknown.length) issues.push(`지원하지 않는 Arena Live 설정: ${unknown.join(", ")}`);
+      if (merged.positionSizeMode === "BALANCE_PERCENT" && merged.positionSizePct > merged.maxPositionSizePct) issues.push("주문 비율은 Arena 포지션 한도를 넘을 수 없습니다.");
+      if (issues.length) return { status: "invalid", issues };
+      const next: ArenaSettingsRecord = {
+        ...latest, revision: latest.revision + 1, livePreferencesRevision: currentLiveRevision + 1,
+        updatedAt: new Date(input.now).toISOString(), livePreferences: merged,
+      };
+      writeArenaSettings(next);
+      return { status: "saved", settings: next };
+    },
+  });
+}
+
+export function writeArenaSettings(settings: ArenaSettingsRecord): void {
+  const file = settingsFile(settings.ownerUserId);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const temporary = `${file}.${process.pid}.${Date.now()}.tmp`;
+  try {
+    fs.writeFileSync(temporary, JSON.stringify(settings), { flag: "wx", mode: 0o600 });
+    fs.renameSync(temporary, file);
+  } catch (error) {
+    try { if (fs.existsSync(temporary)) fs.unlinkSync(temporary); } catch { /* preserve original persistence error */ }
+    throw error;
+  }
+}
+
+export function saveArenaSettingsDefaults(input: {
+  ownerUserId: string;
+  mode: ArenaMode;
+  patch: Record<string, unknown>;
+  expectedRevision: number;
+  now: number;
+}): { status: "saved"; settings: ArenaSettingsRecord } | { status: "conflict"; settings: ArenaSettingsRecord } | { status: "invalid"; issues: string[] } {
+  const lockId = `arena-settings-${safeOwner(input.ownerUserId)}`;
+  return withCrossProcessWriteLock({
+    root: rootFor(input.ownerUserId),
+    id: lockId,
+    errorPrefix: "ARENA_SETTINGS_LOCK",
+    work: () => {
+      const current = readArenaSettings(input.ownerUserId);
+      if (input.expectedRevision !== current.revision) return { status: "conflict", settings: current };
+      const configuration = mergeArenaTradeConfiguration(current.defaults[input.mode], input.patch);
+      const issues = validateArenaTradeConfiguration(configuration, input.mode);
+      const risk = input.patch.risk;
+      const allowedRiskKeys = new Set([
+        "maxLossPerTradeUsdt", "maxMarginUsdt", "maxLeverage", "maxPositions",
+        "maxExposureUsdt", "dailyLossLimitUsdt", "maxDrawdownPct", "entriesPaused",
+      ]);
+      if (risk && (typeof risk !== "object" || Array.isArray(risk) || Object.keys(risk).some((key) => !allowedRiskKeys.has(key)))) {
+        issues.push("지원하지 않는 위험 설정 항목이 포함되어 있습니다.");
+      }
+      if (issues.length) return { status: "invalid", issues };
+      const next: ArenaSettingsRecord = {
+        ...current,
+        revision: current.revision + 1,
+        updatedAt: new Date(input.now).toISOString(),
+        defaults: { ...current.defaults, [input.mode]: configuration },
+      };
+      writeArenaSettings(next);
+      return { status: "saved", settings: next };
+    },
+  });
 }
 
 function hydrate(session: ArenaSession): ArenaSession {

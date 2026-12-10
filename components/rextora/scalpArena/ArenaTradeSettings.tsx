@@ -1,21 +1,17 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import {
-  ARENA_DEFAULT_BREAKEVEN_PCT,
-  ARENA_DEFAULT_LEVERAGE,
-  ARENA_DEFAULT_MARGIN,
-  ARENA_DEFAULT_SL_RETURN_PCT,
-  ARENA_DEFAULT_TP_RETURN_PCT,
-  ARENA_DEFAULT_TRAIL_ACTIVATION_PCT,
-} from "@/src/lib/rextora/scalpArena/constants";
 import { tradeFee } from "@/src/lib/rextora/scalpArena/money";
 import type { ArenaView } from "@/src/lib/rextora/scalpArena/sessionEngine";
 import type { ExitBasis } from "@/src/lib/rextora/scalpArena/types";
+import { ARENA_ASSUMED_TAKER_FEE } from "@/src/lib/rextora/scalpArena/constants";
+import { defaultArenaTradeConfiguration, type ArenaTradeConfiguration } from "@/src/lib/rextora/scalpArena/arenaSettings";
+import type { ArenaMode } from "@/src/lib/rextora/scalpArena/types";
 
 type Session = ArenaView["session"];
 
 interface Draft {
+  startingBalance: number;
   orderMargin: number;
   leverage: number;
   tpBasis: ExitBasis;
@@ -39,6 +35,7 @@ interface Draft {
 
 function fromSession(session: Session): Draft {
   return {
+    startingBalance: session.startingBalance,
     orderMargin: session.orderMargin,
     leverage: session.leverage,
     tpBasis: session.tpBasis,
@@ -61,18 +58,28 @@ function fromSession(session: Session): Draft {
   };
 }
 
-function defaults(session: Session): Draft {
+function fromConfiguration(config: ArenaTradeConfiguration): Draft {
   return {
-    ...fromSession(session),
-    orderMargin: ARENA_DEFAULT_MARGIN,
-    leverage: ARENA_DEFAULT_LEVERAGE,
-    tpReturnPct: ARENA_DEFAULT_TP_RETURN_PCT,
-    slReturnPct: ARENA_DEFAULT_SL_RETURN_PCT,
-    breakevenTriggerPct: ARENA_DEFAULT_BREAKEVEN_PCT,
-    trailActivationPct: ARENA_DEFAULT_TRAIL_ACTIVATION_PCT,
-    trailGapPct: 0.35,
-    tpBasis: "margin",
-    slBasis: "margin",
+    startingBalance: config.startingBalance,
+    orderMargin: config.orderMargin,
+    leverage: config.leverage,
+    tpBasis: config.tpBasis,
+    tpReturnPct: config.tpReturnPct,
+    slBasis: config.slBasis,
+    slReturnPct: config.slReturnPct,
+    breakevenTriggerPct: config.breakevenTriggerPct,
+    trailActivationPct: config.trailActivationPct,
+    trailGapPct: config.trailGapPct ?? 0,
+    maxHoldMin: config.maxHoldMs == null ? 0 : Math.round(config.maxHoldMs / 60_000),
+    maxLoss: config.risk.maxLossPerTradeUsdt,
+    maxMargin: config.risk.maxMarginUsdt,
+    maxLeverage: config.risk.maxLeverage,
+    maxPositions: config.risk.maxPositions,
+    maxExposure: config.risk.maxExposureUsdt,
+    dailyLoss: config.risk.dailyLossLimitUsdt,
+    maxDrawdown: config.risk.maxDrawdownPct,
+    paused: config.risk.entriesPaused,
+    paperExecutionLatencyMs: config.paperExecutionLatencyMs,
   };
 }
 
@@ -81,23 +88,39 @@ export function ArenaTradeSettings({
   openToken,
   onConfigure,
   onCancel,
+  configurationMode,
+  initialConfiguration,
+  expectedSettingsRevision,
+  scope = "session",
 }: {
-  session: Session;
+  session: Session | null;
   openToken: number;
-  onConfigure: (body: Record<string, unknown>) => void | Promise<unknown>;
+  onConfigure: (body: Record<string, unknown>) => unknown | Promise<unknown>;
   onCancel?: () => void;
+  configurationMode?: ArenaMode;
+  initialConfiguration?: ArenaTradeConfiguration;
+  expectedSettingsRevision?: number;
+  scope?: "session" | "defaults";
 }) {
   const sessionRef = useRef(session);
+  const initialRef = useRef(initialConfiguration ?? defaultArenaTradeConfiguration());
   useEffect(() => {
     sessionRef.current = session;
-  }, [session]);
-  const [draft, setDraft] = useState<Draft>(() => fromSession(session));
+    if (initialConfiguration) initialRef.current = initialConfiguration;
+  }, [initialConfiguration, session]);
+  const [draft, setDraft] = useState<Draft>(() => session ? fromSession(session) : fromConfiguration(initialConfiguration ?? defaultArenaTradeConfiguration()));
+  const mode = session?.mode ?? configurationMode ?? "live_paper";
+  const feeRate = session?.fee.rate ?? ARENA_ASSUMED_TAKER_FEE;
   const [save, setSave] = useState<{ state: "idle" | "dirty" | "saving" | "saved" | "failed"; error?: string }>({ state: "idle" });
   useEffect(() => {
-    setDraft(fromSession(sessionRef.current));
-  }, [openToken]);
+    // A background refresh can advance the settings revision while the owner is editing.
+    // Never replace an unsaved or failed draft with the previously persisted snapshot.
+    if (save.state === "dirty" || save.state === "saving" || save.state === "failed") return;
+    const current = sessionRef.current;
+    setDraft(current ? fromSession(current) : fromConfiguration(initialRef.current));
+  }, [openToken, save.state, session?.id]);
   const notional = draft.orderMargin > 0 && draft.leverage > 0 ? draft.orderMargin * draft.leverage : 0;
-  const entryFee = tradeFee(notional, session.fee.rate);
+  const entryFee = tradeFee(notional, feeRate);
   const setNumber = (key: keyof Draft, value: string) => {
     setDraft((current) => ({ ...current, [key]: Number(value) }));
   };
@@ -112,18 +135,19 @@ export function ArenaTradeSettings({
         setSave({ state: "saving" });
         try {
         const result = onConfigure({
-          action: "configure",
+          action: scope === "defaults" ? "save-defaults" : "configure",
+          ...(scope === "defaults" ? { expectedSettingsRevision, startingBalance: draft.startingBalance } : {}),
           orderMargin: draft.orderMargin,
           leverage: draft.leverage,
           tpReturnPct: draft.tpReturnPct,
           slReturnPct: draft.slReturnPct,
           breakevenTriggerPct: draft.breakevenTriggerPct,
-          trailGapPct: draft.trailGapPct,
+          trailGapPct: draft.trailGapPct > 0 ? draft.trailGapPct : null,
           trailActivationPct: draft.trailActivationPct,
           tpBasis: draft.tpBasis,
           slBasis: draft.slBasis,
           maxHoldMs: draft.maxHoldMin > 0 ? draft.maxHoldMin * 60_000 : null,
-          ...(session.mode === "live_paper" ? { paperExecutionLatencyMs: draft.paperExecutionLatencyMs } : {}),
+          ...(mode === "live_paper" ? { paperExecutionLatencyMs: draft.paperExecutionLatencyMs } : {}),
           risk: {
             maxLossPerTradeUsdt: draft.maxLoss,
             maxMarginUsdt: draft.maxMargin,
@@ -136,7 +160,10 @@ export function ArenaTradeSettings({
           },
         });
         if (result === undefined) { setSave({ state: "idle" }); return; }
-        if (await result === false) throw new Error("서버가 저장을 확인하지 않았습니다.");
+        const confirmed = await result;
+        if (confirmed === false || (confirmed && typeof confirmed === "object" && "ok" in confirmed && (confirmed as { ok?: unknown }).ok !== true)) {
+          throw new Error(confirmed && typeof confirmed === "object" && "message" in confirmed ? String((confirmed as { message?: unknown }).message) : "서버가 저장을 확인하지 않았습니다.");
+        }
         setSave({ state: "saved" });
         } catch (error) {
           setSave({ state: "failed", error: error instanceof Error ? error.message : String(error) });
@@ -144,8 +171,10 @@ export function ArenaTradeSettings({
       }}
     >
       <fieldset disabled={save.state === "saving"} style={{ display: "contents" }}>
-      <p className="arena-note">저장한 값은 다음 진입부터 적용됩니다. 이미 열린 포지션의 익절·손절·증거금은 바꾸지 않습니다.</p>
-      <p>시작 가상 잔액 {session.startingBalance.toLocaleString("ko-KR")} USDT. 이 세션의 시작 잔액은 여기서 바꾸지 않습니다.</p>
+      <p className="arena-note">{scope === "defaults" ? "저장된 값은 선택한 Paper 종류의 다음 새 세션에 적용됩니다. 기존 세션·거래 기록은 변경하지 않습니다." : "저장한 값은 현재 세션의 다음 진입부터 적용됩니다. 이미 열린 포지션의 증거금과 보호 가격은 바꾸지 않습니다."}</p>
+      {scope === "defaults" ? <label>새 세션 시작 가상 잔액 (USDT)
+        <input name="startingBalance" type="number" min="1" max="100000000" step="1" value={draft.startingBalance} onChange={(event) => setNumber("startingBalance", event.target.value)} />
+      </label> : <p>시작 가상 잔액 {draft.startingBalance.toLocaleString("ko-KR")} USDT. 기존 세션의 시작 잔액과 과거 손익은 바뀌지 않습니다.</p>}
       <label>주문 증거금
         <input name="orderMargin" type="number" value={draft.orderMargin} onChange={(event) => setNumber("orderMargin", event.target.value)} />
       </label>
@@ -171,8 +200,8 @@ export function ArenaTradeSettings({
       <label>본전 보호 시작 %<input name="breakevenTriggerPct" type="number" step="0.1" value={draft.breakevenTriggerPct} onChange={(event) => setNumber("breakevenTriggerPct", event.target.value)} /></label>
       <label>추적 손절 시작 %<input name="trailActivationPct" type="number" step="0.1" value={draft.trailActivationPct} onChange={(event) => setNumber("trailActivationPct", event.target.value)} /></label>
       <label>추적 간격 %<input name="trailGapPct" type="number" step="0.05" value={draft.trailGapPct} onChange={(event) => setNumber("trailGapPct", event.target.value)} /></label>
-      <label>최대 보유 분<input name="maxHoldMin" type="number" value={draft.maxHoldMin} onChange={(event) => setNumber("maxHoldMin", event.target.value)} /></label>
-      {session.mode === "live_paper" ? <>
+      <label>최대 보유 분 (0이면 제한 없음)<input name="maxHoldMin" type="number" min="0" max="43200" step="1" value={draft.maxHoldMin} onChange={(event) => setNumber("maxHoldMin", event.target.value)} /></label>
+      {mode === "live_paper" ? <>
         <label>Paper 체결 지연 가정 (ms)
           <input name="paperExecutionLatencyMs" type="number" min="0" max="5000" step="100" value={draft.paperExecutionLatencyMs} onChange={(event) => setNumber("paperExecutionLatencyMs", event.target.value)} />
         </label>
@@ -186,14 +215,14 @@ export function ArenaTradeSettings({
       <label>하루 손실 한도<input name="dailyLoss" type="number" value={draft.dailyLoss} onChange={(event) => setNumber("dailyLoss", event.target.value)} /></label>
       <label>최대 낙폭 %<input name="maxDrawdown" type="number" value={draft.maxDrawdown} onChange={(event) => setNumber("maxDrawdown", event.target.value)} /></label>
       <label><input name="paused" type="checkbox" checked={draft.paused} onChange={(event) => setDraft((current) => ({ ...current, paused: event.target.checked }))} /> 신규 진입 일시 중지</label>
-      <p data-testid="scalp-fee-estimate">{session.fee.label} 예상 진입 수수료 {entryFee.toFixed(4)} USDT, 같은 명목의 청산 수수료까지 { (entryFee * 2).toFixed(4) } USDT.</p>
+      <p data-testid="scalp-fee-estimate">{session?.fee.label ?? "기본 Paper 가정 수수료"} 예상 진입 수수료 {entryFee.toFixed(4)} USDT, 같은 명목의 청산 수수료까지 { (entryFee * 2).toFixed(4) } USDT.</p>
       <div className="arena-inline">
         <button type="submit">저장</button>
-        <button type="button" onClick={() => { setDraft(defaults(session)); setSave({ state: "dirty" }); }}>기본값</button>
+        <button type="button" onClick={() => { setDraft(scope === "defaults" ? fromConfiguration(initialRef.current) : session ? fromSession(session) : fromConfiguration(defaultArenaTradeConfiguration())); setSave({ state: "dirty" }); }}>저장값 복원</button>
         {onCancel ? <button type="button" onClick={onCancel}>취소</button> : null}
       </div>
       </fieldset>
-      <p role={save.state === "failed" ? "alert" : "status"}>{save.state === "dirty" ? "저장하지 않은 변경사항" : save.state === "saving" ? "저장 중" : save.state === "saved" ? "저장 완료 · 현재 세션의 다음 진입부터 적용" : save.state === "failed" ? `저장 실패 · ${save.error}` : ""}</p>
+      <p role={save.state === "failed" ? "alert" : "status"}>{save.state === "dirty" ? "저장하지 않은 변경사항" : save.state === "saving" ? "저장 중" : save.state === "saved" ? scope === "defaults" ? "저장 완료 · 다음 새 세션부터 적용" : "저장 완료 · 현재 세션의 다음 진입부터 적용" : save.state === "failed" ? `저장 실패 · ${save.error}` : ""}</p>
     </form>
   );
 }

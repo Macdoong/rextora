@@ -40,6 +40,7 @@ import { resolveLiveExecutionTarget } from "./live/liveExecutionTarget";
 import { getConfig } from "./config";
 import { getRiskStatus } from "./riskManager";
 import { extractSymbolFilters, getSymbolInfo, validateOrderNotional } from "./binance/binanceExchangeFilters";
+import type { RextoraSettings } from "./settings/settingsTypes";
 
 export type { LiveExecutionContext } from "./serverTpSlManager";
 
@@ -515,6 +516,8 @@ export async function executeLiveManualEntry(input: {
   direction: "LONG" | "SHORT";
   requestId: string;
   sessionIdentity?: { ownerUserId: string; sessionId: string; accountBindingHash: string };
+  /** Validated owner-scoped override. Omitted by ordinary Rextora callers. */
+  executionSettings?: RextoraSettings;
 }): Promise<EngineResult & { execution?: {
   symbol: string;
   direction: "LONG" | "SHORT";
@@ -530,7 +533,13 @@ export async function executeLiveManualEntry(input: {
   if (symbol !== input.symbol.toUpperCase() || !/^[A-Z0-9]{5,24}$/.test(symbol)) {
     return { ok: false, mode: "LIVE", serviceState: "live-blocked", message: "유효하지 않은 Binance 심볼입니다.", blockedReasons: ["invalid symbol"] };
   }
-  const settings = getRextoraSettings();
+  const settings = input.executionSettings ?? getRextoraSettings();
+  if (!input.executionSettings && !settings.trading.allowLiveTrading && !settings.trading.liveTradingEnabled) {
+    return { ok: false, mode: "LIVE", serviceState: "live-blocked", message: "실전 허용 및 확인된 위험 한도가 필요합니다.", blockedReasons: ["live settings or risk confirmation missing"] };
+  }
+  if (!settings.risk.riskSettingsConfirmed) {
+    return { ok: false, mode: "LIVE", serviceState: "live-blocked", message: "실전 허용 및 확인된 위험 한도가 필요합니다.", blockedReasons: ["live settings or risk confirmation missing"] };
+  }
   const config = getConfig();
   if (config.binance.testnet) {
     return { ok: false, mode: "LIVE", serviceState: "live-blocked", message: "현재 Binance 연결이 Testnet으로 설정되어 있어 실전 진입을 차단했습니다.", blockedReasons: ["testnet endpoint is not a Live account"] };
@@ -608,9 +617,18 @@ export async function executeLiveManualEntry(input: {
     if (!(quantity > 0) || !validateOrderNotional(quantity, referencePrice!, filters)) {
       throw new Error("주문 수량이 Binance 최소 수량 또는 최소 명목 금액을 충족하지 않습니다.");
     }
-    const actualLeverage = Number(positions.data.find((item) => item.symbol === symbol)?.leverage);
+    const symbolConfiguration = positions.data.find((item) => item.symbol === symbol);
+    const actualLeverage = Number(symbolConfiguration?.leverage);
     if (!Number.isFinite(actualLeverage) || actualLeverage <= 0 || actualLeverage > settings.trading.maxLeverage) {
       throw new Error("현재 Binance 종목 레버리지를 확인할 수 없거나 설정된 최대 레버리지를 초과합니다. 레버리지 설정은 자동 변경하지 않았습니다.");
+    }
+    const requestedLeverage = settings.execution.defaultLeverage || settings.trading.defaultLeverage;
+    if (!Number.isSafeInteger(requestedLeverage) || actualLeverage !== requestedLeverage) {
+      throw new Error(`저장된 요청 레버리지 ${requestedLeverage}x와 Binance가 확인한 ${actualLeverage}x가 다릅니다. Arena 설정의 별도 명시 변경을 먼저 완료하세요. 주문은 전송하지 않았습니다.`);
+    }
+    const actualMarginType = symbolConfiguration?.marginType?.toUpperCase();
+    if (actualMarginType !== settings.trading.marginType) {
+      throw new Error(`저장된 증거금 방식 ${settings.trading.marginType}과 Binance가 확인한 ${actualMarginType ?? "알 수 없음"}이 다릅니다. Arena 설정의 별도 명시 변경을 먼저 완료하세요. 주문은 전송하지 않았습니다.`);
     }
     const context = createLiveExecutionContext(undefined, { preflightPassed: true, riskPassed: true });
     if (!context) throw new Error("LIVE 주문 컨텍스트 또는 필수 보호 서비스가 준비되지 않아 주문을 보내지 않았습니다.");
@@ -705,6 +723,7 @@ export async function executeLiveManualEntry(input: {
     } : undefined;
     const protection = await placeServerTpSlAfterEntry({
       symbol, side: input.direction, entryPrice: fill.averagePrice, quantity: fill.quantity, positionSide, context,
+      executionSettings: settings,
       ...(durableLifecycle ? { durableLifecycle } : {}),
     });
     if (!protection.ok || !protection.verified) {

@@ -30,7 +30,7 @@ vi.mock("../src/lib/rextora/settings/settingsService", () => ({ getRextoraSettin
 vi.mock("../src/lib/rextora/storage/auditStore", () => ({ appendAuditLog: mocks.appendAuditLog }));
 vi.mock("../src/lib/rextora/binance/exchangeOrderAttemptLedger", () => ({ noteExchangeOrderAttempt: mocks.noteExchangeOrderAttempt }));
 
-import { placeServerTpSlAfterEntry } from "../src/lib/rextora/tpSlPlacement";
+import { calculateTpSlPrices, placeServerTpSlAfterEntry } from "../src/lib/rextora/tpSlPlacement";
 import type { LiveExecutionContext } from "../src/lib/rextora/serverTpSlManager";
 
 const context: LiveExecutionContext = {
@@ -64,6 +64,37 @@ describe("existing Binance protection placement contract", () => {
       { algoId: 10, clientAlgoId: `${base}sl`, algoType: "CONDITIONAL", orderType: "STOP_MARKET", symbol: "BTCUSDT", side: "SELL", positionSide: "BOTH", algoStatus: "NEW", triggerPrice: "99.5", closePosition: true, workingType: "MARK_PRICE" },
       { algoId: 11, clientAlgoId: `${base}tp`, algoType: "CONDITIONAL", orderType: "TAKE_PROFIT_MARKET", symbol: "BTCUSDT", side: "SELL", positionSide: "BOTH", algoStatus: "NEW", triggerPrice: "101", closePosition: true, workingType: "MARK_PRICE" },
     ] });
+  });
+
+  it("uses explicit Arena TP/SL preferences for both directions without changing shared settings", () => {
+    const arenaSettings = { tpSl: { useAtrBasedTpSl: false, takeProfitPct: 2, stopLossPct: 1 } } as any;
+    expect(calculateTpSlPrices(100, "LONG", undefined, arenaSettings)).toEqual({ takeProfitPrice: 102, stopLossPrice: 99, source: "percentage" });
+    expect(calculateTpSlPrices(100, "SHORT", undefined, arenaSettings)).toEqual({ takeProfitPrice: 98, stopLossPrice: 101, source: "percentage" });
+    expect(mocks.getRextoraSettings).not.toHaveBeenCalled();
+  });
+
+  it.each(["LONG", "SHORT"] as const)("routes owner-scoped TP/SL settings into the existing %s placement workflow", async (side) => {
+    const requestContext = { ...context, requestId: `arena-effective-tpsl-${side}` };
+    const base = `rxt${requestContext.requestId.replace(/[^A-Za-z0-9_-]/g, "").slice(-27)}`;
+    const protectionSettings = { tpSl: { useAtrBasedTpSl: false, takeProfitPct: 2, stopLossPct: 1, fallbackCloseIfTpSlFails: false } } as any;
+    const exitSide = side === "LONG" ? "SELL" : "BUY";
+    const stopPrice = side === "LONG" ? 99 : 101;
+    const takePrice = side === "LONG" ? 102 : 98;
+    mocks.placeStopLossOrder.mockImplementation(async (input: { clientAlgoId: string; stopPrice: number }) => ({
+      algoId: 20, clientAlgoId: input.clientAlgoId, algoType: "CONDITIONAL", orderType: "STOP_MARKET", symbol: "BTCUSDT", side: exitSide, positionSide: "BOTH", algoStatus: "NEW", triggerPrice: String(input.stopPrice), closePosition: true, workingType: "MARK_PRICE",
+    }));
+    mocks.placeTakeProfitOrder.mockImplementation(async (input: { clientAlgoId: string; stopPrice: number }) => ({
+      algoId: 21, clientAlgoId: input.clientAlgoId, algoType: "CONDITIONAL", orderType: "TAKE_PROFIT_MARKET", symbol: "BTCUSDT", side: exitSide, positionSide: "BOTH", algoStatus: "NEW", triggerPrice: String(input.stopPrice), closePosition: true, workingType: "MARK_PRICE",
+    }));
+    mocks.getOpenAlgoOrders.mockResolvedValue({ ok: true, data: [
+      { algoId: 20, clientAlgoId: `${base}sl`, algoType: "CONDITIONAL", orderType: "STOP_MARKET", symbol: "BTCUSDT", side: exitSide, positionSide: "BOTH", algoStatus: "NEW", triggerPrice: String(stopPrice), closePosition: true, workingType: "MARK_PRICE" },
+      { algoId: 21, clientAlgoId: `${base}tp`, algoType: "CONDITIONAL", orderType: "TAKE_PROFIT_MARKET", symbol: "BTCUSDT", side: exitSide, positionSide: "BOTH", algoStatus: "NEW", triggerPrice: String(takePrice), closePosition: true, workingType: "MARK_PRICE" },
+    ] });
+    const result = await placeServerTpSlAfterEntry({ symbol: "BTCUSDT", side, entryPrice: 100, positionSide: "BOTH", context: requestContext, executionSettings: protectionSettings });
+    expect(result).toMatchObject({ ok: true, verified: true, slOrderId: 20, tpOrderId: 21 });
+    expect(mocks.placeStopLossOrder).toHaveBeenCalledWith(expect.objectContaining({ side: exitSide, stopPrice }), requestContext);
+    expect(mocks.placeTakeProfitOrder).toHaveBeenCalledWith(expect.objectContaining({ side: exitSide, stopPrice: takePrice }), requestContext);
+    expect(mocks.getRextoraSettings).not.toHaveBeenCalled();
   });
 
   it("uses exchange-confirmed Algo IDs and verifies the matching full-position protective pair", async () => {

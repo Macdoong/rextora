@@ -423,11 +423,12 @@ describe("Scalp Arena V2 presentation boundaries", () => {
     expect(source).toContain('arenaIsolationId(params.get("isolation"))');
   });
 
-  it("synchronizes live V1 trade settings through an effect without changing the draft while typing", () => {
+  it("synchronizes session and saved-default references without resetting the draft while typing", () => {
     const source = fs.readFileSync("components/rextora/scalpArena/ArenaTradeSettings.tsx", "utf8");
-    expect(source).toContain("useEffect(() => {\n    sessionRef.current = session;\n  }, [session]);");
+    expect(source).toMatch(/useEffect\(\(\) => \{\s*sessionRef\.current = session;\s*if \(initialConfiguration\) initialRef\.current = initialConfiguration;\s*\}, \[initialConfiguration, session\]\);/);
     expect(source).not.toContain("sessionRef.current = session;\n  const [draft");
-    expect(source).toContain("setDraft(fromSession(sessionRef.current))");
+    expect(source).toContain("setDraft(current ? fromSession(current) : fromConfiguration(initialRef.current))");
+    expect(source).not.toContain("setDraft(fromSession(session))");
   });
 
   it("separates market observation, judgment eligibility, and execution availability while keeping every gate expandable", () => {

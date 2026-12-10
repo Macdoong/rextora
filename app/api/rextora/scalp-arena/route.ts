@@ -21,10 +21,13 @@ import { arenaRequestOwner, canStartArenaSyntheticSession } from "@/src/lib/rext
 import { syncArenaSession } from "@/src/lib/rextora/scalpArena/sync";
 import { startArenaSupervisor } from "@/src/lib/rextora/scalpArena/supervisor";
 import { arenaSessionEndBlockReason } from "@/src/lib/rextora/scalpArena/sessionEndGuard";
+import { arenaConfigurationFromSession, mergeArenaTradeConfiguration, validateArenaTradeConfiguration } from "@/src/lib/rextora/scalpArena/arenaSettings";
 import {
   archiveArenaSession,
   readArenaHistory,
+  readArenaSettings,
   readArenaSession,
+  saveArenaSettingsDefaults,
   withArenaUserLock,
   writeArenaSession,
 } from "@/src/lib/rextora/scalpArena/store";
@@ -114,6 +117,7 @@ export async function GET(request: Request) {
     {
       view: session ? viewArena(session, Date.now()) : null,
       grade: session ? gradeArena(session, Date.now()) : null,
+      settings: readArenaSettings(ownerUserId),
       fixturesEnabled: fixturesEnabled(),
     },
     { source: "scalp-arena", cached: false, durationMs: Date.now() - started },
@@ -143,6 +147,8 @@ export async function POST(request: Request) {
     trailActivationPct?: number;
     usePaidAi?: boolean;
     maxHoldMs?: number | null;
+    startingBalance?: number;
+    expectedSettingsRevision?: number;
     paperExecutionLatencyMs?: number;
     tpPrice?: number;
     slPrice?: number;
@@ -190,6 +196,15 @@ export async function POST(request: Request) {
   try {
     const payload = await withArenaUserLock(ownerUserId, async () => {
       const now = Date.now();
+      if (body.action === "save-defaults") {
+        if (typeof body.expectedSettingsRevision !== "number" || !Number.isInteger(body.expectedSettingsRevision)) {
+          return { settingsInvalid: ["저장 기준 버전이 올바르지 않습니다. 최신 값을 불러온 뒤 다시 시도하세요."] };
+        }
+        const saved = saveArenaSettingsDefaults({ ownerUserId, mode, patch: body, expectedRevision: body.expectedSettingsRevision, now });
+        if (saved.status === "conflict") return { settingsConflict: true as const, settings: saved.settings };
+        if (saved.status === "invalid") return { settingsInvalid: saved.issues };
+        return { settings: saved.settings, settingsResult: { ok: true as const, message: "다음 세션 기본값을 저장했습니다." } };
+      }
       let session = readArenaSession(ownerUserId, mode);
       let feed: ReturnType<typeof arenaMarketHubDebug> | undefined;
       let result: ActionResult | undefined;
@@ -246,7 +261,8 @@ export async function POST(request: Request) {
         if (mode === "virtual" && !canStartArenaSyntheticSession(fixturesEnabled(), body.isolation)) {
           return { syntheticStartBlocked: true as const };
         }
-        session = createArenaSession({ ownerUserId, mode, now, symbols: body.symbols, practice: newPracticeContext(mode, gameplay, scenario) });
+        const savedConfiguration = readArenaSettings(ownerUserId).defaults[mode];
+        session = createArenaSession({ ownerUserId, mode, now, symbols: body.symbols, practice: newPracticeContext(mode, gameplay, scenario), configuration: savedConfiguration });
         if (mode === "live_paper") {
           const paperFeeAssumption = await readPaperFeeAssumption(session.selectedSymbol, now);
           if (paperFeeAssumption) session.fee = paperFeeAssumption;
@@ -296,7 +312,20 @@ export async function POST(request: Request) {
       } else if (body.action === "protect" && body.positionId) {
         updateProtection(session, { ...body, positionId: body.positionId });
       } else if (body.action === "configure") {
-        result = configureArena(session, body);
+        if (body.startingBalance !== undefined) {
+          result = { ok: false, message: "시작 가상 잔액은 새 세션 기본값에서만 변경할 수 있습니다. 기존 세션 기록은 수정하지 않습니다." };
+        } else {
+          const configuration = mergeArenaTradeConfiguration(arenaConfigurationFromSession(session), body);
+          const issues = validateArenaTradeConfiguration(configuration, session.mode);
+          const allowedRiskKeys = new Set([
+            "maxLossPerTradeUsdt", "maxMarginUsdt", "maxLeverage", "maxPositions",
+            "maxExposureUsdt", "dailyLossLimitUsdt", "maxDrawdownPct", "entriesPaused",
+          ]);
+          if (body.risk && (typeof body.risk !== "object" || Object.keys(body.risk).some((key) => !allowedRiskKeys.has(key)))) {
+            issues.push("지원하지 않는 위험 설정 항목이 포함되어 있습니다.");
+          }
+          result = issues.length ? { ok: false, message: issues.join(" ") } : configureArena(session, body);
+        }
       } else if (body.action === "apply-paper-fee-assumption") {
         if (session.mode !== "live_paper") {
           result = { ok: false, message: "계정 수수료율은 Binance 공개시장 Paper 시뮬레이션에서만 가정으로 적용할 수 있습니다." };
@@ -345,6 +374,12 @@ export async function POST(request: Request) {
         legacyStatus: legacy.legacyStatus,
         openPositionCount: legacy.openPositionCount,
       }, { source: "scalp-arena", cached: false, durationMs: Date.now() - started, ok: false }, { status: 409 });
+    }
+    if ("settingsConflict" in payload && payload.settingsConflict) {
+      return apiJsonResponse({ settings: payload.settings, settingsResult: { ok: false, message: "다른 화면에서 설정이 먼저 변경되었습니다. 최신 저장값을 불러온 뒤 다시 시도하세요." } }, { source: "scalp-arena-settings", cached: false, durationMs: Date.now() - started, ok: false }, { status: 409 });
+    }
+    if ("settingsInvalid" in payload && payload.settingsInvalid) {
+      return apiJsonResponse({ settingsResult: { ok: false, message: payload.settingsInvalid.join(" ") } }, { source: "scalp-arena-settings", cached: false, durationMs: Date.now() - started, ok: false }, { status: 400 });
     }
     if ("syntheticStartBlocked" in payload) return apiErrorResponse("새 합성 세션은 격리된 내부 시험 환경에서만 시작할 수 있습니다.", Date.now() - started, 403);
     if ("missing" in payload) return apiErrorResponse("세션이 없습니다.", Date.now() - started, 404);

@@ -9,6 +9,7 @@ import type { LiveExecutionContext } from "./serverTpSlManager";
 import { registerServerTpSl, clearServerTpSl } from "./serverTpSlManager";
 import type { TpSlPlacementResult, TpSlPrices } from "./tpSlTypes";
 import type { ArenaProtectionLegStatus } from "./scalpArena/liveSessionStore";
+import type { RextoraSettings } from "./settings/settingsTypes";
 
 export type DurableProtectionLifecycle = {
   authorize: (input: {
@@ -23,8 +24,8 @@ export type DurableProtectionLifecycle = {
   actionId: string;
 };
 
-export function calculateTpSlPrices(entryPrice: number, side: "LONG" | "SHORT", atr?: number): TpSlPrices {
-  const settings = getRextoraSettings();
+export function calculateTpSlPrices(entryPrice: number, side: "LONG" | "SHORT", atr?: number, executionSettings?: RextoraSettings): TpSlPrices {
+  const settings = executionSettings ?? getRextoraSettings();
   if (settings.tpSl.useAtrBasedTpSl && atr && atr > 0) {
     const tpDistance = atr * settings.tpSl.atrTpMultiplier;
     const slDistance = atr * settings.tpSl.atrSlMultiplier;
@@ -67,8 +68,10 @@ export async function placeServerTpSlAfterEntry(input: {
   atr?: number;
   context: LiveExecutionContext;
   durableLifecycle?: DurableProtectionLifecycle;
+  /** Optional validated execution-owned settings; legacy callers retain shared settings behavior. */
+  executionSettings?: RextoraSettings;
 }): Promise<TpSlPlacementResult> {
-  const settings = getRextoraSettings();
+  const settings = input.executionSettings ?? getRextoraSettings();
   const exchange = await getExchangeInfo();
   if (!exchange.ok || !exchange.data) {
     return { ok: false, symbol: input.symbol, verified: false, message: "거래소 가격·수량 규칙을 조회할 수 없어 보호 주문을 보내지 않았습니다.", failedCount: 1 };
@@ -77,7 +80,7 @@ export async function placeServerTpSlAfterEntry(input: {
   if (!symbolInfo) return { ok: false, symbol: input.symbol, verified: false, message: "해당 종목의 거래 규칙을 확인할 수 없어 보호 주문을 보내지 않았습니다.", failedCount: 1 };
   const filters = extractSymbolFilters(symbolInfo);
 
-  const prices = calculateTpSlPrices(input.entryPrice, input.side, input.atr);
+  const prices = calculateTpSlPrices(input.entryPrice, input.side, input.atr, settings);
   const exitSide = input.side === "LONG" ? "SELL" : "BUY";
   const tpPrice = normalizePrice(prices.takeProfitPrice, filters);
   const slPrice = normalizePrice(prices.stopLossPrice, filters);

@@ -1,18 +1,12 @@
 import {
   ARENA_ASSUMED_TAKER_FEE,
-  ARENA_DEFAULT_BREAKEVEN_PCT,
-  ARENA_DEFAULT_LEVERAGE,
-  ARENA_DEFAULT_MARGIN,
-  ARENA_DEFAULT_SL_RETURN_PCT,
   ARENA_DEFAULT_SYMBOLS,
-  ARENA_DEFAULT_TP_RETURN_PCT,
-  ARENA_DEFAULT_TRAIL_ACTIVATION_PCT,
   ARENA_FEE_LABEL,
   ARENA_MAX_WATCH,
   ARENA_MIN_WATCH,
-  ARENA_STARTING_BALANCE,
   ARENA_STALE_MS,
 } from "./constants";
+import { defaultArenaTradeConfiguration, validateArenaTradeConfiguration, type ArenaTradeConfiguration } from "./arenaSettings";
 import { buildFixtureMarkets } from "./fixtures";
 import { excursionBps, observationFromJudgment } from "./journal";
 import { judgeSymbol } from "./judgment";
@@ -50,17 +44,6 @@ import type {
 } from "./types";
 import { estimatePaperIsolatedLiquidation, executePaperMarketOrder, type PaperExecutionResult, type PaperLiquidationEstimate } from "./paperExecution";
 import { arenaSyntheticGeneration, buildScenarioMarkets, buildVirtualMarkets } from "./virtualMarket";
-
-const DEFAULT_RISK: RiskLimits = {
-  maxLossPerTradeUsdt: 25,
-  maxMarginUsdt: 500,
-  maxLeverage: 5,
-  maxPositions: 1,
-  maxExposureUsdt: 500,
-  dailyLossLimitUsdt: 200,
-  maxDrawdownPct: 15,
-  entriesPaused: false,
-};
 
 function quoteFrom(market: SymbolMarket | undefined, now: number, feeRate: number): WatchQuote {
   if (!market) {
@@ -191,37 +174,42 @@ export function createArenaSession(input: {
   symbols?: string[];
   practice?: ArenaPracticeContext;
   paperFeeAssumption?: ArenaSession["fee"];
+  configuration?: ArenaTradeConfiguration;
 }): ArenaSession {
+  const configuration = input.configuration ?? defaultArenaTradeConfiguration();
+  const configurationIssues = validateArenaTradeConfiguration(configuration, input.mode);
+  if (configurationIssues.length) throw new Error(`ARENA_SESSION_CONFIGURATION_INVALID: ${configurationIssues.join(" ")}`);
   const symbols = sanitizeSymbols(input.symbols ?? [...ARENA_DEFAULT_SYMBOLS]);
+  const startingBalance = configuration.startingBalance;
   return {
     version: 1,
     id: `arena_${input.mode}_${input.now.toString(36)}`,
     ownerUserId: input.ownerUserId,
     mode: input.mode,
     ...(input.mode === "virtual" ? { syntheticMarketVersion: 2 as const } : {}),
-    ...(input.mode === "live_paper" ? { paperExecutionVersion: 2 as const, paperLiquidationVersion: 1 as const, paperLeverageBrackets: {}, paperFundingEvents: [], fundingDataWarning: null, paperExecutionLatencyMs: 0, pendingPaperOrders: [], paperMarketHistory: {} } : {}),
+    ...(input.mode === "live_paper" ? { paperExecutionVersion: 2 as const, paperLiquidationVersion: 1 as const, paperLeverageBrackets: {}, paperFundingEvents: [], fundingDataWarning: null, paperExecutionLatencyMs: configuration.paperExecutionLatencyMs, pendingPaperOrders: [], paperMarketHistory: {} } : {}),
     ...(input.practice ? { practice: { ...input.practice } } : {}),
     status: "running",
     startedAt: input.now,
     endedAt: null,
-    startingBalance: ARENA_STARTING_BALANCE,
-    cash: ARENA_STARTING_BALANCE,
+    startingBalance,
+    cash: startingBalance,
     symbols,
     selectedSymbol: symbols[0] ?? "BTCUSDT",
-    orderMargin: ARENA_DEFAULT_MARGIN,
-    leverage: ARENA_DEFAULT_LEVERAGE,
-    tpReturnPct: ARENA_DEFAULT_TP_RETURN_PCT,
-    slReturnPct: ARENA_DEFAULT_SL_RETURN_PCT,
-    breakevenTriggerPct: ARENA_DEFAULT_BREAKEVEN_PCT,
-    trailGapPct: 0.35,
-    trailActivationPct: ARENA_DEFAULT_TRAIL_ACTIVATION_PCT,
-    maxHoldMs: null,
-    tpBasis: "margin",
-    slBasis: "margin",
+    orderMargin: configuration.orderMargin,
+    leverage: configuration.leverage,
+    tpReturnPct: configuration.tpReturnPct,
+    slReturnPct: configuration.slReturnPct,
+    breakevenTriggerPct: configuration.breakevenTriggerPct,
+    trailGapPct: configuration.trailGapPct,
+    trailActivationPct: configuration.trailActivationPct,
+    maxHoldMs: configuration.maxHoldMs,
+    tpBasis: configuration.tpBasis,
+    slBasis: configuration.slBasis,
     fixture: null,
     protectionNote: null,
     lastExplanation: null,
-    risk: { ...DEFAULT_RISK },
+    risk: { ...configuration.risk },
     fee: input.mode === "live_paper" && input.paperFeeAssumption ? structuredClone(input.paperFeeAssumption) : {
       rate: ARENA_ASSUMED_TAKER_FEE,
       source: "assumed",
@@ -240,12 +228,12 @@ export function createArenaSession(input: {
     actionIds: [],
     actionResults: {},
     riskBreaches: 0,
-    peakEquity: ARENA_STARTING_BALANCE,
+    peakEquity: startingBalance,
     maxDrawdownPct: 0,
     lastTickMs: 0,
     connectionError: null,
     virtualSeed: input.now % 1_000_000,
-    equityCurve: [{ t: input.now, equity: ARENA_STARTING_BALANCE }],
+    equityCurve: [{ t: input.now, equity: startingBalance }],
     revision: 0,
     notice: input.mode === "virtual"
       ? "가상 시장입니다. 가격은 연습용이며 거래소 시세가 아닙니다. 정해진 매매 기회는 없습니다."

@@ -955,7 +955,7 @@ export async function runArenaLiveActionOnce<T>(input: {
   ownerUserId: string;
   sessionId: string;
   actionId: string;
-  action?: "start" | "reauthorize" | "long" | "short" | "close";
+  action?: "start" | "reauthorize" | "long" | "short" | "close" | "change-leverage" | "change-margin-type";
   symbol?: string;
   work: () => Promise<T>;
 }): Promise<T> {

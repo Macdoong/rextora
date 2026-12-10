@@ -5,6 +5,7 @@ import Link from "next/link";
 import type { ArenaGrade } from "@/src/lib/rextora/scalpArena/grade";
 import type { ArenaView } from "@/src/lib/rextora/scalpArena/sessionEngine";
 import type { ArenaGameplayMode, ArenaMode, ArenaSession, ArenaSyntheticScenario, Side } from "@/src/lib/rextora/scalpArena/types";
+import { defaultArenaSettingsRecord, type ArenaSettingsRecord } from "@/src/lib/rextora/scalpArena/arenaSettings";
 import { ARENA_GAMEPLAY_LABELS, ARENA_SOURCE_LABELS, newPracticeContext } from "@/src/lib/rextora/scalpArena/practice";
 import {
   parseEffectSettings,
@@ -33,7 +34,7 @@ import { arenaClockTime } from "@/components/rextora/scalpArena/arenaDisplay";
 import { closeReasonLabel } from "@/components/rextora/scalpArena/arenaLabels";
 import { arenaIsolationId } from "@/src/lib/rextora/scalpArena/requestScope";
 
-type Payload = { view: ArenaView | null; grade: ArenaGrade | null; fixturesEnabled?: boolean };
+type Payload = { view: ArenaView | null; grade: ArenaGrade | null; fixturesEnabled?: boolean; settings?: ArenaSettingsRecord };
 export type ArenaHistoryItem = ArenaView & { grade: ArenaGrade };
 export type ArenaV2Cue = ({ id: number } & ArenaVisualCue) | null;
 
@@ -448,6 +449,25 @@ export function ArenaV2App() {
     }
   }, [acceptPayload, activeSessionId, effects, fixturesEnabled, mode]);
 
+  const saveArenaDefaults = useCallback(async (body: Record<string, unknown>) => {
+    const isolation = isolationId();
+    const response = await fetch("/api/rextora/scalp-arena", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ mode, ...(isolation ? { isolation } : {}), ...body }),
+    });
+    const json = await response.json() as {
+      data?: { settings?: ArenaSettingsRecord; settingsResult?: { ok?: boolean; message?: string } };
+      error?: string;
+    };
+    if (!response.ok || json.data?.settingsResult?.ok !== true || !json.data.settings) {
+      if (json.data?.settings) setPayload((current) => current ? { ...current, settings: json.data!.settings } : current);
+      throw new Error(json.error ?? json.data?.settingsResult?.message ?? `설정 저장을 확인하지 못했습니다. (HTTP ${response.status})`);
+    }
+    setPayload((current) => current ? { ...current, settings: json.data!.settings } : current);
+    return { ok: true, settings: json.data.settings, message: json.data.settingsResult.message };
+  }, [mode]);
+
   const loadHistory = useCallback(async (force = false) => {
     if (!force && historyLoaded) return;
     if (historyBusy.current) return;
@@ -675,11 +695,15 @@ export function ArenaV2App() {
             ) : page === "settings" ? (
               <ArenaV2Settings
                 session={session}
+                mode={mode}
+                savedSettings={payload?.settings ?? defaultArenaSettingsRecord("pending")}
                 settingsTab={settingsTab}
                 effects={effects}
                 onSettingsTab={setSettingsTab}
                 onConfigure={(body) => act(body, true)}
+                onSaveDefaults={saveArenaDefaults}
                 onSaveEffects={writeEffectSettings}
+                onOpenSymbolManager={() => setSymbolManageOpen(true)}
                 busy={busy}
                 practiceSelection={practiceSelection}
               />

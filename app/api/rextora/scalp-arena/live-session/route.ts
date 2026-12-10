@@ -2,9 +2,11 @@ import { apiErrorResponse, apiJsonResponse } from "@/src/lib/rextora/apiResponse
 import { requireAuthenticatedUser, requirePermission } from "@/src/lib/rextora/auth/requireUser";
 import { getConfig } from "@/src/lib/rextora/config";
 import { evaluateLiveSafetyGate } from "@/src/lib/rextora/liveSafetyGate";
-import { executeLiveExit, executeLiveManualEntry } from "@/src/lib/rextora/liveExecutionEngine";
+import { balancePercentOrderNotional, executeLiveExit, executeLiveManualEntry } from "@/src/lib/rextora/liveExecutionEngine";
+import { changeLeverage, changeMarginType } from "@/src/lib/rextora/binance/binanceTradeService";
 import {
   getFuturesAccountConfigurationReadOnly,
+  getFuturesLeverageBracketsReadOnly,
   getHistoricalSpotPriceReadOnly,
   getPositionRisk,
   getOpenOrders,
@@ -14,8 +16,12 @@ import { createArenaLiveAccountingSnapshot } from "@/src/lib/rextora/scalpArena/
 import { readFundingRange, readUserTradesRange } from "@/src/lib/rextora/scalpArena/liveAccountingRead";
 import type { BinanceIncomeRecord, BinanceUserTrade } from "@/src/lib/rextora/binance/binanceTypes";
 import { getRextoraSettings } from "@/src/lib/rextora/settings/settingsService";
+import { applyArenaLivePreferences, arenaLivePreferencesFromSnapshot } from "@/src/lib/rextora/scalpArena/arenaSettings";
+import { ensureArenaLivePreferences } from "@/src/lib/rextora/scalpArena/store";
 import { validateSettings } from "@/src/lib/rextora/settings/settingsValidation";
 import { initializeServerTpSlManagerReadiness } from "@/src/lib/rextora/serverTpSlReadiness";
+import { createLiveExecutionContext } from "@/src/lib/rextora/serverTpSlManager";
+import { isBinanceLeverageChangeConfirmed, isCurrentLeverageConfirmed, isCurrentMarginTypeConfirmed, validateArenaLeverageRequest } from "@/src/lib/rextora/scalpArena/liveLeverageConfiguration";
 import { appendAuditLog } from "@/src/lib/rextora/storage/auditStore";
 import { getArenaLiveAccountBindingHash, getArenaLiveAccountSnapshot } from "@/src/lib/rextora/scalpArena/liveAccount";
 import {
@@ -134,7 +140,7 @@ export async function GET(request: Request) {
   return apiJsonResponse({ session: publicArenaLiveSession(getArenaLiveSession(auth.user.userId)) }, { source: "scalp-arena-live-session", durationMs: 0, cached: false });
 }
 
-function approvedRiskConfiguration(settings: ReturnType<typeof getRextoraSettings>): Record<string, unknown> {
+function approvedRiskConfiguration(settings: ReturnType<typeof getRextoraSettings>, arenaPreferences?: ReturnType<typeof ensureArenaLivePreferences>["livePreferences"]): Record<string, unknown> {
   return {
     riskSettingsConfirmed: settings.risk.riskSettingsConfirmed,
     maxDailyLossPct: settings.risk.maxDailyLossPct,
@@ -153,7 +159,16 @@ function approvedRiskConfiguration(settings: ReturnType<typeof getRextoraSetting
     takeProfitPct: settings.tpSl.takeProfitPct,
     stopLossPct: settings.tpSl.stopLossPct,
     serverTpSlRequired: settings.tpSl.serverTpSlRequired,
+    ...(arenaPreferences ? Object.fromEntries(Object.entries(arenaPreferences).map(([key, value]) => [`arenaLive_${key}`, value])) : {}),
   };
+}
+
+function arenaSessionExecutionSettings(ownerUserId: string, session: NonNullable<ReturnType<typeof getArenaLiveSession>>, global = getRextoraSettings()) {
+  const snapshotPreferences = arenaLivePreferencesFromSnapshot(session.approvedRiskConfiguration);
+  // Historical sessions predate the Arena settings snapshot; use the explicit owner-scoped compatibility copy, never live shared preferences directly.
+  const preferences = snapshotPreferences ?? ensureArenaLivePreferences(ownerUserId, global).livePreferences;
+  if (!preferences) throw new Error("Arena Live 세션 설정을 복구할 수 없어 신규 진입을 차단했습니다.");
+  return applyArenaLivePreferences(global, preferences);
 }
 
 function actionConflict(error: unknown): Response | null {
@@ -198,6 +213,160 @@ export async function POST(request: Request) {
   if (!/^[A-Za-z0-9_-]{8,96}$/.test(actionId)) return apiErrorResponse("중복 실행 방지용 actionId가 필요합니다.", Date.now() - startedAt, 400);
   const ownerUserId = auth.user.userId;
 
+  if (action === "change-margin-type") {
+    const symbol = typeof body.symbol === "string" ? body.symbol.toUpperCase() : "";
+    const marginType = body.marginType === "ISOLATED" || body.marginType === "CROSSED" ? body.marginType : null;
+    const confirmationText = marginType ? `증거금 방식 변경 ${symbol} ${marginType}` : "";
+    if (body.confirmMarginTypeChange !== true || body.confirmationText !== confirmationText) {
+      return apiErrorResponse("심볼과 증거금 방식을 포함한 별도 확인 문구가 필요합니다. 설정 저장만으로 거래소 계정을 변경하지 않습니다.", Date.now() - startedAt, 400);
+    }
+    if (!/^[A-Z0-9]{5,24}$/.test(symbol) || !marginType) return apiErrorResponse("유효한 심볼과 증거금 방식이 필요합니다.", Date.now() - startedAt, 400);
+    const session = getArenaLiveSession(ownerUserId);
+    if (!session || session.status !== "active" || session.authorizationScope !== "new_exposure_and_close"
+      || session.recoveryStatus !== "ready" || session.executionState !== "idle"
+      || session.trackedPositions.length > 0 || session.pendingOrderIdentifiers.length > 0) {
+      return apiErrorResponse("명시적으로 승인되고 복구가 완료된 Live 세션이 필요합니다. 포지션·대기 주문·불확실 상태에서는 증거금 방식을 변경할 수 없습니다.", Date.now() - startedAt, 409);
+    }
+    const currentBinding = getArenaLiveAccountBindingHash();
+    if (!currentBinding || currentBinding !== session.accountOwnership.credentialBindingHash) {
+      return apiErrorResponse("현재 Binance 계정 식별자가 승인된 Live 세션과 일치하지 않습니다.", Date.now() - startedAt, 409);
+    }
+    const settings = getRextoraSettings();
+    const arenaSettings = arenaSessionExecutionSettings(ownerUserId, session, settings);
+    const validation = validateSettings(settings);
+    if (getConfig().binance.testnet || !(settings.trading.allowLiveTrading || settings.trading.liveTradingEnabled)
+      || !settings.risk.riskSettingsConfirmed || !validation.ok || marginType !== arenaSettings.trading.marginType) {
+      return apiErrorResponse("Mainnet Live 허용·확인된 위험 설정·저장한 증거금 방식이 필요합니다.", Date.now() - startedAt, 409);
+    }
+    const snapshot = await getArenaLiveAccountSnapshot();
+    if (snapshot.status !== "connected" || snapshot.account?.canTrade !== true) {
+      return apiErrorResponse(snapshot.message || "인증된 Binance 계좌를 확인할 수 없습니다.", Date.now() - startedAt, 409);
+    }
+    if (snapshot.account.openPositionCount > 0 || snapshot.account.openOrderCount > 0 || snapshot.account.openAlgoOrderCount > 0) {
+      return apiErrorResponse("실제 포지션·일반 주문·보호 주문이 남아 있어 증거금 방식을 바꾸지 않았습니다.", Date.now() - startedAt, 409);
+    }
+    const current = await getPositionRisk(symbol);
+    if (!current.ok || !current.data) return apiErrorResponse("Binance의 현재 종목 설정을 읽을 수 없어 변경하지 않았습니다.", Date.now() - startedAt, 409);
+    if (isCurrentMarginTypeConfirmed(current.data, symbol, marginType)) {
+      return apiJsonResponse({ confirmed: true, unchanged: true, symbol, marginType, source: "Binance read-only positionRisk" }, { source: "scalp-arena-margin-type", durationMs: Date.now() - startedAt, cached: false });
+    }
+    const gate = evaluateLiveSafetyGate({ mode: "LIVE", readinessOnly: true });
+    if (!gate.passed) return apiErrorResponse(gate.blockedReasons[0] ?? "Live 안전 게이트 미통과", Date.now() - startedAt, 409);
+    const context = createLiveExecutionContext(undefined, { preflightPassed: true, riskPassed: true });
+    if (!context) return apiErrorResponse("기존 Live 실행 컨텍스트가 준비되지 않았습니다.", Date.now() - startedAt, 409);
+    context.requestId = actionId;
+    try {
+      const result = await runArenaLiveActionOnce({
+        ownerUserId, sessionId: session.id, actionId, action: "change-margin-type", symbol,
+        work: async () => {
+          await changeMarginType(symbol, marginType, context);
+          const readback = await getPositionRisk(symbol);
+          const confirmed = readback.ok && readback.data && isCurrentMarginTypeConfirmed(readback.data, symbol, marginType);
+          return confirmed
+            ? { confirmed: true, symbol, marginType, source: "Binance read-only positionRisk after change" }
+            : { confirmed: false, symbol, marginType, message: "변경 응답 후 읽기 전용 재조회가 일치하지 않습니다. 재전송하지 않았으며 Live 신규 노출은 차단됩니다." };
+        },
+      });
+      if (!result.confirmed) {
+        markArenaLiveExecutionState(ownerUserId, "pending_or_uncertain", result.message ?? "증거금 방식 변경 상태가 확인되지 않았습니다.");
+        return apiJsonResponse({ confirmed: false, message: result.message, symbol, marginType }, { source: "scalp-arena-margin-type", durationMs: Date.now() - startedAt, cached: false, ok: false }, { status: 409 });
+      }
+      appendAuditLog({ type: "live_execution_attempt", actor: auth.user.username, message: "Arena Live margin type explicitly changed and exchange-confirmed", mode: "LIVE", correlationId: actionId, symbol, details: { action: "change_margin_type", ownerUserId, marginType } });
+      return apiJsonResponse({ confirmed: true, symbol, marginType, source: result.source }, { source: "scalp-arena-margin-type", durationMs: Date.now() - startedAt, cached: false });
+    } catch (error) {
+      return actionConflict(error) ?? apiErrorResponse(error instanceof Error ? error.message : "증거금 방식 변경 결과를 확인하지 못했습니다. 재전송하지 마세요.", Date.now() - startedAt, 409);
+    }
+  }
+
+  if (action === "change-leverage") {
+    const symbol = typeof body.symbol === "string" ? body.symbol.toUpperCase() : "";
+    const leverage = Number(body.leverage);
+    const confirmationText = `레버리지 변경 ${symbol} ${leverage}배`;
+    if (body.confirmLeverageChange !== true || body.confirmationText !== confirmationText) {
+      return apiErrorResponse("심볼과 요청 배수를 포함한 별도 확인 문구가 필요합니다. 설정 저장만으로 거래소 레버리지를 변경하지 않습니다.", Date.now() - startedAt, 400);
+    }
+    if (!/^[A-Z0-9]{5,24}$/.test(symbol) || !Number.isSafeInteger(leverage)) {
+      return apiErrorResponse("유효한 심볼과 정수 레버리지가 필요합니다.", Date.now() - startedAt, 400);
+    }
+    const session = getArenaLiveSession(ownerUserId);
+    if (!session || session.status !== "active" || session.authorizationScope !== "new_exposure_and_close"
+      || session.recoveryStatus !== "ready" || session.executionState !== "idle"
+      || session.trackedPositions.length > 0 || session.pendingOrderIdentifiers.length > 0) {
+      return apiErrorResponse("명시적으로 승인되고 복구가 완료된 Live 세션이 필요합니다. 포지션·대기 주문·불확실 상태에서는 레버리지를 변경할 수 없습니다.", Date.now() - startedAt, 409);
+    }
+    const currentBinding = getArenaLiveAccountBindingHash();
+    if (!currentBinding || currentBinding !== session.accountOwnership.credentialBindingHash) {
+      return apiErrorResponse("현재 Binance 계정 식별자가 승인된 Live 세션과 일치하지 않습니다.", Date.now() - startedAt, 409);
+    }
+    const settings = getRextoraSettings();
+    const arenaSettings = arenaSessionExecutionSettings(ownerUserId, session, settings);
+    const config = getConfig();
+    const validation = validateSettings(settings);
+    if (config.binance.testnet || !(settings.trading.allowLiveTrading || settings.trading.liveTradingEnabled)
+      || !settings.risk.riskSettingsConfirmed || !validation.ok) {
+      return apiErrorResponse("Mainnet Live 허용, 확인된 위험 설정, 유효한 전역 설정이 모두 필요합니다.", Date.now() - startedAt, 409);
+    }
+    const effectiveDefault = arenaSettings.execution.defaultLeverage || arenaSettings.trading.defaultLeverage;
+    if (leverage !== effectiveDefault) {
+      return apiErrorResponse("먼저 Arena 요청 레버리지를 저장하세요. 저장만으로 거래소 레버리지는 변경되지 않습니다.", Date.now() - startedAt, 409);
+    }
+    const [snapshot, bracketResult, currentResult] = await Promise.all([
+      getArenaLiveAccountSnapshot(),
+      getFuturesLeverageBracketsReadOnly(symbol),
+      getPositionRisk(symbol),
+    ]);
+    if (snapshot.status !== "connected" || !snapshot.account?.canTrade) {
+      return apiErrorResponse(snapshot.message || "인증된 주문 가능 Binance 계정을 확인할 수 없습니다.", Date.now() - startedAt, 409);
+    }
+    if (snapshot.account.openPositionCount !== 0 || snapshot.account.openOrderCount !== 0 || snapshot.account.openAlgoOrderCount !== 0) {
+      return apiErrorResponse("계정의 실제 포지션 또는 일반·보호 주문이 남아 있어 레버리지를 바꾸지 않았습니다.", Date.now() - startedAt, 409);
+    }
+    if (!bracketResult.ok || !bracketResult.data || !currentResult.ok || !currentResult.data) {
+      return apiErrorResponse("Binance 계정별 레버리지 브래킷과 현재 포지션 상태를 확인할 수 없습니다.", Date.now() - startedAt, 409);
+    }
+    const requestedNotional = arenaSettings.execution.positionSizeMode === "BALANCE_PERCENT"
+      ? balancePercentOrderNotional(arenaSettings.execution.positionSizePct, snapshot.account.availableBalance)
+      : arenaSettings.execution.fixedOrderUsdt;
+    if (requestedNotional == null || !Number.isFinite(requestedNotional) || requestedNotional <= 0
+      || requestedNotional > arenaSettings.risk.maxPositionNotionalUsdt
+      || requestedNotional > snapshot.account.availableBalance * arenaSettings.risk.maxPositionSizePct / 100) {
+      return apiErrorResponse("저장된 Live 주문 크기가 실제 가용 잔액 또는 포지션 한도와 일치하지 않아 레버리지를 적용하지 않았습니다.", Date.now() - startedAt, 409);
+    }
+    const leverageValidation = validateArenaLeverageRequest({ symbol, leverage, configuredMax: settings.trading.maxLeverage, notional: requestedNotional, bracket: bracketResult.data });
+    if (!leverageValidation.ok) return apiErrorResponse(leverageValidation.reason, Date.now() - startedAt, 409);
+    const tpSlReadiness = await initializeServerTpSlManagerReadiness();
+    if (settings.tpSl.serverTpSlRequired && !tpSlReadiness.managerReady) return apiErrorResponse(tpSlReadiness.reason, Date.now() - startedAt, 409);
+    const gate = evaluateLiveSafetyGate({ mode: "LIVE", readinessOnly: true });
+    if (!gate.passed) return apiErrorResponse(gate.blockedReasons[0] ?? "Live 안전 게이트 미통과", Date.now() - startedAt, 409);
+    const context = createLiveExecutionContext(undefined, { preflightPassed: true, riskPassed: true });
+    if (!context) return apiErrorResponse("기존 Live 실행 컨텍스트 또는 필수 보호 서비스가 준비되지 않았습니다.", Date.now() - startedAt, 409);
+    context.requestId = actionId;
+    try {
+      const result = await runArenaLiveActionOnce({
+        ownerUserId, sessionId: session.id, actionId,
+        work: async () => {
+          const exchangeResponse = await changeLeverage(symbol, leverage, context);
+          if (isBinanceLeverageChangeConfirmed(exchangeResponse, symbol, leverage)) {
+            return { ok: true, confirmed: true, symbol, leverage, source: "Binance change-leverage response" };
+          }
+          const readback = await getPositionRisk(symbol);
+          if (readback.ok && readback.data && isCurrentLeverageConfirmed(readback.data, symbol, leverage)) {
+            return { ok: true, confirmed: true, symbol, leverage, source: "Binance positionRisk read-back" };
+          }
+          return { ok: false, confirmed: false, symbol, leverage, execution: { status: "UNCERTAIN" }, message: "거래소 변경 응답을 검증하지 못했고 읽기 전용 재조회도 일치하지 않습니다. 재전송하지 않았으며 Live 신규 노출을 차단했습니다." };
+        },
+      });
+      if (!result.confirmed) {
+        markArenaLiveExecutionState(ownerUserId, "pending_or_uncertain", result.message ?? "레버리지 상태가 불확실합니다. 재전송하지 마세요.");
+        return apiJsonResponse({ confirmed: false, message: result.message, symbol, leverage }, { source: "scalp-arena-live-leverage", durationMs: Date.now() - startedAt, cached: false, ok: false }, { status: 409 });
+      }
+      appendAuditLog({ type: "live_execution_attempt", actor: auth.user.username, message: "Arena Live leverage explicitly changed and exchange-confirmed", mode: "LIVE", correlationId: actionId, symbol, details: { action: "change_leverage", ownerUserId, leverage, confirmation: true } });
+      return apiJsonResponse({ confirmed: true, symbol, leverage: result.leverage, source: result.source, message: "Binance가 요청 레버리지를 확인했습니다. 열린 포지션은 없으며 이후 신규 진입 설정에 적용됩니다." }, { source: "scalp-arena-live-leverage", durationMs: Date.now() - startedAt, cached: false });
+    } catch (error) {
+      return actionConflict(error) ?? apiErrorResponse(error instanceof Error ? error.message : "레버리지 변경 결과를 확정하지 못했습니다. 재전송하지 말고 읽기 전용 상태를 확인하세요.", Date.now() - startedAt, 409);
+    }
+  }
+
   if (action === "start" || action === "reauthorize") {
     if (body.confirmationText !== "실전 거래 시작" || body.confirmLive !== true) {
       return apiErrorResponse("실전 거래 시작 문구를 확인하고 명시적으로 승인해야 합니다.", Date.now() - startedAt, 400);
@@ -233,7 +402,7 @@ export async function POST(request: Request) {
         }
         const session = await runArenaLiveActionOnce({
           ownerUserId, sessionId: existing.id, actionId, action: "reauthorize",
-          work: async () => reauthorizeArenaLiveSession({ ownerUserId, sessionId: existing.id, authorizedBy: auth.user.username, accountBindingHash, approvedRiskConfiguration: approvedRiskConfiguration(settings) }),
+          work: async () => reauthorizeArenaLiveSession({ ownerUserId, sessionId: existing.id, authorizedBy: auth.user.username, accountBindingHash, approvedRiskConfiguration: approvedRiskConfiguration(settings, ensureArenaLivePreferences(ownerUserId, settings).livePreferences) }),
         });
         appendAuditLog({ type: "live_execution_attempt", actor: auth.user.username, message: "Arena manual LIVE session recovery explicitly reauthorized", mode: "LIVE", correlationId: session.id, details: { action: "session_reauthorize", ownerUserId } });
         return apiJsonResponse({ session: publicArenaLiveSession(session) }, { source: "scalp-arena-live-session", durationMs: Date.now() - startedAt, cached: false });
@@ -245,7 +414,7 @@ export async function POST(request: Request) {
           authorizedBy: auth.user.username,
           environment: "mainnet",
           accountBindingHash,
-          approvedRiskConfiguration: approvedRiskConfiguration(settings),
+          approvedRiskConfiguration: approvedRiskConfiguration(settings, ensureArenaLivePreferences(ownerUserId, settings).livePreferences),
         }),
       });
       appendAuditLog({ type: "live_execution_attempt", actor: auth.user.username, message: "Arena manual LIVE session explicitly authorized", mode: "LIVE", correlationId: session.id, details: { action: "session_start", ownerUserId, accountSource: snapshot.source } });
@@ -291,6 +460,7 @@ export async function POST(request: Request) {
           direction: action === "long" ? "LONG" : "SHORT",
           requestId: actionId,
           sessionIdentity: { ownerUserId, sessionId: session.id, accountBindingHash: currentBinding },
+          executionSettings: arenaSessionExecutionSettings(ownerUserId, session),
         }),
       });
       if (result.execution?.status === "UNCERTAIN" || (result.execution && result.execution.protection === "unverified")) {

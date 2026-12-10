@@ -418,6 +418,37 @@
 .arena-v2-root .v2-action:focus-visible,
 .arena-v2-root .v2-sticky-action:focus-visible { outline-color: #e0d5ff; outline-offset: 3px; }
 
+.arena-live-settings { display: grid; gap: 14px; min-width: 0; padding: 15px; border: 1px solid rgba(151,171,201,.19); border-radius: 16px; background: linear-gradient(145deg,rgba(18,29,43,.98),rgba(10,17,27,.99)); color: #e6edf6; }
+.arena-live-settings>header { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+.arena-live-settings h2 { margin: 0; color: #f4f2fb; font-size: 17px; font-weight: 680; }
+.arena-live-settings h3 { margin: 0 0 8px; color: #e4dbff; font-size: 14px; font-weight: 650; }
+.arena-live-settings p { margin: 5px 0; color: #b3bfce; font-size: 12px; line-height: 1.5; }
+.arena-live-settings>header>span { flex: 0 0 auto; padding: 6px 9px; border: 1px solid rgba(155,139,226,.3); border-radius: 999px; color: #d9ceff; font-size: 11px; }
+.arena-live-settings>header>[data-testid="arena-live-settings-dirty"][data-pending="true"] { border-color: rgba(239,190,99,.5); color: #f2d48e; }
+.arena-live-settings form { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
+.arena-live-settings form>section,.arena-live-leverage { display: grid; align-content: start; gap: 8px; min-width: 0; padding: 12px; border: 1px solid rgba(151,171,201,.14); border-radius: 12px; background: rgba(5,11,18,.34); }
+.arena-live-settings label { display: grid; gap: 5px; min-width: 0; color: #c5cfdd; font-size: 12px; line-height: 1.35; }
+.arena-live-settings label:has(input[type="checkbox"]) { grid-template-columns: auto minmax(0,1fr); align-items: center; gap: 9px; }
+.arena-live-settings input:not([type="checkbox"]),.arena-live-settings select { width: 100%; min-width: 0; min-height: 40px; padding: 8px 10px; border: 1px solid rgba(151,171,201,.22); border-radius: 9px; color: #f2f5fb; background: #101a27; font: inherit; font-size: 14px; font-variant-numeric: tabular-nums; }
+.arena-live-settings input[type="checkbox"] { width: 18px; height: 18px; accent-color: #9d85e7; }
+.arena-live-settings-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; grid-column: 1/-1; }
+.arena-live-settings-actions button,.arena-live-leverage>button { min-height: 46px; padding: 9px 14px; border: 1px solid rgba(169,146,239,.4); border-radius: 10px; color: #f7f3ff; background: linear-gradient(145deg,rgba(128,102,206,.43),rgba(82,67,137,.4)); font: inherit; font-size: 13px; font-weight: 650; cursor: pointer; }
+.arena-live-settings-actions button:disabled,.arena-live-leverage>button:disabled { opacity: .48; cursor: not-allowed; }
+.arena-live-settings-actions a,.arena-live-settings>a { color: #d2c4ff; font-size: 12px; text-underline-offset: 3px; }
+.arena-live-settings form>p[role="alert"] { color: #ffb7ac; }
+.arena-live-settings form>p[role="status"] { grid-column: 1/-1; }
+.arena-live-leverage { grid-template-columns: repeat(2,minmax(0,1fr)); }
+.arena-live-leverage h3,.arena-live-leverage>p { grid-column: 1/-1; }
+.arena-live-leverage>button { align-self: end; }
+.arena-live-risk-confirm { grid-column: 1/-1; padding: 9px; border: 1px solid rgba(207,177,104,.23); border-radius: 9px; background: rgba(166,122,50,.08); }
+@media (max-width: 680px) {
+  .arena-live-settings { padding: 11px; }
+  .arena-live-settings form,.arena-live-leverage { grid-template-columns: minmax(0,1fr); }
+  .arena-live-leverage h3,.arena-live-leverage>p,.arena-live-settings form>p[role="status"] { grid-column: 1; }
+  .arena-live-settings-actions { align-items: stretch; flex-direction: column; }
+  .arena-live-settings-actions a { padding: 8px 3px; }
+}
+
 @media (max-width: 1320px) and (min-width: 981px) {
   .arena-v2-primary-nav button { padding-right: 9px; padding-left: 9px; font-size: 12px; }
   .arena-v2-brand-copy strong { font-size: 18px; }

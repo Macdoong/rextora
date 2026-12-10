@@ -87,17 +87,17 @@ describe("Arena manual Live entry transport contract", () => {
     mocks.context.mockReturnValue({ mode: "LIVE", requestId: "manual-contract", approvedAt: new Date(0).toISOString(), liveApproved: true, preflightPassed: true, riskPassed: true, serverTpSlSatisfied: true });
     mocks.managerState.mockReturnValue({ active: false, failedCount: 0 });
     mocks.settings.mockReturnValue({
-      trading: { allowLiveTrading: true, liveTradingEnabled: true, maxLeverage: 3 },
+      trading: { allowLiveTrading: true, liveTradingEnabled: true, maxLeverage: 3, defaultLeverage: 2, marginType: "ISOLATED" },
       risk: { riskSettingsConfirmed: true, maxDailyLossPct: -5, maxTotalLossPct: -10, maxConsecutiveLosses: 3, maxTradesPerDay: 20, maxPositionNotionalUsdt: 500, maxPositionSizePct: 3, maxPositions: 3 },
       market: { allowedSymbols: ["BTCUSDT"], excludedSymbols: [] },
-      execution: { positionSizeMode: "FIXED_USDT", fixedOrderUsdt: 50, maxConcurrentPositions: 3, closePositionOnTpSlFailure: false },
+      execution: { positionSizeMode: "FIXED_USDT", fixedOrderUsdt: 50, defaultLeverage: 2, maxConcurrentPositions: 3, closePositionOnTpSlFailure: false },
       tpSl: { serverTpSlRequired: true, closePositionIfTpSlFails: false, fallbackCloseIfTpSlFails: false },
     });
     mocks.risk.mockReturnValue({ dailyLossPct: 0, totalLossPct: 0, consecutiveLosses: 0, dailyTrades: 0 });
     mocks.account.mockResolvedValue({ ok: true, data: { canTrade: true, availableBalance: "10000" } });
     mocks.configuration.mockResolvedValue({ ok: true, data: { canTrade: true, dualSidePosition: false } });
     mocks.positionMode.mockResolvedValue({ ok: true, data: { dualSidePosition: false } });
-    mocks.positions.mockResolvedValue({ ok: true, data: [{ symbol: "BTCUSDT", positionAmt: "0", leverage: "2", positionSide: "BOTH" }] });
+    mocks.positions.mockResolvedValue({ ok: true, data: [{ symbol: "BTCUSDT", positionAmt: "0", leverage: "2", marginType: "isolated", positionSide: "BOTH" }] });
     mocks.exchange.mockResolvedValue({ ok: true, data: { symbols: [{ symbol: "BTCUSDT", status: "TRADING", pricePrecision: 2, quantityPrecision: 3, filters: [
       { filterType: "LOT_SIZE", stepSize: "0.001", minQty: "0.001" },
       { filterType: "PRICE_FILTER", tickSize: "0.01" },
@@ -120,11 +120,34 @@ describe("Arena manual Live entry transport contract", () => {
     expect(mocks.cancelOrders).not.toHaveBeenCalled();
   });
 
+  it.each(["LONG", "SHORT"] as const)("passes Arena-owned order sizing, leverage and TP/SL context to the existing %s execution path", async (direction) => {
+    const executionSettings = structuredClone(mocks.settings()) as any;
+    executionSettings.execution.fixedOrderUsdt = 150;
+    executionSettings.execution.defaultLeverage = 2;
+    executionSettings.trading.defaultLeverage = 2;
+    executionSettings.tpSl.takeProfitPct = 1.25;
+    executionSettings.tpSl.stopLossPct = 0.75;
+    executionSettings.tpSl.useAtrBasedTpSl = true;
+    executionSettings.tpSl.atrTpMultiplier = 1.8;
+    executionSettings.tpSl.atrSlMultiplier = 1.1;
+    const result = await executeLiveManualEntry({
+      symbol: "BTCUSDT", direction, requestId: `arena-context-${direction}`, executionSettings,
+    });
+    expect(result.ok).toBe(true);
+    expect(mocks.place).toHaveBeenCalledWith(expect.objectContaining({ quantity: 0.003, side: direction === "LONG" ? "BUY" : "SELL" }), expect.any(Object));
+    expect(mocks.placeProtection).toHaveBeenCalledWith(expect.objectContaining({
+      side: direction, executionSettings: expect.objectContaining({
+        execution: expect.objectContaining({ fixedOrderUsdt: 150, defaultLeverage: 2 }),
+        tpSl: expect.objectContaining({ takeProfitPct: 1.25, stopLossPct: 0.75, useAtrBasedTpSl: true, atrTpMultiplier: 1.8, atrSlMultiplier: 1.1 }),
+      }),
+    }));
+  });
+
   it("rejects over-limit manual notional before any exchange order call", async () => {
     mocks.settings.mockReturnValue({
-      trading: { allowLiveTrading: true, liveTradingEnabled: true, maxLeverage: 3 },
+      trading: { allowLiveTrading: true, liveTradingEnabled: true, maxLeverage: 3, defaultLeverage: 2, marginType: "ISOLATED" },
       market: { allowedSymbols: ["BTCUSDT"], excludedSymbols: [] },
-      execution: { positionSizeMode: "FIXED_USDT", fixedOrderUsdt: 600, maxConcurrentPositions: 3 },
+      execution: { positionSizeMode: "FIXED_USDT", fixedOrderUsdt: 600, defaultLeverage: 2, maxConcurrentPositions: 3 },
       risk: { riskSettingsConfirmed: true, maxDailyLossPct: -5, maxTotalLossPct: -10, maxConsecutiveLosses: 3, maxTradesPerDay: 20, maxPositionNotionalUsdt: 500, maxPositionSizePct: 3, maxPositions: 3 },
       tpSl: { serverTpSlRequired: true, closePositionIfTpSlFails: false, fallbackCloseIfTpSlFails: false },
     });
@@ -132,6 +155,36 @@ describe("Arena manual Live entry transport contract", () => {
     expect(result.ok).toBe(false);
     expect(result.message).toContain("주문 크기");
     expect(mocks.place).not.toHaveBeenCalled();
+  });
+
+  it("blocks entry when the saved leverage differs from exchange state without mutating account settings", async () => {
+    mocks.settings.mockReturnValue({
+      trading: { allowLiveTrading: true, liveTradingEnabled: true, maxLeverage: 3, defaultLeverage: 3, marginType: "ISOLATED" },
+      risk: { riskSettingsConfirmed: true, maxDailyLossPct: -5, maxTotalLossPct: -10, maxConsecutiveLosses: 3, maxTradesPerDay: 20, maxPositionNotionalUsdt: 500, maxPositionSizePct: 3, maxPositions: 3 },
+      market: { allowedSymbols: ["BTCUSDT"], excludedSymbols: [] },
+      execution: { positionSizeMode: "FIXED_USDT", fixedOrderUsdt: 50, defaultLeverage: 3, maxConcurrentPositions: 3 },
+      tpSl: { serverTpSlRequired: true, closePositionIfTpSlFails: false, fallbackCloseIfTpSlFails: false },
+    });
+    const result = await executeLiveManualEntry({ symbol: "BTCUSDT", direction: "LONG", requestId: "manual-config-mismatch-1" });
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain("요청 레버리지");
+    expect(mocks.place).not.toHaveBeenCalled();
+    expect(mocks.changeLeverage).not.toHaveBeenCalled();
+  });
+
+  it("blocks entry when the saved margin mode differs from Binance state", async () => {
+    mocks.settings.mockReturnValue({
+      trading: { allowLiveTrading: true, liveTradingEnabled: true, maxLeverage: 3, defaultLeverage: 2, marginType: "CROSSED" },
+      risk: { riskSettingsConfirmed: true, maxDailyLossPct: -5, maxTotalLossPct: -10, maxConsecutiveLosses: 3, maxTradesPerDay: 20, maxPositionNotionalUsdt: 500, maxPositionSizePct: 3, maxPositions: 3 },
+      market: { allowedSymbols: ["BTCUSDT"], excludedSymbols: [] },
+      execution: { positionSizeMode: "FIXED_USDT", fixedOrderUsdt: 50, defaultLeverage: 2, maxConcurrentPositions: 3 },
+      tpSl: { serverTpSlRequired: true, closePositionIfTpSlFails: false, fallbackCloseIfTpSlFails: false },
+    });
+    const result = await executeLiveManualEntry({ symbol: "BTCUSDT", direction: "SHORT", requestId: "manual-config-mismatch-2" });
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain("증거금 방식");
+    expect(mocks.place).not.toHaveBeenCalled();
+    expect(mocks.changeMargin).not.toHaveBeenCalled();
   });
 
   it("queries the same client order ID after a transport timeout and does not resubmit", async () => {

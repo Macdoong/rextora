@@ -1,4 +1,4 @@
-import { invalidateJsonStoreCache, readJsonStore, writeJsonStore } from "../storage/jsonStore";
+import { invalidateJsonStoreCache, readJsonStore, writeJsonStoreAtomic } from "../storage/jsonStore";
 import { createDefaultSettings, SETTINGS_FILENAME } from "./defaultSettings";
 import type { RextoraSettings } from "./settingsTypes";
 
@@ -37,7 +37,7 @@ export function loadSettings(): RextoraSettings {
 
 export function saveSettings(settings: RextoraSettings): RextoraSettings {
   const next = { ...settings, updatedAt: new Date().toISOString() };
-  memoryCache = writeJsonStore(SETTINGS_FILENAME, next);
+  memoryCache = writeJsonStoreAtomic(SETTINGS_FILENAME, next);
   invalidateJsonStoreCache(SETTINGS_FILENAME);
   return memoryCache;
 }

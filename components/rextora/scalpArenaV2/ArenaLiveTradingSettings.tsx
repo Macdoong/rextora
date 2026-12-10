@@ -1,0 +1,144 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import type { ArenaLivePreferences } from "@/src/lib/rextora/scalpArena/arenaSettings";
+import Link from "next/link";
+
+type LeverageState = {
+  ok: boolean; symbol: string; currentExchangeLeverage: number | null;
+  currentMarginType: "ISOLATED" | "CROSSED" | null; bracketOneMaximum: number | null;
+  configuredMaximum: number; message: string; observedAt: string | null;
+};
+type Payload = {
+  revision: number; updatedAt: string; preferences: ArenaLivePreferences;
+  effective: {
+    fixedOrderUsdt: number; positionSizePct: number; requestedLeverage: number; marginType: string;
+    takeProfitPct: number; stopLossPct: number; risk: { maxPositionNotionalUsdt: number; maxPositionSizePct: number };
+  };
+  authorization: { liveAllowed: boolean; riskSettingsConfirmed: boolean; configuredGlobalMaxLeverage: number };
+};
+
+function liveSettingsUrl(): string {
+  const isolation = new URLSearchParams(window.location.search).get("isolation");
+  return `/api/rextora/scalp-arena/live-settings${isolation ? `?isolation=${encodeURIComponent(isolation)}` : ""}`;
+}
+
+export function ArenaLiveTradingSettings() {
+  const [saved, setSaved] = useState<Payload | null>(null);
+  const [draft, setDraft] = useState<ArenaLivePreferences | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [status, setStatus] = useState<string | null>(null);
+  const [symbol, setSymbol] = useState("BTCUSDT");
+  const [leverageInfo, setLeverageInfo] = useState<LeverageState | null>(null);
+  const [exchangeConfirmation, setExchangeConfirmation] = useState("");
+  const [exchangeBusy, setExchangeBusy] = useState(false);
+
+  async function refresh() {
+    setLoading(true); setError(null);
+    try {
+      const response = await fetch(liveSettingsUrl(), { cache: "no-store" });
+      const json = await response.json() as { data?: Payload; error?: string };
+      if (!response.ok || !json.data?.preferences) throw new Error(json.error ?? "Arena Live 설정을 불러오지 못했습니다.");
+      setSaved(json.data); setDraft(json.data.preferences);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "설정 조회 실패"); }
+    finally { setLoading(false); }
+  }
+  useEffect(() => { const timer = window.setTimeout(() => void refresh(), 0); return () => window.clearTimeout(timer); }, []);
+
+  useEffect(() => {
+    let alive = true;
+    void fetch(`/api/rextora/scalp-arena/live-leverage?symbol=${encodeURIComponent(symbol)}`, { cache: "no-store" })
+      .then(async (response) => {
+        const json = await response.json() as { data?: LeverageState; error?: string };
+        if (!response.ok || !json.data) throw new Error(json.error ?? "읽기 전용 Binance 레버리지 조회 실패");
+        if (alive) setLeverageInfo(json.data);
+      }).catch((cause) => { if (alive) setLeverageInfo({ ok: false, symbol, currentExchangeLeverage: null, currentMarginType: null, bracketOneMaximum: null, configuredMaximum: 0, message: cause instanceof Error ? cause.message : "조회 실패", observedAt: null }); });
+    return () => { alive = false; };
+  }, [symbol]);
+
+  const update = <K extends keyof ArenaLivePreferences>(key: K, value: ArenaLivePreferences[K]) => {
+    setDraft((current) => current ? { ...current, [key]: value } : current); setStatus(null); setError(null);
+  };
+  const dirty = Boolean(saved && draft && JSON.stringify(saved.preferences) !== JSON.stringify(draft));
+
+  async function save(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!saved || !draft || busy) return;
+    setBusy(true); setError(null); setStatus(null);
+    try {
+      const response = await fetch(liveSettingsUrl(), {
+        method: "PUT", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ expectedRevision: saved.revision, preferences: draft }),
+      });
+      const json = await response.json() as { data?: { revision: number; updatedAt: string; preferences: ArenaLivePreferences; applicability: string }; issues?: string[]; error?: string };
+      if (!response.ok || !json.data) throw new Error(json.error ?? json.issues?.join(" · ") ?? "저장 확인 실패");
+      await refresh(); setStatus("Arena 전용 Live 설정 저장 완료 · 다음 신규 진입부터 적용 · 열린 포지션과 공용 설정은 변경하지 않았습니다.");
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "저장 실패"); }
+    finally { setBusy(false); }
+  }
+
+  async function applyExchangeConfiguration(kind: "leverage" | "margin") {
+    if (!saved || !draft || !leverageInfo?.ok || exchangeBusy) return;
+    const expected = kind === "leverage" ? `레버리지 변경 ${symbol} ${draft.requestedLeverage}배` : `증거금 방식 변경 ${symbol} ${draft.marginType}`;
+    if (exchangeConfirmation !== expected) { setError(`별도 거래소 변경 확인 문구를 입력하세요: ${expected}`); return; }
+    setExchangeBusy(true); setError(null); setStatus(null);
+    try {
+      const response = await fetch("/api/rextora/scalp-arena/live-session", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: kind === "leverage" ? "change-leverage" : "change-margin-type", actionId: globalThis.crypto.randomUUID(), symbol,
+          ...(kind === "leverage" ? { leverage: draft.requestedLeverage, confirmationText: expected, confirmLeverageChange: true } : { marginType: draft.marginType, confirmationText: expected, confirmMarginTypeChange: true }) }),
+      });
+      const json = await response.json() as { data?: { confirmed?: boolean; message?: string }; error?: string };
+      if (!response.ok || json.data?.confirmed !== true) throw new Error(json.error ?? json.data?.message ?? "거래소 확인 실패");
+      setStatus(`Binance에서 ${kind === "leverage" ? `${draft.requestedLeverage}x 레버리지` : draft.marginType} 상태를 확인했습니다.`); setExchangeConfirmation("");
+      const next = await fetch(`/api/rextora/scalp-arena/live-leverage?symbol=${encodeURIComponent(symbol)}`, { cache: "no-store" });
+      const value = await next.json() as { data?: LeverageState }; if (next.ok && value.data) setLeverageInfo(value.data);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "거래소 적용 실패"); }
+    finally { setExchangeBusy(false); }
+  }
+
+  if (loading) return <section className="arena-live-settings" aria-busy="true"><h2>Arena Live 거래 설정</h2><p>저장된 설정 확인 중…</p></section>;
+  if (!saved || !draft) return <section className="arena-live-settings"><h2>Arena Live 거래 설정</h2><p role="alert">{error ?? "설정을 불러오지 못했습니다."}</p><button type="button" onClick={() => void refresh()}>다시 불러오기</button></section>;
+  const expectedLeverage = `레버리지 변경 ${symbol} ${draft.requestedLeverage}배`;
+  const expectedMargin = `증거금 방식 변경 ${symbol} ${draft.marginType}`;
+  return <section className="arena-live-settings" aria-labelledby="arena-live-settings-title" data-testid="arena-live-settings">
+    <header><div><h2 id="arena-live-settings-title">Arena Live 거래 설정</h2><p>Arena 전용 설정 파일에 저장합니다. Live 권한과 계정은 공유된 안전 게이트를 사용하며 저장만으로 세션·주문·거래소 설정을 변경하지 않습니다.</p></div><span>{saved.authorization.liveAllowed && saved.authorization.riskSettingsConfirmed ? "공용 Live 게이트 확인됨" : "공용 Live 게이트 미충족"}</span><span data-testid="arena-live-settings-dirty" data-pending={dirty}>{dirty ? "저장 대기 중" : "저장값과 일치"}</span></header>
+    <form onSubmit={(event) => void save(event)}>
+      <section aria-label="Arena Live 진입 설정"><h3>진입 크기 · 레버리지</h3>
+        <label>포지션 크기 방식<select value={draft.positionSizeMode} onChange={(event) => update("positionSizeMode", event.target.value as ArenaLivePreferences["positionSizeMode"])}><option value="FIXED_USDT">고정 USDT 명목 금액</option><option value="BALANCE_PERCENT">가용 잔액 비율</option></select></label>
+        {draft.positionSizeMode === "FIXED_USDT" ? <label>고정 주문 명목 금액 (USDT)<input type="number" min="1" step="1" value={draft.fixedOrderUsdt} onChange={(event) => update("fixedOrderUsdt", Number(event.target.value))} /></label> : <label>주문 비율 (%)<input type="number" min="0.01" max={draft.maxPositionSizePct} step="0.01" value={draft.positionSizePct} onChange={(event) => update("positionSizePct", Number(event.target.value))} /></label>}
+        <label>Arena 최대 주문 명목 (USDT)<input type="number" min="1" step="1" value={draft.maxPositionNotionalUsdt} onChange={(event) => update("maxPositionNotionalUsdt", Number(event.target.value))} /></label>
+        <label>Arena 최대 잔액 대비 포지션 (%)<input type="number" min="0.01" max="100" step="0.01" value={draft.maxPositionSizePct} onChange={(event) => update("maxPositionSizePct", Number(event.target.value))} /></label>
+        <label>요청 레버리지<input type="number" min="1" max={saved.authorization.configuredGlobalMaxLeverage} step="1" value={draft.requestedLeverage} onChange={(event) => update("requestedLeverage", Number(event.target.value))} /></label>
+        <label>요청 증거금 방식<select value={draft.marginType} onChange={(event) => update("marginType", event.target.value as ArenaLivePreferences["marginType"])}><option value="ISOLATED">격리</option><option value="CROSSED">교차</option></select></label>
+        <p>저장값: {draft.positionSizeMode === "FIXED_USDT" ? `${draft.fixedOrderUsdt} USDT` : `가용 잔액 ${draft.positionSizePct}%`} · {draft.requestedLeverage}x / {draft.marginType}</p>
+        <p>현재 서버 실효값: 주문 비율 {saved.effective.positionSizePct}% · 최대 명목 {saved.effective.risk.maxPositionNotionalUsdt} USDT · 잔액 대비 {saved.effective.risk.maxPositionSizePct}% · Binance 확인 {leverageInfo?.currentExchangeLeverage ?? "확인 불가"}x / {leverageInfo?.currentMarginType ?? "확인 불가"}</p>
+        <p>저장된 요청값은 다음 Live 세션에 스냅샷되어 적용됩니다. 현재 세션의 승인 설정과 열린 포지션은 변경하지 않습니다. 실효값은 공용 한도와 교집합이며 거래소 확인값과 다르면 신규 주문이 차단됩니다. 저장은 레버리지/증거금 거래소 변경을 수행하지 않습니다.</p>
+      </section>
+      <section aria-label="Arena Live 보호와 위험 설정"><h3>TP/SL · 위험 한도</h3>
+        <label>익절 가격 이동률 (%)<input type="number" min="0.01" step="0.01" value={draft.takeProfitPct} onChange={(event) => update("takeProfitPct", Number(event.target.value))} /></label>
+        <label>손절 가격 이동률 (%)<input type="number" min="0.01" step="0.01" value={draft.stopLossPct} onChange={(event) => update("stopLossPct", Number(event.target.value))} /></label>
+        <label><input type="checkbox" checked={draft.useAtrBasedTpSl} onChange={(event) => update("useAtrBasedTpSl", event.target.checked)} /> ATR 기반 TP/SL (다음 진입부터)</label>
+        {draft.useAtrBasedTpSl ? <><label>ATR 익절 배수<input type="number" min="0.1" step="0.1" value={draft.atrTpMultiplier} onChange={(event) => update("atrTpMultiplier", Number(event.target.value))} /></label><label>ATR 손절 배수<input type="number" min="0.1" step="0.1" value={draft.atrSlMultiplier} onChange={(event) => update("atrSlMultiplier", Number(event.target.value))} /></label></> : null}
+        <label>Arena 일 손실 제한 (%)<input type="number" min="0.01" max="99.99" step="0.01" value={Math.abs(draft.maxDailyLossPct)} onChange={(event) => update("maxDailyLossPct", -Math.abs(Number(event.target.value)))} /></label>
+        <label>Arena 누적 손실 제한 (%)<input type="number" min="0.01" max="99.99" step="0.01" value={Math.abs(draft.maxTotalLossPct)} onChange={(event) => update("maxTotalLossPct", -Math.abs(Number(event.target.value)))} /></label>
+        <label>Arena 연속 손실 제한 횟수<input type="number" min="1" step="1" value={draft.maxConsecutiveLosses} onChange={(event) => update("maxConsecutiveLosses", Number(event.target.value))} /></label>
+        <label>Arena 일일 거래 횟수 제한<input type="number" min="1" step="1" value={draft.maxTradesPerDay} onChange={(event) => update("maxTradesPerDay", Number(event.target.value))} /></label>
+        <p>BE·추적 손절·최대 보유 시간은 Live 실행 경로에서 검증된 지원이 없어 비활성입니다. Paper에서는 기존 기능을 유지합니다. 손실·포지션 한도는 전역 안전 한도보다 완화되지 않습니다.</p>
+      </section>
+      <div className="arena-live-settings-actions"><button type="submit" disabled={busy || !dirty}>{busy ? "저장 중…" : "Arena Live 설정 저장"}</button><button type="button" disabled={busy} onClick={() => { setDraft(saved.preferences); setError(null); setStatus(null); }}>저장값 불러오기</button><Link href="/settings">공용 Live 권한·전역 안전 설정</Link></div>
+      <p role={error ? "alert" : "status"}>{error ?? status ?? `설정 revision ${saved.revision} · 다음 Live 세션부터 적용 · Live 권한 ${saved.authorization.liveAllowed ? "허용" : "차단"} · 공용 위험 확인 ${saved.authorization.riskSettingsConfirmed ? "확인됨" : "미확인"}`}</p>
+    </form>
+    <section aria-label="Binance 확인 레버리지 상태" className="arena-live-leverage"><h3>거래소 확인 설정 · 별도 명시 동작</h3>
+      <label>심볼<input value={symbol} onChange={(event) => setSymbol(event.target.value.toUpperCase())} /></label>
+      <p>Arena 요청 {draft.requestedLeverage}x / {draft.marginType} · Binance 확인 {leverageInfo?.currentExchangeLeverage ?? "확인 불가"}x / {leverageInfo?.currentMarginType ?? "확인 불가"} · 심볼 최대 {leverageInfo?.bracketOneMaximum ?? "확인 불가"}x</p>
+      <p>{leverageInfo?.message ?? "읽기 전용 상태 조회 중"}</p>
+      <label>별도 거래소 변경 확인<input value={exchangeConfirmation} onChange={(event) => setExchangeConfirmation(event.target.value)} placeholder={expectedLeverage} autoComplete="off" /></label>
+      <button type="button" disabled={exchangeBusy || !leverageInfo?.ok || exchangeConfirmation !== expectedLeverage} onClick={() => void applyExchangeConfiguration("leverage")}>{exchangeBusy ? "처리 중…" : `${symbol} 레버리지 별도 적용`}</button>
+      <button type="button" disabled={exchangeBusy || !leverageInfo?.ok || leverageInfo.currentMarginType === draft.marginType || exchangeConfirmation !== expectedMargin} onClick={() => void applyExchangeConfiguration("margin")}>{symbol} 증거금 방식 별도 적용</button>
+      <p>별도 적용은 이미 승인된 Live 세션, 계정 대조, 계정 내 포지션·일반 주문·보호 주문 부재, Binance symbol bracket을 서버가 확인합니다. 본 작업은 거래소 변경 요청을 실행하지 않았습니다.</p>
+    </section>
+  </section>;
+}
