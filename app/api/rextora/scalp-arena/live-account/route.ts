@@ -18,14 +18,15 @@ export async function GET(request: Request) {
   const auth = requireAuthenticatedUser(request);
   if (!auth.ok) return auth.response;
   const started = Date.now();
+  const readOnly = new URL(request.url).searchParams.get("readOnly") === "true";
   const snapshot = await getArenaLiveAccountSnapshot();
   const protectionReadiness = snapshot.status === "connected"
-    ? await initializeServerTpSlManagerReadiness()
+    ? readOnly ? getServerTpSlReadiness() : await initializeServerTpSlManagerReadiness()
     : getServerTpSlReadiness();
   const settings = getRextoraSettings();
   const config = getConfig();
   let session = getArenaLiveSession(auth.user.userId);
-  if (session?.status === "recovery_required" && snapshot.status === "connected" && snapshot.account) {
+  if (!readOnly && session?.status === "recovery_required" && snapshot.status === "connected" && snapshot.account) {
     const [openOrders, pendingOrderResults] = await Promise.all([
       session.pendingOrderIdentifiers.length ? getOpenOrders() : Promise.resolve(null),
       Promise.all(session.pendingOrderIdentifiers.map(async (pending) => {
@@ -64,7 +65,7 @@ export async function GET(request: Request) {
     });
   }
   const latestProtectionIntent = session?.protectionIntents?.slice().reverse().find((intent) => intent.recoveryStatus !== "POSITION_CLOSED");
-  if (session && latestProtectionIntent && snapshot.status === "connected"
+  if (!readOnly && session && latestProtectionIntent && snapshot.status === "connected"
     && (session.status === "recovery_required" || latestProtectionIntent.recoveryStatus !== "VERIFIED")) {
     const binding = getArenaLiveAccountBindingHash();
     if (binding) {
@@ -125,6 +126,7 @@ export async function GET(request: Request) {
     && hasClosePermission && !config.binance.testnet);
   return apiJsonResponse({
     ...snapshot,
+    readOnly,
     ...(accountForUi ? { account: accountForUi } : {}),
     liveModeSelectable: true,
     accountConnected: snapshot.status === "connected",

@@ -5,6 +5,8 @@ import { ArenaLiveAccountReadOnly } from "../components/rextora/scalpArenaV2/Are
 
 const accountPayload = {
   status: "connected",
+  readOnly: true,
+  observedAt: new Date().toISOString(),
   liveModeSelectable: true,
   accountConnected: true,
   liveSessionAuthorized: true,
@@ -24,7 +26,7 @@ const accountPayload = {
   message: "isolated fixture",
   riskSettings: { confirmed: true, liveAllowed: true, orderSizeMode: "FIXED_USDT", orderSize: 50, maxPositionNotionalUsdt: 500, maxPositionSizePct: 3, maxDailyLossPct: -5, maxTotalLossPct: -10, maxLeverage: 2, takeProfitPct: 0.8, stopLossPct: 0.4, protectionRequired: true },
   account: {
-    equity: 1000, walletBalance: 1000, availableBalance: 800, unrealizedPnl: 0, unit: "USDT", usdtWalletBalance: 1000, canTrade: true, positionMode: "one-way", multiAssetsMargin: false, bnbFeeBurn: true, openPositionCount: 1, openOrderCount: 2,
+    equity: 1000, walletBalance: 1000, availableBalance: 800, usdtAvailableBalance: 800, unrealizedPnl: 0, unit: "USDT", usdtWalletBalance: 1000, canTrade: true, positionMode: "one-way", multiAssetsMargin: false, bnbFeeBurn: true, openPositionCount: 1, openOrderCount: 2, openAlgoOrderCount: 1,
     positions: [{ symbol: "BTCUSDT", positionSide: "LONG", quantity: 0.01, entryPrice: 50000, markPrice: 50100, unrealizedPnl: 1, leverage: 2, marginType: "isolated", liquidationPrice: 30000, protection: "verified", arenaTracked: true }],
   },
 };
@@ -57,6 +59,22 @@ describe("Arena Live execution receipt", () => {
     expect(screen.getByTestId("arena-live-accounting-scope").textContent).toContain("계좌 전체 평가액·미실현 손익은 Arena 세션 손익에 합산하지 않습니다");
     await waitFor(() => expect(screen.getByLabelText("실제 보유 포지션").textContent).toContain("수량 0.006"));
     expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("/api/rextora/scalp-arena/live-account?readOnly=true");
+  });
+
+  it("marks an old account snapshot stale and blocks new exposure controls", async () => {
+    const stale = structuredClone(accountPayload);
+    stale.observedAt = new Date(Date.now() - 45_000).toISOString();
+    stale.newExposurePermitted = true;
+    stale.sessionStartPermitted = true;
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({ data: stale }) }));
+
+    render(<ArenaLiveAccountReadOnly onClose={() => undefined} />);
+
+    expect((await screen.findByTestId("arena-live-account-freshness")).getAttribute("data-fresh")).toBe("false");
+    expect((screen.getByRole("button", { name: "LONG 진입" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "SHORT 진입" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "즉시 종료 · LONG" }) as HTMLButtonElement).disabled).toBe(false);
   });
 
   it("does not offer Arena close for an exchange position not tracked by this Arena session", async () => {

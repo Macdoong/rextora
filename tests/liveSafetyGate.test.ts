@@ -1,4 +1,4 @@
-import { describe, expect, it, vi, beforeEach } from "vitest";
+import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { evaluateLiveSafetyGate } from "../src/lib/rextora/liveSafetyGate";
 import { getRextoraSettings, updateRextoraSettings } from "../src/lib/rextora/settings/settingsService";
 import { resetSettings, clearSettingsCache } from "../src/lib/rextora/settings/settingsStore";
@@ -26,13 +26,30 @@ describe("liveSafetyGate", () => {
     resetServerTpSlManagerReadiness();
   });
 
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it("blocks LIVE when allowLiveTrading is false", () => {
     const gate = evaluateLiveSafetyGate({ fatalOnly: true, mode: "LIVE", operatorLiveStartRequested: true, diagnostics: healthyReport });
     expect(gate.passed).toBe(false);
     expect(gate.blockedReasons.some((r) => r.includes("실전 거래 허용"))).toBe(true);
   });
 
-  it("does not block on REXTORA_LIVE_APPROVED anymore", () => {
+  it("blocks new Live exposure when the documented server approval is off", () => {
+    vi.stubEnv("REXTORA_LIVE_APPROVED", "false");
+    const gate = evaluateLiveSafetyGate({ readinessOnly: true, diagnostics: healthyReport });
+    expect(gate.blockedReasons).toContain("서버 실전 거래 승인(REXTORA_LIVE_APPROVED)이 꺼져 있습니다.");
+  });
+
+  it("allows close-only checks to bypass the server approval switch", () => {
+    vi.stubEnv("REXTORA_LIVE_APPROVED", "false");
+    const gate = evaluateLiveSafetyGate({ readinessOnly: true, closeOnly: true, diagnostics: healthyReport });
+    expect(gate.blockedReasons).not.toContain("서버 실전 거래 승인(REXTORA_LIVE_APPROVED)이 꺼져 있습니다.");
+  });
+
+  it("does not block on strategy approval or confirmation phrase", () => {
+    vi.stubEnv("REXTORA_LIVE_APPROVED", "true");
     const gate = evaluateLiveSafetyGate({ readinessOnly: true, diagnostics: healthyReport });
     expect(gate.blockedReasons.some((r) => r.includes("실전 거래 승인 환경변수"))).toBe(false);
   });

@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   configuration: vi.fn(),
   positionMode: vi.fn(),
   positions: vi.fn(),
+  symbolConfiguration: vi.fn(),
   exchange: vi.fn(),
   place: vi.fn(),
   query: vi.fn(),
@@ -44,6 +45,7 @@ vi.mock("../src/lib/rextora/binance/binanceReadOnlyService", () => ({
   getFuturesAccountConfigurationReadOnly: mocks.configuration,
   getPositionModeReadOnly: mocks.positionMode,
   getPositionRisk: mocks.positions,
+  getFuturesSymbolConfigurationReadOnly: mocks.symbolConfiguration,
   getExchangeInfo: mocks.exchange,
   getOpenAlgoOrders: vi.fn(),
 }));
@@ -98,6 +100,7 @@ describe("Arena manual Live entry transport contract", () => {
     mocks.configuration.mockResolvedValue({ ok: true, data: { canTrade: true, dualSidePosition: false } });
     mocks.positionMode.mockResolvedValue({ ok: true, data: { dualSidePosition: false } });
     mocks.positions.mockResolvedValue({ ok: true, data: [{ symbol: "BTCUSDT", positionAmt: "0", leverage: "2", marginType: "isolated", positionSide: "BOTH" }] });
+    mocks.symbolConfiguration.mockResolvedValue({ ok: true, data: { symbol: "BTCUSDT", marginType: "ISOLATED", isAutoAddMargin: false, leverage: 2, maxNotionalValue: "250000" } });
     mocks.exchange.mockResolvedValue({ ok: true, data: { symbols: [{ symbol: "BTCUSDT", status: "TRADING", pricePrecision: 2, quantityPrecision: 3, filters: [
       { filterType: "LOT_SIZE", stepSize: "0.001", minQty: "0.001" },
       { filterType: "PRICE_FILTER", tickSize: "0.01" },
@@ -118,6 +121,30 @@ describe("Arena manual Live entry transport contract", () => {
     expect(mocks.changeLeverage).not.toHaveBeenCalled();
     expect(mocks.changeMargin).not.toHaveBeenCalled();
     expect(mocks.cancelOrders).not.toHaveBeenCalled();
+  });
+
+  it("uses symbolConfig for a flat symbol when positionRisk omits zero-position rows", async () => {
+    mocks.positions.mockResolvedValue({ ok: true, data: [] });
+    const result = await executeLiveManualEntry({ symbol: "BTCUSDT", direction: "LONG", requestId: "manual-flat-symbol-config" });
+    expect(result.ok).toBe(true);
+    expect(mocks.symbolConfiguration).toHaveBeenCalledWith("BTCUSDT");
+    expect(mocks.place).toHaveBeenCalledOnce();
+  });
+
+  it("blocks entry when symbolConfig cannot confirm current exchange leverage and margin mode", async () => {
+    mocks.symbolConfiguration.mockResolvedValue({ ok: false, data: undefined, message: "unavailable" });
+    const result = await executeLiveManualEntry({ symbol: "BTCUSDT", direction: "LONG", requestId: "manual-missing-symbol-config" });
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain("레버리지");
+    expect(mocks.place).not.toHaveBeenCalled();
+  });
+
+  it.each(["LONG", "SHORT"] as const)("blocks %s exposure when the authoritative Live gate rejects new entry", async (direction) => {
+    mocks.gate.mockResolvedValue({ passed: false, blockedReasons: ["서버 실전 거래 승인(REXTORA_LIVE_APPROVED)이 꺼져 있습니다."] });
+    const result = await executeLiveManualEntry({ symbol: "BTCUSDT", direction, requestId: `manual-server-approval-${direction}` });
+    expect(result.ok).toBe(false);
+    expect(result.blockedReasons).toContain("서버 실전 거래 승인(REXTORA_LIVE_APPROVED)이 꺼져 있습니다.");
+    expect(mocks.place).not.toHaveBeenCalled();
   });
 
   it.each(["LONG", "SHORT"] as const)("passes Arena-owned order sizing, leverage and TP/SL context to the existing %s execution path", async (direction) => {

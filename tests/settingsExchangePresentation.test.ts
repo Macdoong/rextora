@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { displaySettingsFieldLabel } from "../src/lib/rextora/displayLabels";
+import { displaySettingsFieldHelper, displaySettingsFieldLabel } from "../src/lib/rextora/displayLabels";
 import {
   SETTINGS_TRADING_FIELD_KEYS,
   SETTINGS_TRADING_HIDDEN_KEYS,
@@ -17,7 +17,10 @@ describe("Settings Exchange presentation", () => {
     expect(displaySettingsFieldLabel("defaultMode")).toBe("기본 거래 모드");
     expect(displaySettingsFieldLabel("liveTradingEnabled")).toBe("실전 거래 사용");
     expect(displaySettingsFieldLabel("allowLiveTrading")).toBe("실전 거래 허용");
-    expect(displaySettingsFieldLabel("testnetMode")).toBe("테스트넷 사용");
+    expect(displaySettingsFieldLabel("testnetMode")).toBe("저장된 테스트넷 설정");
+    const testnetHelper = displaySettingsFieldHelper("trading", "testnetMode");
+    expect(testnetHelper).toContain("실제 Binance 요청 네트워크를 바꾸지 않습니다");
+    expect(testnetHelper).toContain("BINANCE_TESTNET");
     expect(displaySettingsFieldLabel("positionMode")).toBe("포지션 방식");
     expect(displaySettingsFieldLabel("marginType")).toBe("증거금 방식");
     for (const key of SETTINGS_TRADING_FIELD_KEYS) {

@@ -6,6 +6,8 @@ import Link from "next/link";
 
 type LeverageState = {
   ok: boolean; symbol: string; currentExchangeLeverage: number | null;
+  effectivePositionLeverage?: number | null;
+  positionRiskAvailable?: boolean;
   currentMarginType: "ISOLATED" | "CROSSED" | null; bracketOneMaximum: number | null;
   configuredMaximum: number; message: string; observedAt: string | null;
 };
@@ -103,6 +105,9 @@ export function ArenaLiveTradingSettings() {
   if (!saved || !draft) return <section className="arena-live-settings"><h2>Arena Live 거래 설정</h2><p role="alert">{error ?? "설정을 불러오지 못했습니다."}</p><button type="button" onClick={() => void refresh()}>다시 불러오기</button></section>;
   const expectedLeverage = `레버리지 변경 ${symbol} ${draft.requestedLeverage}배`;
   const expectedMargin = `증거금 방식 변경 ${symbol} ${draft.marginType}`;
+  const effectivePositionLeverage = leverageInfo?.positionRiskAvailable === false || leverageInfo?.ok === false
+    ? "확인 불가"
+    : leverageInfo?.effectivePositionLeverage == null ? "해당 없음" : `${leverageInfo.effectivePositionLeverage}x`;
   return <section className="arena-live-settings" aria-labelledby="arena-live-settings-title" data-testid="arena-live-settings">
     <header><div><h2 id="arena-live-settings-title">Arena Live 거래 설정</h2><p>Arena 전용 설정 파일에 저장합니다. Live 권한과 계정은 공유된 안전 게이트를 사용하며 저장만으로 세션·주문·거래소 설정을 변경하지 않습니다.</p></div><span>{saved.authorization.liveAllowed && saved.authorization.riskSettingsConfirmed ? "공용 Live 게이트 확인됨" : "공용 Live 게이트 미충족"}</span><span data-testid="arena-live-settings-dirty" data-pending={dirty}>{dirty ? "저장 대기 중" : "저장값과 일치"}</span></header>
     <form onSubmit={(event) => void save(event)}>
@@ -114,7 +119,7 @@ export function ArenaLiveTradingSettings() {
         <label>요청 레버리지<input type="number" min="1" max={saved.authorization.configuredGlobalMaxLeverage} step="1" value={draft.requestedLeverage} onChange={(event) => update("requestedLeverage", Number(event.target.value))} /></label>
         <label>요청 증거금 방식<select value={draft.marginType} onChange={(event) => update("marginType", event.target.value as ArenaLivePreferences["marginType"])}><option value="ISOLATED">격리</option><option value="CROSSED">교차</option></select></label>
         <p>저장값: {draft.positionSizeMode === "FIXED_USDT" ? `${draft.fixedOrderUsdt} USDT` : `가용 잔액 ${draft.positionSizePct}%`} · {draft.requestedLeverage}x / {draft.marginType}</p>
-        <p>현재 서버 실효값: 주문 비율 {saved.effective.positionSizePct}% · 최대 명목 {saved.effective.risk.maxPositionNotionalUsdt} USDT · 잔액 대비 {saved.effective.risk.maxPositionSizePct}% · Binance 확인 {leverageInfo?.currentExchangeLeverage ?? "확인 불가"}x / {leverageInfo?.currentMarginType ?? "확인 불가"}</p>
+        <p>현재 서버 실효값: 주문 비율 {saved.effective.positionSizePct}% · 최대 명목 {saved.effective.risk.maxPositionNotionalUsdt} USDT · 잔액 대비 {saved.effective.risk.maxPositionSizePct}% · Binance 심볼 설정 {leverageInfo?.currentExchangeLeverage ?? "확인 불가"}x / {leverageInfo?.currentMarginType ?? "확인 불가"} · 보유 포지션 실효 레버리지 {effectivePositionLeverage}</p>
         <p>저장된 요청값은 다음 Live 세션에 스냅샷되어 적용됩니다. 현재 세션의 승인 설정과 열린 포지션은 변경하지 않습니다. 실효값은 공용 한도와 교집합이며 거래소 확인값과 다르면 신규 주문이 차단됩니다. 저장은 레버리지/증거금 거래소 변경을 수행하지 않습니다.</p>
       </section>
       <section aria-label="Arena Live 보호와 위험 설정"><h3>TP/SL · 위험 한도</h3>
@@ -133,7 +138,7 @@ export function ArenaLiveTradingSettings() {
     </form>
     <section aria-label="Binance 확인 레버리지 상태" className="arena-live-leverage"><h3>거래소 확인 설정 · 별도 명시 동작</h3>
       <label>심볼<input value={symbol} onChange={(event) => setSymbol(event.target.value.toUpperCase())} /></label>
-      <p>Arena 요청 {draft.requestedLeverage}x / {draft.marginType} · Binance 확인 {leverageInfo?.currentExchangeLeverage ?? "확인 불가"}x / {leverageInfo?.currentMarginType ?? "확인 불가"} · 심볼 최대 {leverageInfo?.bracketOneMaximum ?? "확인 불가"}x</p>
+      <p>Arena 요청 {draft.requestedLeverage}x / {draft.marginType} · Binance 심볼 설정 {leverageInfo?.currentExchangeLeverage ?? "확인 불가"}x / {leverageInfo?.currentMarginType ?? "확인 불가"} · 보유 포지션 실효 {effectivePositionLeverage} · 심볼 최대 {leverageInfo?.bracketOneMaximum ?? "확인 불가"}x</p>
       <p>{leverageInfo?.message ?? "읽기 전용 상태 조회 중"}</p>
       <label>별도 거래소 변경 확인<input value={exchangeConfirmation} onChange={(event) => setExchangeConfirmation(event.target.value)} placeholder={expectedLeverage} autoComplete="off" /></label>
       <button type="button" disabled={exchangeBusy || !leverageInfo?.ok || exchangeConfirmation !== expectedLeverage} onClick={() => void applyExchangeConfiguration("leverage")}>{exchangeBusy ? "처리 중…" : `${symbol} 레버리지 별도 적용`}</button>

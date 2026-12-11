@@ -7,7 +7,7 @@ const LABEL_MAP: Record<string, string> = {
   operatorLiveStartRequired: "수동 시작 필수",
   manualLiveConfirmationRequired: "실전 시작 전 수동 확인",
   liveConfirmationText: "실전 확인 문구",
-  testnetMode: "테스트넷 사용",
+  testnetMode: "저장된 테스트넷 설정",
   positionMode: "포지션 방식",
   oneWayMode: "단방향 모드",
   hedgeMode: "양방향 모드",
@@ -212,7 +212,7 @@ export const SETTINGS_FIELD_HELPERS: Record<
       "실전 시작 전에 확인 문구를 직접 입력해야 하는지 설정합니다.",
     liveConfirmationText: "실전 거래 시작 시 입력해야 하는 확인 문구입니다.",
     testnetMode:
-      "Binance 테스트 환경을 사용할지 선택합니다. 실제 돈이 움직이지 않습니다.",
+      "기존 호환성을 위해 보존되는 저장값입니다. 이 값은 실제 Binance 요청 네트워크를 바꾸지 않습니다. 실제 요청 환경은 거래소 연결의 '실제 API 요청 환경'(서버 BINANCE_TESTNET 환경변수)이 결정합니다.",
     positionMode:
       "단방향은 한 코인에 롱 또는 숏 하나만 유지합니다. 초보 운영에는 단방향을 권장합니다.",
     marginType:

@@ -37,6 +37,8 @@ export interface LiveGateResult {
 /** Operator-visible block when LIVE permission is disabled in settings. */
 export const LIVE_BLOCK_REASON_ALLOW_LIVE_OFF =
   "설정에서 실전 거래 허용을 켜야 합니다.";
+export const LIVE_BLOCK_REASON_SERVER_APPROVAL_OFF =
+  "서버 실전 거래 승인(REXTORA_LIVE_APPROVED)이 꺼져 있습니다.";
 
 function findDiagnosticItem(report: BinanceDiagnosticsReport | undefined, id: string) {
   return report?.items.find((item) => item.id === id);
@@ -160,6 +162,12 @@ export function evaluateLiveSafetyGate(options: LiveGateOptions = {}): LiveGateR
   // exchange readiness, server ownership, and the trade adapter's reduce-only contract.
   if (!isLiveTradingAllowed() && options.closeOnly !== true) {
     reasons.push(LIVE_BLOCK_REASON_ALLOW_LIVE_OFF);
+  }
+
+  // The documented server-wide master approval gates new exposure, while
+  // close-only actions remain available to safely reduce existing risk.
+  if (!config.live.approved && options.closeOnly !== true) {
+    reasons.push(LIVE_BLOCK_REASON_SERVER_APPROVAL_OFF);
   }
 
   if (

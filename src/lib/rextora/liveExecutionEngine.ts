@@ -9,7 +9,7 @@ import {
   validateServerTpSlRequired
 } from "./serverTpSlManager";
 import { getRextoraSettings } from "./settings/settingsService";
-import { getExchangeInfo, getFuturesAccountConfigurationReadOnly, getFuturesAccountInfoReadOnly, getOpenAlgoOrders, getPositionModeReadOnly, getPositionRisk } from "./binance/binanceReadOnlyService";
+import { getExchangeInfo, getFuturesAccountConfigurationReadOnly, getFuturesAccountInfoReadOnly, getFuturesSymbolConfigurationReadOnly, getOpenAlgoOrders, getPositionModeReadOnly, getPositionRisk } from "./binance/binanceReadOnlyService";
 import {
   cancelAllFuturesOrders,
   cancelAlgoOrder,
@@ -568,12 +568,13 @@ export async function executeLiveManualEntry(input: {
   const clientOrderId = `rxtm${input.requestId.replace(/[^A-Za-z0-9_-]/g, "").slice(-30)}`.slice(0, 36);
   setLiveExecutionStatus("LIVE_EXECUTING");
   try {
-    const [account, configuration, positionMode, positions, exchange] = await Promise.all([
+    const [account, configuration, positionMode, positions, exchange, symbolConfiguration] = await Promise.all([
       getFuturesAccountInfoReadOnly(),
       getFuturesAccountConfigurationReadOnly(),
       getPositionModeReadOnly(),
       getPositionRisk(),
       getExchangeInfo(),
+      getFuturesSymbolConfigurationReadOnly(symbol),
     ]);
     if (!account.ok || !account.data || account.data.canTrade !== true
       || !configuration.ok || !configuration.data || configuration.data.canTrade !== true
@@ -617,8 +618,8 @@ export async function executeLiveManualEntry(input: {
     if (!(quantity > 0) || !validateOrderNotional(quantity, referencePrice!, filters)) {
       throw new Error("주문 수량이 Binance 최소 수량 또는 최소 명목 금액을 충족하지 않습니다.");
     }
-    const symbolConfiguration = positions.data.find((item) => item.symbol === symbol);
-    const actualLeverage = Number(symbolConfiguration?.leverage);
+    const actualLeverage = symbolConfiguration.ok && symbolConfiguration.data?.symbol === symbol
+      ? Number(symbolConfiguration.data.leverage) : Number.NaN;
     if (!Number.isFinite(actualLeverage) || actualLeverage <= 0 || actualLeverage > settings.trading.maxLeverage) {
       throw new Error("현재 Binance 종목 레버리지를 확인할 수 없거나 설정된 최대 레버리지를 초과합니다. 레버리지 설정은 자동 변경하지 않았습니다.");
     }
@@ -626,7 +627,8 @@ export async function executeLiveManualEntry(input: {
     if (!Number.isSafeInteger(requestedLeverage) || actualLeverage !== requestedLeverage) {
       throw new Error(`저장된 요청 레버리지 ${requestedLeverage}x와 Binance가 확인한 ${actualLeverage}x가 다릅니다. Arena 설정의 별도 명시 변경을 먼저 완료하세요. 주문은 전송하지 않았습니다.`);
     }
-    const actualMarginType = symbolConfiguration?.marginType?.toUpperCase();
+    const actualMarginType = symbolConfiguration.ok && symbolConfiguration.data?.symbol === symbol
+      ? symbolConfiguration.data.marginType.toUpperCase() : undefined;
     if (actualMarginType !== settings.trading.marginType) {
       throw new Error(`저장된 증거금 방식 ${settings.trading.marginType}과 Binance가 확인한 ${actualMarginType ?? "알 수 없음"}이 다릅니다. Arena 설정의 별도 명시 변경을 먼저 완료하세요. 주문은 전송하지 않았습니다.`);
     }

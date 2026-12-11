@@ -3,9 +3,11 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
-type LivePosition = { symbol: string; positionSide: "LONG" | "SHORT"; quantity: number; entryPrice: number; markPrice: number; unrealizedPnl: number; leverage: number; marginType: string | null; liquidationPrice: number | null; protection: "verified" | "missing"; arenaTracked: boolean };
+type LivePosition = { symbol: string; positionSide: "LONG" | "SHORT"; quantity: number; entryPrice: number; markPrice: number; unrealizedPnl: number; leverage: number | null; marginType: string | null; liquidationPrice: number | null; protection: "verified" | "missing"; arenaTracked: boolean };
 type LiveAccount = {
   status: "connected" | "unavailable";
+  readOnly: boolean;
+  observedAt?: string;
   liveModeSelectable: boolean;
   accountConnected: boolean;
   liveSessionAuthorized: boolean;
@@ -27,7 +29,7 @@ type LiveAccount = {
   source: string;
   message: string;
   riskSettings?: { confirmed: boolean; liveAllowed: boolean; orderSizeMode: string; orderSize: number; maxPositionNotionalUsdt: number; maxPositionSizePct: number; maxDailyLossPct: number; maxTotalLossPct: number; maxLeverage: number; takeProfitPct: number; stopLossPct: number; protectionRequired: boolean };
-  account?: { equity: number; walletBalance: number; availableBalance: number; unrealizedPnl: number; unit: "USD" | "USDT"; usdtWalletBalance: number | null; canTrade: boolean; positionMode: "hedge" | "one-way"; multiAssetsMargin: boolean; openPositionCount: number; openOrderCount: number; bnbFeeBurn: boolean | null; positions: LivePosition[] };
+  account?: { equity: number; walletBalance: number; availableBalance: number; usdtWalletBalance: number | null; usdtAvailableBalance: number | null; unrealizedPnl: number; unit: "USD" | "USDT"; canTrade: boolean; positionMode: "hedge" | "one-way"; multiAssetsMargin: boolean; openPositionCount: number; openOrderCount: number; openAlgoOrderCount: number; bnbFeeBurn: boolean | null; positions: LivePosition[] };
   sources?: Record<string, "available" | "unavailable">;
 };
 type LiveExecutionReceipt = {
@@ -88,12 +90,17 @@ export function ArenaLiveAccountReadOnly({ onClose }: { onClose: () => void }) {
   const [symbol, setSymbol] = useState("BTCUSDT");
   const [confirmLive, setConfirmLive] = useState(false);
   const [confirmText, setConfirmText] = useState("");
+  const [clock, setClock] = useState(0);
+  const snapshotAt = result?.observedAt ? Date.parse(result.observedAt) : Number.NaN;
+  const snapshotAge = clock - snapshotAt;
+  const accountFresh = result?.status === "connected" && !loading && !error
+    && Number.isFinite(snapshotAt) && snapshotAge >= -5_000 && snapshotAge <= 30_000;
 
   const refresh = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const response = await fetch("/api/rextora/scalp-arena/live-account", { cache: "no-store" });
+      const response = await fetch("/api/rextora/scalp-arena/live-account?readOnly=true", { cache: "no-store" });
       const payload = await response.json() as { data?: LiveAccount; error?: string };
       if (!response.ok || !payload.data) throw new Error(payload.error ?? "실계좌 조회 응답을 확인할 수 없습니다.");
       setResult(payload.data);
@@ -106,6 +113,12 @@ export function ArenaLiveAccountReadOnly({ onClose }: { onClose: () => void }) {
     const load = window.setTimeout(() => { void refresh(); }, 0);
     return () => window.clearTimeout(load);
   }, [refresh]);
+  useEffect(() => {
+    const updateClock = () => setClock(Date.now());
+    updateClock();
+    const timer = window.setInterval(updateClock, 5_000);
+    return () => window.clearInterval(timer);
+  }, []);
   useEffect(() => {
     const closeOnEscape = (event: KeyboardEvent) => { if (event.key === "Escape" && !working) onClose(); };
     window.addEventListener("keydown", closeOnEscape);
@@ -160,12 +173,17 @@ export function ArenaLiveAccountReadOnly({ onClose }: { onClose: () => void }) {
         {result?.capabilityBlockReasons.length ? <ul aria-label="Live 시작 조건">{result.capabilityBlockReasons.map((reason) => <li key={reason}>{reason}</li>)}</ul> : null}
         <Link href="/settings" onClick={onClose}>거래·위험 설정 확인 ↗</Link>
       </section> : <>
-        <p className="v2-live-account-status" role="status">{result.liveEnvironment === "mainnet" ? "Binance Mainnet" : "Binance Testnet"} · {result.accountConnected ? "인증 계좌 연결" : "계좌 확인 불가"} · {result.liveSessionAuthorized ? `Live 세션 실행 중 · ${result.session?.authorizedBy ?? "승인 사용자"}` : "Live 세션 비활성"}</p>
+        <p className="v2-live-account-status" role="status" data-testid="arena-live-account-freshness" data-fresh={accountFresh}>{result.liveEnvironment === "mainnet" ? "Binance Mainnet" : "Binance Testnet"} · {accountFresh ? "인증 계좌 연결 · 최신" : "계좌 스냅샷 오래됨 · 새 진입 차단"} · {result.liveSessionAuthorized ? `Live 세션 실행 중 · ${result.session?.authorizedBy ?? "승인 사용자"}` : "Live 세션 비활성"} · 조회 {result.observedAt ? new Date(result.observedAt).toLocaleString("ko-KR") : "시각 확인 불가"}</p>
+        {!accountFresh ? <p className="v2-live-account-unavailable" role="alert">계좌 스냅샷이 30초를 넘었거나 시각이 없어 현재 연결로 간주하지 않습니다. 새 진입은 차단되며, 청산 요청은 서버가 거래소 상태를 다시 확인합니다.</p> : null}
         <dl className="v2-live-account-metrics">
           <div><dt>계좌 평가액</dt><dd>{money(result.account?.equity)} {result.account?.unit}</dd></div>
           <div><dt>주문 가능 잔액</dt><dd>{money(result.account?.availableBalance)} {result.account?.unit}</dd></div>
           <div><dt>지갑 잔액</dt><dd>{money(result.account?.walletBalance)} {result.account?.unit}</dd></div>
           <div><dt>미실현 손익</dt><dd>{money(result.account?.unrealizedPnl)} {result.account?.unit}</dd></div>
+          <div><dt>USDT 지갑</dt><dd>{money(result.account?.usdtWalletBalance)} USDT</dd></div>
+          <div><dt>USDT 주문 가능</dt><dd>{money(result.account?.usdtAvailableBalance)} USDT</dd></div>
+          <div><dt>포지션 모드</dt><dd>{result.account?.positionMode === "hedge" ? "양방향" : result.account?.positionMode === "one-way" ? "단방향" : "확인 불가"}</dd></div>
+          <div><dt>미체결 주문</dt><dd>일반 {result.account?.openOrderCount != null && result.account.openAlgoOrderCount != null ? result.account.openOrderCount - result.account.openAlgoOrderCount : "확인 불가"} · Algo {result.account?.openAlgoOrderCount ?? "확인 불가"}</dd></div>
         </dl>
         <p className="v2-live-account-status" data-testid="arena-bnb-fee-burn">BNB 수수료 할인 상태 · {result.account?.bnbFeeBurn === true ? "Binance API 확인: 사용" : result.account?.bnbFeeBurn === false ? "Binance API 확인: 미사용" : "인증 API에서 확인되지 않음"}</p>
         <section className="v2-live-account-risk" aria-label="현재 매매와 위험 설정">
@@ -187,7 +205,7 @@ export function ArenaLiveAccountReadOnly({ onClose }: { onClose: () => void }) {
           {result.account?.positions.length ? <ul>{result.account.positions.map((position) => <li key={`${position.symbol}:${position.positionSide}`}>
             <strong>{position.symbol} · {position.positionSide}</strong>
             <span>수량 {quantity(position.quantity)} · 진입 {price(position.entryPrice)} · 표시 가격 {price(position.markPrice)}</span>
-            <span>미실현 손익 {money(position.unrealizedPnl)} · 레버리지 {position.leverage}x · 증거금 {position.marginType ?? "미확인"}</span>
+            <span>미실현 손익 {money(position.unrealizedPnl)} · 레버리지 {position.leverage == null ? "확인 불가" : `${position.leverage}x`} · 증거금 {position.marginType ?? "미확인"}</span>
             <span>청산가 {position.liquidationPrice == null ? "거래소 응답 없음" : price(position.liquidationPrice)} · TP/SL 보호 {position.protection === "verified" ? "거래소 주문 확인" : "확인되지 않음"}</span>
             {position.arenaTracked
               ? <button type="button" className="v2-live-action v2-live-close" disabled={working || !result.positionClosurePermitted} onClick={() => void perform("close", position)}>즉시 종료 · {position.positionSide}</button>
@@ -223,14 +241,14 @@ export function ArenaLiveAccountReadOnly({ onClose }: { onClose: () => void }) {
           <div><strong>실전 수동매매</strong><span>기존 조건 기반 관찰 점수는 참고값이며, 자유 수동 진입을 전략 검증으로 표시하지 않습니다.</span></div>
           <label>심볼<input value={symbol} onChange={(event) => setSymbol(event.target.value.toUpperCase())} inputMode="text" autoCapitalize="characters" aria-label="실전 거래 심볼" /></label>
           <div className="v2-live-control-actions">
-            <button type="button" className="v2-live-action v2-live-long" disabled={working || loading || !result.newExposurePermitted || result.executionPendingOrUncertain} onClick={() => void perform("long")}>LONG 진입</button>
-            <button type="button" className="v2-live-action v2-live-short" disabled={working || loading || !result.newExposurePermitted || result.executionPendingOrUncertain} onClick={() => void perform("short")}>SHORT 진입</button>
+            <button type="button" className="v2-live-action v2-live-long" disabled={working || loading || !accountFresh || !result.newExposurePermitted || result.executionPendingOrUncertain} onClick={() => void perform("long")}>LONG 진입</button>
+            <button type="button" className="v2-live-action v2-live-short" disabled={working || loading || !accountFresh || !result.newExposurePermitted || result.executionPendingOrUncertain} onClick={() => void perform("short")}>SHORT 진입</button>
           </div>
         </section>
         {!result.liveSessionAuthorized ? <section className="v2-live-session-start" aria-label="실전 세션 승인">
           <label className="v2-live-confirm"><input type="checkbox" checked={confirmLive} onChange={(event) => setConfirmLive(event.target.checked)} />실제 자금이 사용될 수 있음을 확인했고, {result.liveEnvironment === "mainnet" ? "Binance Mainnet" : "Binance Testnet"} {result.sessionRecoveryRequired ? "Live 신규 진입 재승인" : "Live 세션 시작"}을 승인합니다.</label>
           <label>확인 문구<input value={confirmText} onChange={(event) => setConfirmText(event.target.value)} placeholder="실전 거래 시작" aria-label="실전 거래 확인 문구" /></label>
-          <button type="button" className="v2-live-action v2-live-start" disabled={working || loading || !result.sessionStartPermitted || !confirmLive || confirmText !== "실전 거래 시작"} onClick={() => void perform(result.sessionRecoveryRequired ? "reauthorize" : "start")}>{working ? "확인 중…" : result.sessionRecoveryRequired ? "복구 대조 후 명시적으로 Live 재승인" : "명시적으로 승인하고 Live 세션 시작"}</button>
+          <button type="button" className="v2-live-action v2-live-start" disabled={working || loading || !accountFresh || !result.sessionStartPermitted || !confirmLive || confirmText !== "실전 거래 시작"} onClick={() => void perform(result.sessionRecoveryRequired ? "reauthorize" : "start")}>{working ? "확인 중…" : result.sessionRecoveryRequired ? "복구 대조 후 명시적으로 Live 재승인" : "명시적으로 승인하고 Live 세션 시작"}</button>
           {!result.sessionStartPermitted && result.capabilityBlockReasons.length ? <small>시작할 수 없는 이유: {result.capabilityBlockReasons.join(" · ")}</small> : null}
         </section> : <section className="v2-live-session-start" aria-label="Live 세션 종료">
           <p>세션 승인자 {result.session?.authorizedBy} · 시작 {result.session?.startedAt ? new Date(result.session.startedAt).toLocaleString("ko-KR") : "—"}</p>

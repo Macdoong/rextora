@@ -172,6 +172,14 @@ export interface BinancePositionRisk {
   isolatedWallet?: string;
 }
 
+export interface BinanceSymbolConfiguration {
+  symbol: string;
+  marginType: "ISOLATED" | "CROSSED" | string;
+  isAutoAddMargin: boolean;
+  leverage: number;
+  maxNotionalValue: string;
+}
+
 export interface BinanceOrderResponse {
   orderId: number;
   clientOrderId?: string;

@@ -225,7 +225,7 @@ export function LifecycleSettingsShell(props: {
                 <b>Binance Futures</b>
               </div>
               <div className="v3-st-metric">
-                <span>거래 환경</span>
+                <span>실제 API 요청 환경</span>
                 <b>{settingsExchangeEnvironmentLabel(testnetEnv)}</b>
               </div>
             </div>

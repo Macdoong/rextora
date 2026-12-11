@@ -15,6 +15,7 @@ import type {
   BinanceLeverageBracket,
   BinanceOrderResponse,
   BinancePositionRisk,
+  BinanceSymbolConfiguration,
   BinancePremiumIndex,
   BinanceSpotAggregateTrade,
   BinanceTicker24hr,
@@ -390,6 +391,34 @@ export async function getPositionRisk(symbol?: string): Promise<ReadOnlyResult<B
     return { ok: true, configured: true, serviceState: "read-only", source: "Binance read-only", message: "position risk", data };
   } catch {
     return { ok: false, configured: true, serviceState: "unavailable", source: "unavailable", message: "Binance 포지션 조회에 실패했습니다." };
+  }
+}
+
+/** Current per-symbol leverage and margin mode, including flat symbols. GET /fapi/v1/symbolConfig is read-only. */
+export async function getFuturesSymbolConfigurationReadOnly(symbol: string): Promise<ReadOnlyResult<BinanceSymbolConfiguration>> {
+  const normalized = validSymbol(symbol);
+  if (!hasBinanceCredentials()) {
+    return { ok: false, configured: false, serviceState: "unavailable", source: "unavailable", message: "인증 정보가 없어 심볼별 레버리지·증거금 방식을 확인할 수 없습니다." };
+  }
+  if (!normalized) {
+    return { ok: false, configured: true, serviceState: "unavailable", source: "unavailable", message: "심볼별 설정 조회 심볼이 올바르지 않습니다." };
+  }
+  try {
+    const rows = await signedGet<BinanceSymbolConfiguration[]>("/fapi/v1/symbolConfig", { symbol: normalized });
+    const row = Array.isArray(rows) ? rows.find((item) => item.symbol === normalized) : undefined;
+    if (!row || !Number.isSafeInteger(Number(row.leverage)) || Number(row.leverage) <= 0
+      || !["ISOLATED", "CROSSED"].includes(String(row.marginType).toUpperCase())
+      || typeof row.isAutoAddMargin !== "boolean") {
+      throw new Error("invalid symbolConfig response");
+    }
+    return {
+      ok: true, configured: true, serviceState: "read-only", source: "Binance read-only",
+      message: "Binance symbolConfig에서 현재 심볼 레버리지와 증거금 방식을 읽었습니다.",
+      data: { ...row, leverage: Number(row.leverage), marginType: String(row.marginType).toUpperCase() },
+      observedAt: Date.now(),
+    };
+  } catch {
+    return { ok: false, configured: true, serviceState: "unavailable", source: "unavailable", message: "Binance 심볼 설정을 확인할 수 없습니다." };
   }
 }
 
