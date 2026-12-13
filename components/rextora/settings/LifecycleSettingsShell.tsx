@@ -292,13 +292,12 @@ export function LifecycleSettingsShell(props: {
             <SettingsTabs initialCategory="trading" hideTabBar />
           </div>
           <details className="v3-st-disc">
-            <summary>숨겨진 거래 플래그 (편집기 없음)</summary>
+            <summary>Live 권한 설정 안내</summary>
             <p className="v3-st-note">
-              liveTradingEnabled · allowLiveTrading ·
-              operatorLiveStartRequired · 확인 문구. 기존 저장값을 유지하고 새
-              편집기를 만들지 않습니다. 현재 실전 허용은 {liveOn ? "켜짐" : "꺼짐"}
-              입니다. liveTradingEnabled와 allowLiveTrading은 아래 거래 모드
-              양식의 기존 항목입니다.
+              현재 실전 허용은 {liveOn ? "켜짐" : "꺼짐"}입니다. 아래 거래 모드
+              편집기의 실전 거래 허용 및 별도 확인 문구로 앱 권한을 저장할 수 있습니다.
+              서버 REXTORA_LIVE_APPROVED 승인과 Live 세션 승인은 별도이며,
+              저장만으로 세션이나 주문은 시작되지 않습니다.
             </p>
           </details>
         </V3Card>

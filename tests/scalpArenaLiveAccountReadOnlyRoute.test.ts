@@ -194,7 +194,10 @@ describe("Arena Live account read-only route", () => {
     });
     expect(body.data.apiOrderPermission).toBe("enabled");
     expect(body.data.observedAt).toEqual(expect.any(String));
-    expect(mocked.initializeProtection).not.toHaveBeenCalled();
+    // A connected read-only request may run the safe capability check, but it
+    // must never reconcile a session or perform protection recovery.
+    expect(mocked.initializeProtection).toHaveBeenCalledTimes(1);
+    expect(body.data.protectionReady).toBe(true);
     expect(mocked.reconcileSession).not.toHaveBeenCalled();
     expect(mocked.recoverProtection).not.toHaveBeenCalled();
     expect(body.data.session.id).toBe("isolated-recovery-session");

@@ -31,6 +31,8 @@ const TABS: Array<{ id: SettingsCategory; label: string }> = [
 ];
 
 const HIDDEN_FIELDS = new Set([
+  // Compatibility mirror; `allowLiveTrading` is the canonical editable flag.
+  "liveTradingEnabled",
   "manualLiveConfirmationRequired",
   "liveConfirmationText",
   "operatorLiveStartRequired",
@@ -154,6 +156,8 @@ export function SettingsTabs(props?: {
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [livePermissionConfirmationText, setLivePermissionConfirmationText] = useState("");
+  const [riskConfirmationChecked, setRiskConfirmationChecked] = useState(false);
   const activeTab = props?.initialCategory ?? tab;
 
   useEffect(() => {
@@ -177,10 +181,29 @@ export function SettingsTabs(props?: {
     if (!draft) return;
     setError(null);
     setSuccess(null);
+    const wantsLive = draft.trading.allowLiveTrading || draft.trading.liveTradingEnabled;
+    const currentlyLive = Boolean(settings?.trading.allowLiveTrading || settings?.trading.liveTradingEnabled);
+    const enablingLive = wantsLive && !currentlyLive;
+    if (enablingLive && livePermissionConfirmationText !== "실전 매매 허용") {
+      setError("실전 허용을 켜려면 확인 문구 ‘실전 매매 허용’을 입력하세요. 저장해도 Live 세션은 시작되지 않습니다.");
+      return;
+    }
+
+    // The risk confirmation is a deliberate operator action. Omit its hidden
+    // persisted flag unless confirmed; the API also clears it when sensitive
+    // risk settings change without this explicit confirmation.
+    const settingsToSave = structuredClone(draft);
+    if (!riskConfirmationChecked) {
+      delete (settingsToSave.risk as Partial<typeof settingsToSave.risk>).riskSettingsConfirmed;
+    }
     const res = await fetch("/api/rextora/settings", {
       method: "PUT",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ settings: draft })
+      body: JSON.stringify({
+        settings: settingsToSave,
+        ...(enablingLive ? { confirmLivePermission: true, livePermissionConfirmationText } : {}),
+        ...(riskConfirmationChecked ? { confirmRiskSettings: true } : {}),
+      })
     });
     const body = (await res.json()) as ApiEnvelope<{ settings: RextoraSettings }>;
     if (!body.ok) {
@@ -189,6 +212,8 @@ export function SettingsTabs(props?: {
     }
     setSettings(body.data.settings);
     setDraft(body.data.settings);
+    setLivePermissionConfirmationText("");
+    setRiskConfirmationChecked(false);
     setSuccess("설정이 저장되었습니다.");
   };
 
@@ -253,6 +278,19 @@ export function SettingsTabs(props?: {
           includeFundingFee: Boolean(section.includeFundingFee),
         })
       : [];
+  const riskSensitiveFields = new Set([
+    "defaultLeverage", "maxLeverage", "marginType", "positionSizeMode", "fixedOrderUsdt",
+    "positionSizePct", "balancePositionPct", "maxConcurrentPositions", "takeProfitPct",
+    "stopLossPct", "useAtrBasedTpSl", "atrTpMultiplier", "atrSlMultiplier",
+  ]);
+  const livePermissionRequested = draft.trading.allowLiveTrading || draft.trading.liveTradingEnabled;
+  const livePermissionCurrentlyEnabled = Boolean(settings?.trading.allowLiveTrading || settings?.trading.liveTradingEnabled);
+
+  const updateSettingField = (fieldKey: string, value: unknown) => {
+    setDraft({ ...draft, [activeTab]: { ...section, [fieldKey]: value } });
+    if (riskSensitiveFields.has(fieldKey)) setRiskConfirmationChecked(false);
+    if (fieldKey === "allowLiveTrading" && value === false) setLivePermissionConfirmationText("");
+  };
 
   const renderField = (fieldKey: string, value: unknown) => {
     const label = displaySettingsFieldLabel(fieldKey);
@@ -291,7 +329,8 @@ export function SettingsTabs(props?: {
           <input
             type="checkbox"
             checked={value}
-            onChange={(e) => setDraft({ ...draft, [activeTab]: { ...section, [fieldKey]: e.target.checked } })}
+            onChange={(e) => updateSettingField(fieldKey, e.target.checked)}
+            data-testid={`settings-field-${fieldKey}`}
           />
         ) : typeof value === "number" ? (
           unit ? (
@@ -300,7 +339,7 @@ export function SettingsTabs(props?: {
                 type="number"
                 className="rextora-body w-full rounded border border-slate-700 bg-slate-950 px-3 py-2"
                 value={value}
-                onChange={(e) => setDraft({ ...draft, [activeTab]: { ...section, [fieldKey]: Number(e.target.value) } })}
+                onChange={(e) => updateSettingField(fieldKey, Number(e.target.value))}
               />
               <span className="v3-st-unit">{unit}</span>
             </div>
@@ -309,19 +348,14 @@ export function SettingsTabs(props?: {
               type="number"
               className="rextora-body w-full rounded border border-slate-700 bg-slate-950 px-3 py-2"
               value={value}
-              onChange={(e) => setDraft({ ...draft, [activeTab]: { ...section, [fieldKey]: Number(e.target.value) } })}
+              onChange={(e) => updateSettingField(fieldKey, Number(e.target.value))}
             />
           )
         ) : isStringList ? (
           <SettingsStringListField
             values={value as string[]}
             compact={fieldKey === "allowedSymbols"}
-            onChange={(next) =>
-              setDraft({
-                ...draft,
-                [activeTab]: { ...section, [fieldKey]: next },
-              })
-            }
+            onChange={(next) => updateSettingField(fieldKey, next)}
           />
         ) : Array.isArray(value) ? (
           <textarea
@@ -329,7 +363,7 @@ export function SettingsTabs(props?: {
             value={JSON.stringify(value)}
             onChange={(e) => {
               try {
-                setDraft({ ...draft, [activeTab]: { ...section, [fieldKey]: JSON.parse(e.target.value) } });
+                updateSettingField(fieldKey, JSON.parse(e.target.value));
               } catch {
                 /* ignore invalid json while typing */
               }
@@ -339,7 +373,7 @@ export function SettingsTabs(props?: {
           <select
             className="rextora-body w-full rounded border border-slate-700 bg-slate-950 px-3 py-2"
             value={String(value)}
-            onChange={(e) => setDraft({ ...draft, [activeTab]: { ...section, [fieldKey]: e.target.value } })}
+            onChange={(e) => updateSettingField(fieldKey, e.target.value)}
           >
             {enumOptions.map((opt) => (
               <option key={opt} value={opt}>{displayLabel(opt)}</option>
@@ -350,7 +384,7 @@ export function SettingsTabs(props?: {
             type="text"
             className="rextora-body w-full rounded border border-slate-700 bg-slate-950 px-3 py-2"
             value={String(value)}
-            onChange={(e) => setDraft({ ...draft, [activeTab]: { ...section, [fieldKey]: e.target.value } })}
+            onChange={(e) => updateSettingField(fieldKey, e.target.value)}
           />
         )}
       </FieldTag>
@@ -437,6 +471,38 @@ export function SettingsTabs(props?: {
             {visibleFields.map(([fieldKey, value]) => renderField(fieldKey, value))}
           </div>
         )}
+        {activeTab === "trading" ? (
+          <section className="v3-st-group" aria-label="Live 권한 및 위험 설정 확인" data-testid="settings-live-authorization">
+            <h3 className="v3-st-group-label">Live 권한 · 별도 확인</h3>
+            <p className="v3-st-note">
+              실전 거래 허용은 앱 설정만 바꿉니다. 서버 승인, 계정 조건, 위험 게이트는 별도로 유지되며
+              저장해도 Live 세션·주문·Binance 설정은 변경되지 않습니다.
+            </p>
+            {livePermissionRequested && !livePermissionCurrentlyEnabled ? (
+              <label className="v3-st-field">
+                <span>실전 매매 허용 확인 문구</span>
+                <input
+                  type="text"
+                  value={livePermissionConfirmationText}
+                  onChange={(event) => setLivePermissionConfirmationText(event.target.value)}
+                  placeholder="실전 매매 허용"
+                  autoComplete="off"
+                  data-testid="settings-live-permission-confirmation"
+                />
+              </label>
+            ) : null}
+            <label className="v3-st-field">
+              <span>위험 한도 검토 확인</span>
+              <span className="v3-st-help">전역 위험 한도를 직접 검토한 경우에만 선택하세요. 위험 관련 값 변경 후에는 다시 확인해야 합니다.</span>
+              <input
+                type="checkbox"
+                checked={riskConfirmationChecked}
+                onChange={(event) => setRiskConfirmationChecked(event.target.checked)}
+                data-testid="settings-risk-confirmation"
+              />
+            </label>
+          </section>
+        ) : null}
         {activeTab === "cost" ? (
           <p className="v3-st-note" data-testid="settings-cost-validation-note">
             최소 기대 수익은 0보다 커야 하고, 안전 마진은 음수일 수 없습니다. 표시 숫자는 저장된 값 그대로이며 단위만 안내합니다.

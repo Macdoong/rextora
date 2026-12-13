@@ -23,9 +23,17 @@ export async function GET(request: Request) {
   const started = Date.now();
   const readOnly = new URL(request.url).searchParams.get("readOnly") === "true";
   const snapshot = await getArenaLiveAccountSnapshot();
+  const currentProtectionReadiness = getServerTpSlReadiness();
+  // Initialization is a local readiness check plus read-only exchangeInfo
+  // retrieval. It never places, cancels, or recovers an order. Running this
+  // safe check here avoids a cold-process false blocker while preserving the
+  // readOnly contract: session reconciliation and protection recovery below
+  // remain strictly disabled for readOnly requests.
   const protectionReadiness = snapshot.status === "connected"
-    ? readOnly ? getServerTpSlReadiness() : await initializeServerTpSlManagerReadiness()
-    : getServerTpSlReadiness();
+    ? currentProtectionReadiness.managerReady
+      ? currentProtectionReadiness
+      : await initializeServerTpSlManagerReadiness()
+    : currentProtectionReadiness;
   const settings = getRextoraSettings();
   const config = getConfig();
   let session = getArenaLiveSession(auth.user.userId);
