@@ -42,6 +42,8 @@ export type ReadOnlyResult<T> = {
   source: "mock" | "Binance read-only" | "Binance public market data" | "unavailable";
   message: string;
   observedAt?: number;
+  failureKind?: "authentication" | "unavailable";
+  errorCode?: number | string;
 };
 
 export type BinanceApiRestrictions = {
@@ -61,8 +63,19 @@ export async function getBinanceApiRestrictionsReadOnly(): Promise<ReadOnlyResul
       throw new Error("invalid API restrictions response");
     }
     return { ok: true, configured: true, serviceState: "read-only", source: "Binance read-only", message: "Binance API Restrictions에서 Futures API 권한 플래그를 읽었습니다. 주문 실행 검증은 아닙니다.", data, observedAt: Date.now() };
-  } catch {
-    return { ok: false, configured: true, serviceState: "unavailable", source: "unavailable", message: "Binance API 키 권한 상태를 읽지 못했습니다. 주문 권한은 확인되지 않았습니다." };
+  } catch (error) {
+    const authFailure = error instanceof Error && "code" in error && typeof error.code === "number" && error.code === -2015
+      || error instanceof Error && "status" in error && (error.status === 401 || error.status === 403);
+    const errorCode = error instanceof Error && "code" in error && (typeof error.code === "number" || typeof error.code === "string")
+      ? error.code
+      : error instanceof Error && "status" in error && typeof error.status === "number" ? error.status : undefined;
+    return {
+      ok: false, configured: true, serviceState: "unavailable", source: "unavailable",
+      failureKind: authFailure ? "authentication" : "unavailable", ...(errorCode !== undefined ? { errorCode } : {}),
+      message: authFailure
+        ? "Binance API Restrictions 인증 또는 IP 검증에 실패했습니다. 키 Futures 권한은 확인되지 않았습니다."
+        : "Binance API 키 권한 상태를 읽지 못했습니다. 주문 권한은 확인되지 않았습니다."
+    };
   }
 }
 
@@ -540,6 +553,50 @@ export async function getFuturesAccountConfigurationReadOnly(): Promise<ReadOnly
   } catch {
     return { ok: false, configured: true, serviceState: "unavailable", source: "unavailable", message: "Binance Futures 계정 설정 조회에 실패했습니다." };
   }
+}
+
+/**
+ * Trading capability uses accountConfig as the authoritative current source.
+ * The documented V2 account canTrade flag is retained as optional corroboration:
+ * an explicit contradiction fails closed, while V2 failure does not override
+ * a valid accountConfig response. V3 account's undocumented canTrade is ignored.
+ */
+export async function getFuturesTradingCapabilityReadOnly(): Promise<ReadOnlyResult<{
+  canTrade: boolean;
+  accountConfigurationCanTrade: boolean;
+  accountV2CanTrade: boolean | null;
+  contradictory: boolean;
+  dualSidePosition: boolean;
+  multiAssetsMargin: boolean;
+}>> {
+  const [configuration, v2Account] = await Promise.all([
+    getFuturesAccountConfigurationReadOnly(),
+    (async () => {
+      if (!hasBinanceCredentials()) return null;
+      try {
+        const data = await signedGet<{ canTrade?: unknown }>("/fapi/v2/account");
+        return typeof data.canTrade === "boolean" ? data.canTrade : null;
+      } catch { return null; }
+    })(),
+  ]);
+  if (!configuration.ok || !configuration.data) {
+    return { ...configuration, ok: false, data: undefined, message: "Binance accountConfig.canTrade를 확인하지 못해 계정 거래 가능 여부를 검증할 수 없습니다." };
+  }
+  const contradictory = v2Account !== null && v2Account !== configuration.data.canTrade;
+  return {
+    ...configuration,
+    data: {
+      canTrade: configuration.data.canTrade && v2Account !== false,
+      accountConfigurationCanTrade: configuration.data.canTrade,
+      accountV2CanTrade: v2Account,
+      contradictory,
+      dualSidePosition: configuration.data.dualSidePosition,
+      multiAssetsMargin: configuration.data.multiAssetsMargin,
+    },
+    message: contradictory
+      ? "문서화된 Futures 계정 capability 응답이 서로 달라 신규 노출은 차단됩니다."
+      : "Futures 계정 거래 가능 여부는 accountConfig 기준으로 확인했습니다.",
+  };
 }
 
 export async function getReadOnlyHealth() {

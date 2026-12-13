@@ -6,6 +6,7 @@ const mocked = vi.hoisted(() => ({
   getAccount: vi.fn(),
   getBalance: vi.fn(),
   getConfiguration: vi.fn(),
+  getCapability: vi.fn(),
   getOpenOrders: vi.fn(),
   getAlgoOrders: vi.fn(),
   getPositions: vi.fn(),
@@ -26,6 +27,7 @@ vi.mock("../src/lib/rextora/binance/binanceReadOnlyService", () => ({
   getFuturesAccountInfoReadOnly: mocked.getAccount,
   getFuturesAccountBalanceReadOnly: mocked.getBalance,
   getFuturesAccountConfigurationReadOnly: mocked.getConfiguration,
+  getFuturesTradingCapabilityReadOnly: mocked.getCapability,
   getOpenOrders: mocked.getOpenOrders,
   getOpenAlgoOrders: mocked.getAlgoOrders,
   getPositionRisk: mocked.getPositions,
@@ -70,6 +72,19 @@ describe("Arena Live account read-only route", () => {
     mocked.getAlgoOrders.mockResolvedValue({ ok: true, data: [] });
     mocked.getFeeBurn.mockResolvedValue({ ok: true, data: { feeBurn: true } });
     mocked.getApiRestrictions.mockResolvedValue({ ok: true, data: { enableReading: true, enableFutures: true, ipRestrict: true } });
+    mocked.getCapability.mockImplementation(async () => {
+      const response = await mocked.getConfiguration();
+      if (!response.ok || !response.data) return response;
+      const contradictory = response.data.canTrade !== true;
+      return { ...response, data: {
+        canTrade: response.data.canTrade && !contradictory,
+        accountConfigurationCanTrade: response.data.canTrade,
+        accountV2CanTrade: true,
+        contradictory,
+        dualSidePosition: response.data.dualSidePosition,
+        multiAssetsMargin: response.data.multiAssetsMargin,
+      } };
+    });
   });
 
   it("shows an explicit unavailable state and never falls back to simulated account values", async () => {
@@ -86,7 +101,7 @@ describe("Arena Live account read-only route", () => {
   it("returns real account fields only from complete authenticated read responses", async () => {
     mocked.hasCredentials.mockReturnValue(true);
     mocked.getAccount.mockResolvedValue({ ok: true, data: {
-      totalWalletBalance: "1000", totalMarginBalance: "1020", totalUnrealizedProfit: "20", availableBalance: "800", canTrade: true,
+      totalWalletBalance: "1000", totalMarginBalance: "1020", totalUnrealizedProfit: "20", availableBalance: "800",
     } });
     mocked.getBalance.mockResolvedValue({ ok: true, data: [{ asset: "USDT", balance: "1000", availableBalance: "800" }] });
     mocked.getPositions.mockResolvedValue({ ok: true, data: [{
@@ -101,14 +116,14 @@ describe("Arena Live account read-only route", () => {
     expect(body.data).toMatchObject({
       status: "connected", liveExecutionReady: false, liveExecutionEnabled: false,
       source: "Binance authenticated read-only",
-      account: { equity: 1020, availableBalance: 800, unrealizedPnl: 20, unit: "USDT", positionMode: "one-way", multiAssetsMargin: false, canTrade: true, futuresAccountCanTrade: true, accountConfigurationCanTrade: true, openPositionCount: 1, positions: [{ symbol: "BTCUSDT", leverage: 3 }] },
+      account: { equity: 1020, availableBalance: 800, unrealizedPnl: 20, unit: "USDT", positionMode: "one-way", multiAssetsMargin: false, canTrade: true, futuresAccountV2CanTrade: true, accountConfigurationCanTrade: true, accountCapabilityContradictory: false, openPositionCount: 1, positions: [{ symbol: "BTCUSDT", leverage: 3 }] },
     });
     expect(body.data.account.positions[0].arenaTracked).toBe(false);
     expect(body.data.positionClosurePermitted).toBe(false);
     expect(body.data.capabilityBlockReasons).toContain("Arena가 이 계정 세션에서 추적하지 않는 포지션은 자동 채택하거나 Arena에서 종료하지 않습니다. 기존 포지션 관리 경로를 사용하세요.");
   });
 
-  it("preserves the two separate account canTrade facts and explains which one blocks readiness", async () => {
+  it("uses accountConfig as capability and fails closed on a documented account V2 contradiction", async () => {
     mocked.hasCredentials.mockReturnValue(true);
     mocked.getAccount.mockResolvedValue({ ok: true, data: { totalWalletBalance: "1000", totalMarginBalance: "1000", totalUnrealizedProfit: "0", availableBalance: "900", canTrade: true } });
     mocked.getBalance.mockResolvedValue({ ok: true, data: [{ asset: "USDT", balance: "1000", availableBalance: "900" }] });
@@ -117,8 +132,8 @@ describe("Arena Live account read-only route", () => {
     mocked.getConfiguration.mockResolvedValue({ ok: true, data: { canTrade: false, dualSidePosition: false, multiAssetsMargin: true } });
     const response = await GET(new Request("http://localhost/api/rextora/scalp-arena/live-account?readOnly=true"));
     const body = await response.json();
-    expect(body.data.account).toMatchObject({ canTrade: false, futuresAccountCanTrade: true, accountConfigurationCanTrade: false, multiAssetsMargin: true });
-    expect(body.data.capabilityBlockReasons.some((reason: string) => reason.includes("/fapi/v1/accountConfig") && reason.includes("canTrade=false")), JSON.stringify(body.data.capabilityBlockReasons)).toBe(true);
+    expect(body.data.account).toMatchObject({ canTrade: false, futuresAccountV2CanTrade: true, accountConfigurationCanTrade: false, accountCapabilityContradictory: true, multiAssetsMargin: true });
+    expect(body.data.capabilityBlockReasons.some((reason: string) => reason.includes("계정 capability 응답이 서로 달라")), JSON.stringify(body.data.capabilityBlockReasons)).toBe(true);
   });
 
   it("labels unavailable API key permission verification and keeps Live start disabled", async () => {
@@ -134,6 +149,20 @@ describe("Arena Live account read-only route", () => {
     expect(body.data.apiOrderPermission).toBe("unverified");
     expect(body.data.sessionStartPermitted).toBe(false);
     expect(body.data.capabilityBlockReasons.some((reason: string) => reason.includes("ORDER_PERMISSION_UNVERIFIED"))).toBe(true);
+  });
+
+  it("labels API Restrictions authentication failure separately from permission=false and unavailable", async () => {
+    mocked.hasCredentials.mockReturnValue(true);
+    mocked.getAccount.mockResolvedValue({ ok: true, data: { totalWalletBalance: "1000", totalMarginBalance: "1000", totalUnrealizedProfit: "0", availableBalance: "900" } });
+    mocked.getBalance.mockResolvedValue({ ok: true, data: [{ asset: "USDT", balance: "1000", availableBalance: "900" }] });
+    mocked.getPositions.mockResolvedValue({ ok: true, data: [] });
+    mocked.getOpenOrders.mockResolvedValue({ ok: true, data: [] });
+    mocked.getConfiguration.mockResolvedValue({ ok: true, data: { canTrade: true, dualSidePosition: false, multiAssetsMargin: false } });
+    mocked.getApiRestrictions.mockResolvedValue({ ok: false, failureKind: "authentication", errorCode: -2015 });
+    const response = await GET(new Request("http://localhost/api/rextora/scalp-arena/live-account?readOnly=true"));
+    const body = await response.json();
+    expect(body.data).toMatchObject({ apiOrderPermission: "authentication_failed", apiOrderPermissionFailure: "authentication", sessionStartPermitted: false, newExposurePermitted: false });
+    expect(body.data.capabilityBlockReasons.some((reason: string) => reason.includes("인증 또는 IP 확인이 실패"))).toBe(true);
   });
 
   it("serves a pure read-only snapshot without initializing or recovering a Live session", async () => {
@@ -161,7 +190,7 @@ describe("Arena Live account read-only route", () => {
     expect(body.data).toMatchObject({
       readOnly: true,
       status: "connected",
-      account: { usdtWalletBalance: 1000, usdtAvailableBalance: 700, openPositionCount: 0, openOrderCount: 2, openAlgoOrderCount: 1, positionMode: "one-way", futuresAccountCanTrade: true, accountConfigurationCanTrade: true },
+      account: { usdtWalletBalance: 1000, usdtAvailableBalance: 700, openPositionCount: 0, openOrderCount: 2, openAlgoOrderCount: 1, positionMode: "one-way", futuresAccountV2CanTrade: true, accountConfigurationCanTrade: true, accountCapabilityContradictory: false },
     });
     expect(body.data.apiOrderPermission).toBe("enabled");
     expect(body.data.observedAt).toEqual(expect.any(String));

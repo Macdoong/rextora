@@ -155,7 +155,8 @@ export interface BinanceFuturesAccountInfo {
     isolatedMargin?: string;
     liquidationPrice?: string;
   }>;
-  canTrade: boolean;
+  /** V3 account response does not document canTrade; capability is read from accountConfig. */
+  canTrade?: boolean;
 }
 
 export interface BinancePositionRisk {

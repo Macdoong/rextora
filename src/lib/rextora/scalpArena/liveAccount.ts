@@ -2,8 +2,8 @@ import crypto from "node:crypto";
 import { getEnv, hasBinanceCredentials } from "../env";
 import {
   getFuturesAccountBalanceReadOnly,
-  getFuturesAccountConfigurationReadOnly,
   getFuturesAccountInfoReadOnly,
+  getFuturesTradingCapabilityReadOnly,
   getBinanceApiRestrictionsReadOnly,
   getFuturesSymbolConfigurationReadOnly,
   getFuturesFeeBurnStatusReadOnly,
@@ -36,8 +36,9 @@ export type ArenaLiveAccountSnapshot = {
     unit: "USD" | "USDT";
     usdtWalletBalance: number | null;
     canTrade: boolean;
-    futuresAccountCanTrade: boolean;
+    futuresAccountV2CanTrade: boolean | null;
     accountConfigurationCanTrade: boolean;
+    accountCapabilityContradictory: boolean;
     positionMode: "hedge" | "one-way";
     multiAssetsMargin: boolean;
     openPositionCount: number;
@@ -47,7 +48,8 @@ export type ArenaLiveAccountSnapshot = {
     positions: Array<{ symbol: string; positionSide: string; quantity: number; entryPrice: number; markPrice: number; unrealizedPnl: number; leverage: number | null; marginType: string | null; isolatedMargin: number | null; liquidationPrice: number | null; protection: "verified" | "missing"; protectionOrderIds: number[] }>;
   };
   sources?: Record<string, "available" | "unavailable">;
-  apiOrderPermission?: "enabled" | "disabled" | "unverified";
+  apiOrderPermission?: "enabled" | "disabled" | "authentication_failed" | "unverified";
+  apiOrderPermissionFailure?: "authentication" | "unavailable";
   message: string;
 };
 
@@ -57,8 +59,8 @@ export async function getArenaLiveAccountSnapshot(): Promise<ArenaLiveAccountSna
     status: "unavailable", source: "unavailable", message, ...(sources ? { sources } : {}),
   });
   if (!hasBinanceCredentials()) return unavailable("Binance 인증 정보가 설정되지 않아 실계좌를 조회할 수 없습니다.");
-  const [account, balance, positions, orders, algoOrders, configuration, feeBurn, apiRestrictions] = await Promise.all([
-    getFuturesAccountInfoReadOnly(), getFuturesAccountBalanceReadOnly(), getPositionRisk(), getOpenOrders(), getOpenAlgoOrders(), getFuturesAccountConfigurationReadOnly(), getFuturesFeeBurnStatusReadOnly(), getBinanceApiRestrictionsReadOnly(),
+  const [account, balance, positions, orders, algoOrders, capability, feeBurn, apiRestrictions] = await Promise.all([
+    getFuturesAccountInfoReadOnly(), getFuturesAccountBalanceReadOnly(), getPositionRisk(), getOpenOrders(), getOpenAlgoOrders(), getFuturesTradingCapabilityReadOnly(), getFuturesFeeBurnStatusReadOnly(), getBinanceApiRestrictionsReadOnly(),
   ]);
   const sources = {
     account: account.ok && account.data ? "available" as const : "unavailable" as const,
@@ -68,12 +70,12 @@ export async function getArenaLiveAccountSnapshot(): Promise<ArenaLiveAccountSna
     positions: positions.ok && positions.data ? "available" as const : "unavailable" as const,
     openOrders: orders.ok && orders.data ? "available" as const : "unavailable" as const,
     protectiveOrders: algoOrders.ok && algoOrders.data ? "available" as const : "unavailable" as const,
-    configuration: configuration.ok && configuration.data ? "available" as const : "unavailable" as const,
+    configuration: capability.ok && capability.data ? "available" as const : "unavailable" as const,
     bnbFeeBurn: feeBurn.ok && feeBurn.data ? "available" as const : "unavailable" as const,
     apiOrderPermission: apiRestrictions.ok && apiRestrictions.data ? "available" as const : "unavailable" as const,
   };
   const requiredSources = [sources.account, sources.balance, sources.positions, sources.openOrders, sources.protectiveOrders, sources.configuration];
-  if (!account.data || !balance.data || !positions.data || !orders.data || !algoOrders.data || !configuration.data || requiredSources.some((value) => value !== "available")) {
+  if (!account.data || !balance.data || !positions.data || !orders.data || !algoOrders.data || !capability.data || requiredSources.some((value) => value !== "available")) {
     return unavailable("인증된 계좌 스냅샷의 일부를 검증할 수 없습니다. 오래된 값이나 모의 잔액은 표시하지 않습니다.", sources);
   }
   const activeSymbols = [...new Set(positions.data.filter((item) => Math.abs(Number(item.positionAmt)) > 0).map((item) => item.symbol))];
@@ -134,12 +136,13 @@ export async function getArenaLiveAccountSnapshot(): Promise<ArenaLiveAccountSna
     observedAt: new Date().toISOString(),
     account: {
       equity, walletBalance, availableBalance, usdtAvailableBalance, unrealizedPnl,
-      unit: configuration.data.multiAssetsMargin ? "USD" : "USDT",
-      usdtWalletBalance, canTrade: account.data.canTrade && configuration.data.canTrade,
-      futuresAccountCanTrade: account.data.canTrade,
-      accountConfigurationCanTrade: configuration.data.canTrade,
-      positionMode: configuration.data.dualSidePosition ? "hedge" : "one-way",
-      multiAssetsMargin: configuration.data.multiAssetsMargin,
+      unit: capability.data.multiAssetsMargin ? "USD" : "USDT",
+      usdtWalletBalance, canTrade: capability.data.canTrade,
+      futuresAccountV2CanTrade: capability.data.accountV2CanTrade,
+      accountConfigurationCanTrade: capability.data.accountConfigurationCanTrade,
+      accountCapabilityContradictory: capability.data.contradictory,
+      positionMode: capability.data.dualSidePosition ? "hedge" : "one-way",
+      multiAssetsMargin: capability.data.multiAssetsMargin,
       openPositionCount: normalizedPositions.length,
       openOrderCount: orders.data.length + algoOrders.data.length,
       openAlgoOrderCount: algoOrders.data.length,
@@ -148,7 +151,8 @@ export async function getArenaLiveAccountSnapshot(): Promise<ArenaLiveAccountSna
     },
     apiOrderPermission: apiRestrictions.ok && apiRestrictions.data
       ? apiRestrictions.data.enableFutures ? "enabled" : "disabled"
-      : "unverified",
+      : apiRestrictions.failureKind === "authentication" ? "authentication_failed" : "unverified",
+    ...(apiRestrictions.failureKind ? { apiOrderPermissionFailure: apiRestrictions.failureKind } : {}),
     sources: { ...sources, symbolConfiguration: symbolConfigurationComplete ? "available" : "unavailable" },
     message: "인증된 Binance 계좌·잔고·포지션 데이터입니다. 모의 잔액으로 대체하지 않았습니다.",
   };

@@ -14,6 +14,7 @@ vi.mock("../src/lib/rextora/binance/binanceHttpClient", () => ({ signedGet: mock
 import {
   getFuturesAccountBalanceReadOnly,
   getFuturesAccountConfigurationReadOnly,
+  getFuturesTradingCapabilityReadOnly,
   getFuturesAccountInfoReadOnly,
   getBinanceApiRestrictionsReadOnly,
   getFuturesSymbolConfigurationReadOnly,
@@ -60,6 +61,45 @@ describe("Binance read-only account boundary", () => {
     await expect(getFuturesAccountBalanceReadOnly()).resolves.toMatchObject({ ok: true, source: "Binance read-only", data: balance });
   });
 
+  it("accepts the documented V3 account shape without canTrade and uses accountConfig", async () => {
+    mocked.hasBinanceCredentials.mockReturnValue(true);
+    mocked.signedGet.mockImplementation(async (path: string) => {
+      if (path === "/fapi/v3/account") return { totalWalletBalance: "10", totalMarginBalance: "10", totalUnrealizedProfit: "0", availableBalance: "10", positions: [] };
+      if (path === "/fapi/v1/accountConfig") return { canTrade: true, dualSidePosition: false, multiAssetsMargin: false };
+      if (path === "/fapi/v2/account") return { canTrade: true };
+      throw new Error(`unexpected path ${path}`);
+    });
+    const [account, capability] = await Promise.all([getFuturesAccountInfoReadOnly(), getFuturesTradingCapabilityReadOnly()]);
+    expect(account).toMatchObject({ ok: true, data: { totalWalletBalance: "10" } });
+    expect(account.data).not.toHaveProperty("canTrade");
+    expect(capability).toMatchObject({ ok: true, data: { canTrade: true, accountConfigurationCanTrade: true, accountV2CanTrade: true, contradictory: false } });
+  });
+
+  it("does not block on absent optional V2 corroboration when accountConfig explicitly permits trading", async () => {
+    mocked.hasBinanceCredentials.mockReturnValue(true);
+    mocked.signedGet.mockImplementation(async (path: string) => {
+      if (path === "/fapi/v1/accountConfig") return { canTrade: true, dualSidePosition: false, multiAssetsMargin: false };
+      throw new Error("optional V2 source unavailable");
+    });
+    await expect(getFuturesTradingCapabilityReadOnly()).resolves.toMatchObject({ ok: true, data: { canTrade: true, accountV2CanTrade: null, contradictory: false } });
+  });
+
+  it("fails closed on an explicit documented V2/accountConfig capability contradiction", async () => {
+    mocked.hasBinanceCredentials.mockReturnValue(true);
+    mocked.signedGet.mockImplementation(async (path: string) => path === "/fapi/v1/accountConfig"
+      ? { canTrade: true, dualSidePosition: false, multiAssetsMargin: false }
+      : { canTrade: false });
+    await expect(getFuturesTradingCapabilityReadOnly()).resolves.toMatchObject({ ok: true, data: { canTrade: false, accountConfigurationCanTrade: true, accountV2CanTrade: false, contradictory: true } });
+  });
+
+  it("fails closed when accountConfig capability is missing even if V2 says true", async () => {
+    mocked.hasBinanceCredentials.mockReturnValue(true);
+    mocked.signedGet.mockImplementation(async (path: string) => path === "/fapi/v1/accountConfig"
+      ? { dualSidePosition: false, multiAssetsMargin: false }
+      : { canTrade: true });
+    await expect(getFuturesTradingCapabilityReadOnly()).resolves.toMatchObject({ ok: false, data: undefined });
+  });
+
   it("reads current symbol leverage and margin mode from symbolConfig even for a flat symbol", async () => {
     mocked.hasBinanceCredentials.mockReturnValue(true);
     mocked.signedGet.mockResolvedValue([{ symbol: "BTCUSDT", marginType: "CROSSED", isAutoAddMargin: false, leverage: 7, maxNotionalValue: "1000000" }]);
@@ -80,10 +120,24 @@ describe("Binance read-only account boundary", () => {
     expect(mocked.signedApiRestrictionsGet).toHaveBeenCalledOnce();
   });
 
+  it("preserves an explicit API-key permission=false as different from authentication failure", async () => {
+    mocked.hasBinanceCredentials.mockReturnValue(true);
+    mocked.signedApiRestrictionsGet.mockResolvedValue({ enableReading: true, enableFutures: false, ipRestrict: true });
+    await expect(getBinanceApiRestrictionsReadOnly()).resolves.toMatchObject({
+      ok: true, data: { enableFutures: false },
+    });
+  });
+
   it("keeps API-key order permission unverified when the supported read-only endpoint is unavailable", async () => {
     mocked.hasBinanceCredentials.mockReturnValue(true);
     mocked.signedApiRestrictionsGet.mockRejectedValue(new Error("private details redacted"));
     await expect(getBinanceApiRestrictionsReadOnly()).resolves.toMatchObject({ ok: false, source: "unavailable" });
+  });
+
+  it("distinguishes API Restrictions authentication/IP failures from an unavailable permission read", async () => {
+    mocked.hasBinanceCredentials.mockReturnValue(true);
+    mocked.signedApiRestrictionsGet.mockRejectedValue(Object.assign(new Error("redacted"), { code: -2015 }));
+    await expect(getBinanceApiRestrictionsReadOnly()).resolves.toMatchObject({ ok: false, failureKind: "authentication", errorCode: -2015 });
   });
 
   it("keeps malformed or missing symbol configuration unavailable instead of inventing leverage", async () => {

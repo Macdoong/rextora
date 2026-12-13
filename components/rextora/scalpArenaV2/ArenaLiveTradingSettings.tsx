@@ -11,7 +11,8 @@ type LeverageState = {
   accountTradingCapability?: boolean | null;
   multiAssetsMargin?: boolean | null;
   positionMode?: "hedge" | "one-way" | null;
-  apiOrderPermission?: "enabled" | "disabled" | "unverified";
+  apiOrderPermission?: "enabled" | "disabled" | "authentication_failed" | "unverified";
+  apiOrderPermissionFailure?: "authentication" | "unavailable";
   actualOrderExecutionVerified?: false;
   currentMarginType: "ISOLATED" | "CROSSED" | null; bracketOneMaximum: number | null;
   configuredMaximum: number; message: string; observedAt: string | null;
@@ -130,7 +131,7 @@ export function ArenaLiveTradingSettings() {
         <label>요청 증거금 방식<select value={draft.marginType} onChange={(event) => update("marginType", event.target.value as ArenaLivePreferences["marginType"])}><option value="ISOLATED" disabled={leverageInfo?.multiAssetsMargin === true}>격리</option><option value="CROSSED">교차</option></select></label>
         <p>저장값: {draft.positionSizeMode === "FIXED_USDT" ? `${draft.fixedOrderUsdt} USDT` : `가용 잔액 ${draft.positionSizePct}%`} · {draft.requestedLeverage}x / {draft.marginType}</p>
         <p>현재 서버 실효값: 주문 비율 {saved.effective.positionSizePct}% · 최대 명목 {saved.effective.risk.maxPositionNotionalUsdt} USDT · 잔액 대비 {saved.effective.risk.maxPositionSizePct}% · Binance 심볼 설정 {leverageInfo?.currentExchangeLeverage ?? "확인 불가"}x / {leverageInfo?.currentMarginType ?? "확인 불가"} · 보유 포지션 실효 레버리지 {effectivePositionLeverage}</p>
-        <p data-testid="arena-live-exchange-compatibility">계정 자산 모드: {leverageInfo?.multiAssetsMargin === true ? "Multi-Assets (CROSSED만 지원)" : leverageInfo?.multiAssetsMargin === false ? "Single-Asset (종목별 CROSSED/ISOLATED 선택 가능)" : "확인 불가"} · 계정 canTrade {leverageInfo?.accountTradingCapability === true ? "허용" : leverageInfo?.accountTradingCapability === false ? "차단" : "미확인"} · API Futures 권한 {leverageInfo?.apiOrderPermission === "enabled" ? "확인됨(실주문 미검증)" : leverageInfo?.apiOrderPermission === "disabled" ? "꺼짐" : "미확인"} · 포지션 모드 {leverageInfo?.positionMode === "hedge" ? "양방향" : leverageInfo?.positionMode === "one-way" ? "단방향" : "미확인"}</p>
+        <p data-testid="arena-live-exchange-compatibility">계정 자산 모드: {leverageInfo?.multiAssetsMargin === true ? "Multi-Assets (CROSSED만 지원)" : leverageInfo?.multiAssetsMargin === false ? "Single-Asset (종목별 CROSSED/ISOLATED 선택 가능)" : "확인 불가"} · accountConfig 거래 상태 {leverageInfo?.accountTradingCapability === true ? "허용" : leverageInfo?.accountTradingCapability === false ? "차단" : "미확인"} · API Futures 권한 {leverageInfo?.apiOrderPermission === "enabled" ? "확인됨(실주문 미검증)" : leverageInfo?.apiOrderPermission === "disabled" ? "꺼짐" : leverageInfo?.apiOrderPermission === "authentication_failed" ? `인증/IP 실패${leverageInfo.apiOrderPermissionFailure === "authentication" ? " · Futures 권한 미확인" : ""}` : "미확인"} · 포지션 모드 {leverageInfo?.positionMode === "hedge" ? "양방향" : leverageInfo?.positionMode === "one-way" ? "단방향" : "미확인"}</p>
         {!marginModeCompatible ? <p role="alert">{leverageInfo?.multiAssetsMargin === true && draft.marginType === "ISOLATED" ? "요청한 격리 증거금은 현재 Multi-Assets 계정 모드와 호환되지 않습니다. Arena가 계정 모드를 바꾸지 않습니다. 교차를 선택하거나 Binance에서 계정 자산 모드를 별도로 변경하세요." : "계정 자산 모드를 확인할 수 없어 증거금 설정 변경을 차단합니다."}</p> : null}
         <p>저장된 요청값은 다음 Live 세션에 스냅샷되어 적용됩니다. 현재 세션의 승인 설정과 열린 포지션은 변경하지 않습니다. 실효값은 공용 한도와 교집합이며 거래소 확인값과 다르면 신규 주문이 차단됩니다. 저장은 레버리지/증거금 거래소 변경을 수행하지 않습니다.</p>
       </section>

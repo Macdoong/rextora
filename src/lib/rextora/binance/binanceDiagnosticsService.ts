@@ -10,7 +10,7 @@ import {
   getExchangeInfo,
   getFuturesAccountBalanceReadOnly,
   getFuturesAccountInfoReadOnly,
-  getFuturesAccountConfigurationReadOnly,
+  getFuturesTradingCapabilityReadOnly,
   getBinanceApiRestrictionsReadOnly,
   getOpenOrders,
   getPositionRisk,
@@ -105,13 +105,13 @@ export function mapBinanceDiagnosticError(error: unknown): {
   };
 }
 
-async function probeSignedAccount(): Promise<{ ok: boolean; canTrade?: boolean; accountConfigCanTrade?: boolean; error?: unknown }> {
+async function probeSignedAccount(): Promise<{ ok: boolean; canTrade?: boolean; accountConfigCanTrade?: boolean; accountV2CanTrade?: boolean | null; contradictory?: boolean; error?: unknown }> {
   if (!hasBinanceCredentials()) return { ok: false };
-  const [account, configuration] = await Promise.all([getFuturesAccountInfoReadOnly(), getFuturesAccountConfigurationReadOnly()]);
-  if (!account.ok || !account.data || !configuration.ok || !configuration.data) {
-    return { ok: false, canTrade: account.data?.canTrade, accountConfigCanTrade: configuration.data?.canTrade, error: new BinanceHttpError("Futures account capability could not be fully verified") };
+  const [account, capability] = await Promise.all([getFuturesAccountInfoReadOnly(), getFuturesTradingCapabilityReadOnly()]);
+  if (!account.ok || !account.data || !capability.ok || !capability.data) {
+    return { ok: false, canTrade: capability.data?.canTrade, accountConfigCanTrade: capability.data?.accountConfigurationCanTrade, accountV2CanTrade: capability.data?.accountV2CanTrade, contradictory: capability.data?.contradictory, error: new BinanceHttpError("Futures account capability could not be fully verified") };
   }
-  return { ok: true, canTrade: account.data.canTrade, accountConfigCanTrade: configuration.data.canTrade };
+  return { ok: true, canTrade: capability.data.canTrade, accountConfigCanTrade: capability.data.accountConfigurationCanTrade, accountV2CanTrade: capability.data.accountV2CanTrade, contradictory: capability.data.contradictory };
 }
 
 async function probeUserStreamListenKey(): Promise<{ ok: boolean; error?: unknown }> {
@@ -201,19 +201,25 @@ export async function runBinanceDiagnostics(): Promise<BinanceDiagnosticsReport>
   if (accountProbe.ok) {
     accountCanTrade = accountProbe.canTrade;
     const accountConfigurationCanTrade = accountProbe.accountConfigCanTrade;
-    const accountCapabilitiesMatch = accountCanTrade === accountConfigurationCanTrade;
+    const authoritativeCapabilityReady = accountConfigurationCanTrade === true && accountProbe.contradictory !== true;
+    const contradictory = accountProbe.contradictory === true;
+    const capabilityReason = contradictory
+      ? `문서화된 Futures 계정 응답 불일치: accountConfig.canTrade=${String(accountConfigurationCanTrade)}, account V2 canTrade=${String(accountProbe.accountV2CanTrade)}입니다.`
+      : accountConfigurationCanTrade === false
+        ? "/fapi/v1/accountConfig canTrade=false입니다. 계정 capability가 거래를 허용하지 않습니다."
+        : accountProbe.accountV2CanTrade == null
+          ? "/fapi/v1/accountConfig canTrade=true입니다. account V2 보조 확인은 사용할 수 없어 계정 설정 응답만 capability로 사용했습니다."
+          : "/fapi/v1/accountConfig 및 문서화된 account V2 canTrade=true를 확인했습니다.";
     items.push(
       diag("connection", "Binance 연결", "normal", "서명된 계정 API 요청에 성공했습니다.", "읽기 연결이 정상입니다."),
       diag(
         "account",
         "계정 조회",
-        accountCapabilitiesMatch && accountCanTrade === true ? "normal" : accountCanTrade === false || accountConfigurationCanTrade === false ? "blocked" : "warning",
-        accountCapabilitiesMatch
-          ? accountCanTrade ? "Futures account.canTrade와 accountConfig.canTrade가 모두 true입니다." : "Futures account.canTrade와 accountConfig.canTrade가 모두 false입니다."
-          : `Futures account.canTrade=${String(accountCanTrade)}와 accountConfig.canTrade=${String(accountConfigurationCanTrade)}가 일치하지 않습니다.`,
-        accountCapabilitiesMatch && accountCanTrade
-          ? "계정 API 두 응답의 거래 가능 플래그를 확인했습니다. API 키 Futures 주문 권한은 별도로 확인합니다."
-          : "Futures 계정 거래 가능 상태와 두 endpoint 응답을 Binance에서 확인하세요."
+        authoritativeCapabilityReady ? "normal" : "blocked",
+        capabilityReason,
+        authoritativeCapabilityReady
+          ? "계정 capability는 /fapi/v1/accountConfig.canTrade로 판정합니다. API 키 Futures 권한은 별도로 확인합니다."
+          : "계정 거래 capability 불일치 또는 거부 상태입니다. 새 노출을 허용하지 않았습니다."
       )
     );
   } else {
@@ -271,7 +277,7 @@ export async function runBinanceDiagnostics(): Promise<BinanceDiagnosticsReport>
     items.push(diag("user_stream", "User Data Stream", mapped.status, mapped.reason, mapped.nextAction, mapped.errorCode));
   }
 
-  if (apiRestrictions.ok && apiRestrictions.data?.enableFutures === true && accountProbe.ok && accountCanTrade === true && openOrders.ok) {
+  if (apiRestrictions.ok && apiRestrictions.data?.enableFutures === true) {
     items.push(
       diag(
         "order_permission",
@@ -292,12 +298,13 @@ export async function runBinanceDiagnostics(): Promise<BinanceDiagnosticsReport>
       )
     );
   } else if (!apiRestrictions.ok) {
-    items.push(diag("order_permission", "주문 권한", "unknown", "ORDER_PERMISSION_UNVERIFIED · 지원되는 읽기 전용 API Restrictions 응답을 확인할 수 없습니다. 실제 주문 권한은 미확인입니다.", "Binance API Management에서 Futures 거래 권한을 확인하세요. 주문 테스트는 실행하지 않았습니다."));
-  } else {
-    items.push(diag("order_permission", "주문 권한", accountCanTrade === false ? "blocked" : "unknown", accountCanTrade === false
-      ? "Futures 계정 canTrade가 false입니다. API key permission과 별개의 계정 거래 상태입니다."
-      : "ORDER_PERMISSION_UNVERIFIED · 계정 canTrade 및 주문 조회만으로 API 키의 TRADE permission을 확정할 수 없습니다.",
-    "Binance API Management에서 Futures 거래 권한을 확인하세요. 실제 주문은 검증하지 않았습니다."));
+    items.push(diag("order_permission", "주문 권한", apiRestrictions.failureKind === "authentication" ? "blocked" : "unknown",
+      apiRestrictions.failureKind === "authentication"
+        ? `API Restrictions 인증/IP 확인 실패${apiRestrictions.errorCode !== undefined ? ` (${apiRestrictions.errorCode})` : ""} · 키 Futures 권한은 미확인입니다.`
+        : "ORDER_PERMISSION_UNVERIFIED · 지원되는 읽기 전용 API Restrictions 응답을 확인할 수 없습니다. 실제 주문 권한은 미확인입니다.",
+      apiRestrictions.failureKind === "authentication"
+        ? "Mainnet API key 인증과 IP 제한을 확인한 뒤 읽기 전용 진단을 다시 실행하세요."
+        : "Binance API Management에서 Futures 거래 권한을 확인하세요. 주문 테스트는 실행하지 않았습니다.", apiRestrictions.errorCode));
   }
 
   const futuresReadOk = accountProbe.ok && balance.ok && positions.ok;

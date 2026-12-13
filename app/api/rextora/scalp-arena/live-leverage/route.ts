@@ -41,7 +41,10 @@ export async function GET(request: Request) {
     accountTradingCapability: accountConfiguration.ok ? accountConfiguration.data?.canTrade ?? null : null,
     multiAssetsMargin: accountConfiguration.ok ? accountConfiguration.data?.multiAssetsMargin ?? null : null,
     positionMode: accountConfiguration.ok && accountConfiguration.data ? accountConfiguration.data.dualSidePosition ? "hedge" : "one-way" : null,
-    apiOrderPermission: apiRestrictions.ok && apiRestrictions.data ? apiRestrictions.data.enableFutures ? "enabled" : "disabled" : "unverified",
+    apiOrderPermission: apiRestrictions.ok && apiRestrictions.data
+      ? apiRestrictions.data.enableFutures ? "enabled" : "disabled"
+      : apiRestrictions.failureKind === "authentication" ? "authentication_failed" : "unverified",
+    ...(apiRestrictions.failureKind ? { apiOrderPermissionFailure: apiRestrictions.failureKind } : {}),
     actualOrderExecutionVerified: false,
     message: ok ? (!positionRiskAvailable
       ? "Binance 심볼 설정은 확인했지만 포지션 상태 조회가 불가능합니다. 포지션 부재로 간주하지 않았습니다. 조회는 계정을 변경하지 않았습니다."

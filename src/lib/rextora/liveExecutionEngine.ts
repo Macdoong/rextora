@@ -9,7 +9,7 @@ import {
   validateServerTpSlRequired
 } from "./serverTpSlManager";
 import { getRextoraSettings } from "./settings/settingsService";
-import { getBinanceApiRestrictionsReadOnly, getExchangeInfo, getFuturesAccountConfigurationReadOnly, getFuturesAccountInfoReadOnly, getFuturesSymbolConfigurationReadOnly, getOpenAlgoOrders, getPositionModeReadOnly, getPositionRisk } from "./binance/binanceReadOnlyService";
+import { getBinanceApiRestrictionsReadOnly, getExchangeInfo, getFuturesTradingCapabilityReadOnly, getFuturesAccountInfoReadOnly, getFuturesSymbolConfigurationReadOnly, getOpenAlgoOrders, getPositionModeReadOnly, getPositionRisk } from "./binance/binanceReadOnlyService";
 import {
   cancelAllFuturesOrders,
   cancelAlgoOrder,
@@ -243,13 +243,13 @@ export async function executeLiveEntry(candidate: AiCandidate): Promise<EngineRe
     const settings = getRextoraSettings();
     let orderUsdt = settings.execution.fixedOrderUsdt;
     if (settings.execution.positionSizeMode === "BALANCE_PERCENT") {
-      const account = await getFuturesAccountInfoReadOnly();
+      const [account, capability] = await Promise.all([getFuturesAccountInfoReadOnly(), getFuturesTradingCapabilityReadOnly()]);
       const availableBalance = Number(account.data?.availableBalance);
       const sizedNotional = balancePercentOrderNotional(
         settings.execution.positionSizePct,
         availableBalance,
       );
-      if (!account.ok || !account.data || account.data.canTrade !== true || sizedNotional == null) {
+      if (!account.ok || !account.data || !capability.ok || capability.data?.canTrade !== true || sizedNotional == null) {
         const message = "인증된 Binance 주문 가능 잔액을 확인할 수 없어 Live 진입을 차단했습니다.";
         appendAuditLog({
           type: "live_execution_attempt",
@@ -573,24 +573,26 @@ export async function executeLiveManualEntry(input: {
       if (!apiRestrictions.ok || apiRestrictions.data?.enableFutures !== true) {
         throw new Error(apiRestrictions.data?.enableFutures === false
           ? "Binance API Restrictions에서 enableFutures=false입니다. API Futures 주문 권한을 확인할 때까지 신규 진입을 차단했습니다."
+          : apiRestrictions.failureKind === "authentication"
+            ? "Binance API Restrictions 인증/IP 확인에 실패했습니다. API Futures 주문 권한을 검증할 수 없어 신규 진입을 차단했습니다."
           : "ORDER_PERMISSION_UNVERIFIED · API Futures 권한을 읽기 전용으로 확인하지 못해 신규 진입을 차단했습니다.");
       }
     }
-    const [account, configuration, positionMode, positions, exchange, symbolConfiguration] = await Promise.all([
+    const [account, capability, positionMode, positions, exchange, symbolConfiguration] = await Promise.all([
       getFuturesAccountInfoReadOnly(),
-      getFuturesAccountConfigurationReadOnly(),
+      getFuturesTradingCapabilityReadOnly(),
       getPositionModeReadOnly(),
       getPositionRisk(),
       getExchangeInfo(),
       getFuturesSymbolConfigurationReadOnly(symbol),
     ]);
-    if (!account.ok || !account.data || account.data.canTrade !== true
-      || !configuration.ok || !configuration.data || configuration.data.canTrade !== true
+    if (!account.ok || !account.data
+      || !capability.ok || !capability.data || capability.data.canTrade !== true
       || !positionMode.ok || !positionMode.data || !positions.ok || !positions.data
       || !exchange.ok || !exchange.data) {
       throw new Error("인증된 계좌·포지션·거래 규칙을 모두 확인하지 못해 주문을 보내지 않았습니다.");
     }
-    if (positionMode.data.dualSidePosition !== configuration.data.dualSidePosition) {
+    if (positionMode.data.dualSidePosition !== capability.data.dualSidePosition) {
       throw new Error("Binance 포지션 모드 응답이 일치하지 않아 주문을 보내지 않았습니다.");
     }
     const openPositions = positions.data.filter((position) => {
@@ -815,18 +817,18 @@ export async function executeLiveExit(symbol: string, requestedPositionSide?: "L
   if (requestId) context.requestId = requestId;
 
   try {
-    const [configuration, positionMode, risk] = await Promise.all([
-      getFuturesAccountConfigurationReadOnly(),
+    const [capability, positionMode, risk] = await Promise.all([
+      getFuturesTradingCapabilityReadOnly(),
       getPositionModeReadOnly(),
       getPositionRisk(normalizedSymbol),
     ]);
-    if (!configuration.ok || !configuration.data || configuration.data.canTrade !== true) {
+    if (!capability.ok || !capability.data || capability.data.canTrade !== true) {
       throw new Error("인증된 Binance 계정이 주문 가능 상태가 아니어서 종료 주문을 보내지 않았습니다.");
     }
     if (!positionMode.ok || !positionMode.data || !risk.ok || !risk.data) {
       throw new Error("Binance 포지션 모드 또는 실제 포지션을 확인하지 못해 종료 주문을 보내지 않았습니다.");
     }
-    if (positionMode.data.dualSidePosition !== configuration.data.dualSidePosition) {
+    if (positionMode.data.dualSidePosition !== capability.data.dualSidePosition) {
       throw new Error("Binance 포지션 모드 응답이 일치하지 않아 종료 주문을 보내지 않았습니다.");
     }
 

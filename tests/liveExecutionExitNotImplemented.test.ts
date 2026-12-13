@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   getExchangeInfo: vi.fn(),
   getFuturesAccountInfoReadOnly: vi.fn(),
   getFuturesAccountConfigurationReadOnly: vi.fn(),
+  getFuturesTradingCapabilityReadOnly: vi.fn(),
   getPositionModeReadOnly: vi.fn(),
   getPositionRisk: vi.fn(),
   getOpenAlgoOrders: vi.fn(),
@@ -62,6 +63,7 @@ vi.mock("../src/lib/rextora/binance/binanceReadOnlyService", () => ({
   getExchangeInfo: mocks.getExchangeInfo,
   getFuturesAccountInfoReadOnly: mocks.getFuturesAccountInfoReadOnly,
   getFuturesAccountConfigurationReadOnly: mocks.getFuturesAccountConfigurationReadOnly,
+  getFuturesTradingCapabilityReadOnly: mocks.getFuturesTradingCapabilityReadOnly,
   getPositionModeReadOnly: mocks.getPositionModeReadOnly,
   getPositionRisk: mocks.getPositionRisk,
   getOpenAlgoOrders: mocks.getOpenAlgoOrders,
@@ -124,7 +126,7 @@ describe("existing Live exit contract", () => {
   });
 
   it("does not submit an order when the authoritative account has no open position", async () => {
-    mocks.getFuturesAccountConfigurationReadOnly.mockResolvedValue({ ok: true, data: { canTrade: true, dualSidePosition: false, multiAssetsMargin: false } });
+    mocks.getFuturesTradingCapabilityReadOnly.mockResolvedValue({ ok: true, data: { canTrade: true, accountConfigurationCanTrade: true, accountV2CanTrade: true, contradictory: false, dualSidePosition: false, multiAssetsMargin: false } });
     mocks.getPositionModeReadOnly.mockResolvedValue({ ok: true, data: { dualSidePosition: false } });
     mocks.getPositionRisk.mockResolvedValue({ ok: true, data: [] });
 
@@ -143,7 +145,7 @@ describe("existing Live exit contract", () => {
   });
 
   it("closes the live one-way position with reduceOnly and verifies flat state before canceling its protection", async () => {
-    mocks.getFuturesAccountConfigurationReadOnly.mockResolvedValue({ ok: true, data: { canTrade: true, dualSidePosition: false, multiAssetsMargin: false } });
+    mocks.getFuturesTradingCapabilityReadOnly.mockResolvedValue({ ok: true, data: { canTrade: true, accountConfigurationCanTrade: true, accountV2CanTrade: true, contradictory: false, dualSidePosition: false, multiAssetsMargin: false } });
     mocks.getPositionModeReadOnly.mockResolvedValue({ ok: true, data: { dualSidePosition: false } });
     mocks.getPositionRisk
       .mockResolvedValueOnce({ ok: true, data: [{ symbol: "BTCUSDT", positionAmt: "0.25", positionSide: "BOTH" }] })
@@ -172,7 +174,7 @@ describe("existing Live exit contract", () => {
   });
 
   it("uses the hedge positionSide without reduceOnly and never retries an uncertain order", async () => {
-    mocks.getFuturesAccountConfigurationReadOnly.mockResolvedValue({ ok: true, data: { canTrade: true, dualSidePosition: true, multiAssetsMargin: false } });
+    mocks.getFuturesTradingCapabilityReadOnly.mockResolvedValue({ ok: true, data: { canTrade: true, accountConfigurationCanTrade: true, accountV2CanTrade: true, contradictory: false, dualSidePosition: true, multiAssetsMargin: false } });
     mocks.getPositionModeReadOnly.mockResolvedValue({ ok: true, data: { dualSidePosition: true } });
     mocks.getPositionRisk
       .mockResolvedValueOnce({ ok: true, data: [{ symbol: "BTCUSDT", positionAmt: "-0.1", positionSide: "SHORT" }] })
@@ -200,7 +202,7 @@ describe("existing Live exit contract", () => {
     mocks.evaluateLiveSafetyGate.mockReturnValue({ passed: true, blockedReasons: [], checklist: {}, status: "LIVE_READY" });
     mocks.validateServerTpSlRequired.mockReturnValue({ ok: true, message: "protection ready" });
     mocks.createLiveExecutionContext.mockReturnValue({ mode: "LIVE", requestId: "isolated-live-test", liveApproved: true, preflightPassed: true, riskPassed: true, serverTpSlSatisfied: true, approvedAt: "2026-01-01T00:00:00.000Z" });
-    mocks.getFuturesAccountConfigurationReadOnly.mockResolvedValue({ ok: true, data: { canTrade: true, dualSidePosition: false, multiAssetsMargin: false } });
+    mocks.getFuturesTradingCapabilityReadOnly.mockResolvedValue({ ok: true, data: { canTrade: true, accountConfigurationCanTrade: true, accountV2CanTrade: true, contradictory: false, dualSidePosition: false, multiAssetsMargin: false } });
     mocks.getPositionModeReadOnly.mockResolvedValue({ ok: true, data: { dualSidePosition: false } });
     mocks.getPositionRisk.mockResolvedValue({ ok: true, data: [{ symbol: "BTCUSDT", positionAmt: "1", positionSide: "BOTH" }] });
     mocks.placeMarketOrder.mockResolvedValue({ orderId: 44, clientOrderId: "rxtcloseisolated-live-test", symbol: "BTCUSDT", status: "NEW", side: "SELL", type: "MARKET", origQty: "1", executedQty: "0", avgPrice: "0", price: "0" });
@@ -214,7 +216,7 @@ describe("existing Live exit contract", () => {
   });
 
   it("reconciles a partial close and preserves protection for the remaining position", async () => {
-    mocks.getFuturesAccountConfigurationReadOnly.mockResolvedValue({ ok: true, data: { canTrade: true, dualSidePosition: false, multiAssetsMargin: false } });
+    mocks.getFuturesTradingCapabilityReadOnly.mockResolvedValue({ ok: true, data: { canTrade: true, accountConfigurationCanTrade: true, accountV2CanTrade: true, contradictory: false, dualSidePosition: false, multiAssetsMargin: false } });
     mocks.getPositionModeReadOnly.mockResolvedValue({ ok: true, data: { dualSidePosition: false } });
     mocks.getPositionRisk
       .mockResolvedValueOnce({ ok: true, data: [{ symbol: "BTCUSDT", positionAmt: "0.5", positionSide: "BOTH" }] })

@@ -13,13 +13,13 @@ test("STEP 33-L reports actual readiness gates and Multi-Assets incompatibility 
       liveEnvironment: "mainnet", protectionReady: true, closePermission: false,
       capabilityBlockReasons: ["REXTORA_LIVE_APPROVED가 꺼져 있습니다.", "Multi-Assets 계정은 CROSSED 증거금만 지원합니다."],
       apiOrderPermission: "enabled", source: "isolated read-only fixture", message: "fixture", configurationReadiness: {
-        accountTradingCapability: { futuresAccountCanTrade: true, accountConfigurationCanTrade: true, combinedCanTrade: true },
+        accountTradingCapability: { futuresAccountV2CanTrade: true, accountConfigurationCanTrade: true, contradictory: false, combinedCanTrade: true },
         apiOrderPermission: "enabled", multiAssetsMargin: true, positionMode: "one-way", requestedLeverage: 2,
         requestedMarginType: "ISOLATED", marginModeCompatible: false,
         marginModeReason: "Multi-Assets 계정은 CROSSED 증거금만 지원합니다.", actualOrderExecutionVerified: false,
       },
       riskSettings: { confirmed: false, liveAllowed: false, orderSizeMode: "FIXED_USDT", orderSize: 50, maxPositionNotionalUsdt: 500, maxPositionSizePct: 3, maxDailyLossPct: -5, maxTotalLossPct: -10, maxLeverage: 2.5, takeProfitPct: 0.8, stopLossPct: 0.4, protectionRequired: true },
-      account: { equity: 10_000, walletBalance: 10_000, availableBalance: 9_500, usdtWalletBalance: 10_000, usdtAvailableBalance: 9_500, unrealizedPnl: 0, unit: "USDT", canTrade: true, futuresAccountCanTrade: true, accountConfigurationCanTrade: true, positionMode: "one-way", multiAssetsMargin: true, openPositionCount: 0, openOrderCount: 0, openAlgoOrderCount: 0, bnbFeeBurn: null, positions: [] },
+      account: { equity: 10_000, walletBalance: 10_000, availableBalance: 9_500, usdtWalletBalance: 10_000, usdtAvailableBalance: 9_500, unrealizedPnl: 0, unit: "USDT", canTrade: true, futuresAccountV2CanTrade: true, accountConfigurationCanTrade: true, accountCapabilityContradictory: false, positionMode: "one-way", multiAssetsMargin: true, openPositionCount: 0, openOrderCount: 0, openAlgoOrderCount: 0, bnbFeeBurn: null, positions: [] },
     } }) });
   });
   await page.route("**/api/rextora/scalp-arena/live-leverage**", async (route) => {
@@ -48,6 +48,8 @@ test("STEP 33-L reports actual readiness gates and Multi-Assets incompatibility 
   await expect(panel).toBeVisible();
   const readiness = panel.getByTestId("arena-live-readiness-details");
   await expect(panel.getByText("Multi-Assets · 교차 전용")).toBeVisible();
+  await expect(readiness).toContainText("Futures account V2 canTrade");
+  await expect(readiness).toContainText("accountConfig canTrade");
   await expect(readiness).toContainText("API Restrictions 확인: 사용 · 실제 주문은 미검증");
   await expect(readiness).toContainText("ISOLATED · Multi-Assets 계정은 CROSSED 증거금만 지원합니다");
   await expect(panel.getByLabel("실전 진입 조건")).toContainText("REXTORA_LIVE_APPROVED가 꺼져 있습니다.");

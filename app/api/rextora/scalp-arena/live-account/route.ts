@@ -109,10 +109,11 @@ export async function GET(request: Request) {
   if (!(settings.trading.allowLiveTrading || settings.trading.liveTradingEnabled)) reasons.push("거래 설정에서 실전매매 허용을 켜야 합니다.");
   if (!settings.risk.riskSettingsConfirmed) reasons.push("위험 한도를 검토하고 확인해야 합니다.");
   if (!protectionReadiness.managerReady && settings.tpSl.serverTpSlRequired) reasons.push(protectionReadiness.reason);
-  if (snapshot.account?.futuresAccountCanTrade === false) reasons.push("Futures 계정 정보(/fapi/v3/account)에서 canTrade=false입니다. 계정 거래 가능 상태를 Binance에서 확인하세요.");
-  if (snapshot.account?.accountConfigurationCanTrade === false) reasons.push("Futures 계정 설정(/fapi/v1/accountConfig)에서 canTrade=false입니다. 설정 조회와 계정 거래 가능 여부가 일치하지 않아 신규 진입을 차단합니다.");
-  if (snapshot.account?.canTrade !== true && snapshot.account?.futuresAccountCanTrade !== false && snapshot.account?.accountConfigurationCanTrade !== false) reasons.push("Futures canTrade 상태를 모두 확인할 수 없어 신규 진입을 차단합니다.");
+  if (snapshot.account?.accountConfigurationCanTrade === false) reasons.push("Binance Futures 계정 설정(/fapi/v1/accountConfig)의 canTrade=false입니다. 계정 capability가 거래를 허용하지 않습니다.");
+  if (snapshot.account?.accountCapabilityContradictory) reasons.push("문서화된 Binance Futures 계정 capability 응답이 서로 달라 신규 진입을 차단했습니다. 계정 상태를 확인하세요.");
+  if (snapshot.account?.canTrade !== true && snapshot.account?.accountConfigurationCanTrade !== false && !snapshot.account?.accountCapabilityContradictory) reasons.push("Binance accountConfig.canTrade를 확인할 수 없어 신규 진입을 차단합니다.");
   if (snapshot.apiOrderPermission === "disabled") reasons.push("Binance API Restrictions의 enableFutures=false입니다. API Management에서 해당 키의 Futures 권한을 확인하세요.");
+  else if (snapshot.apiOrderPermission === "authentication_failed") reasons.push(`API Restrictions 인증 또는 IP 확인이 실패했습니다${snapshot.apiOrderPermissionFailure === "authentication" ? " (Binance 인증 오류)" : ""}. 이 키의 Futures 주문 권한은 확인되지 않았으며, API key/IP 설정을 확인하세요.`);
   else if (snapshot.apiOrderPermission !== "enabled") reasons.push("ORDER_PERMISSION_UNVERIFIED · API Futures 권한을 읽기 전용 API Restrictions에서 확인하지 못했습니다. Binance API Management의 Futures 권한을 확인하세요. 실제 주문 검증은 수행하지 않았습니다.");
   const marginCompatibility = requestedMarginType && snapshot.account
     ? isMarginModeSupportedByAccount(snapshot.account.multiAssetsMargin, requestedMarginType)
@@ -184,8 +185,9 @@ export async function GET(request: Request) {
     },
     configurationReadiness: {
       accountTradingCapability: snapshot.account ? {
-        futuresAccountCanTrade: snapshot.account.futuresAccountCanTrade,
+        futuresAccountV2CanTrade: snapshot.account.futuresAccountV2CanTrade,
         accountConfigurationCanTrade: snapshot.account.accountConfigurationCanTrade,
+        contradictory: snapshot.account.accountCapabilityContradictory,
         combinedCanTrade: snapshot.account.canTrade,
       } : null,
       apiOrderPermission: snapshot.apiOrderPermission ?? "unverified",

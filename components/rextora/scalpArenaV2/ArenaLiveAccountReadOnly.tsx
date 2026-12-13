@@ -29,9 +29,10 @@ type LiveAccount = {
   source: string;
   message: string;
   riskSettings?: { confirmed: boolean; liveAllowed: boolean; orderSizeMode: string; orderSize: number; maxPositionNotionalUsdt: number; maxPositionSizePct: number; maxDailyLossPct: number; maxTotalLossPct: number; maxLeverage: number; takeProfitPct: number; stopLossPct: number; protectionRequired: boolean };
-  account?: { equity: number; walletBalance: number; availableBalance: number; usdtWalletBalance: number | null; usdtAvailableBalance: number | null; unrealizedPnl: number; unit: "USD" | "USDT"; canTrade: boolean; futuresAccountCanTrade: boolean; accountConfigurationCanTrade: boolean; positionMode: "hedge" | "one-way"; multiAssetsMargin: boolean; openPositionCount: number; openOrderCount: number; openAlgoOrderCount: number; bnbFeeBurn: boolean | null; positions: LivePosition[] };
-  apiOrderPermission?: "enabled" | "disabled" | "unverified";
-  configurationReadiness?: { accountTradingCapability: { futuresAccountCanTrade: boolean; accountConfigurationCanTrade: boolean; combinedCanTrade: boolean } | null; apiOrderPermission: "enabled" | "disabled" | "unverified"; multiAssetsMargin: boolean | null; positionMode: "hedge" | "one-way" | null; requestedLeverage: number | null; requestedMarginType: "ISOLATED" | "CROSSED" | null; marginModeCompatible: boolean | null; marginModeReason: string; actualOrderExecutionVerified: false };
+  account?: { equity: number; walletBalance: number; availableBalance: number; usdtWalletBalance: number | null; usdtAvailableBalance: number | null; unrealizedPnl: number; unit: "USD" | "USDT"; canTrade: boolean; futuresAccountV2CanTrade: boolean | null; accountConfigurationCanTrade: boolean; accountCapabilityContradictory: boolean; positionMode: "hedge" | "one-way"; multiAssetsMargin: boolean; openPositionCount: number; openOrderCount: number; openAlgoOrderCount: number; bnbFeeBurn: boolean | null; positions: LivePosition[] };
+  apiOrderPermission?: "enabled" | "disabled" | "authentication_failed" | "unverified";
+  apiOrderPermissionFailure?: "authentication" | "unavailable";
+  configurationReadiness?: { accountTradingCapability: { futuresAccountV2CanTrade: boolean | null; accountConfigurationCanTrade: boolean; contradictory: boolean; combinedCanTrade: boolean } | null; apiOrderPermission: "enabled" | "disabled" | "authentication_failed" | "unverified"; multiAssetsMargin: boolean | null; positionMode: "hedge" | "one-way" | null; requestedLeverage: number | null; requestedMarginType: "ISOLATED" | "CROSSED" | null; marginModeCompatible: boolean | null; marginModeReason: string; actualOrderExecutionVerified: false };
   sources?: Record<string, "available" | "unavailable">;
 };
 type LiveExecutionReceipt = {
@@ -46,7 +47,7 @@ type LiveExecutionReceipt = {
   remainingQuantity?: number;
   protection?: string;
 };
-type LiveSymbolConfiguration = { ok: boolean; symbol: string; currentExchangeLeverage: number | null; effectivePositionLeverage: number | null; currentMarginType: "ISOLATED" | "CROSSED" | null; bracketOneMaximum: number | null; configuredMaximum: number; multiAssetsMargin?: boolean | null; apiOrderPermission?: "enabled" | "disabled" | "unverified"; message: string };
+type LiveSymbolConfiguration = { ok: boolean; symbol: string; currentExchangeLeverage: number | null; effectivePositionLeverage: number | null; currentMarginType: "ISOLATED" | "CROSSED" | null; bracketOneMaximum: number | null; configuredMaximum: number; multiAssetsMargin?: boolean | null; apiOrderPermission?: "enabled" | "disabled" | "authentication_failed" | "unverified"; message: string };
 
 function money(value: number | undefined | null): string {
   return typeof value === "number" && Number.isFinite(value)
@@ -201,9 +202,9 @@ export function ArenaLiveAccountReadOnly({ onClose }: { onClose: () => void }) {
         <section className="v2-live-account-risk" aria-label="Binance Live 준비 상태" data-testid="arena-live-readiness-details">
           <strong>거래 준비 점검 · 실제 주문 미실행</strong>
           <dl className="v2-live-account-metrics">
-            <div><dt>Futures 계정 canTrade</dt><dd>{result.account?.futuresAccountCanTrade === true ? "허용" : result.account?.futuresAccountCanTrade === false ? "차단" : "미확인"}</dd></div>
+            <div><dt>Futures account V2 canTrade</dt><dd>{result.account?.futuresAccountV2CanTrade === true ? "허용" : result.account?.futuresAccountV2CanTrade === false ? "차단" : "미확인 · 보조 응답"}</dd></div>
             <div><dt>accountConfig canTrade</dt><dd>{result.account?.accountConfigurationCanTrade === true ? "허용" : result.account?.accountConfigurationCanTrade === false ? "차단" : "미확인"}</dd></div>
-            <div><dt>API Futures 권한</dt><dd>{result.apiOrderPermission === "enabled" ? "API Restrictions 확인: 사용 · 실제 주문은 미검증" : result.apiOrderPermission === "disabled" ? "API Restrictions 확인: 꺼짐" : "ORDER_PERMISSION_UNVERIFIED"}</dd></div>
+            <div><dt>API Futures 권한</dt><dd>{result.apiOrderPermission === "enabled" ? "API Restrictions 확인: 사용 · 실제 주문은 미검증" : result.apiOrderPermission === "disabled" ? "API Restrictions 확인: 꺼짐" : result.apiOrderPermission === "authentication_failed" ? `API Restrictions 인증/IP 실패${result.apiOrderPermissionFailure === "authentication" ? " · Futures 권한 미확인" : ""}` : "ORDER_PERMISSION_UNVERIFIED"}</dd></div>
             <div><dt>요청 증거금 호환</dt><dd>{result.configurationReadiness?.requestedMarginType ?? "요청 설정 확인 불가"} · {result.configurationReadiness?.marginModeCompatible === true ? "호환" : result.configurationReadiness?.marginModeCompatible === false ? result.configurationReadiness.marginModeReason : "계정 모드 확인 불가"}</dd></div>
             <div><dt>신규 노출 승인</dt><dd>{result.newExposurePermitted ? "가능 조건 통과" : "차단"}</dd></div>
             <div><dt>TP/SL 매니저</dt><dd>{result.protectionReady ? "준비됨 · 세션 비활성" : "준비되지 않음"}</dd></div>

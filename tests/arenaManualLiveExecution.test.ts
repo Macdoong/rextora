@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   apiRestrictions: vi.fn(),
   account: vi.fn(),
   configuration: vi.fn(),
+  capability: vi.fn(),
   positionMode: vi.fn(),
   positions: vi.fn(),
   symbolConfiguration: vi.fn(),
@@ -45,6 +46,7 @@ vi.mock("../src/lib/rextora/binance/binanceReadOnlyService", () => ({
   getFuturesAccountInfoReadOnly: mocks.account,
   getBinanceApiRestrictionsReadOnly: mocks.apiRestrictions,
   getFuturesAccountConfigurationReadOnly: mocks.configuration,
+  getFuturesTradingCapabilityReadOnly: mocks.capability,
   getPositionModeReadOnly: mocks.positionMode,
   getPositionRisk: mocks.positions,
   getFuturesSymbolConfigurationReadOnly: mocks.symbolConfiguration,
@@ -98,9 +100,10 @@ describe("Arena manual Live entry transport contract", () => {
       tpSl: { serverTpSlRequired: true, closePositionIfTpSlFails: false, fallbackCloseIfTpSlFails: false },
     });
     mocks.risk.mockReturnValue({ dailyLossPct: 0, totalLossPct: 0, consecutiveLosses: 0, dailyTrades: 0 });
-    mocks.account.mockResolvedValue({ ok: true, data: { canTrade: true, availableBalance: "10000" } });
+    mocks.account.mockResolvedValue({ ok: true, data: { availableBalance: "10000" } });
     mocks.apiRestrictions.mockResolvedValue({ ok: true, data: { enableFutures: true, enableReading: true, ipRestrict: true } });
     mocks.configuration.mockResolvedValue({ ok: true, data: { canTrade: true, dualSidePosition: false } });
+    mocks.capability.mockResolvedValue({ ok: true, data: { canTrade: true, accountConfigurationCanTrade: true, accountV2CanTrade: null, contradictory: false, dualSidePosition: false, multiAssetsMargin: false } });
     mocks.positionMode.mockResolvedValue({ ok: true, data: { dualSidePosition: false } });
     mocks.positions.mockResolvedValue({ ok: true, data: [{ symbol: "BTCUSDT", positionAmt: "0", leverage: "2", marginType: "isolated", positionSide: "BOTH" }] });
     mocks.symbolConfiguration.mockResolvedValue({ ok: true, data: { symbol: "BTCUSDT", marginType: "ISOLATED", isAutoAddMargin: false, leverage: 2, maxNotionalValue: "250000" } });
@@ -124,6 +127,13 @@ describe("Arena manual Live entry transport contract", () => {
     expect(mocks.changeLeverage).not.toHaveBeenCalled();
     expect(mocks.changeMargin).not.toHaveBeenCalled();
     expect(mocks.cancelOrders).not.toHaveBeenCalled();
+  });
+
+  it("does not submit an order when accountConfig capability explicitly denies trading", async () => {
+    mocks.capability.mockResolvedValue({ ok: true, data: { canTrade: false, accountConfigurationCanTrade: false, accountV2CanTrade: false, contradictory: false, dualSidePosition: false, multiAssetsMargin: false } });
+    const result = await executeLiveManualEntry({ symbol: "BTCUSDT", direction: "LONG", requestId: "manual-denied-capability" });
+    expect(result.ok).toBe(false);
+    expect(mocks.place).not.toHaveBeenCalled();
   });
 
   it("blocks Arena entry when read-only API-key Futures permission is disabled or unavailable", async () => {
