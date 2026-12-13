@@ -40,11 +40,21 @@ describe("Arena Live execution receipt", () => {
   it("shows exchange-confirmed partial-close quantity, price, and remaining exposure", async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce({ ok: true, json: async () => ({ data: accountPayload }) })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ data: {
+        ok: true, symbol: "BTCUSDT", currentExchangeLeverage: 2, effectivePositionLeverage: 2,
+        currentMarginType: "ISOLATED", bracketOneMaximum: 150, configuredMaximum: 2,
+        message: "isolated symbol configuration",
+      } }) })
       .mockResolvedValueOnce({ ok: true, json: async () => ({
         ok: false,
         data: { result: { ok: false, message: "부분 종료 확인 · 잔량 0.006", execution: { symbol: "BTCUSDT", positionSide: "LONG", status: "PARTIALLY_FILLED", executedQuantity: 0.004, averagePrice: 50010, remainingQuantity: 0.006 } }, session: null },
       }) })
-      .mockResolvedValueOnce({ ok: true, json: async () => ({ data: { ...accountPayload, account: { ...accountPayload.account, openPositionCount: 1, positions: [{ ...accountPayload.account.positions[0], quantity: 0.006 }] } } }) });
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ data: { ...accountPayload, account: { ...accountPayload.account, openPositionCount: 1, positions: [{ ...accountPayload.account.positions[0], quantity: 0.006 }] } } }) })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ data: {
+        ok: true, symbol: "BTCUSDT", currentExchangeLeverage: 2, effectivePositionLeverage: 2,
+        currentMarginType: "ISOLATED", bracketOneMaximum: 150, configuredMaximum: 2,
+        message: "isolated symbol configuration",
+      } }) });
     vi.stubGlobal("fetch", fetchMock);
 
     render(<ArenaLiveAccountReadOnly onClose={() => undefined} />);
@@ -58,7 +68,7 @@ describe("Arena Live execution receipt", () => {
     expect(receipt.getAttribute("data-live-confirmed")).toBe("close");
     expect(screen.getByTestId("arena-live-accounting-scope").textContent).toContain("계좌 전체 평가액·미실현 손익은 Arena 세션 손익에 합산하지 않습니다");
     await waitFor(() => expect(screen.getByLabelText("실제 보유 포지션").textContent).toContain("수량 0.006"));
-    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(fetchMock).toHaveBeenCalledTimes(5);
     expect(fetchMock.mock.calls[0]?.[0]).toBe("/api/rextora/scalp-arena/live-account?readOnly=true");
   });
 
@@ -75,6 +85,56 @@ describe("Arena Live execution receipt", () => {
     expect((screen.getByRole("button", { name: "LONG 진입" }) as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByRole("button", { name: "SHORT 진입" }) as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByRole("button", { name: "즉시 종료 · LONG" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("refreshes a stale read-only snapshot once and enables session approval only with current readiness and explicit confirmation", async () => {
+    const stale = structuredClone(accountPayload);
+    const fresh = structuredClone(accountPayload);
+    for (const fixture of [stale, fresh]) {
+      fixture.liveSessionAuthorized = false;
+      fixture.liveExecutionReady = false;
+      fixture.liveExecutionEnabled = false;
+      fixture.newExposurePermitted = false;
+      fixture.sessionStartPermitted = true;
+      fixture.capabilityBlockReasons = ["신규 노출 전에 Live 세션을 명시적으로 시작해야 합니다."];
+      fixture.account.openPositionCount = 0;
+      fixture.account.openOrderCount = 0;
+      fixture.account.openAlgoOrderCount = 0;
+      fixture.account.positions = [];
+    }
+    stale.observedAt = new Date(Date.now() - 45_000).toISOString();
+    fresh.observedAt = new Date().toISOString();
+
+    let accountReads = 0;
+    let sessionPosts = 0;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/api/rextora/scalp-arena/live-account")) {
+        accountReads += 1;
+        return { ok: true, json: async () => ({ data: accountReads === 1 ? stale : fresh }) };
+      }
+      if (url.includes("/api/rextora/scalp-arena/live-leverage")) {
+        return { ok: true, json: async () => ({ data: {
+          ok: true, symbol: "BTCUSDT", currentExchangeLeverage: 2, effectivePositionLeverage: null,
+          currentMarginType: "CROSSED", bracketOneMaximum: 150, configuredMaximum: 2.5,
+          message: "isolated read-only fixture",
+        } }) };
+      }
+      if (url.includes("/api/rextora/scalp-arena/live-session") && init?.method === "POST") sessionPosts += 1;
+      return { ok: true, json: async () => ({ ok: true, data: {} }) };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<ArenaLiveAccountReadOnly onClose={() => undefined} />);
+
+    await waitFor(() => expect(accountReads).toBeGreaterThanOrEqual(2));
+    expect((await screen.findByTestId("arena-live-account-freshness")).getAttribute("data-fresh")).toBe("true");
+    expect((screen.getByRole("button", { name: "명시적으로 승인하고 Live 세션 시작" }) as HTMLButtonElement).disabled).toBe(true);
+
+    fireEvent.click(screen.getByRole("checkbox", { name: /Binance Mainnet Live 세션 시작을 승인/ }));
+    fireEvent.change(screen.getByRole("textbox", { name: "실전 거래 확인 문구" }), { target: { value: "실전 거래 시작" } });
+    expect((screen.getByRole("button", { name: "명시적으로 승인하고 Live 세션 시작" }) as HTMLButtonElement).disabled).toBe(false);
+    expect(sessionPosts).toBe(0);
   });
 
   it("does not offer Arena close for an exchange position not tracked by this Arena session", async () => {

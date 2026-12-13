@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 type LivePosition = { symbol: string; positionSide: "LONG" | "SHORT"; quantity: number; entryPrice: number; markPrice: number; unrealizedPnl: number; leverage: number | null; marginType: string | null; liquidationPrice: number | null; protection: "verified" | "missing"; arenaTracked: boolean };
 type LiveAccount = {
@@ -96,6 +96,7 @@ export function ArenaLiveAccountReadOnly({ onClose }: { onClose: () => void }) {
   const [confirmLive, setConfirmLive] = useState(false);
   const [confirmText, setConfirmText] = useState("");
   const [clock, setClock] = useState(0);
+  const autoRefreshAttemptedFor = useRef<string | null>(null);
   const snapshotAt = result?.observedAt ? Date.parse(result.observedAt) : Number.NaN;
   const snapshotAge = clock - snapshotAt;
   const accountFresh = result?.status === "connected" && !loading && !error
@@ -125,6 +126,23 @@ export function ArenaLiveAccountReadOnly({ onClose }: { onClose: () => void }) {
     const load = window.setTimeout(() => { void refresh(); }, 0);
     return () => window.clearTimeout(load);
   }, [refresh]);
+  useEffect(() => {
+    if (result?.status !== "connected" || loading || error) return;
+    const observedAt = result.observedAt ?? "missing-observation-time";
+    const observedAtMs = Date.parse(result.observedAt ?? "");
+    const ageMs = Number.isFinite(observedAtMs) ? Date.now() - observedAtMs : 30_001;
+    const delayMs = Math.max(0, 30_000 - ageMs + 50);
+    const timer = window.setTimeout(() => {
+      // A stale response must remain fail-closed, but should not leave the
+      // approval UI stuck when a single safe read-only refresh can recover it.
+      // Limit each snapshot to one automatic retry; failed/stale retries leave
+      // the manual refresh available and never affect session or order state.
+      if (autoRefreshAttemptedFor.current === observedAt) return;
+      autoRefreshAttemptedFor.current = observedAt;
+      void refresh();
+    }, delayMs);
+    return () => window.clearTimeout(timer);
+  }, [result?.status, result?.observedAt, loading, error, refresh]);
   useEffect(() => {
     const updateClock = () => setClock(Date.now());
     updateClock();
