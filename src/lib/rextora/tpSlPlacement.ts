@@ -213,8 +213,8 @@ export function clearServerTpSlOrders(): void {
 }
 
 export function normalizeLiveQuantity(symbol: string, quantity: number, exchangeInfo?: Awaited<ReturnType<typeof getExchangeInfo>>["data"]): number {
-  if (!exchangeInfo) return quantity;
+  if (!exchangeInfo) return 0;
   const symbolInfo = getSymbolInfo(symbol, exchangeInfo);
-  if (!symbolInfo) return quantity;
-  return normalizeQuantity(quantity, extractSymbolFilters(symbolInfo));
+  if (!symbolInfo) return 0;
+  return normalizeQuantity(quantity, extractSymbolFilters(symbolInfo, "MARKET"));
 }

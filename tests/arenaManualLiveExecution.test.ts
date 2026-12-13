@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   positions: vi.fn(),
   symbolConfiguration: vi.fn(),
   exchange: vi.fn(),
+  markIndex: vi.fn(),
   place: vi.fn(),
   query: vi.fn(),
   placeProtection: vi.fn(),
@@ -51,6 +52,7 @@ vi.mock("../src/lib/rextora/binance/binanceReadOnlyService", () => ({
   getPositionRisk: mocks.positions,
   getFuturesSymbolConfigurationReadOnly: mocks.symbolConfiguration,
   getExchangeInfo: mocks.exchange,
+  getPremiumIndex: mocks.markIndex,
   getOpenAlgoOrders: vi.fn(),
 }));
 vi.mock("../src/lib/rextora/binance/binanceTradeService", () => ({
@@ -108,10 +110,12 @@ describe("Arena manual Live entry transport contract", () => {
     mocks.positions.mockResolvedValue({ ok: true, data: [{ symbol: "BTCUSDT", positionAmt: "0", leverage: "2", marginType: "isolated", positionSide: "BOTH" }] });
     mocks.symbolConfiguration.mockResolvedValue({ ok: true, data: { symbol: "BTCUSDT", marginType: "ISOLATED", isAutoAddMargin: false, leverage: 2, maxNotionalValue: "250000" } });
     mocks.exchange.mockResolvedValue({ ok: true, data: { symbols: [{ symbol: "BTCUSDT", status: "TRADING", pricePrecision: 2, quantityPrecision: 3, filters: [
-      { filterType: "LOT_SIZE", stepSize: "0.001", minQty: "0.001" },
+      { filterType: "LOT_SIZE", stepSize: "0.001", minQty: "0.001", maxQty: "1000" },
+      { filterType: "MARKET_LOT_SIZE", stepSize: "0.001", minQty: "0.001", maxQty: "120" },
       { filterType: "PRICE_FILTER", tickSize: "0.01" },
       { filterType: "MIN_NOTIONAL", notional: "5" },
     ] }] } });
+    mocks.markIndex.mockResolvedValue({ ok: true, data: { symbol: "BTCUSDT", markPrice: "50000", time: Date.now() } });
     mocks.market.mockReturnValue({ source: "real", stale: false, coins: [{ symbol: "BTCUSDT", price: 50000 }] });
     mocks.place.mockResolvedValue({ orderId: 77, clientOrderId: "rxtmmanualcontract1", status: "FILLED", executedQty: "0.001", avgPrice: "50000" });
     mocks.query.mockRejectedValue(new Error("not found"));
@@ -208,6 +212,29 @@ describe("Arena manual Live entry transport contract", () => {
     const result = await executeLiveManualEntry({ symbol: "BTCUSDT", direction: "SHORT", requestId: "manual-contract-1002" });
     expect(result.ok).toBe(false);
     expect(result.message).toContain("주문 크기");
+    expect(mocks.place).not.toHaveBeenCalled();
+  });
+
+  it("keeps the 3% available-balance notional cap on actual entry", async () => {
+    mocks.account.mockResolvedValue({ ok: true, data: { availableBalance: "75.07324432" } });
+    const result = await executeLiveManualEntry({ symbol: "BTCUSDT", direction: "LONG", requestId: "manual-balance-cap-1" });
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain("주문 크기");
+    expect(mocks.place).not.toHaveBeenCalled();
+  });
+
+  it("rejects a step-rounded market order that falls below Binance MIN_NOTIONAL", async () => {
+    mocks.market.mockReturnValue({ source: "real", stale: false, coins: [{ symbol: "BTCUSDT", price: 47_500 }] });
+    mocks.exchange.mockResolvedValue({ ok: true, data: { symbols: [{ symbol: "BTCUSDT", status: "TRADING", pricePrecision: 2, quantityPrecision: 3, filters: [
+      { filterType: "LOT_SIZE", stepSize: "0.001", minQty: "0.001", maxQty: "1000" },
+      { filterType: "MARKET_LOT_SIZE", stepSize: "0.001", minQty: "0.001", maxQty: "120" },
+      { filterType: "PRICE_FILTER", minPrice: "556.8", maxPrice: "4529764", tickSize: "0.1" },
+      { filterType: "MIN_NOTIONAL", notional: "50" },
+    ] }] } });
+    mocks.markIndex.mockResolvedValue({ ok: true, data: { symbol: "BTCUSDT", markPrice: "47500", time: Date.now() } });
+    const result = await executeLiveManualEntry({ symbol: "BTCUSDT", direction: "LONG", requestId: "manual-min-notional-1" });
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain("최소 명목");
     expect(mocks.place).not.toHaveBeenCalled();
   });
 

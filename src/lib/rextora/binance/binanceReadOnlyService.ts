@@ -378,7 +378,7 @@ export async function getBookTicker(symbol: string): Promise<ReadOnlyResult<Bina
 export async function getPremiumIndex(symbol: string): Promise<ReadOnlyResult<BinancePremiumIndex>> {
   try {
     const data = await publicGet<BinancePremiumIndex>("/fapi/v1/premiumIndex", { symbol: sanitizeSymbol(symbol) });
-    return { ok: true, configured: hasBinanceCredentials(), serviceState: "read-only", source: "Binance public market data", message: "funding index", data };
+    return { ok: true, configured: hasBinanceCredentials(), serviceState: "read-only", source: "Binance public market data", message: "funding index", data, observedAt: Date.now() };
   } catch {
     return { ok: false, configured: hasBinanceCredentials(), serviceState: "mock", source: "mock", message: "funding index failed" };
   }

@@ -1,7 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { ArenaLivePreferences } from "@/src/lib/rextora/scalpArena/arenaSettings";
+import { calculateArenaOrderFeasibility } from "@/src/lib/rextora/scalpArena/orderFeasibility";
+import type { MarketOrderConstraints } from "@/src/lib/rextora/scalpArena/orderFeasibility";
 import Link from "next/link";
 
 type LeverageState = {
@@ -25,10 +27,26 @@ type Payload = {
   };
   authorization: { liveAllowed: boolean; riskSettingsConfirmed: boolean; configuredGlobalMaxLeverage: number };
 };
+type FeasibilityPayload = {
+  symbol: string;
+  account: { status: string; availableBalance: number | null; unit: "USD" | "USDT" | null; observedAt: string | null; message: string };
+  market: { source: string; referencePrice: number | null; observedAt: string | null; markPrice: number | null; markObservedAt: string | null; markSource: string };
+  exchangeRules: (MarketOrderConstraints & { source: string; orderType: "MARKET"; priceFilter: { minimumPrice: number; maximumPrice: number; tickSize: number } | null }) | null;
+  globalRiskCeilings: { maxPositionNotionalUsdt: number; maxPositionSizePct: number };
+  assumptions: string[];
+  actualOrderExecutionVerified: false;
+};
 
 function liveSettingsUrl(): string {
   const isolation = new URLSearchParams(window.location.search).get("isolation");
   return `/api/rextora/scalp-arena/live-settings${isolation ? `?isolation=${encodeURIComponent(isolation)}` : ""}`;
+}
+
+function orderFeasibilityUrl(symbol: string): string {
+  const isolation = new URLSearchParams(window.location.search).get("isolation");
+  const params = new URLSearchParams({ symbol });
+  if (isolation) params.set("isolation", isolation);
+  return `/api/rextora/scalp-arena/order-feasibility?${params.toString()}`;
 }
 
 export function ArenaLiveTradingSettings() {
@@ -40,6 +58,7 @@ export function ArenaLiveTradingSettings() {
   const [status, setStatus] = useState<string | null>(null);
   const [symbol, setSymbol] = useState("BTCUSDT");
   const [leverageInfo, setLeverageInfo] = useState<LeverageState | null>(null);
+  const [feasibility, setFeasibility] = useState<FeasibilityPayload | null>(null);
   const [exchangeConfirmation, setExchangeConfirmation] = useState("");
   const [exchangeBusy, setExchangeBusy] = useState(false);
 
@@ -66,10 +85,38 @@ export function ArenaLiveTradingSettings() {
     return () => { alive = false; };
   }, [symbol]);
 
+  useEffect(() => {
+    let alive = true;
+    void fetch(orderFeasibilityUrl(symbol), { cache: "no-store" })
+      .then(async (response) => {
+        const json = await response.json() as { data?: FeasibilityPayload; error?: string };
+        if (!response.ok || !json.data) throw new Error(json.error ?? "주문 가능 크기 조회 실패");
+        if (alive) setFeasibility(json.data);
+      })
+      .catch(() => { if (alive) setFeasibility(null); });
+    return () => { alive = false; };
+  }, [symbol]);
+
   const update = <K extends keyof ArenaLivePreferences>(key: K, value: ArenaLivePreferences[K]) => {
     setDraft((current) => current ? { ...current, [key]: value } : current); setStatus(null); setError(null);
   };
   const dirty = Boolean(saved && draft && JSON.stringify(saved.preferences) !== JSON.stringify(draft));
+  const currentFeasibility = feasibility?.symbol === symbol ? feasibility : null;
+  const feasibilityResult = useMemo(() => {
+    if (!draft || !currentFeasibility) return null;
+    return calculateArenaOrderFeasibility({
+      orderSizeMode: draft.positionSizeMode,
+      fixedOrderNotional: draft.fixedOrderUsdt,
+      orderSizePercent: draft.positionSizePct,
+      availableBalance: currentFeasibility.account.availableBalance,
+      maxPositionNotional: Math.min(draft.maxPositionNotionalUsdt, currentFeasibility.globalRiskCeilings.maxPositionNotionalUsdt),
+      maxPositionBalancePercent: Math.min(draft.maxPositionSizePct, currentFeasibility.globalRiskCeilings.maxPositionSizePct),
+      requestedLeverage: draft.requestedLeverage,
+      referencePrice: currentFeasibility.market.referencePrice,
+      markPrice: currentFeasibility.market.markPrice,
+      constraints: currentFeasibility.exchangeRules,
+    });
+  }, [draft, currentFeasibility]);
 
   async function save(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -129,6 +176,21 @@ export function ArenaLiveTradingSettings() {
         <label>Arena 최대 잔액 대비 포지션 (%)<input type="number" min="0.01" max="100" step="0.01" value={draft.maxPositionSizePct} onChange={(event) => update("maxPositionSizePct", Number(event.target.value))} /></label>
         <label>요청 레버리지<input type="number" min="1" max={saved.authorization.configuredGlobalMaxLeverage} step="1" value={draft.requestedLeverage} onChange={(event) => update("requestedLeverage", Number(event.target.value))} /></label>
         <label>요청 증거금 방식<select value={draft.marginType} onChange={(event) => update("marginType", event.target.value as ArenaLivePreferences["marginType"])}><option value="ISOLATED" disabled={leverageInfo?.multiAssetsMargin === true}>격리</option><option value="CROSSED">교차</option></select></label>
+        <section aria-label="실제 거래소 규칙 기준 주문 가능 크기" data-testid="arena-order-feasibility">
+          <h4>주문 크기 사전 확인 · {symbol}</h4>
+          {currentFeasibility && feasibilityResult ? <>
+            <p role={feasibilityResult.status === "blocked" ? "alert" : "status"} data-status={feasibilityResult.status}>
+              {feasibilityResult.status === "feasible" ? "현재 입력은 사전 주문 크기 검사를 통과했습니다. 실제 주문 승인은 아닙니다." : feasibilityResult.status === "blocked" ? "현재 입력은 주문 크기/거래소 최소 조건과 맞지 않습니다." : "인증 계정 또는 시장 규칙 조회가 부족해 판정할 수 없습니다."}
+            </p>
+            <p>요청 명목 {feasibilityResult.requestedNotional == null ? "확인 불가" : `${feasibilityResult.requestedNotional.toFixed(2)} USDT`} · step 내림 후 {feasibilityResult.roundedRequestedNotional == null ? "확인 불가" : `${feasibilityResult.roundedRequestedNotional.toFixed(2)} USDT`} · 수량 {feasibilityResult.quantityAtRequestedNotional ?? "확인 불가"}</p>
+            <p>가용 잔액 {feasibilityResult.availableBalance == null ? "확인 불가" : `${feasibilityResult.availableBalance.toFixed(2)} ${currentFeasibility.account.unit ?? "단위 미확인"}`} · Arena/전역 한도 {feasibilityResult.effectiveMaximumNotional == null ? "확인 불가" : `${feasibilityResult.effectiveMaximumNotional.toFixed(2)} USDT 명목`} · 요청 레버리지 기준 단순 초기증거금 {feasibilityResult.grossInitialMarginEstimate == null ? "확인 불가" : `${feasibilityResult.grossInitialMarginEstimate.toFixed(2)} ${currentFeasibility.account.unit ?? "단위 미확인"} (비용 제외 추정)`}</p>
+            <p>Binance 시장가 최소 수량 {feasibilityResult.minimumQuantity ?? "확인 불가"} · 예상 최소 명목 {feasibilityResult.minimumFeasibleNotional == null ? "확인 불가" : `${feasibilityResult.minimumFeasibleNotional.toFixed(2)} USDT`} · 기준가 {currentFeasibility.market.referencePrice ?? "미확인"} · mark price {currentFeasibility.market.markPrice ?? "미확인"}</p>
+            <p>Binance MARKET_LOT_SIZE 최소/최대/step {currentFeasibility.exchangeRules?.minQuantity ?? "?"} / {currentFeasibility.exchangeRules?.maxQuantity ?? "?"} / {currentFeasibility.exchangeRules?.quantityStep ?? "?"} · MIN_NOTIONAL {currentFeasibility.exchangeRules?.minNotional ?? "?"} · PRICE_FILTER 최소/최대/tick {currentFeasibility.exchangeRules?.priceFilter?.minimumPrice ?? "?"} / {currentFeasibility.exchangeRules?.priceFilter?.maximumPrice ?? "?"} / {currentFeasibility.exchangeRules?.priceFilter?.tickSize ?? "?"}</p>
+            <p>계좌 {currentFeasibility.account.status === "authenticated-read-only" ? `인증 읽기 전용 · ${currentFeasibility.account.observedAt}` : currentFeasibility.account.message} · 시세 {currentFeasibility.market.source} {currentFeasibility.market.observedAt ?? "미확인"} · 심볼 규칙 {currentFeasibility.exchangeRules?.source ?? "미확인"}</p>
+            {feasibilityResult.reasons.map((reason) => <p key={reason} role="alert">{reason}</p>)}
+          </> : <p role="status">인증 계좌·Binance 시장가 규칙 조회 중이거나 사용할 수 없습니다. 조회 실패 시 오래된 값을 대신 사용하지 않습니다.</p>}
+          <p>이 표시는 주문 크기 검사만 요약하며 실제 주문 승인은 아닙니다. 심볼 레버리지/증거금 read-back과 승인된 활성 Live 세션도 별도 필요합니다. 진입 시 기존 Live 실행 엔진이 최신 잔액, 위험 한도, 거래소 규칙과 계정 상태를 다시 검사합니다.</p>
+        </section>
         <p>저장값: {draft.positionSizeMode === "FIXED_USDT" ? `${draft.fixedOrderUsdt} USDT` : `가용 잔액 ${draft.positionSizePct}%`} · {draft.requestedLeverage}x / {draft.marginType}</p>
         <p>현재 서버 실효값: 주문 비율 {saved.effective.positionSizePct}% · 최대 명목 {saved.effective.risk.maxPositionNotionalUsdt} USDT · 잔액 대비 {saved.effective.risk.maxPositionSizePct}% · Binance 심볼 설정 {leverageInfo?.currentExchangeLeverage ?? "확인 불가"}x / {leverageInfo?.currentMarginType ?? "확인 불가"} · 보유 포지션 실효 레버리지 {effectivePositionLeverage}</p>
         <p data-testid="arena-live-exchange-compatibility">계정 자산 모드: {leverageInfo?.multiAssetsMargin === true ? "Multi-Assets (CROSSED만 지원)" : leverageInfo?.multiAssetsMargin === false ? "Single-Asset (종목별 CROSSED/ISOLATED 선택 가능)" : "확인 불가"} · accountConfig 거래 상태 {leverageInfo?.accountTradingCapability === true ? "허용" : leverageInfo?.accountTradingCapability === false ? "차단" : "미확인"} · API Futures 권한 {leverageInfo?.apiOrderPermission === "enabled" ? "확인됨(실주문 미검증)" : leverageInfo?.apiOrderPermission === "disabled" ? "꺼짐" : leverageInfo?.apiOrderPermission === "authentication_failed" ? `인증/IP 실패${leverageInfo.apiOrderPermissionFailure === "authentication" ? " · Futures 권한 미확인" : ""}` : "미확인"} · 포지션 모드 {leverageInfo?.positionMode === "hedge" ? "양방향" : leverageInfo?.positionMode === "one-way" ? "단방향" : "미확인"}</p>

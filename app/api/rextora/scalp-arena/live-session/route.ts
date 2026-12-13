@@ -2,7 +2,7 @@ import { apiErrorResponse, apiJsonResponse } from "@/src/lib/rextora/apiResponse
 import { requireAuthenticatedUser, requirePermission } from "@/src/lib/rextora/auth/requireUser";
 import { getConfig } from "@/src/lib/rextora/config";
 import { evaluateLiveSafetyGate } from "@/src/lib/rextora/liveSafetyGate";
-import { balancePercentOrderNotional, executeLiveExit, executeLiveManualEntry } from "@/src/lib/rextora/liveExecutionEngine";
+import { executeLiveExit, executeLiveManualEntry } from "@/src/lib/rextora/liveExecutionEngine";
 import { changeLeverage, changeMarginType } from "@/src/lib/rextora/binance/binanceTradeService";
 import {
   getFuturesAccountConfigurationReadOnly,
@@ -21,7 +21,7 @@ import { ensureArenaLivePreferences } from "@/src/lib/rextora/scalpArena/store";
 import { validateSettings } from "@/src/lib/rextora/settings/settingsValidation";
 import { initializeServerTpSlManagerReadiness } from "@/src/lib/rextora/serverTpSlReadiness";
 import { createLiveExecutionContext } from "@/src/lib/rextora/serverTpSlManager";
-import { isBinanceLeverageChangeConfirmed, isCurrentLeverageConfirmed, isCurrentMarginTypeConfirmed, isMarginModeSupportedByAccount, validateArenaLeverageRequest } from "@/src/lib/rextora/scalpArena/liveLeverageConfiguration";
+import { isBinanceLeverageChangeConfirmed, isCurrentLeverageConfirmed, isCurrentMarginTypeConfirmed, isMarginModeSupportedByAccount, validateArenaLeverageConfiguration } from "@/src/lib/rextora/scalpArena/liveLeverageConfiguration";
 import { appendAuditLog } from "@/src/lib/rextora/storage/auditStore";
 import { getArenaLiveAccountBindingHash, getArenaLiveAccountSnapshot } from "@/src/lib/rextora/scalpArena/liveAccount";
 import {
@@ -332,15 +332,10 @@ export async function POST(request: Request) {
     if (!bracketResult.ok || !bracketResult.data || !currentResult.ok || !currentResult.data) {
       return apiErrorResponse("Binance 계정별 레버리지 브래킷과 현재 포지션 상태를 확인할 수 없습니다.", Date.now() - startedAt, 409);
     }
-    const requestedNotional = arenaSettings.execution.positionSizeMode === "BALANCE_PERCENT"
-      ? balancePercentOrderNotional(arenaSettings.execution.positionSizePct, snapshot.account.availableBalance)
-      : arenaSettings.execution.fixedOrderUsdt;
-    if (requestedNotional == null || !Number.isFinite(requestedNotional) || requestedNotional <= 0
-      || requestedNotional > arenaSettings.risk.maxPositionNotionalUsdt
-      || requestedNotional > snapshot.account.availableBalance * arenaSettings.risk.maxPositionSizePct / 100) {
-      return apiErrorResponse("저장된 Live 주문 크기가 실제 가용 잔액 또는 포지션 한도와 일치하지 않아 레버리지를 적용하지 않았습니다.", Date.now() - startedAt, 409);
-    }
-    const leverageValidation = validateArenaLeverageRequest({ symbol, leverage, configuredMax: settings.trading.maxLeverage, notional: requestedNotional, bracket: bracketResult.data });
+    // Applying an explicitly authorized symbol leverage is configuration, not
+    // an entry order. Do not make it depend on a future position-size request;
+    // the actual entry engine independently enforces order and risk constraints.
+    const leverageValidation = validateArenaLeverageConfiguration({ symbol, leverage, configuredMax: settings.trading.maxLeverage, bracket: bracketResult.data });
     if (!leverageValidation.ok) return apiErrorResponse(leverageValidation.reason, Date.now() - startedAt, 409);
     const tpSlReadiness = await initializeServerTpSlManagerReadiness();
     if (settings.tpSl.serverTpSlRequired && !tpSlReadiness.managerReady) return apiErrorResponse(tpSlReadiness.reason, Date.now() - startedAt, 409);

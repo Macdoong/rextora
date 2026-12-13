@@ -135,6 +135,20 @@ describe("Arena manual Live session API contract", () => {
     expect(mocks.changeLeverage).toHaveBeenCalledWith("BTCUSDT", 2, expect.objectContaining({ mode: "LIVE" }));
   });
 
+  it("allows explicit leverage configuration independently of an infeasible future order size", async () => {
+    mocks.account.mockResolvedValue({ status: "connected", source: "isolated read-only fixture", apiOrderPermission: "enabled", account: {
+      canTrade: true, futuresAccountCanTrade: true, accountConfigurationCanTrade: true, multiAssetsMargin: false,
+      openPositionCount: 0, openOrderCount: 0, openAlgoOrderCount: 0, availableBalance: 1,
+    } });
+    const started = await POST(request({ action: "start", actionId: "start_smallbal_1", confirmLive: true, confirmationText: "실전 거래 시작" }));
+    expect(started.status, await started.clone().text()).toBe(200);
+    const response = await POST(request({ action: "change-leverage", actionId: "leverage_smallbal_1", symbol: "BTCUSDT", leverage: 2, confirmationText: "레버리지 변경 BTCUSDT 2배", confirmLeverageChange: true }));
+    expect(response.status, await response.clone().text()).toBe(200);
+    expect(mocks.changeLeverage).toHaveBeenCalledOnce();
+    expect(mocks.balancePercentOrderNotional).not.toHaveBeenCalled();
+    expect(mocks.account).toHaveBeenCalled();
+  });
+
   it("does not retry uncertain leverage changes and blocks when an exchange algo order exists", async () => {
     await POST(request({ action: "start", actionId: "start_leverage_002", confirmLive: true, confirmationText: "실전 거래 시작" }));
     mocks.changeLeverage.mockResolvedValueOnce({ symbol: "BTCUSDT", leverage: 0, maxNotionalValue: "0" });

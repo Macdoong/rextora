@@ -6,6 +6,7 @@ import {
   isCurrentLeverageConfirmed,
   isCurrentMarginTypeConfirmed,
   isMarginModeSupportedByAccount,
+  validateArenaLeverageConfiguration,
   validateArenaLeverageRequest,
 } from "../src/lib/rextora/scalpArena/liveLeverageConfiguration";
 
@@ -31,6 +32,13 @@ describe("Arena explicit Live leverage request validation", () => {
     expect(bracketForNotional(bracket, 250_000)?.initialLeverage).toBe(20);
     const result = validateArenaLeverageRequest({ symbol: "BTCUSDT", leverage: 50, configuredMax: 100, notional: 250_000, bracket });
     expect(result).toMatchObject({ ok: false });
+  });
+
+  it("validates explicit symbol leverage without a future order notional", () => {
+    expect(validateArenaLeverageConfiguration({ symbol: "BTCUSDT", leverage: 2, configuredMax: 2.5, bracket })).toEqual({ ok: true, symbolMaximum: 100 });
+    expect(validateArenaLeverageConfiguration({ symbol: "BTCUSDT", leverage: 3, configuredMax: 2.5, bracket }).ok).toBe(false);
+    const lowSymbolBracket = { ...bracket, brackets: [{ ...bracket.brackets[0], bracket: 1, initialLeverage: 1 }] };
+    expect(validateArenaLeverageConfiguration({ symbol: "BTCUSDT", leverage: 2, configuredMax: 5, bracket: lowSymbolBracket }).ok).toBe(false);
   });
 
   it("rejects symbol mismatch, unsupported notional tier, and Rextora cap violations", () => {

@@ -9,7 +9,7 @@ import {
   validateServerTpSlRequired
 } from "./serverTpSlManager";
 import { getRextoraSettings } from "./settings/settingsService";
-import { getBinanceApiRestrictionsReadOnly, getExchangeInfo, getFuturesTradingCapabilityReadOnly, getFuturesAccountInfoReadOnly, getFuturesSymbolConfigurationReadOnly, getOpenAlgoOrders, getPositionModeReadOnly, getPositionRisk } from "./binance/binanceReadOnlyService";
+import { getBinanceApiRestrictionsReadOnly, getExchangeInfo, getFuturesTradingCapabilityReadOnly, getFuturesAccountInfoReadOnly, getFuturesSymbolConfigurationReadOnly, getOpenAlgoOrders, getPositionModeReadOnly, getPositionRisk, getPremiumIndex } from "./binance/binanceReadOnlyService";
 import {
   cancelAllFuturesOrders,
   cancelAlgoOrder,
@@ -578,18 +578,21 @@ export async function executeLiveManualEntry(input: {
           : "ORDER_PERMISSION_UNVERIFIED · API Futures 권한을 읽기 전용으로 확인하지 못해 신규 진입을 차단했습니다.");
       }
     }
-    const [account, capability, positionMode, positions, exchange, symbolConfiguration] = await Promise.all([
+    const [account, capability, positionMode, positions, exchange, symbolConfiguration, markIndex] = await Promise.all([
       getFuturesAccountInfoReadOnly(),
       getFuturesTradingCapabilityReadOnly(),
       getPositionModeReadOnly(),
       getPositionRisk(),
       getExchangeInfo(),
       getFuturesSymbolConfigurationReadOnly(symbol),
+      getPremiumIndex(symbol),
     ]);
     if (!account.ok || !account.data
       || !capability.ok || !capability.data || capability.data.canTrade !== true
       || !positionMode.ok || !positionMode.data || !positions.ok || !positions.data
-      || !exchange.ok || !exchange.data) {
+      || !exchange.ok || !exchange.data || !markIndex.ok || !markIndex.data
+      || markIndex.data.symbol !== symbol || !Number.isFinite(Number(markIndex.data.markPrice)) || Number(markIndex.data.markPrice) <= 0
+      || !Number.isSafeInteger(markIndex.data.time) || Math.abs(Date.now() - markIndex.data.time!) > 15_000) {
       throw new Error("인증된 계좌·포지션·거래 규칙을 모두 확인하지 못해 주문을 보내지 않았습니다.");
     }
     if (positionMode.data.dualSidePosition !== capability.data.dualSidePosition) {
@@ -623,9 +626,9 @@ export async function executeLiveManualEntry(input: {
     }
     const exchangeSymbol = getSymbolInfo(symbol, exchange.data);
     if (!exchangeSymbol) throw new Error("Binance 거래 규칙에서 거래 가능한 종목을 확인하지 못했습니다.");
-    const filters = extractSymbolFilters(exchangeSymbol);
+    const filters = extractSymbolFilters(exchangeSymbol, "MARKET");
     const quantity = normalizeLiveQuantity(symbol, orderNotional / referencePrice!, exchange.data);
-    if (!(quantity > 0) || !validateOrderNotional(quantity, referencePrice!, filters)) {
+    if (!(quantity > 0) || !validateOrderNotional(quantity, Number(markIndex.data.markPrice), filters)) {
       throw new Error("주문 수량이 Binance 최소 수량 또는 최소 명목 금액을 충족하지 않습니다.");
     }
     const actualLeverage = symbolConfiguration.ok && symbolConfiguration.data?.symbol === symbol

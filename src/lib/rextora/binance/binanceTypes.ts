@@ -42,6 +42,8 @@ export interface BinancePremiumIndex {
   lastFundingRate: string;
   nextFundingTime: number;
   interestRate: string;
+  /** Exchange server time returned by the USDⓈ-M premium-index endpoint. */
+  time?: number;
 }
 
 export interface BinanceFundingRateHistory {
