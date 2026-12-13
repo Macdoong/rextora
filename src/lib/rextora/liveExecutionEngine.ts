@@ -9,7 +9,7 @@ import {
   validateServerTpSlRequired
 } from "./serverTpSlManager";
 import { getRextoraSettings } from "./settings/settingsService";
-import { getExchangeInfo, getFuturesAccountConfigurationReadOnly, getFuturesAccountInfoReadOnly, getFuturesSymbolConfigurationReadOnly, getOpenAlgoOrders, getPositionModeReadOnly, getPositionRisk } from "./binance/binanceReadOnlyService";
+import { getBinanceApiRestrictionsReadOnly, getExchangeInfo, getFuturesAccountConfigurationReadOnly, getFuturesAccountInfoReadOnly, getFuturesSymbolConfigurationReadOnly, getOpenAlgoOrders, getPositionModeReadOnly, getPositionRisk } from "./binance/binanceReadOnlyService";
 import {
   cancelAllFuturesOrders,
   cancelAlgoOrder,
@@ -568,6 +568,14 @@ export async function executeLiveManualEntry(input: {
   const clientOrderId = `rxtm${input.requestId.replace(/[^A-Za-z0-9_-]/g, "").slice(-30)}`.slice(0, 36);
   setLiveExecutionStatus("LIVE_EXECUTING");
   try {
+    if (input.sessionIdentity) {
+      const apiRestrictions = await getBinanceApiRestrictionsReadOnly();
+      if (!apiRestrictions.ok || apiRestrictions.data?.enableFutures !== true) {
+        throw new Error(apiRestrictions.data?.enableFutures === false
+          ? "Binance API Restrictions에서 enableFutures=false입니다. API Futures 주문 권한을 확인할 때까지 신규 진입을 차단했습니다."
+          : "ORDER_PERMISSION_UNVERIFIED · API Futures 권한을 읽기 전용으로 확인하지 못해 신규 진입을 차단했습니다.");
+      }
+    }
     const [account, configuration, positionMode, positions, exchange, symbolConfiguration] = await Promise.all([
       getFuturesAccountInfoReadOnly(),
       getFuturesAccountConfigurationReadOnly(),

@@ -21,7 +21,7 @@ import { ensureArenaLivePreferences } from "@/src/lib/rextora/scalpArena/store";
 import { validateSettings } from "@/src/lib/rextora/settings/settingsValidation";
 import { initializeServerTpSlManagerReadiness } from "@/src/lib/rextora/serverTpSlReadiness";
 import { createLiveExecutionContext } from "@/src/lib/rextora/serverTpSlManager";
-import { isBinanceLeverageChangeConfirmed, isCurrentLeverageConfirmed, isCurrentMarginTypeConfirmed, validateArenaLeverageRequest } from "@/src/lib/rextora/scalpArena/liveLeverageConfiguration";
+import { isBinanceLeverageChangeConfirmed, isCurrentLeverageConfirmed, isCurrentMarginTypeConfirmed, isMarginModeSupportedByAccount, validateArenaLeverageRequest } from "@/src/lib/rextora/scalpArena/liveLeverageConfiguration";
 import { appendAuditLog } from "@/src/lib/rextora/storage/auditStore";
 import { getArenaLiveAccountBindingHash, getArenaLiveAccountSnapshot } from "@/src/lib/rextora/scalpArena/liveAccount";
 import {
@@ -242,6 +242,9 @@ export async function POST(request: Request) {
     if (snapshot.status !== "connected" || snapshot.account?.canTrade !== true) {
       return apiErrorResponse(snapshot.message || "인증된 Binance 계좌를 확인할 수 없습니다.", Date.now() - startedAt, 409);
     }
+    if (snapshot.apiOrderPermission !== "enabled") return apiErrorResponse("Binance API Restrictions에서 Futures 키 권한을 확인하지 못해 증거금 방식을 변경하지 않았습니다.", Date.now() - startedAt, 409);
+    const marginCompatibility = isMarginModeSupportedByAccount(snapshot.account.multiAssetsMargin, marginType);
+    if (!marginCompatibility.supported) return apiErrorResponse(marginCompatibility.reason, Date.now() - startedAt, 409);
     if (snapshot.account.openPositionCount > 0 || snapshot.account.openOrderCount > 0 || snapshot.account.openAlgoOrderCount > 0) {
       return apiErrorResponse("실제 포지션·일반 주문·보호 주문이 남아 있어 증거금 방식을 바꾸지 않았습니다.", Date.now() - startedAt, 409);
     }
@@ -318,6 +321,7 @@ export async function POST(request: Request) {
     if (snapshot.status !== "connected" || !snapshot.account?.canTrade) {
       return apiErrorResponse(snapshot.message || "인증된 주문 가능 Binance 계정을 확인할 수 없습니다.", Date.now() - startedAt, 409);
     }
+    if (snapshot.apiOrderPermission !== "enabled") return apiErrorResponse("Binance API Restrictions에서 Futures 키 권한을 확인하지 못해 레버리지를 변경하지 않았습니다.", Date.now() - startedAt, 409);
     if (snapshot.account.openPositionCount !== 0 || snapshot.account.openOrderCount !== 0 || snapshot.account.openAlgoOrderCount !== 0) {
       return apiErrorResponse("계정의 실제 포지션 또는 일반·보호 주문이 남아 있어 레버리지를 바꾸지 않았습니다.", Date.now() - startedAt, 409);
     }
@@ -380,8 +384,16 @@ export async function POST(request: Request) {
     if (config.binance.testnet) return apiErrorResponse("현재 연결은 Binance Testnet입니다. 실제 Live 계정으로 설정된 환경에서만 세션을 시작할 수 있습니다.", Date.now() - startedAt, 409);
     const snapshot = await getArenaLiveAccountSnapshot();
     if (snapshot.status !== "connected" || snapshot.account?.canTrade !== true) {
-      return apiErrorResponse("인증된 Binance 계좌가 주문 가능 상태인지 확인되지 않아 세션을 시작하지 않았습니다.", Date.now() - startedAt, 409);
+      const reason = snapshot.account?.futuresAccountCanTrade === false
+        ? "Futures account.canTrade=false입니다. Binance 계정 거래 가능 상태를 확인하세요."
+        : snapshot.account?.accountConfigurationCanTrade === false
+          ? "Futures accountConfig.canTrade=false입니다. 계정 응답 간 거래 가능 상태가 불일치합니다."
+          : "인증된 Binance 계좌 canTrade 상태를 확인할 수 없어 세션을 시작하지 않았습니다.";
+      return apiErrorResponse(reason, Date.now() - startedAt, 409);
     }
+    if (snapshot.apiOrderPermission !== "enabled") return apiErrorResponse(snapshot.apiOrderPermission === "disabled"
+      ? "Binance API Restrictions의 enableFutures=false입니다. API Management에서 Futures 권한을 확인하세요."
+      : "ORDER_PERMISSION_UNVERIFIED · 읽기 전용 API Restrictions로 API Futures 권한을 확인하지 못해 세션을 시작하지 않았습니다.", Date.now() - startedAt, 409);
     if (snapshot.account.openPositionCount > 0 || snapshot.account.openOrderCount > 0) {
       return apiErrorResponse(`실제 포지션 ${snapshot.account.openPositionCount}개와 일반·보호 주문 ${snapshot.account.openOrderCount}개가 모두 정리되기 전에는 신규 세션 승인 또는 복구 재승인을 할 수 없습니다.`, Date.now() - startedAt, 409);
     }
@@ -393,6 +405,11 @@ export async function POST(request: Request) {
     }
     const gate = evaluateLiveSafetyGate({ mode: "LIVE", readinessOnly: true });
     if (!gate.passed) return apiErrorResponse(gate.blockedReasons[0] ?? "Live 안전 게이트 미통과", Date.now() - startedAt, 409);
+    const currentArenaPreferences = ensureArenaLivePreferences(ownerUserId, settings).livePreferences;
+    const marginCompatibility = currentArenaPreferences && snapshot.account
+      ? isMarginModeSupportedByAccount(snapshot.account.multiAssetsMargin, currentArenaPreferences.marginType)
+      : { supported: false, reason: "Arena 증거금 설정 또는 Binance 계정 자산 모드를 확인할 수 없습니다." };
+    if (!marginCompatibility.supported) return apiErrorResponse(marginCompatibility.reason, Date.now() - startedAt, 409);
     try {
       if (action === "reauthorize") {
         const existing = getArenaLiveSession(ownerUserId);

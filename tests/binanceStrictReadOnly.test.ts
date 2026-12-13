@@ -3,16 +3,19 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocked = vi.hoisted(() => ({
   hasBinanceCredentials: vi.fn(),
   signedGet: vi.fn(),
+  signedApiRestrictionsGet: vi.fn(),
   publicGet: vi.fn(),
 }));
 
 vi.mock("../src/lib/rextora/env", () => ({ hasBinanceCredentials: mocked.hasBinanceCredentials }));
-vi.mock("../src/lib/rextora/binance/binanceHttpClient", () => ({ signedGet: mocked.signedGet, publicGet: mocked.publicGet }));
+vi.mock("../src/lib/rextora/config", () => ({ getConfig: () => ({ binance: { testnet: false } }) }));
+vi.mock("../src/lib/rextora/binance/binanceHttpClient", () => ({ signedGet: mocked.signedGet, signedApiRestrictionsGet: mocked.signedApiRestrictionsGet, publicGet: mocked.publicGet }));
 
 import {
   getFuturesAccountBalanceReadOnly,
   getFuturesAccountConfigurationReadOnly,
   getFuturesAccountInfoReadOnly,
+  getBinanceApiRestrictionsReadOnly,
   getFuturesSymbolConfigurationReadOnly,
   getOpenOrders,
   getPositionRisk,
@@ -66,6 +69,21 @@ describe("Binance read-only account boundary", () => {
       data: { symbol: "BTCUSDT", marginType: "CROSSED", leverage: 7, isAutoAddMargin: false },
     });
     expect(mocked.signedGet).toHaveBeenCalledWith("/fapi/v1/symbolConfig", { symbol: "BTCUSDT" });
+  });
+
+  it("distinguishes the API key Futures permission from account canTrade using read-only permission flags", async () => {
+    mocked.hasBinanceCredentials.mockReturnValue(true);
+    mocked.signedApiRestrictionsGet.mockResolvedValue({ enableReading: true, enableFutures: true, ipRestrict: true });
+    await expect(getBinanceApiRestrictionsReadOnly()).resolves.toMatchObject({
+      ok: true, source: "Binance read-only", data: { enableFutures: true, enableReading: true, ipRestrict: true },
+    });
+    expect(mocked.signedApiRestrictionsGet).toHaveBeenCalledOnce();
+  });
+
+  it("keeps API-key order permission unverified when the supported read-only endpoint is unavailable", async () => {
+    mocked.hasBinanceCredentials.mockReturnValue(true);
+    mocked.signedApiRestrictionsGet.mockRejectedValue(new Error("private details redacted"));
+    await expect(getBinanceApiRestrictionsReadOnly()).resolves.toMatchObject({ ok: false, source: "unavailable" });
   });
 
   it("keeps malformed or missing symbol configuration unavailable instead of inventing leverage", async () => {

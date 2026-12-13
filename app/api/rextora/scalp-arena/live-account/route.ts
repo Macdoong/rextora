@@ -10,6 +10,9 @@ import { getArenaLiveSession, publicArenaLiveSession, reconcileArenaLiveSession 
 import { getOpenOrders, getOrderByClientOrderIdReadOnly } from "@/src/lib/rextora/binance/binanceReadOnlyService";
 import { validateSettings } from "@/src/lib/rextora/settings/settingsValidation";
 import { recoverArenaLiveProtection } from "@/src/lib/rextora/scalpArena/liveProtectionRecovery";
+import { readArenaSettings } from "@/src/lib/rextora/scalpArena/store";
+import { arenaLivePreferencesFromSnapshot, type ArenaLivePreferences } from "@/src/lib/rextora/scalpArena/arenaSettings";
+import { isMarginModeSupportedByAccount } from "@/src/lib/rextora/scalpArena/liveLeverageConfiguration";
 
 export const dynamic = "force-dynamic";
 
@@ -90,6 +93,15 @@ export async function GET(request: Request) {
     ...snapshot.account,
     positions: snapshot.account.positions.map((position) => ({ ...position, arenaTracked: isArenaTrackedPosition(position) })),
   } : undefined;
+  let activeArenaPreferences: ArenaLivePreferences | null = null;
+  try { activeArenaPreferences = readArenaSettings(auth.user.userId).livePreferences ?? null; }
+  catch { /* Corrupt/unreadable preferences remain unknown and cannot authorize a mode change. */ }
+  if (session) {
+    try { activeArenaPreferences = arenaLivePreferencesFromSnapshot(session.approvedRiskConfiguration) ?? activeArenaPreferences; }
+    catch { /* A legacy/incomplete snapshot is not permission to invent a setting. */ }
+  }
+  const requestedMarginType = activeArenaPreferences?.marginType ?? null;
+  const requestedLeverage = activeArenaPreferences?.requestedLeverage ?? null;
   const settingsValid = validateSettings(settings).ok;
   const gate = evaluateLiveSafetyGate({ mode: "LIVE", readinessOnly: true });
   const reasons = [...gate.blockedReasons];
@@ -97,7 +109,15 @@ export async function GET(request: Request) {
   if (!(settings.trading.allowLiveTrading || settings.trading.liveTradingEnabled)) reasons.push("거래 설정에서 실전매매 허용을 켜야 합니다.");
   if (!settings.risk.riskSettingsConfirmed) reasons.push("위험 한도를 검토하고 확인해야 합니다.");
   if (!protectionReadiness.managerReady && settings.tpSl.serverTpSlRequired) reasons.push(protectionReadiness.reason);
-  if (!snapshot.account?.canTrade) reasons.push("Binance 계정이 현재 주문 가능 상태가 아닙니다.");
+  if (snapshot.account?.futuresAccountCanTrade === false) reasons.push("Futures 계정 정보(/fapi/v3/account)에서 canTrade=false입니다. 계정 거래 가능 상태를 Binance에서 확인하세요.");
+  if (snapshot.account?.accountConfigurationCanTrade === false) reasons.push("Futures 계정 설정(/fapi/v1/accountConfig)에서 canTrade=false입니다. 설정 조회와 계정 거래 가능 여부가 일치하지 않아 신규 진입을 차단합니다.");
+  if (snapshot.account?.canTrade !== true && snapshot.account?.futuresAccountCanTrade !== false && snapshot.account?.accountConfigurationCanTrade !== false) reasons.push("Futures canTrade 상태를 모두 확인할 수 없어 신규 진입을 차단합니다.");
+  if (snapshot.apiOrderPermission === "disabled") reasons.push("Binance API Restrictions의 enableFutures=false입니다. API Management에서 해당 키의 Futures 권한을 확인하세요.");
+  else if (snapshot.apiOrderPermission !== "enabled") reasons.push("ORDER_PERMISSION_UNVERIFIED · API Futures 권한을 읽기 전용 API Restrictions에서 확인하지 못했습니다. Binance API Management의 Futures 권한을 확인하세요. 실제 주문 검증은 수행하지 않았습니다.");
+  const marginCompatibility = requestedMarginType && snapshot.account
+    ? isMarginModeSupportedByAccount(snapshot.account.multiAssetsMargin, requestedMarginType)
+    : null;
+  if (marginCompatibility && !marginCompatibility.supported) reasons.push(marginCompatibility.reason);
   if (!snapshot.account) reasons.push("인증된 계좌 스냅샷을 사용할 수 없습니다.");
   if (snapshot.account?.openPositionCount) reasons.push("기존 실제 포지션이 있어 신규 진입은 차단됩니다.");
   if (snapshot.account?.openOrderCount) reasons.push("일반 주문 또는 보호 주문이 남아 있어 신규 세션 승인을 할 수 없습니다.");
@@ -109,13 +129,13 @@ export async function GET(request: Request) {
   if (session?.status === "recovery_required") reasons.push(session.recoveryMessage ?? "서버 재시작 후 거래소 상태 대조가 필요합니다.");
   const recoveryReauthorizationPermitted = Boolean(session?.status === "recovery_required" && session.recoveryStatus === "verified"
     && snapshot.account?.openPositionCount === 0 && snapshot.account.openOrderCount === 0 && session.executionState === "idle");
-  const sessionStartPermitted = Boolean(snapshot.status === "connected" && snapshot.account?.canTrade
+  const sessionStartPermitted = Boolean(snapshot.status === "connected" && snapshot.account?.canTrade && snapshot.apiOrderPermission === "enabled"
     && hasStartPermission && !config.binance.testnet && settings.risk.riskSettingsConfirmed && settingsValid
     && snapshot.account.openPositionCount === 0 && snapshot.account.openOrderCount === 0
     && (!session || recoveryReauthorizationPermitted)
     && (settings.trading.allowLiveTrading || settings.trading.liveTradingEnabled)
     && (!settings.tpSl.serverTpSlRequired || protectionReadiness.managerReady) && gate.passed);
-  const newExposurePermitted = Boolean(snapshot.status === "connected" && snapshot.account?.canTrade
+  const newExposurePermitted = Boolean(snapshot.status === "connected" && snapshot.account?.canTrade && snapshot.apiOrderPermission === "enabled"
     && snapshot.account.openPositionCount === 0 && session?.status === "active" && session.authorizationScope === "new_exposure_and_close"
     && session.recoveryStatus === "ready" && session.executionState === "idle" && hasStartPermission
     && !config.binance.testnet && settings.risk.riskSettingsConfirmed
@@ -161,6 +181,21 @@ export async function GET(request: Request) {
       takeProfitPct: settings.tpSl.takeProfitPct,
       stopLossPct: settings.tpSl.stopLossPct,
       protectionRequired: settings.tpSl.serverTpSlRequired,
+    },
+    configurationReadiness: {
+      accountTradingCapability: snapshot.account ? {
+        futuresAccountCanTrade: snapshot.account.futuresAccountCanTrade,
+        accountConfigurationCanTrade: snapshot.account.accountConfigurationCanTrade,
+        combinedCanTrade: snapshot.account.canTrade,
+      } : null,
+      apiOrderPermission: snapshot.apiOrderPermission ?? "unverified",
+      multiAssetsMargin: snapshot.account?.multiAssetsMargin ?? null,
+      positionMode: snapshot.account?.positionMode ?? null,
+      requestedLeverage,
+      requestedMarginType,
+      marginModeCompatible: marginCompatibility?.supported ?? null,
+      marginModeReason: marginCompatibility?.reason ?? "Arena 저장 증거금 방식 또는 인증 계정 자산 모드를 확인할 수 없습니다.",
+      actualOrderExecutionVerified: false,
     },
     message: newExposurePermitted
       ? "실전 세션이 승인되어 신규 노출이 허용됩니다. 실제 계좌 데이터와 보호 상태를 계속 확인합니다."

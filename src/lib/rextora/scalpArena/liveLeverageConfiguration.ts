@@ -2,6 +2,21 @@ import type { BinanceLeverageBracket } from "../binance/binanceTypes";
 
 export type LeverageTier = BinanceLeverageBracket["brackets"][number];
 
+export function isMarginModeSupportedByAccount(
+  multiAssetsMargin: boolean | null | undefined,
+  requestedMarginType: "ISOLATED" | "CROSSED",
+): { supported: boolean; reason: string } {
+  if (typeof multiAssetsMargin !== "boolean") {
+    return { supported: false, reason: "Binance USDⓈ-M 계정 자산 모드를 읽지 못해 증거금 방식 호환성을 확인할 수 없습니다." };
+  }
+  if (multiAssetsMargin && requestedMarginType === "ISOLATED") {
+    return { supported: false, reason: "Binance Multi-Assets 모드에서는 CROSSED(교차)만 지원됩니다. ISOLATED(격리)를 사용하려면 Binance 계정에서 먼저 Single-Asset 모드로 전환해야 합니다. 이 앱은 계정 모드를 변경하지 않습니다." };
+  }
+  return { supported: true, reason: multiAssetsMargin
+    ? "Multi-Assets 모드와 CROSSED(교차) 증거금이 호환됩니다."
+    : "Single-Asset 모드에서는 요청한 심볼별 증거금 방식이 지원됩니다." };
+}
+
 export function bracketForNotional(
   row: BinanceLeverageBracket,
   notional: number,

@@ -1,6 +1,6 @@
 import { apiErrorResponse, apiJsonResponse } from "@/src/lib/rextora/apiResponse";
 import { requireAuthenticatedUser } from "@/src/lib/rextora/auth/requireUser";
-import { getFuturesLeverageBracketsReadOnly, getFuturesSymbolConfigurationReadOnly, getPositionRisk } from "@/src/lib/rextora/binance/binanceReadOnlyService";
+import { getBinanceApiRestrictionsReadOnly, getFuturesAccountConfigurationReadOnly, getFuturesLeverageBracketsReadOnly, getFuturesSymbolConfigurationReadOnly, getPositionRisk } from "@/src/lib/rextora/binance/binanceReadOnlyService";
 import { getRextoraSettings } from "@/src/lib/rextora/settings/settingsService";
 
 export const dynamic = "force-dynamic";
@@ -12,10 +12,12 @@ export async function GET(request: Request) {
   const start = Date.now();
   const symbol = new URL(request.url).searchParams.get("symbol")?.toUpperCase() ?? "";
   if (!/^[A-Z0-9]{5,24}$/.test(symbol)) return apiErrorResponse("유효한 USDⓈ-M 심볼이 필요합니다.", Date.now() - start, 400);
-  const [symbolConfiguration, positionRisk, brackets] = await Promise.all([
+  const [symbolConfiguration, positionRisk, brackets, accountConfiguration, apiRestrictions] = await Promise.all([
     getFuturesSymbolConfigurationReadOnly(symbol),
     getPositionRisk(symbol),
     getFuturesLeverageBracketsReadOnly(symbol),
+    getFuturesAccountConfigurationReadOnly(),
+    getBinanceApiRestrictionsReadOnly(),
   ]);
   const positionRiskAvailable = positionRisk.ok && Array.isArray(positionRisk.data);
   const position = positionRiskAvailable ? positionRisk.data?.find((row) => row.symbol === symbol && Math.abs(Number(row.positionAmt)) > 0) ?? null : null;
@@ -36,6 +38,11 @@ export async function GET(request: Request) {
     currentMarginType: symbolConfig?.marginType === "ISOLATED" || symbolConfig?.marginType === "CROSSED" ? symbolConfig.marginType : null,
     bracketOneMaximum,
     configuredMaximum: settings.trading.maxLeverage,
+    accountTradingCapability: accountConfiguration.ok ? accountConfiguration.data?.canTrade ?? null : null,
+    multiAssetsMargin: accountConfiguration.ok ? accountConfiguration.data?.multiAssetsMargin ?? null : null,
+    positionMode: accountConfiguration.ok && accountConfiguration.data ? accountConfiguration.data.dualSidePosition ? "hedge" : "one-way" : null,
+    apiOrderPermission: apiRestrictions.ok && apiRestrictions.data ? apiRestrictions.data.enableFutures ? "enabled" : "disabled" : "unverified",
+    actualOrderExecutionVerified: false,
     message: ok ? (!positionRiskAvailable
       ? "Binance 심볼 설정은 확인했지만 포지션 상태 조회가 불가능합니다. 포지션 부재로 간주하지 않았습니다. 조회는 계정을 변경하지 않았습니다."
       : position

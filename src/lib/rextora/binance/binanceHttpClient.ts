@@ -130,6 +130,18 @@ export async function signedGet<T>(path: string, params: Record<string, string |
   throw lastError instanceof Error ? lastError : new BinanceHttpError("Binance signed read request failed");
 }
 
+/** Read the API-key permission flags from Binance's read-only Wallet USER_DATA endpoint.
+ * The endpoint is mainnet-only; it never falls back to the USDⓈ-M Futures host. */
+export async function signedApiRestrictionsGet<T>(): Promise<T> {
+  const { apiKey, apiSecret } = requireCredentials();
+  const config = getConfig();
+  if (config.binance.testnet) throw new BinanceHttpError("API-key restrictions are only read from the configured Binance mainnet key");
+  const query = buildSignedQuery({}, apiSecret, config.binance.recvWindowMs);
+  const url = `https://api.binance.com/sapi/v1/account/apiRestrictions?${query}`;
+  const response = await fetchWithTimeout(url, { method: "GET", headers: { "X-MBX-APIKEY": apiKey } }, config.binance.timeoutMs);
+  return parseJson<T>(response);
+}
+
 /**
  * Signed, state-changing request (order placement/cancellation, leverage, margin type).
  * INTENTIONALLY has NO retry logic — a retried order/cancel request could duplicate or

@@ -29,7 +29,9 @@ type LiveAccount = {
   source: string;
   message: string;
   riskSettings?: { confirmed: boolean; liveAllowed: boolean; orderSizeMode: string; orderSize: number; maxPositionNotionalUsdt: number; maxPositionSizePct: number; maxDailyLossPct: number; maxTotalLossPct: number; maxLeverage: number; takeProfitPct: number; stopLossPct: number; protectionRequired: boolean };
-  account?: { equity: number; walletBalance: number; availableBalance: number; usdtWalletBalance: number | null; usdtAvailableBalance: number | null; unrealizedPnl: number; unit: "USD" | "USDT"; canTrade: boolean; positionMode: "hedge" | "one-way"; multiAssetsMargin: boolean; openPositionCount: number; openOrderCount: number; openAlgoOrderCount: number; bnbFeeBurn: boolean | null; positions: LivePosition[] };
+  account?: { equity: number; walletBalance: number; availableBalance: number; usdtWalletBalance: number | null; usdtAvailableBalance: number | null; unrealizedPnl: number; unit: "USD" | "USDT"; canTrade: boolean; futuresAccountCanTrade: boolean; accountConfigurationCanTrade: boolean; positionMode: "hedge" | "one-way"; multiAssetsMargin: boolean; openPositionCount: number; openOrderCount: number; openAlgoOrderCount: number; bnbFeeBurn: boolean | null; positions: LivePosition[] };
+  apiOrderPermission?: "enabled" | "disabled" | "unverified";
+  configurationReadiness?: { accountTradingCapability: { futuresAccountCanTrade: boolean; accountConfigurationCanTrade: boolean; combinedCanTrade: boolean } | null; apiOrderPermission: "enabled" | "disabled" | "unverified"; multiAssetsMargin: boolean | null; positionMode: "hedge" | "one-way" | null; requestedLeverage: number | null; requestedMarginType: "ISOLATED" | "CROSSED" | null; marginModeCompatible: boolean | null; marginModeReason: string; actualOrderExecutionVerified: false };
   sources?: Record<string, "available" | "unavailable">;
 };
 type LiveExecutionReceipt = {
@@ -44,6 +46,7 @@ type LiveExecutionReceipt = {
   remainingQuantity?: number;
   protection?: string;
 };
+type LiveSymbolConfiguration = { ok: boolean; symbol: string; currentExchangeLeverage: number | null; effectivePositionLeverage: number | null; currentMarginType: "ISOLATED" | "CROSSED" | null; bracketOneMaximum: number | null; configuredMaximum: number; multiAssetsMargin?: boolean | null; apiOrderPermission?: "enabled" | "disabled" | "unverified"; message: string };
 
 function money(value: number | undefined | null): string {
   return typeof value === "number" && Number.isFinite(value)
@@ -81,6 +84,7 @@ function commissionAssets(fills: NonNullable<NonNullable<LiveAccount["session"]>
 
 export function ArenaLiveAccountReadOnly({ onClose }: { onClose: () => void }) {
   const [result, setResult] = useState<LiveAccount | null>(null);
+  const [symbolConfiguration, setSymbolConfiguration] = useState<LiveSymbolConfiguration | null>(null);
   const [loading, setLoading] = useState(true);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -100,14 +104,21 @@ export function ArenaLiveAccountReadOnly({ onClose }: { onClose: () => void }) {
     setLoading(true);
     setError(null);
     try {
-      const response = await fetch("/api/rextora/scalp-arena/live-account?readOnly=true", { cache: "no-store" });
+      const [response, symbolResponse] = await Promise.all([
+        fetch("/api/rextora/scalp-arena/live-account?readOnly=true", { cache: "no-store" }),
+        fetch(`/api/rextora/scalp-arena/live-leverage?symbol=${encodeURIComponent(symbol.trim().toUpperCase())}`, { cache: "no-store" }).catch(() => null),
+      ]);
       const payload = await response.json() as { data?: LiveAccount; error?: string };
       if (!response.ok || !payload.data) throw new Error(payload.error ?? "실계좌 조회 응답을 확인할 수 없습니다.");
       setResult(payload.data);
+      if (symbolResponse?.ok) {
+        const configPayload = await symbolResponse.json() as { data?: LiveSymbolConfiguration };
+        setSymbolConfiguration(configPayload.data ?? null);
+      } else setSymbolConfiguration(null);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "실계좌 조회에 실패했습니다.");
     } finally { setLoading(false); }
-  }, []);
+  }, [symbol]);
 
   useEffect(() => {
     const load = window.setTimeout(() => { void refresh(); }, 0);
@@ -183,9 +194,27 @@ export function ArenaLiveAccountReadOnly({ onClose }: { onClose: () => void }) {
           <div><dt>USDT 지갑</dt><dd>{money(result.account?.usdtWalletBalance)} USDT</dd></div>
           <div><dt>USDT 주문 가능</dt><dd>{money(result.account?.usdtAvailableBalance)} USDT</dd></div>
           <div><dt>포지션 모드</dt><dd>{result.account?.positionMode === "hedge" ? "양방향" : result.account?.positionMode === "one-way" ? "단방향" : "확인 불가"}</dd></div>
+          <div><dt>계정 자산 모드</dt><dd>{result.account?.multiAssetsMargin === true ? "Multi-Assets · 교차 전용" : result.account?.multiAssetsMargin === false ? "Single-Asset" : "확인 불가"}</dd></div>
           <div><dt>미체결 주문</dt><dd>일반 {result.account?.openOrderCount != null && result.account.openAlgoOrderCount != null ? result.account.openOrderCount - result.account.openAlgoOrderCount : "확인 불가"} · Algo {result.account?.openAlgoOrderCount ?? "확인 불가"}</dd></div>
         </dl>
         <p className="v2-live-account-status" data-testid="arena-bnb-fee-burn">BNB 수수료 할인 상태 · {result.account?.bnbFeeBurn === true ? "Binance API 확인: 사용" : result.account?.bnbFeeBurn === false ? "Binance API 확인: 미사용" : "인증 API에서 확인되지 않음"}</p>
+        <section className="v2-live-account-risk" aria-label="Binance Live 준비 상태" data-testid="arena-live-readiness-details">
+          <strong>거래 준비 점검 · 실제 주문 미실행</strong>
+          <dl className="v2-live-account-metrics">
+            <div><dt>Futures 계정 canTrade</dt><dd>{result.account?.futuresAccountCanTrade === true ? "허용" : result.account?.futuresAccountCanTrade === false ? "차단" : "미확인"}</dd></div>
+            <div><dt>accountConfig canTrade</dt><dd>{result.account?.accountConfigurationCanTrade === true ? "허용" : result.account?.accountConfigurationCanTrade === false ? "차단" : "미확인"}</dd></div>
+            <div><dt>API Futures 권한</dt><dd>{result.apiOrderPermission === "enabled" ? "API Restrictions 확인: 사용 · 실제 주문은 미검증" : result.apiOrderPermission === "disabled" ? "API Restrictions 확인: 꺼짐" : "ORDER_PERMISSION_UNVERIFIED"}</dd></div>
+            <div><dt>요청 증거금 호환</dt><dd>{result.configurationReadiness?.requestedMarginType ?? "요청 설정 확인 불가"} · {result.configurationReadiness?.marginModeCompatible === true ? "호환" : result.configurationReadiness?.marginModeCompatible === false ? result.configurationReadiness.marginModeReason : "계정 모드 확인 불가"}</dd></div>
+            <div><dt>신규 노출 승인</dt><dd>{result.newExposurePermitted ? "가능 조건 통과" : "차단"}</dd></div>
+            <div><dt>TP/SL 매니저</dt><dd>{result.protectionReady ? "준비됨 · 세션 비활성" : "준비되지 않음"}</dd></div>
+            <div><dt>{symbol || "심볼"} 레버리지</dt><dd>Arena 요청 {result.configurationReadiness?.requestedLeverage ?? "확인 불가"}x · 거래소 {symbolConfiguration?.currentExchangeLeverage ?? "확인 불가"}x · 전역 상한 {symbolConfiguration?.configuredMaximum ?? "확인 불가"}x · 심볼 티어 최대 {symbolConfiguration?.bracketOneMaximum ?? "확인 불가"}x</dd></div>
+            <div><dt>{symbol || "심볼"} 증거금</dt><dd>Arena 요청 {result.configurationReadiness?.requestedMarginType ?? "확인 불가"} · 거래소 {symbolConfiguration?.currentMarginType ?? "확인 불가"}</dd></div>
+          </dl>
+          <p>Multi-Assets 모드는 USDⓈ-M 교차 증거금만 지원합니다. 격리 증거금을 쓰려면 Binance에서 Single-Asset 모드로 전환해야 합니다. 반대로 Single-Asset 모드는 종목별 교차 또는 격리를 선택할 수 있습니다. Rextora는 이 계정 모드를 자동 변경하지 않습니다.</p>
+          <p>읽기 전용 권한 조회는 API 키의 Futures 허용 플래그를 보여 줄 뿐, 실제 주문 성공이나 체결을 검증하지 않습니다.</p>
+          {symbolConfiguration && (symbolConfiguration.currentExchangeLeverage !== result.configurationReadiness?.requestedLeverage || symbolConfiguration.currentMarginType !== result.configurationReadiness?.requestedMarginType)
+            ? <p role="alert">요청 레버리지·증거금과 Binance {symbol} 설정이 다릅니다. 이 경우 신규 주문은 기존 서버 실행 점검에서 차단됩니다. 아래 설정에서 거래소 확인 동작을 별도로 완료해야 합니다.</p> : null}
+        </section>
         <section className="v2-live-account-risk" aria-label="현재 매매와 위험 설정">
           <div><strong>현재 적용 설정</strong><Link href="/settings" onClick={onClose}>거래·위험 설정 열기 ↗</Link></div>
           <p>주문 규모 {result.riskSettings?.orderSizeMode === "BALANCE_PERCENT" ? `${money(result.riskSettings.orderSize)}% 잔액` : `${money(result.riskSettings?.orderSize)} USDT`} · 최대 포지션 {money(result.riskSettings?.maxPositionNotionalUsdt)} USDT · 위험 확인 {result.riskSettings?.confirmed ? "완료" : "필요"}</p>

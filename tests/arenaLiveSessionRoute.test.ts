@@ -44,6 +44,8 @@ vi.mock("../src/lib/rextora/scalpArena/liveAccount", () => ({ getArenaLiveAccoun
 vi.mock("../src/lib/rextora/storage/auditStore", () => ({ appendAuditLog: mocks.audit }));
 
 import { GET, POST } from "../app/api/rextora/scalp-arena/live-session/route";
+import { ensureArenaLivePreferences, saveArenaLivePreferences } from "../src/lib/rextora/scalpArena/store";
+import { getRextoraSettings } from "../src/lib/rextora/settings/settingsService";
 import { readFundingRange, readUserTradesRange } from "../src/lib/rextora/scalpArena/liveAccountingRead";
 import { endArenaLiveSession, getArenaLiveSession, markArenaLiveExecutionState, resetArenaLiveSessionStoreForTests, runArenaLiveActionOnce, startArenaLiveSession } from "../src/lib/rextora/scalpArena/liveSessionStore";
 
@@ -66,8 +68,10 @@ describe("Arena manual Live session API contract", () => {
     resetArenaLiveSessionStoreForTests();
     mocks.permission.mockImplementation((_request: Request, _permission: string) => ({ ok: true, user: ceo }));
     mocks.authenticated.mockReturnValue({ ok: true, user: ceo });
-    mocks.account.mockResolvedValue({ status: "connected", source: "Binance authenticated read-only", account: { canTrade: true, openPositionCount: 0, openOrderCount: 0, openAlgoOrderCount: 0, availableBalance: 10_000 } });
+    mocks.account.mockReset();
+    mocks.account.mockResolvedValue({ status: "connected", source: "Binance authenticated read-only", apiOrderPermission: "enabled", account: { canTrade: true, futuresAccountCanTrade: true, accountConfigurationCanTrade: true, multiAssetsMargin: false, openPositionCount: 0, openOrderCount: 0, openAlgoOrderCount: 0, availableBalance: 10_000 } });
     mocks.accountBinding.mockReturnValue("test-account-binding");
+    mocks.positions.mockReset();
     mocks.positions.mockResolvedValue({ ok: true, data: [] });
     mocks.orders.mockResolvedValue({ ok: true, data: [] });
     mocks.algoOrders.mockResolvedValue({ ok: true, data: [] });
@@ -97,6 +101,16 @@ describe("Arena manual Live session API contract", () => {
     expect(accepted.status, await accepted.clone().text()).toBe(200);
     expect(getArenaLiveSession(ceo.userId)).toMatchObject({ status: "active", ownerUserId: ceo.userId, authorizedBy: "owner", explicitConfirmation: true });
     expect(getArenaLiveSession("other-user")).toBeNull();
+  });
+
+  it("does not start Live when the stored isolated request conflicts with Multi-Assets account mode", async () => {
+    const current = ensureArenaLivePreferences(ceo.userId, getRextoraSettings());
+    saveArenaLivePreferences({ ownerUserId: ceo.userId, patch: { marginType: "ISOLATED" }, expectedRevision: current.livePreferencesRevision ?? current.revision, current: current.livePreferences! , now: Date.now() });
+    mocks.account.mockResolvedValue({ status: "connected", source: "read-only fixture", apiOrderPermission: "enabled", account: { canTrade: true, futuresAccountCanTrade: true, accountConfigurationCanTrade: true, multiAssetsMargin: true, openPositionCount: 0, openOrderCount: 0, openAlgoOrderCount: 0, availableBalance: 10_000 } });
+    const response = await POST(request({ action: "start", actionId: "start_mam_0001", confirmLive: true, confirmationText: "실전 거래 시작" }));
+    expect(response.status).toBe(409);
+    expect(await response.text()).toContain("Multi-Assets");
+    expect(getArenaLiveSession(ceo.userId)).toBeNull();
   });
 
   it("changes a saved symbol margin mode only through explicit owner confirmation and read-back", async () => {
@@ -158,7 +172,7 @@ describe("Arena manual Live session API contract", () => {
       .mockResolvedValueOnce({ ok: true, data: [{ symbol: "BTCUSDT", positionAmt: "0", marginType: "isolated" }] });
     const body = { action: "change-margin-type", actionId: "margin_change_004", symbol: "BTCUSDT", marginType: "CROSSED", confirmationText: "증거금 방식 변경 BTCUSDT CROSSED", confirmMarginTypeChange: true };
     const first = await POST(request(body));
-    expect(first.status).toBe(409);
+    expect(first.status, await first.clone().text()).toBe(409);
     expect(mocks.changeMarginType).toHaveBeenCalledOnce();
     expect(getArenaLiveSession(ceo.userId)?.executionState).toBe("pending_or_uncertain");
     const retry = await POST(request({ ...body, actionId: "margin_change_005" }));
@@ -272,7 +286,7 @@ describe("Arena manual Live session API contract", () => {
     await POST(request({ action: "start", actionId: "start_req_3001", confirmLive: true, confirmationText: "실전 거래 시작" }));
     mocks.positions.mockResolvedValueOnce({ ok: true, data: [{ symbol: "BTCUSDT", positionAmt: "0.01" }] });
     const blocked = await POST(request({ action: "end", actionId: "end_req_3001" }));
-    expect(blocked.status).toBe(409);
+    expect(blocked.status, await blocked.clone().text()).toBe(409);
     expect(getArenaLiveSession(ceo.userId)?.status).toBe("active");
     const ended = await POST(request({ action: "end", actionId: "end_req_3002" }));
     expect(ended.status).toBe(200);

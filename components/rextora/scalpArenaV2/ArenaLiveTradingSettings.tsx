@@ -8,6 +8,11 @@ type LeverageState = {
   ok: boolean; symbol: string; currentExchangeLeverage: number | null;
   effectivePositionLeverage?: number | null;
   positionRiskAvailable?: boolean;
+  accountTradingCapability?: boolean | null;
+  multiAssetsMargin?: boolean | null;
+  positionMode?: "hedge" | "one-way" | null;
+  apiOrderPermission?: "enabled" | "disabled" | "unverified";
+  actualOrderExecutionVerified?: false;
   currentMarginType: "ISOLATED" | "CROSSED" | null; bracketOneMaximum: number | null;
   configuredMaximum: number; message: string; observedAt: string | null;
 };
@@ -83,6 +88,9 @@ export function ArenaLiveTradingSettings() {
 
   async function applyExchangeConfiguration(kind: "leverage" | "margin") {
     if (!saved || !draft || !leverageInfo?.ok || exchangeBusy) return;
+    if (kind === "margin" && leverageInfo.multiAssetsMargin === true && draft.marginType === "ISOLATED") {
+      setError("Multi-Assets 모드에서는 CROSSED(교차)만 사용할 수 있습니다. ISOLATED(격리)는 Binance 계정이 Single-Asset 모드일 때만 적용할 수 있습니다."); return;
+    }
     const expected = kind === "leverage" ? `레버리지 변경 ${symbol} ${draft.requestedLeverage}배` : `증거금 방식 변경 ${symbol} ${draft.marginType}`;
     if (exchangeConfirmation !== expected) { setError(`별도 거래소 변경 확인 문구를 입력하세요: ${expected}`); return; }
     setExchangeBusy(true); setError(null); setStatus(null);
@@ -105,6 +113,8 @@ export function ArenaLiveTradingSettings() {
   if (!saved || !draft) return <section className="arena-live-settings"><h2>Arena Live 거래 설정</h2><p role="alert">{error ?? "설정을 불러오지 못했습니다."}</p><button type="button" onClick={() => void refresh()}>다시 불러오기</button></section>;
   const expectedLeverage = `레버리지 변경 ${symbol} ${draft.requestedLeverage}배`;
   const expectedMargin = `증거금 방식 변경 ${symbol} ${draft.marginType}`;
+  const marginModeCompatible = leverageInfo?.multiAssetsMargin === false
+    || (leverageInfo?.multiAssetsMargin === true && draft.marginType === "CROSSED");
   const effectivePositionLeverage = leverageInfo?.positionRiskAvailable === false || leverageInfo?.ok === false
     ? "확인 불가"
     : leverageInfo?.effectivePositionLeverage == null ? "해당 없음" : `${leverageInfo.effectivePositionLeverage}x`;
@@ -117,9 +127,11 @@ export function ArenaLiveTradingSettings() {
         <label>Arena 최대 주문 명목 (USDT)<input type="number" min="1" step="1" value={draft.maxPositionNotionalUsdt} onChange={(event) => update("maxPositionNotionalUsdt", Number(event.target.value))} /></label>
         <label>Arena 최대 잔액 대비 포지션 (%)<input type="number" min="0.01" max="100" step="0.01" value={draft.maxPositionSizePct} onChange={(event) => update("maxPositionSizePct", Number(event.target.value))} /></label>
         <label>요청 레버리지<input type="number" min="1" max={saved.authorization.configuredGlobalMaxLeverage} step="1" value={draft.requestedLeverage} onChange={(event) => update("requestedLeverage", Number(event.target.value))} /></label>
-        <label>요청 증거금 방식<select value={draft.marginType} onChange={(event) => update("marginType", event.target.value as ArenaLivePreferences["marginType"])}><option value="ISOLATED">격리</option><option value="CROSSED">교차</option></select></label>
+        <label>요청 증거금 방식<select value={draft.marginType} onChange={(event) => update("marginType", event.target.value as ArenaLivePreferences["marginType"])}><option value="ISOLATED" disabled={leverageInfo?.multiAssetsMargin === true}>격리</option><option value="CROSSED">교차</option></select></label>
         <p>저장값: {draft.positionSizeMode === "FIXED_USDT" ? `${draft.fixedOrderUsdt} USDT` : `가용 잔액 ${draft.positionSizePct}%`} · {draft.requestedLeverage}x / {draft.marginType}</p>
         <p>현재 서버 실효값: 주문 비율 {saved.effective.positionSizePct}% · 최대 명목 {saved.effective.risk.maxPositionNotionalUsdt} USDT · 잔액 대비 {saved.effective.risk.maxPositionSizePct}% · Binance 심볼 설정 {leverageInfo?.currentExchangeLeverage ?? "확인 불가"}x / {leverageInfo?.currentMarginType ?? "확인 불가"} · 보유 포지션 실효 레버리지 {effectivePositionLeverage}</p>
+        <p data-testid="arena-live-exchange-compatibility">계정 자산 모드: {leverageInfo?.multiAssetsMargin === true ? "Multi-Assets (CROSSED만 지원)" : leverageInfo?.multiAssetsMargin === false ? "Single-Asset (종목별 CROSSED/ISOLATED 선택 가능)" : "확인 불가"} · 계정 canTrade {leverageInfo?.accountTradingCapability === true ? "허용" : leverageInfo?.accountTradingCapability === false ? "차단" : "미확인"} · API Futures 권한 {leverageInfo?.apiOrderPermission === "enabled" ? "확인됨(실주문 미검증)" : leverageInfo?.apiOrderPermission === "disabled" ? "꺼짐" : "미확인"} · 포지션 모드 {leverageInfo?.positionMode === "hedge" ? "양방향" : leverageInfo?.positionMode === "one-way" ? "단방향" : "미확인"}</p>
+        {!marginModeCompatible ? <p role="alert">{leverageInfo?.multiAssetsMargin === true && draft.marginType === "ISOLATED" ? "요청한 격리 증거금은 현재 Multi-Assets 계정 모드와 호환되지 않습니다. Arena가 계정 모드를 바꾸지 않습니다. 교차를 선택하거나 Binance에서 계정 자산 모드를 별도로 변경하세요." : "계정 자산 모드를 확인할 수 없어 증거금 설정 변경을 차단합니다."}</p> : null}
         <p>저장된 요청값은 다음 Live 세션에 스냅샷되어 적용됩니다. 현재 세션의 승인 설정과 열린 포지션은 변경하지 않습니다. 실효값은 공용 한도와 교집합이며 거래소 확인값과 다르면 신규 주문이 차단됩니다. 저장은 레버리지/증거금 거래소 변경을 수행하지 않습니다.</p>
       </section>
       <section aria-label="Arena Live 보호와 위험 설정"><h3>TP/SL · 위험 한도</h3>
@@ -138,11 +150,11 @@ export function ArenaLiveTradingSettings() {
     </form>
     <section aria-label="Binance 확인 레버리지 상태" className="arena-live-leverage"><h3>거래소 확인 설정 · 별도 명시 동작</h3>
       <label>심볼<input value={symbol} onChange={(event) => setSymbol(event.target.value.toUpperCase())} /></label>
-      <p>Arena 요청 {draft.requestedLeverage}x / {draft.marginType} · Binance 심볼 설정 {leverageInfo?.currentExchangeLeverage ?? "확인 불가"}x / {leverageInfo?.currentMarginType ?? "확인 불가"} · 보유 포지션 실효 {effectivePositionLeverage} · 심볼 최대 {leverageInfo?.bracketOneMaximum ?? "확인 불가"}x</p>
+      <p>Arena 요청 {draft.requestedLeverage}x / {draft.marginType} · Binance 심볼 설정 {leverageInfo?.currentExchangeLeverage ?? "확인 불가"}x / {leverageInfo?.currentMarginType ?? "확인 불가"} · 공용 최대 {saved.authorization.configuredGlobalMaxLeverage}x · 심볼 티어 최대 {leverageInfo?.bracketOneMaximum ?? "확인 불가"}x · 보유 포지션 실효 {effectivePositionLeverage}</p>
       <p>{leverageInfo?.message ?? "읽기 전용 상태 조회 중"}</p>
       <label>별도 거래소 변경 확인<input value={exchangeConfirmation} onChange={(event) => setExchangeConfirmation(event.target.value)} placeholder={expectedLeverage} autoComplete="off" /></label>
       <button type="button" disabled={exchangeBusy || !leverageInfo?.ok || exchangeConfirmation !== expectedLeverage} onClick={() => void applyExchangeConfiguration("leverage")}>{exchangeBusy ? "처리 중…" : `${symbol} 레버리지 별도 적용`}</button>
-      <button type="button" disabled={exchangeBusy || !leverageInfo?.ok || leverageInfo.currentMarginType === draft.marginType || exchangeConfirmation !== expectedMargin} onClick={() => void applyExchangeConfiguration("margin")}>{symbol} 증거금 방식 별도 적용</button>
+      <button type="button" disabled={exchangeBusy || !leverageInfo?.ok || !marginModeCompatible || leverageInfo.currentMarginType === draft.marginType || exchangeConfirmation !== expectedMargin} onClick={() => void applyExchangeConfiguration("margin")}>{symbol} 증거금 방식 별도 적용</button>
       <p>별도 적용은 이미 승인된 Live 세션, 계정 대조, 계정 내 포지션·일반 주문·보호 주문 부재, Binance symbol bracket을 서버가 확인합니다. 본 작업은 거래소 변경 요청을 실행하지 않았습니다.</p>
     </section>
   </section>;

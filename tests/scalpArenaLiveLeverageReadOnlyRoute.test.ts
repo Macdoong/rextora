@@ -5,6 +5,8 @@ const mocked = vi.hoisted(() => ({
   symbolConfiguration: vi.fn(),
   positionRisk: vi.fn(),
   brackets: vi.fn(),
+  accountConfiguration: vi.fn(),
+  apiRestrictions: vi.fn(),
   settings: vi.fn(),
 }));
 
@@ -13,6 +15,8 @@ vi.mock("../src/lib/rextora/binance/binanceReadOnlyService", () => ({
   getFuturesSymbolConfigurationReadOnly: mocked.symbolConfiguration,
   getPositionRisk: mocked.positionRisk,
   getFuturesLeverageBracketsReadOnly: mocked.brackets,
+  getFuturesAccountConfigurationReadOnly: mocked.accountConfiguration,
+  getBinanceApiRestrictionsReadOnly: mocked.apiRestrictions,
 }));
 vi.mock("../src/lib/rextora/settings/settingsService", () => ({ getRextoraSettings: mocked.settings }));
 
@@ -23,6 +27,8 @@ describe("Arena read-only current symbol configuration", () => {
     vi.clearAllMocks();
     mocked.auth.mockReturnValue({ ok: true, user: { userId: "isolated-owner" } });
     mocked.settings.mockReturnValue({ trading: { maxLeverage: 10 } });
+    mocked.accountConfiguration.mockResolvedValue({ ok: true, data: { canTrade: true, dualSidePosition: false, multiAssetsMargin: true } });
+    mocked.apiRestrictions.mockResolvedValue({ ok: true, data: { enableFutures: true, enableReading: true, ipRestrict: true } });
     mocked.symbolConfiguration.mockResolvedValue({
       ok: true, data: { symbol: "BTCUSDT", marginType: "ISOLATED", isAutoAddMargin: false, leverage: 6, maxNotionalValue: "250000" },
       observedAt: 1000, message: "symbol config read",
@@ -69,5 +75,12 @@ describe("Arena read-only current symbol configuration", () => {
     expect(body.data).toMatchObject({ ok: true, positionRiskAvailable: false, effectivePositionLeverage: null });
     expect(body.data.message).toContain("포지션 부재로 간주하지 않았습니다");
     expect(body.data.message).not.toContain("보유 포지션은 없으며");
+  });
+
+  it("reports account-wide asset mode and API-key permission independently of symbol settings", async () => {
+    mocked.symbolConfiguration.mockResolvedValue({ ok: true, data: { symbol: "BTCUSDT", marginType: "CROSSED", isAutoAddMargin: false, leverage: 20, maxNotionalValue: "250000" } });
+    const response = await GET(new Request("http://localhost/api/rextora/scalp-arena/live-leverage?symbol=BTCUSDT"));
+    const body = await response.json();
+    expect(body.data).toMatchObject({ currentExchangeLeverage: 20, currentMarginType: "CROSSED", multiAssetsMargin: true, accountTradingCapability: true, positionMode: "one-way", apiOrderPermission: "enabled", actualOrderExecutionVerified: false });
   });
 });

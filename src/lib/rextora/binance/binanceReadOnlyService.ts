@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { getConfig } from "../config";
 import { getEnv, hasBinanceCredentials } from "../env";
-import { publicGet, publicSpotGet, signedGet } from "./binanceHttpClient";
+import { publicGet, publicSpotGet, signedApiRestrictionsGet, signedGet } from "./binanceHttpClient";
 import type {
   BinanceBookTicker,
   BinanceAlgoOrderResponse,
@@ -43,6 +43,28 @@ export type ReadOnlyResult<T> = {
   message: string;
   observedAt?: number;
 };
+
+export type BinanceApiRestrictions = {
+  enableReading: boolean;
+  enableFutures: boolean;
+  ipRestrict: boolean;
+};
+
+/** API-key permission flags from Binance SAPI USER_DATA; this is not an order test. */
+export async function getBinanceApiRestrictionsReadOnly(): Promise<ReadOnlyResult<BinanceApiRestrictions>> {
+  if (!hasBinanceCredentials() || getConfig().binance.testnet) {
+    return { ok: false, configured: hasBinanceCredentials(), serviceState: "unavailable", source: "unavailable", message: "Mainnet API 키 권한 상태를 읽을 수 없습니다." };
+  }
+  try {
+    const data = await signedApiRestrictionsGet<BinanceApiRestrictions>();
+    if (typeof data.enableReading !== "boolean" || typeof data.enableFutures !== "boolean" || typeof data.ipRestrict !== "boolean") {
+      throw new Error("invalid API restrictions response");
+    }
+    return { ok: true, configured: true, serviceState: "read-only", source: "Binance read-only", message: "Binance API Restrictions에서 Futures API 권한 플래그를 읽었습니다. 주문 실행 검증은 아닙니다.", data, observedAt: Date.now() };
+  } catch {
+    return { ok: false, configured: true, serviceState: "unavailable", source: "unavailable", message: "Binance API 키 권한 상태를 읽지 못했습니다. 주문 권한은 확인되지 않았습니다." };
+  }
+}
 
 function validSymbol(value: string): string | null {
   const symbol = value.toUpperCase();

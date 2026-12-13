@@ -5,6 +5,7 @@ import {
   isBinanceLeverageChangeConfirmed,
   isCurrentLeverageConfirmed,
   isCurrentMarginTypeConfirmed,
+  isMarginModeSupportedByAccount,
   validateArenaLeverageRequest,
 } from "../src/lib/rextora/scalpArena/liveLeverageConfiguration";
 
@@ -18,6 +19,13 @@ const bracket: BinanceLeverageBracket = {
 };
 
 describe("Arena explicit Live leverage request validation", () => {
+  it("allows CROSSED only in Multi-Assets mode and never guesses when account mode is unknown", () => {
+    expect(isMarginModeSupportedByAccount(true, "ISOLATED")).toMatchObject({ supported: false });
+    expect(isMarginModeSupportedByAccount(true, "CROSSED")).toMatchObject({ supported: true });
+    expect(isMarginModeSupportedByAccount(false, "ISOLATED")).toMatchObject({ supported: true });
+    expect(isMarginModeSupportedByAccount(false, "CROSSED")).toMatchObject({ supported: true });
+    expect(isMarginModeSupportedByAccount(null, "CROSSED")).toMatchObject({ supported: false });
+  });
   it("uses the account coefficient and notional tier instead of a global symbol maximum", () => {
     expect(bracketForNotional(bracket, 80_000)?.initialLeverage).toBe(100);
     expect(bracketForNotional(bracket, 250_000)?.initialLeverage).toBe(20);

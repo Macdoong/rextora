@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   registerProtection: vi.fn(),
   status: vi.fn(),
   settings: vi.fn(),
+  apiRestrictions: vi.fn(),
   account: vi.fn(),
   configuration: vi.fn(),
   positionMode: vi.fn(),
@@ -42,6 +43,7 @@ vi.mock("../src/lib/rextora/config", () => ({ getConfig: () => ({ binance: { tes
 vi.mock("../src/lib/rextora/riskManager", () => ({ getRiskStatus: mocks.risk }));
 vi.mock("../src/lib/rextora/binance/binanceReadOnlyService", () => ({
   getFuturesAccountInfoReadOnly: mocks.account,
+  getBinanceApiRestrictionsReadOnly: mocks.apiRestrictions,
   getFuturesAccountConfigurationReadOnly: mocks.configuration,
   getPositionModeReadOnly: mocks.positionMode,
   getPositionRisk: mocks.positions,
@@ -97,6 +99,7 @@ describe("Arena manual Live entry transport contract", () => {
     });
     mocks.risk.mockReturnValue({ dailyLossPct: 0, totalLossPct: 0, consecutiveLosses: 0, dailyTrades: 0 });
     mocks.account.mockResolvedValue({ ok: true, data: { canTrade: true, availableBalance: "10000" } });
+    mocks.apiRestrictions.mockResolvedValue({ ok: true, data: { enableFutures: true, enableReading: true, ipRestrict: true } });
     mocks.configuration.mockResolvedValue({ ok: true, data: { canTrade: true, dualSidePosition: false } });
     mocks.positionMode.mockResolvedValue({ ok: true, data: { dualSidePosition: false } });
     mocks.positions.mockResolvedValue({ ok: true, data: [{ symbol: "BTCUSDT", positionAmt: "0", leverage: "2", marginType: "isolated", positionSide: "BOTH" }] });
@@ -121,6 +124,20 @@ describe("Arena manual Live entry transport contract", () => {
     expect(mocks.changeLeverage).not.toHaveBeenCalled();
     expect(mocks.changeMargin).not.toHaveBeenCalled();
     expect(mocks.cancelOrders).not.toHaveBeenCalled();
+  });
+
+  it("blocks Arena entry when read-only API-key Futures permission is disabled or unavailable", async () => {
+    mocks.apiRestrictions.mockResolvedValueOnce({ ok: true, data: { enableFutures: false, enableReading: true, ipRestrict: true } });
+    const disabled = await executeLiveManualEntry({ symbol: "BTCUSDT", direction: "LONG", requestId: "arena-api-disabled", sessionIdentity: { ownerUserId: "owner", sessionId: "session", accountBindingHash: "binding" } });
+    expect(disabled.ok).toBe(false);
+    expect(disabled.message).toContain("enableFutures=false");
+    expect(mocks.place).not.toHaveBeenCalled();
+
+    mocks.apiRestrictions.mockResolvedValueOnce({ ok: false, data: undefined });
+    const unknown = await executeLiveManualEntry({ symbol: "BTCUSDT", direction: "SHORT", requestId: "arena-api-unknown", sessionIdentity: { ownerUserId: "owner", sessionId: "session", accountBindingHash: "binding" } });
+    expect(unknown.ok).toBe(false);
+    expect(unknown.message).toContain("ORDER_PERMISSION_UNVERIFIED");
+    expect(mocks.place).not.toHaveBeenCalled();
   });
 
   it("uses symbolConfig for a flat symbol when positionRisk omits zero-position rows", async () => {
