@@ -955,7 +955,7 @@ export async function runArenaLiveActionOnce<T>(input: {
   ownerUserId: string;
   sessionId: string;
   actionId: string;
-  action?: "start" | "reauthorize" | "long" | "short" | "close" | "change-leverage" | "change-margin-type";
+  action?: "start" | "reauthorize" | "long" | "short" | "close" | "change-leverage" | "change-margin-type" | "prepare-symbol-configuration";
   symbol?: string;
   work: () => Promise<T>;
 }): Promise<T> {
@@ -986,7 +986,8 @@ export async function runArenaLiveActionOnce<T>(input: {
       receipt.updatedAt = new Date().toISOString();
       const session = currentSession(store);
       if (session && session.id === input.sessionId) {
-        const reference = executionReceipt(input.actionId, input.action ? { action: input.action, execution: (result as { execution?: unknown })?.execution } : result);
+        const orderAction = input.action === "long" || input.action === "short" || input.action === "close" ? input.action : undefined;
+        const reference = executionReceipt(input.actionId, orderAction ? { action: orderAction, execution: (result as { execution?: unknown })?.execution } : result);
         if (reference && reference.status !== "UNCERTAIN") {
           session.confirmedExecutionReferences.push(reference);
           updatePositionFromExecution(session, reference, result);

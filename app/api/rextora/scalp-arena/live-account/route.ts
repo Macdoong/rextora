@@ -4,6 +4,7 @@ import { roleHasPermission } from "@/src/lib/rextora/auth/permissions";
 import { getConfig } from "@/src/lib/rextora/config";
 import { evaluateLiveSafetyGate } from "@/src/lib/rextora/liveSafetyGate";
 import { getRextoraSettings } from "@/src/lib/rextora/settings/settingsService";
+import { applyArenaLivePreferences } from "@/src/lib/rextora/scalpArena/arenaSettings";
 import { getServerTpSlReadiness, initializeServerTpSlManagerReadiness } from "@/src/lib/rextora/serverTpSlReadiness";
 import { getArenaLiveAccountBindingHash, getArenaLiveAccountSnapshot } from "@/src/lib/rextora/scalpArena/liveAccount";
 import { getArenaLiveSession, publicArenaLiveSession, reconcileArenaLiveSession } from "@/src/lib/rextora/scalpArena/liveSessionStore";
@@ -44,7 +45,15 @@ export async function GET(request: Request) {
   const settings = getRextoraSettings();
   const config = getConfig();
   let session = getArenaLiveSession(auth.user.userId);
-  if (!readOnly && session?.status === "recovery_required" && snapshot.status === "connected" && snapshot.account) {
+  const recoveryObservedAt = snapshot.observedAt ? Date.parse(snapshot.observedAt) : Number.NaN;
+  const recoveryAgeMs = Date.now() - recoveryObservedAt;
+  const recoveryBindingHash = getArenaLiveAccountBindingHash();
+  const recoverySnapshotComplete = snapshot.status === "connected" && Boolean(snapshot.account)
+    && Number.isFinite(recoveryObservedAt) && recoveryAgeMs >= -5_000 && recoveryAgeMs <= 30_000
+    && snapshot.sources?.positions === "available" && snapshot.sources.openOrders === "available"
+    && snapshot.sources.protectiveOrders === "available"
+    && Boolean(session && recoveryBindingHash && session.accountOwnership.credentialBindingHash === recoveryBindingHash);
+  if (!readOnly && session?.status === "recovery_required" && recoverySnapshotComplete) {
     const [openOrders, pendingOrderResults] = await Promise.all([
       session.pendingOrderIdentifiers.length ? getOpenOrders() : Promise.resolve(null),
       Promise.all(session.pendingOrderIdentifiers.map(async (pending) => {
@@ -65,8 +74,8 @@ export async function GET(request: Request) {
     session = reconcileArenaLiveSession({
       ownerUserId: auth.user.userId,
       environment: config.binance.testnet ? "testnet" : "mainnet",
-      accountBindingHash: getArenaLiveAccountBindingHash(),
-      positions: snapshot.account.positions.map((position) => ({
+      accountBindingHash: recoveryBindingHash,
+      positions: snapshot.account!.positions.map((position) => ({
         symbol: position.symbol,
         positionSide: position.positionSide,
         quantity: position.quantity,
@@ -83,9 +92,9 @@ export async function GET(request: Request) {
     });
   }
   const latestProtectionIntent = session?.protectionIntents?.slice().reverse().find((intent) => intent.recoveryStatus !== "POSITION_CLOSED");
-  if (!readOnly && session && latestProtectionIntent && snapshot.status === "connected"
+  if (!readOnly && session && latestProtectionIntent && recoverySnapshotComplete
     && (session.status === "recovery_required" || latestProtectionIntent.recoveryStatus !== "VERIFIED")) {
-    const binding = getArenaLiveAccountBindingHash();
+    const binding = recoveryBindingHash;
     if (binding) {
       await recoverArenaLiveProtection({
         ownerUserId: auth.user.userId,
@@ -115,6 +124,15 @@ export async function GET(request: Request) {
     try { activeArenaPreferences = arenaLivePreferencesFromSnapshot(session.approvedRiskConfiguration) ?? activeArenaPreferences; }
     catch { /* A legacy/incomplete snapshot is not permission to invent a setting. */ }
   }
+  const arenaSettingsReady = Boolean(activeArenaPreferences);
+  const liveSettings = activeArenaPreferences ? applyArenaLivePreferences(settings, activeArenaPreferences) : settings;
+  if (activeArenaPreferences) {
+    // Readiness preview uses the same owner-scoped settings that activation
+    // will snapshot. The actual one-checkbox approval remains mandatory on POST.
+    liveSettings.trading.allowLiveTrading = true;
+    liveSettings.trading.liveTradingEnabled = true;
+    liveSettings.risk.riskSettingsConfirmed = true;
+  }
   const requestedMarginType = activeArenaPreferences?.marginType === "ISOLATED" || activeArenaPreferences?.marginType === "CROSSED"
     ? activeArenaPreferences.marginType : null;
   const requestedLeverage = activeArenaPreferences?.requestedLeverage ?? null;
@@ -127,6 +145,9 @@ export async function GET(request: Request) {
     ? firstBracket.initialLeverage : null;
   const exchangeMarginType = symbolConfiguration?.marginType === "ISOLATED" || symbolConfiguration?.marginType === "CROSSED"
     ? symbolConfiguration.marginType : null;
+  const marginCompatibility = requestedMarginType && snapshot.account
+    ? isMarginModeSupportedByAccount(snapshot.account.multiAssetsMargin, requestedMarginType)
+    : null;
   const symbolReadiness = evaluateArenaLiveSymbolReadiness({
     requestedLeverage,
     exchangeLeverage: symbolConfiguration?.leverage ?? null,
@@ -136,16 +157,20 @@ export async function GET(request: Request) {
     exchangeMarginType,
     multiAssetsMargin: snapshot.account?.multiAssetsMargin ?? null,
   });
+  const symbolPreparationPermitted = Boolean(symbolConfiguration && symbolBracket
+    && Number.isSafeInteger(requestedLeverage) && requestedLeverage! >= 1
+    && Number.isFinite(settings.trading.maxLeverage) && requestedLeverage! <= settings.trading.maxLeverage
+    && symbolMaximum != null && requestedLeverage! <= symbolMaximum
+    && marginCompatibility?.supported);
   const snapshotAt = snapshot.observedAt ? Date.parse(snapshot.observedAt) : Number.NaN;
   const snapshotAgeMs = Date.now() - snapshotAt;
   const accountFresh = snapshot.status === "connected" && Number.isFinite(snapshotAgeMs)
     && snapshotAgeMs >= -5_000 && snapshotAgeMs <= 30_000;
-  const settingsValid = validateSettings(settings).ok;
-  const gate = evaluateLiveSafetyGate({ mode: "LIVE", readinessOnly: true });
+  const settingsValid = arenaSettingsReady && validateSettings(liveSettings).ok;
+  const gate = evaluateLiveSafetyGate({ mode: "LIVE", readinessOnly: true, executionSettings: liveSettings });
   const reasons = [...gate.blockedReasons];
   if (config.binance.testnet) reasons.push("Binance 연결이 Testnet이므로 실전 주문을 허용하지 않습니다.");
-  if (!(settings.trading.allowLiveTrading || settings.trading.liveTradingEnabled)) reasons.push("거래 설정에서 실전매매 허용을 켜야 합니다.");
-  if (!settings.risk.riskSettingsConfirmed) reasons.push("위험 한도를 검토하고 확인해야 합니다.");
+  if (!arenaSettingsReady) reasons.push("Arena Live 거래 설정을 저장해야 합니다.");
   if (!protectionReadiness.managerReady && settings.tpSl.serverTpSlRequired) reasons.push(protectionReadiness.reason);
   if (snapshot.account?.accountConfigurationCanTrade === false) reasons.push("Binance Futures 계정 설정(/fapi/v1/accountConfig)의 canTrade=false입니다. 계정 capability가 거래를 허용하지 않습니다.");
   if (snapshot.account?.accountCapabilityContradictory) reasons.push("문서화된 Binance Futures 계정 capability 응답이 서로 달라 신규 진입을 차단했습니다. 계정 상태를 확인하세요.");
@@ -153,10 +178,8 @@ export async function GET(request: Request) {
   if (snapshot.apiOrderPermission === "disabled") reasons.push("Binance API Restrictions의 enableFutures=false입니다. API Management에서 해당 키의 Futures 권한을 확인하세요.");
   else if (snapshot.apiOrderPermission === "authentication_failed") reasons.push(`API Restrictions 인증 또는 IP 확인이 실패했습니다${snapshot.apiOrderPermissionFailure === "authentication" ? " (Binance 인증 오류)" : ""}. 이 키의 Futures 주문 권한은 확인되지 않았으며, API key/IP 설정을 확인하세요.`);
   else if (snapshot.apiOrderPermission !== "enabled") reasons.push("ORDER_PERMISSION_UNVERIFIED · API Futures 권한을 읽기 전용 API Restrictions에서 확인하지 못했습니다. Binance API Management의 Futures 권한을 확인하세요. 실제 주문 검증은 수행하지 않았습니다.");
-  const marginCompatibility = requestedMarginType && snapshot.account
-    ? isMarginModeSupportedByAccount(snapshot.account.multiAssetsMargin, requestedMarginType)
-    : null;
   if (marginCompatibility && !marginCompatibility.supported) reasons.push(marginCompatibility.reason);
+  if (!symbolPreparationPermitted) reasons.push("저장한 심볼 레버리지·증거금 요청을 검증할 현재 Binance symbolConfig와 종목 한도가 필요합니다.");
   if (!snapshot.account) reasons.push("인증된 계좌 스냅샷을 사용할 수 없습니다.");
   if (snapshot.account?.openPositionCount) reasons.push("기존 실제 포지션이 있어 신규 진입은 차단됩니다.");
   if (snapshot.account?.openOrderCount) reasons.push("일반 주문 또는 보호 주문이 남아 있어 신규 세션 승인을 할 수 없습니다.");
@@ -172,17 +195,15 @@ export async function GET(request: Request) {
   const recoveryReauthorizationPermitted = Boolean(session?.status === "recovery_required" && session.recoveryStatus === "verified"
     && snapshot.account?.openPositionCount === 0 && snapshot.account.openOrderCount === 0 && session.executionState === "idle");
   const sessionStartPermitted = Boolean(snapshot.status === "connected" && snapshot.account?.canTrade && snapshot.apiOrderPermission === "enabled"
-    && hasStartPermission && !config.binance.testnet && settings.risk.riskSettingsConfirmed && settingsValid
+    && hasStartPermission && !config.binance.testnet && settingsValid
     && snapshot.account.openPositionCount === 0 && snapshot.account.openOrderCount === 0
     && (!session || recoveryReauthorizationPermitted)
-    && (settings.trading.allowLiveTrading || settings.trading.liveTradingEnabled)
-    && (!settings.tpSl.serverTpSlRequired || protectionReadiness.managerReady) && gate.passed);
+    && symbolPreparationPermitted && (!liveSettings.tpSl.serverTpSlRequired || protectionReadiness.managerReady) && gate.passed);
   const newExposurePermitted = Boolean(accountFresh && snapshot.account?.canTrade && snapshot.apiOrderPermission === "enabled"
     && snapshot.account.openPositionCount === 0 && snapshot.account.openOrderCount === 0 && session?.status === "active" && session.authorizationScope === "new_exposure_and_close"
     && session.recoveryStatus === "ready" && session.executionState === "idle" && hasStartPermission
-    && !config.binance.testnet && settingsValid && settings.risk.riskSettingsConfirmed
-    && (settings.trading.allowLiveTrading || settings.trading.liveTradingEnabled)
-    && (!settings.tpSl.serverTpSlRequired || protectionReadiness.managerReady)
+    && !config.binance.testnet && settingsValid
+    && (!liveSettings.tpSl.serverTpSlRequired || protectionReadiness.managerReady)
     && gate.passed && symbolReadiness.permitted);
   const positionClosurePermitted = Boolean(snapshot.status === "connected" && snapshot.account?.positions.some(isArenaTrackedPosition)
     && hasClosePermission && !config.binance.testnet);
@@ -212,18 +233,18 @@ export async function GET(request: Request) {
     protectionReady: protectionReadiness.managerReady,
     closePermission: hasClosePermission,
     riskSettings: {
-      confirmed: settings.risk.riskSettingsConfirmed,
-      liveAllowed: settings.trading.allowLiveTrading || settings.trading.liveTradingEnabled,
-      orderSizeMode: settings.execution.positionSizeMode,
-      orderSize: settings.execution.positionSizeMode === "BALANCE_PERCENT" ? settings.execution.positionSizePct : settings.execution.fixedOrderUsdt,
-      maxPositionNotionalUsdt: settings.risk.maxPositionNotionalUsdt,
-      maxPositionSizePct: settings.risk.maxPositionSizePct,
-      maxDailyLossPct: settings.risk.maxDailyLossPct,
-      maxTotalLossPct: settings.risk.maxTotalLossPct,
+      confirmed: liveSettings.risk.riskSettingsConfirmed,
+      liveAllowed: liveSettings.trading.allowLiveTrading || liveSettings.trading.liveTradingEnabled,
+      orderSizeMode: liveSettings.execution.positionSizeMode,
+      orderSize: liveSettings.execution.positionSizeMode === "BALANCE_PERCENT" ? liveSettings.execution.positionSizePct : liveSettings.execution.fixedOrderUsdt,
+      maxPositionNotionalUsdt: liveSettings.risk.maxPositionNotionalUsdt,
+      maxPositionSizePct: liveSettings.risk.maxPositionSizePct,
+      maxDailyLossPct: liveSettings.risk.maxDailyLossPct,
+      maxTotalLossPct: liveSettings.risk.maxTotalLossPct,
       maxLeverage: settings.trading.maxLeverage,
-      takeProfitPct: settings.tpSl.takeProfitPct,
-      stopLossPct: settings.tpSl.stopLossPct,
-      protectionRequired: settings.tpSl.serverTpSlRequired,
+      takeProfitPct: liveSettings.tpSl.takeProfitPct,
+      stopLossPct: liveSettings.tpSl.stopLossPct,
+      protectionRequired: liveSettings.tpSl.serverTpSlRequired,
     },
     configurationReadiness: {
       accountTradingCapability: snapshot.account ? {

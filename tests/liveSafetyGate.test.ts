@@ -36,6 +36,18 @@ describe("liveSafetyGate", () => {
     expect(gate.blockedReasons.some((r) => r.includes("실전 거래 허용"))).toBe(true);
   });
 
+  it("accepts an owner-authorized Arena execution context without changing shared Live settings", () => {
+    const shared = getRextoraSettings();
+    const arena = structuredClone(shared);
+    arena.trading.allowLiveTrading = true;
+    arena.trading.liveTradingEnabled = true;
+    arena.risk.riskSettingsConfirmed = true;
+    vi.stubEnv("REXTORA_LIVE_APPROVED", "true");
+    const gate = evaluateLiveSafetyGate({ fatalOnly: true, mode: "LIVE", operatorLiveStartRequested: true, diagnostics: healthyReport, executionSettings: arena });
+    expect(gate.blockedReasons).not.toContain("설정에서 실전 거래 허용을 켜야 합니다.");
+    expect(getRextoraSettings().trading.allowLiveTrading).toBe(shared.trading.allowLiveTrading);
+  });
+
   it("blocks new Live exposure when the documented server approval is off", () => {
     vi.stubEnv("REXTORA_LIVE_APPROVED", "false");
     const gate = evaluateLiveSafetyGate({ readinessOnly: true, diagnostics: healthyReport });

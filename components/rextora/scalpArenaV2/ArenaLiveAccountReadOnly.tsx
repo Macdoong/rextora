@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 type LivePosition = { symbol: string; positionSide: "LONG" | "SHORT"; quantity: number; entryPrice: number; markPrice: number; unrealizedPnl: number; leverage: number | null; marginType: string | null; liquidationPrice: number | null; protection: "verified" | "missing"; arenaTracked: boolean };
@@ -92,7 +91,6 @@ export function ArenaLiveAccountReadOnly({ onClose }: { onClose: () => void }) {
   const [executionReceipt, setExecutionReceipt] = useState<LiveExecutionReceipt | null>(null);
   const [symbol, setSymbol] = useState("BTCUSDT");
   const [confirmLive, setConfirmLive] = useState(false);
-  const [confirmText, setConfirmText] = useState("");
   const [clock, setClock] = useState(0);
   const autoRefreshAttemptedFor = useRef<string | null>(null);
   const snapshotAt = result?.observedAt ? Date.parse(result.observedAt) : Number.NaN;
@@ -104,7 +102,7 @@ export function ArenaLiveAccountReadOnly({ onClose }: { onClose: () => void }) {
     setLoading(true);
     setError(null);
     try {
-      const response = await fetch(`/api/rextora/scalp-arena/live-account?readOnly=true&symbol=${encodeURIComponent(symbol.trim().toUpperCase())}`, { cache: "no-store" });
+      const response = await fetch(`/api/rextora/scalp-arena/live-account?symbol=${encodeURIComponent(symbol.trim().toUpperCase())}`, { cache: "no-store" });
       const payload = await response.json() as { data?: LiveAccount; error?: string };
       if (!response.ok || !payload.data) throw new Error(payload.error ?? "실계좌 조회 응답을 확인할 수 없습니다.");
       setResult(payload.data);
@@ -160,7 +158,7 @@ export function ArenaLiveAccountReadOnly({ onClose }: { onClose: () => void }) {
           action,
           actionId: actionId(),
           ...(action === "reconcile_accounting" && result?.session ? { sessionId: result.session.id } : {}),
-          ...(action === "start" || action === "reauthorize" ? { confirmLive, confirmationText: confirmText } : {}),
+          ...(action === "start" || action === "reauthorize" ? { confirmLive, symbol: symbol.trim().toUpperCase() } : {}),
           ...(action === "long" || action === "short" ? { symbol: symbol.trim().toUpperCase() } : {}),
           ...(action === "close" ? { symbol: position?.symbol, positionSide: position?.positionSide } : {}),
         }),
@@ -175,7 +173,7 @@ export function ArenaLiveAccountReadOnly({ onClose }: { onClose: () => void }) {
       }
       if (payload.ok === false || payload.data?.result?.ok === false) setError(message);
       else setNotice(message);
-      if (action === "start" || action === "reauthorize" || action === "end") { setConfirmLive(false); setConfirmText(""); }
+      if (action === "start" || action === "reauthorize" || action === "end") setConfirmLive(false);
       await refresh();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Live 요청을 완료하지 못했습니다.");
@@ -186,13 +184,13 @@ export function ArenaLiveAccountReadOnly({ onClose }: { onClose: () => void }) {
   return <div className="v2-live-account-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !working) onClose(); }}>
     <section className="v2-live-account-panel" role="dialog" aria-modal="true" aria-labelledby="v2-live-account-title" data-testid="arena-live-account-panel" data-live-session={result?.liveSessionAuthorized ? "authorized" : "inactive"}>
       <header><div><p className="arena-v2-eyebrow">BINANCE LIVE WORKSPACE · MANUAL</p><h2 id="v2-live-account-title">실전매매 계좌·세션</h2></div><button type="button" className="v2-button" aria-label="실전매매 닫기" disabled={working} onClick={onClose}>닫기</button></header>
-      <p className="v2-live-account-safety">실계좌 잔액과 포지션을 읽고, 승인된 Live 세션에서 수동 주문을 보냅니다. 체결·보호 상태는 Binance 응답으로 확인된 뒤에만 표시됩니다. Paper 잔액과 주문 경로는 분리되어 있습니다.</p>
-      {loading ? <p role="status">인증된 Binance 계좌 응답 확인 중…</p> : error && !result ? <section className="v2-live-account-unavailable" role="alert"><p>계좌 확인 불가 · {error}</p><Link href="/settings" onClick={onClose}>거래·위험 설정 확인 ↗</Link></section> : result?.status !== "connected" ? <section className="v2-live-account-unavailable" role="status">
+      <p className="v2-live-account-safety">Live 확인은 주문을 제출하지 않습니다. 계좌와 요청한 심볼 설정을 확인하고 기존 수동매매 경로를 사용합니다. Paper 계정은 분리되어 있습니다.</p>
+      {loading ? <p role="status">인증된 Binance 계좌 응답 확인 중…</p> : error && !result ? <section className="v2-live-account-unavailable" role="alert"><p>계좌 확인 불가 · {error}</p><p>Arena 설정에서 주문·위험 값을 확인할 수 있습니다.</p></section> : result?.status !== "connected" ? <section className="v2-live-account-unavailable" role="status">
         <strong>Binance 계좌 연결 상태: 확인 불가</strong><p>{result?.message ?? "인증된 실계좌 값을 확인할 수 없습니다."}</p>
         {result?.sources ? <p>확인 상태: {Object.entries(result.sources).map(([key, state]) => `${key} ${state === "available" ? "확인됨" : "확인 불가"}`).join(" · ")}</p> : null}
         <p>모의 잔액이나 오래된 계좌 값은 대신 표시하지 않습니다.</p>
         {result?.capabilityBlockReasons.length ? <ul aria-label="Live 시작 조건">{result.capabilityBlockReasons.map((reason) => <li key={reason}>{reason}</li>)}</ul> : null}
-        <Link href="/settings" onClick={onClose}>거래·위험 설정 확인 ↗</Link>
+        <p>Arena 설정에서 주문·위험 값을 확인할 수 있습니다.</p>
       </section> : <>
         <p className="v2-live-account-status" role="status" data-testid="arena-live-account-freshness" data-fresh={accountFresh}>{result.liveEnvironment === "mainnet" ? "Binance Mainnet" : "Binance Testnet"} · {accountFresh ? "인증 계좌 연결 · 최신" : "계좌 스냅샷 오래됨 · 새 진입 차단"} · {result.liveSessionAuthorized ? `Live 세션 승인·활성 · 신규 진입 ${result.newExposurePermitted ? "허용 조건 통과" : "차단"} · ${result.session?.authorizedBy ?? "승인 사용자"}` : "Live 세션 비활성"} · 조회 {result.observedAt ? new Date(result.observedAt).toLocaleString("ko-KR") : "시각 확인 불가"}</p>
         {!accountFresh ? <p className="v2-live-account-unavailable" role="alert">계좌 스냅샷이 30초를 넘었거나 시각이 없어 현재 연결로 간주하지 않습니다. 새 진입은 차단되며, 청산 요청은 서버가 거래소 상태를 다시 확인합니다.</p> : null}
@@ -208,8 +206,8 @@ export function ArenaLiveAccountReadOnly({ onClose }: { onClose: () => void }) {
           <div><dt>미체결 주문</dt><dd>일반 {result.account?.openOrderCount != null && result.account.openAlgoOrderCount != null ? result.account.openOrderCount - result.account.openAlgoOrderCount : "확인 불가"} · Algo {result.account?.openAlgoOrderCount ?? "확인 불가"}</dd></div>
         </dl>
         <p className="v2-live-account-status" data-testid="arena-bnb-fee-burn">BNB 수수료 할인 상태 · {result.account?.bnbFeeBurn === true ? "Binance API 확인: 사용" : result.account?.bnbFeeBurn === false ? "Binance API 확인: 미사용" : "인증 API에서 확인되지 않음"}</p>
-        <section className="v2-live-account-risk" aria-label="Binance Live 준비 상태" data-testid="arena-live-readiness-details">
-          <strong>거래 준비 점검 · 실제 주문 미실행</strong>
+        <details className="v2-live-account-risk" aria-label="고급 Binance 준비 진단" data-testid="arena-live-readiness-details">
+          <summary>고급 계좌·거래소 진단</summary>
           <dl className="v2-live-account-metrics">
             <div><dt>Futures account V2 canTrade</dt><dd>{result.account?.futuresAccountV2CanTrade === true ? "허용" : result.account?.futuresAccountV2CanTrade === false ? "차단" : "미확인 · 보조 응답"}</dd></div>
             <div><dt>accountConfig canTrade</dt><dd>{result.account?.accountConfigurationCanTrade === true ? "허용" : result.account?.accountConfigurationCanTrade === false ? "차단" : "미확인"}</dd></div>
@@ -224,9 +222,9 @@ export function ArenaLiveAccountReadOnly({ onClose }: { onClose: () => void }) {
           <p>읽기 전용 권한 조회는 API 키의 Futures 허용 플래그를 보여 줄 뿐, 실제 주문 성공이나 체결을 검증하지 않습니다.</p>
           {!result.configurationReadiness?.newExposurePermitted && result.configurationReadiness?.newExposureBlockReasons?.some((reason) => reason.includes("불일치") || reason.includes("초과") || reason.includes("거래소 확인 레버리지") || reason.includes("증거금 방식을 읽지"))
             ? <p role="alert" data-testid="arena-live-symbol-mismatch">{result.configurationReadiness.newExposureBlockReasons.filter((reason) => reason.includes("불일치") || reason.includes("초과") || reason.includes("거래소 확인 레버리지") || reason.includes("증거금 방식을 읽지")).join(" · ")}</p> : null}
-        </section>
+        </details>
         <section className="v2-live-account-risk" aria-label="현재 매매와 위험 설정">
-          <div><strong>현재 적용 설정</strong><Link href="/settings" onClick={onClose}>거래·위험 설정 열기 ↗</Link></div>
+          <div><strong>현재 Arena 적용 설정</strong></div>
           <p>주문 규모 {result.riskSettings?.orderSizeMode === "BALANCE_PERCENT" ? `${money(result.riskSettings.orderSize)}% 잔액` : `${money(result.riskSettings?.orderSize)} USDT`} · 최대 포지션 {money(result.riskSettings?.maxPositionNotionalUsdt)} USDT · 위험 확인 {result.riskSettings?.confirmed ? "완료" : "필요"}</p>
           <p>일 손실 {money(result.riskSettings?.maxDailyLossPct)}% · 전체 손실 {money(result.riskSettings?.maxTotalLossPct)}% · 최대 레버리지 {money(result.riskSettings?.maxLeverage)}x · TP/SL {money(result.riskSettings?.takeProfitPct)}% / {money(result.riskSettings?.stopLossPct)}%</p>
         </section>
@@ -234,13 +232,10 @@ export function ArenaLiveAccountReadOnly({ onClose }: { onClose: () => void }) {
           <strong>신규 진입 차단 · 서버 확인 사유</strong><ul>{result.newExposureBlockReasons.map((reason) => <li key={reason}>{reason}</li>)}</ul>
         </section> : result.newExposurePermitted ? <p className="v2-live-account-status" data-testid="arena-live-entry-permitted">신규 노출 조건 통과 · 계좌·세션·거래소 설정의 서버 확인 결과입니다. 실제 주문은 제출 시 다시 검증됩니다.</p> : <p className="v2-live-account-unavailable">신규 진입 가능 여부를 확인할 수 없습니다. 안전을 위해 새 진입은 차단됩니다.</p>}
         {result.executionPendingOrUncertain ? <p className="v2-live-account-unavailable" role="alert">주문 상태 미확정 · 신규 진입은 차단되어 있습니다. 계좌와 주문 내역을 확인하고, 열린 포지션은 안전 종료만 가능합니다. {result.session?.lastExecutionMessage}</p> : null}
-        {result.sessionRecoveryRequired ? <section className="v2-live-account-unavailable" role="alert" aria-label="Live 세션 복구 상태" data-testid="arena-live-recovery-state">
+        {result.sessionRecoveryRequired ? <section className="v2-live-account-unavailable" role="status" aria-label="Live 세션 복구 상태" data-testid="arena-live-recovery-state">
           <strong>{result.sessionRecoveryStatus === "verified" ? "세션 복구 대조 완료 · 새 진입 승인 필요" : "세션 복구 대조 필요 · 신규 진입 차단"}</strong>
           <p>{result.sessionRecoveryMessage ?? "서버 재시작 이후 저장된 세션과 현재 Binance 상태를 확인해야 합니다."}</p>
           {result.session?.lastReconciledAt ? <small>마지막 대조 {new Date(result.session.lastReconciledAt).toLocaleString("ko-KR")}</small> : null}
-          <button type="button" className="v2-button" data-testid="arena-live-reconcile" disabled={working || loading || !accountFresh || result.sources?.positions !== "available" || result.sources?.openOrders !== "available" || result.sources?.protectiveOrders !== "available"} onClick={() => void perform("reconcile")}>계좌·포지션·일반 주문·Algo 보호 주문 다시 대조</button>
-          {!accountFresh || result.sources?.positions !== "available" || result.sources?.openOrders !== "available" || result.sources?.protectiveOrders !== "available"
-            ? <small>최신 계좌와 포지션·일반 주문·Algo 보호 주문 응답이 모두 확인되어야 대조할 수 있습니다. 확인 불가 값을 0건으로 간주하지 않습니다.</small> : null}
         </section> : null}
         <section className="v2-live-account-positions" aria-label="실제 보유 포지션">
           <h3>Binance 실제 포지션 {result.account?.openPositionCount ?? 0}개 · 미체결 일반·보호 주문 {result.account?.openOrderCount ?? 0}개</h3>
@@ -289,9 +284,8 @@ export function ArenaLiveAccountReadOnly({ onClose }: { onClose: () => void }) {
           {!result.newExposurePermitted && result.newExposureBlockReasons?.length ? <ul className="v2-live-exposure-blockers" aria-label="신규 진입 차단 사유" data-testid="arena-live-entry-blockers">{result.newExposureBlockReasons.map((reason) => <li key={reason}>{reason}</li>)}</ul> : null}
         </section>
         {!result.liveSessionAuthorized ? <section className="v2-live-session-start" aria-label="실전 세션 승인">
-          <label className="v2-live-confirm"><input type="checkbox" checked={confirmLive} onChange={(event) => setConfirmLive(event.target.checked)} />실제 자금이 사용될 수 있음을 확인했고, {result.liveEnvironment === "mainnet" ? "Binance Mainnet" : "Binance Testnet"} {result.sessionRecoveryRequired ? "Live 신규 진입 재승인" : "Live 세션 시작"}을 승인합니다.</label>
-          <label>확인 문구<input value={confirmText} onChange={(event) => setConfirmText(event.target.value)} placeholder="실전 거래 시작" aria-label="실전 거래 확인 문구" /></label>
-          <button type="button" className="v2-live-action v2-live-start" disabled={working || loading || !accountFresh || !result.sessionStartPermitted || !confirmLive || confirmText !== "실전 거래 시작"} onClick={() => void perform(result.sessionRecoveryRequired ? "reauthorize" : "start")}>{working ? "확인 중…" : result.sessionRecoveryRequired ? "복구 대조 후 명시적으로 Live 재승인" : "명시적으로 승인하고 Live 세션 시작"}</button>
+          <label className="v2-live-confirm"><input type="checkbox" checked={confirmLive} onChange={(event) => setConfirmLive(event.target.checked)} />실제 자금 사용과 {symbol.trim().toUpperCase()} {result.configurationReadiness?.requestedLeverage ?? "요청"}x / {result.configurationReadiness?.requestedMarginType ?? "요청"} 설정 적용을 확인합니다.</label>
+          <button type="button" className="v2-live-action v2-live-start" data-testid="arena-live-single-confirm" disabled={working || loading || !accountFresh || !result.sessionStartPermitted || !confirmLive} onClick={() => void perform(result.sessionRecoveryRequired ? "reauthorize" : "start")}>{working ? "계좌와 설정 확인 중…" : result.sessionRecoveryRequired ? "확인하고 Live 재승인" : "확인하고 Live 시작"}</button>
           {!result.sessionStartPermitted && result.capabilityBlockReasons.length ? <small>시작할 수 없는 이유: {result.capabilityBlockReasons.join(" · ")}</small> : null}
         </section> : <section className="v2-live-session-start" aria-label="Live 세션 종료">
           <p>세션 승인자 {result.session?.authorizedBy} · 시작 {result.session?.startedAt ? new Date(result.session.startedAt).toLocaleString("ko-KR") : "—"}</p>

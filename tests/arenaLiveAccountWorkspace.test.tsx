@@ -66,7 +66,7 @@ describe("Arena Live execution receipt", () => {
     expect(screen.getByTestId("arena-live-accounting-scope").textContent).toContain("계좌 전체 평가액·미실현 손익은 Arena 세션 손익에 합산하지 않습니다");
     await waitFor(() => expect(screen.getByLabelText("실제 보유 포지션").textContent).toContain("수량 0.006"));
     expect(fetchMock).toHaveBeenCalledTimes(3);
-    expect(fetchMock.mock.calls[0]?.[0]).toBe("/api/rextora/scalp-arena/live-account?readOnly=true&symbol=BTCUSDT");
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("/api/rextora/scalp-arena/live-account?symbol=BTCUSDT");
   });
 
   it("marks an old account snapshot stale and blocks new exposure controls", async () => {
@@ -103,7 +103,7 @@ describe("Arena Live execution receipt", () => {
     expect((screen.getByRole("button", { name: "즉시 종료 · LONG" }) as HTMLButtonElement).disabled).toBe(false);
   });
 
-  it("refreshes a stale read-only snapshot once and enables session approval only with current readiness and explicit confirmation", async () => {
+  it("refreshes a stale account snapshot once and uses one explicit Live confirmation", async () => {
     const stale = structuredClone(accountPayload);
     const fresh = structuredClone(accountPayload);
     for (const fixture of [stale, fresh]) {
@@ -138,11 +138,10 @@ describe("Arena Live execution receipt", () => {
 
     await waitFor(() => expect(accountReads).toBeGreaterThanOrEqual(2));
     expect((await screen.findByTestId("arena-live-account-freshness")).getAttribute("data-fresh")).toBe("true");
-    expect((screen.getByRole("button", { name: "명시적으로 승인하고 Live 세션 시작" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "확인하고 Live 시작" }) as HTMLButtonElement).disabled).toBe(true);
 
-    fireEvent.click(screen.getByRole("checkbox", { name: /Binance Mainnet Live 세션 시작을 승인/ }));
-    fireEvent.change(screen.getByRole("textbox", { name: "실전 거래 확인 문구" }), { target: { value: "실전 거래 시작" } });
-    expect((screen.getByRole("button", { name: "명시적으로 승인하고 Live 세션 시작" }) as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(screen.getByRole("checkbox", { name: /실제 자금 사용과 BTCUSDT 2x \/ CROSSED 설정 적용을 확인합니다/ }));
+    expect((screen.getByRole("button", { name: "확인하고 Live 시작" }) as HTMLButtonElement).disabled).toBe(false);
     expect(sessionPosts).toBe(0);
   });
 
@@ -157,7 +156,7 @@ describe("Arena Live execution receipt", () => {
     expect(screen.queryByRole("button", { name: "즉시 종료 · LONG" })).toBeNull();
   });
 
-  it("shows Live readiness blockers and routes the owner to existing settings when the account is unavailable", async () => {
+  it("shows Live readiness blockers and keeps settings navigation within Arena", async () => {
     const unavailablePayload = structuredClone(accountPayload);
     unavailablePayload.status = "unavailable";
     unavailablePayload.capabilityBlockReasons = ["거래 설정에서 실전매매 허용을 켜야 합니다.", "위험 한도를 검토하고 확인해야 합니다."];
@@ -167,7 +166,7 @@ describe("Arena Live execution receipt", () => {
 
     expect(await screen.findByText("거래 설정에서 실전매매 허용을 켜야 합니다.")).toBeTruthy();
     expect(screen.getByText("위험 한도를 검토하고 확인해야 합니다.")).toBeTruthy();
-    expect(screen.getByRole("link", { name: "거래·위험 설정 확인 ↗" }).getAttribute("href")).toBe("/settings");
+    expect(screen.getByText("Arena 설정에서 주문·위험 값을 확인할 수 있습니다.")).toBeTruthy();
   });
 
   it("shows the verified BNB fee-burn flag and renders original asset commissions in Live accounting", async () => {

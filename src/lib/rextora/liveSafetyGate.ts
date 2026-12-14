@@ -3,6 +3,7 @@ import { hasBinanceCredentials } from "./env";
 import { getApiStatus } from "./apiStatusService";
 import { isServerTpSlManagerReady } from "./serverTpSlReadiness";
 import { getRextoraSettings } from "./settings/settingsService";
+import type { RextoraSettings } from "./settings/settingsTypes";
 import { verifyBinanceReadiness } from "./positionSyncService";
 import { getMarketDataSnapshot, getMarketStaleBlockReason } from "./marketDataStore";
 import { getAccountState } from "./accountStateStore";
@@ -25,6 +26,8 @@ export interface LiveGateOptions {
   fatalOnly?: boolean;
   /** Reduce-risk-only checks: no strategy entry gate or required entry protection. */
   closeOnly?: boolean;
+  /** Explicit, validated owner-scoped settings supplied by the Arena session adapter. */
+  executionSettings?: RextoraSettings;
 }
 
 export interface LiveGateResult {
@@ -52,17 +55,17 @@ function diagnosticIsBlocked(report: BinanceDiagnosticsReport | undefined, id: s
   return findDiagnosticItem(report, id)?.status === "blocked";
 }
 
-function isLiveTradingAllowed(): boolean {
-  const settings = getRextoraSettings();
+function isLiveTradingAllowed(settings: RextoraSettings = getRextoraSettings()): boolean {
   return settings.trading.allowLiveTrading || settings.trading.liveTradingEnabled;
 }
 
 function buildChecklist(
   api: ApiStatus,
   diagnostics?: BinanceDiagnosticsReport,
-  candidate?: AiCandidate
+  candidate?: AiCandidate,
+  executionSettings?: RextoraSettings
 ): LiveSafetyChecklist {
-  const settings = getRextoraSettings();
+  const settings = executionSettings ?? getRextoraSettings();
   const emergency =
     isEmergencyActive() ||
     getLiveExecutionStatus() === "LIVE_EMERGENCY_STOPPED" ||
@@ -81,14 +84,13 @@ function buildChecklist(
       ? !diagnosticIsBlocked(diagnostics, "futures_permission")
       : api.futuresPermission !== "차단",
     serverTpSlEnabled: !settings.tpSl.serverTpSlRequired || isServerTpSlManagerReady(),
-    liveSettingEnabled: isLiveTradingAllowed(),
+    liveSettingEnabled: isLiveTradingAllowed(settings),
     emergencyStopActive: emergency,
     candidateReady: Boolean(candidate && candidate.status === "진입 가능" && candidate.costPassed)
   };
 }
 
-function checkDuplicatePosition(symbol: string): boolean {
-  const settings = getRextoraSettings();
+function checkDuplicatePosition(symbol: string, settings: RextoraSettings = getRextoraSettings()): boolean {
   if (!settings.execution.preventDuplicateSymbolPosition) return false;
   const account = getAccountState();
   return account.positions.some((p) => p.symbol === symbol && p.side !== "FLAT" && p.quantity > 0);
@@ -108,7 +110,7 @@ function connectionFatallyBlocked(diagnostics?: BinanceDiagnosticsReport): boole
 export async function evaluateLiveSafetyGateAsync(options: LiveGateOptions = {}): Promise<LiveGateResult> {
   const syncResult = evaluateLiveSafetyGate(options);
   const reasons = [...syncResult.blockedReasons];
-  const settings = getRextoraSettings();
+  const settings = options.executionSettings ?? getRextoraSettings();
   const diagnostics = options.diagnostics;
   const fatalOnly = options.fatalOnly === true;
 
@@ -143,11 +145,11 @@ export async function evaluateLiveSafetyGateAsync(options: LiveGateOptions = {})
 
 export function evaluateLiveSafetyGate(options: LiveGateOptions = {}): LiveGateResult {
   const config = getConfig();
-  const settings = getRextoraSettings();
+  const settings = options.executionSettings ?? getRextoraSettings();
   const api = options.api ?? getApiStatus();
   const diagnostics = options.diagnostics;
   const candidate = options.candidate;
-  const checklist = buildChecklist(api, diagnostics, candidate);
+  const checklist = buildChecklist(api, diagnostics, candidate, settings);
   const reasons: string[] = [];
   const readinessOnly = options.readinessOnly === true;
   const executionInProgress = options.executionInProgress === true;
@@ -160,7 +162,7 @@ export function evaluateLiveSafetyGate(options: LiveGateOptions = {}): LiveGateR
   // Turning off new Live exposure must not strand an already-open position.
   // The close-only context remains constrained by authenticated account access,
   // exchange readiness, server ownership, and the trade adapter's reduce-only contract.
-  if (!isLiveTradingAllowed() && options.closeOnly !== true) {
+  if (!isLiveTradingAllowed(settings) && options.closeOnly !== true) {
     reasons.push(LIVE_BLOCK_REASON_ALLOW_LIVE_OFF);
   }
 
@@ -221,7 +223,7 @@ export function evaluateLiveSafetyGate(options: LiveGateOptions = {}): LiveGateR
   }
 
   if (!readinessOnly && !executionInProgress && fatalOnly) {
-    const maxPositions = settings.execution.maxConcurrentPositions ?? settings.risk.maxPositions;
+  const maxPositions = settings.execution.maxConcurrentPositions ?? settings.risk.maxPositions;
     if (countOpenPositions() >= maxPositions) {
       reasons.push("최대 동시 포지션 수에 도달했습니다.");
     }
@@ -242,13 +244,13 @@ export function evaluateLiveSafetyGate(options: LiveGateOptions = {}): LiveGateR
     const fundingPct = coin?.fundingFee ?? 0;
     if (spreadPct > settings.signal.maxSpreadPct) reasons.push("스프레드가 허용 한도를 초과했습니다.");
     if (Math.abs(fundingPct) > settings.cost.maxFundingFeePct) reasons.push("펀딩비가 허용 한도를 초과했습니다.");
-    if (checkDuplicatePosition(candidate.symbol)) {
+    if (checkDuplicatePosition(candidate.symbol, settings)) {
       reasons.push("동일 심볼 포지션이 이미 존재합니다.");
     }
   } else if (!readinessOnly && executionInProgress && candidate) {
     if (candidate.status !== "진입 가능") reasons.push("후보 상태가 진입 가능이 아닙니다.");
     if (!candidate.costPassed) reasons.push("비용 규칙 미통과");
-    if (checkDuplicatePosition(candidate.symbol)) {
+    if (checkDuplicatePosition(candidate.symbol, settings)) {
       reasons.push("동일 심볼 포지션이 이미 존재합니다.");
     }
     const maxPositions = settings.execution.maxConcurrentPositions ?? settings.risk.maxPositions;

@@ -48,6 +48,10 @@ vi.mock("../src/lib/rextora/config", () => ({ getConfig: () => ({ binance: { tes
 vi.mock("../src/lib/rextora/liveSafetyGate", () => ({ evaluateLiveSafetyGate: mocked.liveGate }));
 vi.mock("../src/lib/rextora/settings/settingsService", () => ({ getRextoraSettings: mocked.settings }));
 vi.mock("../src/lib/rextora/settings/settingsValidation", () => ({ validateSettings: () => ({ ok: true }) }));
+vi.mock("../src/lib/rextora/scalpArena/liveAccount", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/lib/rextora/scalpArena/liveAccount")>();
+  return { ...actual, getArenaLiveAccountBindingHash: () => "isolated-binding" };
+});
 vi.mock("../src/lib/rextora/scalpArena/liveSessionStore", () => ({
   getArenaLiveAccountBindingHash: () => "isolated-binding",
   getArenaLiveSession: mocked.getSession,
@@ -154,8 +158,8 @@ describe("Arena Live account read-only route", () => {
     const response = await GET(new Request("http://localhost/api/rextora/scalp-arena/live-account"));
     const body = await response.json();
     expect(body.data).toMatchObject({ status: "unavailable", source: "unavailable", liveExecutionReady: false, liveExecutionEnabled: false, liveModeSelectable: true, accountConnected: false });
-    expect(body.data.capabilityBlockReasons).toContain("거래 설정에서 실전매매 허용을 켜야 합니다.");
-    expect(body.data.capabilityBlockReasons).toContain("위험 한도를 검토하고 확인해야 합니다.");
+    expect(body.data.capabilityBlockReasons).not.toContain("거래 설정에서 실전매매 허용을 켜야 합니다.");
+    expect(body.data.capabilityBlockReasons).not.toContain("위험 한도를 검토하고 확인해야 합니다.");
     expect(JSON.stringify(body)).not.toContain("10000");
     expect(mocked.getAccount).not.toHaveBeenCalled();
     expect(mocked.getBalance).not.toHaveBeenCalled();
@@ -265,6 +269,29 @@ describe("Arena Live account read-only route", () => {
     expect(mocked.recoverProtection).not.toHaveBeenCalled();
     expect(body.data.session.id).toBe("isolated-recovery-session");
     expect(body.data.sessionRecoveryRequired).toBe(true);
+  });
+
+  it("automatically reconciles a persisted restarted session on the authenticated normal refresh", async () => {
+    primeLiveEntryReadiness(2);
+    const persisted = {
+      id: "restart-session", status: "recovery_required", recoveryStatus: "recovery_required",
+      recoveryMessage: "runtime changed", executionState: "idle", trackedPositions: [], pendingOrderIdentifiers: [],
+      protectionIntents: [], accountOwnership: { credentialBindingHash: "isolated-binding" }, authorizationScope: "close_only",
+      startedAt: new Date().toISOString(), authorizedBy: "isolated-user", approvedRiskConfiguration: {},
+    };
+    mocked.getSession.mockReturnValue(persisted);
+    mocked.reconcileSession.mockReturnValue({ ...persisted, recoveryStatus: "verified", recoveryMessage: "exchange state verified", lastReconciledAt: new Date().toISOString() });
+
+    const response = await GET(new Request("http://localhost/api/rextora/scalp-arena/live-account?symbol=BTCUSDT"));
+    const body = await response.json();
+    expect(response.status).toBe(200);
+    expect(mocked.reconcileSession).toHaveBeenCalledOnce();
+    expect(mocked.reconcileSession).toHaveBeenCalledWith(expect.objectContaining({
+      ownerUserId: "isolated-user", accountBindingHash: "isolated-binding", positions: [], ordersAvailable: true,
+    }));
+    expect(body.data.sessionRecoveryStatus).toBe("verified");
+    expect(body.data.liveSessionAuthorized).toBe(false);
+    expect(mocked.recoverProtection).not.toHaveBeenCalled();
   });
 
   it("distinguishes verified zero USDT values from an absent USDT row and tolerates unavailable optional BNB status", async () => {

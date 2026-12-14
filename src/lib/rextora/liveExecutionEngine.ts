@@ -550,7 +550,7 @@ export async function executeLiveManualEntry(input: {
   if (!settings.market.allowedSymbols.includes(symbol) || settings.market.excludedSymbols.includes(symbol)) {
     return { ok: false, mode: "LIVE", serviceState: "live-blocked", message: "이 종목은 현재 허용된 거래 종목 설정에 포함되지 않습니다.", blockedReasons: ["symbol not allowed by settings"] };
   }
-  const liveGate = await evaluateLiveSafetyGateAsync({ mode: "LIVE", operatorLiveStartRequested: true, executionInProgress: true });
+  const liveGate = await evaluateLiveSafetyGateAsync({ mode: "LIVE", operatorLiveStartRequested: true, executionInProgress: true, executionSettings: settings });
   if (!liveGate.passed) {
     return { ok: false, mode: "LIVE", serviceState: "live-blocked", message: liveGate.blockedReasons[0] ?? "실전 안전 게이트를 통과하지 못했습니다.", blockedReasons: liveGate.blockedReasons };
   }

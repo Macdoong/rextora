@@ -191,7 +191,7 @@ export function getTpSlBlockReasons(): string[] {
 
 
 
-export function createLiveExecutionContext(_confirmationText?: string, options?: { emergency?: boolean; preflightPassed?: boolean; riskPassed?: boolean; closeOnly?: boolean }): LiveExecutionContext | null {
+export function createLiveExecutionContext(_confirmationText?: string, options?: { emergency?: boolean; preflightPassed?: boolean; riskPassed?: boolean; closeOnly?: boolean; executionSettings?: import("./settings/settingsTypes").RextoraSettings }): LiveExecutionContext | null {
 
   if (options?.emergency) {
 
@@ -223,6 +223,7 @@ export function createLiveExecutionContext(_confirmationText?: string, options?:
     mode: "LIVE",
     operatorLiveStartRequested: true,
     executionInProgress: true,
+    ...(options?.executionSettings ? { executionSettings: options.executionSettings } : {}),
     ...(options?.closeOnly ? { fatalOnly: true, closeOnly: true } : {}),
   });
 

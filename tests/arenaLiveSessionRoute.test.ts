@@ -19,6 +19,8 @@ const mocks = vi.hoisted(() => ({
   changeLeverage: vi.fn(),
   changeMarginType: vi.fn(),
   leverageBrackets: vi.fn(),
+  symbolConfiguration: vi.fn(),
+  currentSymbolConfiguration: { symbol: "BTCUSDT", leverage: 2, marginType: "CROSSED" as "CROSSED" | "ISOLATED" },
   balancePercentOrderNotional: vi.fn(),
   context: vi.fn(),
   readiness: vi.fn(),
@@ -29,7 +31,7 @@ vi.mock("../src/lib/rextora/auth/requireUser", () => ({ requirePermission: mocks
 vi.mock("../src/lib/rextora/config", () => ({ getConfig: () => ({ binance: { testnet: false } }) }));
 vi.mock("../src/lib/rextora/liveSafetyGate", () => ({ evaluateLiveSafetyGate: () => ({ passed: true, blockedReasons: [] }) }));
 vi.mock("../src/lib/rextora/liveExecutionEngine", () => ({ executeLiveManualEntry: mocks.manualEntry, executeLiveExit: mocks.exit, balancePercentOrderNotional: mocks.balancePercentOrderNotional }));
-vi.mock("../src/lib/rextora/binance/binanceReadOnlyService", () => ({ getPositionRisk: mocks.positions, getOpenOrders: mocks.orders, getOpenAlgoOrders: mocks.algoOrders, getFuturesUserTradesReadOnly: mocks.userTrades, getFuturesFundingIncomeReadOnly: mocks.fundingIncome, getHistoricalSpotPriceReadOnly: mocks.historicalSpot, getFuturesLeverageBracketsReadOnly: mocks.leverageBrackets }));
+vi.mock("../src/lib/rextora/binance/binanceReadOnlyService", () => ({ getPositionRisk: mocks.positions, getOpenOrders: mocks.orders, getOpenAlgoOrders: mocks.algoOrders, getFuturesUserTradesReadOnly: mocks.userTrades, getFuturesFundingIncomeReadOnly: mocks.fundingIncome, getHistoricalSpotPriceReadOnly: mocks.historicalSpot, getFuturesLeverageBracketsReadOnly: mocks.leverageBrackets, getFuturesSymbolConfigurationReadOnly: mocks.symbolConfiguration }));
 vi.mock("../src/lib/rextora/binance/binanceTradeService", () => ({ changeLeverage: mocks.changeLeverage, changeMarginType: mocks.changeMarginType }));
 vi.mock("../src/lib/rextora/settings/settingsService", () => ({ getRextoraSettings: () => ({
   trading: { allowLiveTrading: true, liveTradingEnabled: true, maxLeverage: 5, defaultLeverage: 2, marginType: "CROSSED" },
@@ -70,6 +72,8 @@ describe("Arena manual Live session API contract", () => {
     mocks.authenticated.mockReturnValue({ ok: true, user: ceo });
     mocks.account.mockReset();
     mocks.account.mockResolvedValue({ status: "connected", source: "Binance authenticated read-only", apiOrderPermission: "enabled", account: { canTrade: true, futuresAccountCanTrade: true, accountConfigurationCanTrade: true, multiAssetsMargin: false, openPositionCount: 0, openOrderCount: 0, openAlgoOrderCount: 0, availableBalance: 10_000 } });
+    mocks.currentSymbolConfiguration = { symbol: "BTCUSDT", leverage: 2, marginType: "CROSSED" };
+    mocks.symbolConfiguration.mockImplementation(async (symbol: string) => ({ ok: true, data: { ...mocks.currentSymbolConfiguration, symbol } }));
     mocks.accountBinding.mockReturnValue("test-account-binding");
     mocks.positions.mockReset();
     mocks.positions.mockResolvedValue({ ok: true, data: [] });
@@ -94,13 +98,27 @@ describe("Arena manual Live session API contract", () => {
   });
 
   it("requires explicit owner confirmation before creating a user-owned Live session", async () => {
-    const rejected = await POST(request({ action: "start", actionId: "start_req_0001", confirmLive: true, confirmationText: "wrong" }));
+    const rejected = await POST(request({ action: "start", actionId: "start_req_0001", confirmLive: false }));
     expect(rejected.status).toBe(400);
     expect(getArenaLiveSession(ceo.userId)).toBeNull();
-    const accepted = await POST(request({ action: "start", actionId: "start_req_0002", confirmLive: true, confirmationText: "실전 거래 시작" }));
+    const accepted = await POST(request({ action: "start", actionId: "start_req_0002", confirmLive: true, symbol: "BTCUSDT" }));
     expect(accepted.status, await accepted.clone().text()).toBe(200);
     expect(getArenaLiveSession(ceo.userId)).toMatchObject({ status: "active", ownerUserId: ceo.userId, authorizedBy: "owner", explicitConfirmation: true });
     expect(getArenaLiveSession("other-user")).toBeNull();
+  });
+
+  it("applies requested Arena symbol leverage only after the single activation confirmation and confirms read-back", async () => {
+    const current = ensureArenaLivePreferences(ceo.userId, getRextoraSettings());
+    saveArenaLivePreferences({ ownerUserId: ceo.userId, patch: { requestedLeverage: 3 }, expectedRevision: current.livePreferencesRevision ?? current.revision, current: current.livePreferences!, now: Date.now() });
+    mocks.changeLeverage.mockImplementation(async (symbol: string, leverage: number) => {
+      mocks.currentSymbolConfiguration = { ...mocks.currentSymbolConfiguration, symbol, leverage };
+      return { symbol, leverage, maxNotionalValue: "50000" };
+    });
+    const response = await POST(request({ action: "start", actionId: "start_config_auto_001", confirmLive: true, symbol: "BTCUSDT" }));
+    expect(response.status, await response.clone().text()).toBe(200);
+    expect(mocks.changeLeverage).toHaveBeenCalledWith("BTCUSDT", 3, expect.objectContaining({ mode: "LIVE" }));
+    expect(mocks.currentSymbolConfiguration).toMatchObject({ leverage: 3, marginType: "CROSSED" });
+    expect(getArenaLiveSession(ceo.userId)).toMatchObject({ status: "active", authorizationScope: "new_exposure_and_close" });
   });
 
   it("supports restart -> exchange reconciliation -> explicit reauthorization without exchange mutations", async () => {

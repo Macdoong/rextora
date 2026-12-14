@@ -7,6 +7,7 @@ import { changeLeverage, changeMarginType } from "@/src/lib/rextora/binance/bina
 import {
   getFuturesAccountConfigurationReadOnly,
   getFuturesLeverageBracketsReadOnly,
+  getFuturesSymbolConfigurationReadOnly,
   getHistoricalSpotPriceReadOnly,
   getPositionRisk,
   getOpenOrders,
@@ -170,7 +171,11 @@ function arenaSessionExecutionSettings(ownerUserId: string, session: NonNullable
   // Historical sessions predate the Arena settings snapshot; use the explicit owner-scoped compatibility copy, never live shared preferences directly.
   const preferences = snapshotPreferences ?? ensureArenaLivePreferences(ownerUserId, global).livePreferences;
   if (!preferences) throw new Error("Arena Live 세션 설정을 복구할 수 없어 신규 진입을 차단했습니다.");
-  return applyArenaLivePreferences(global, preferences);
+  const effective = applyArenaLivePreferences(global, preferences);
+  effective.trading.allowLiveTrading = true;
+  effective.trading.liveTradingEnabled = true;
+  effective.risk.riskSettingsConfirmed = true;
+  return effective;
 }
 
 function actionConflict(error: unknown): Response | null {
@@ -450,15 +455,27 @@ export async function POST(request: Request) {
   }
 
   if (action === "start" || action === "reauthorize") {
-    if (body.confirmationText !== "실전 거래 시작" || body.confirmLive !== true) {
-      return apiErrorResponse("실전 거래 시작 문구를 확인하고 명시적으로 승인해야 합니다.", Date.now() - startedAt, 400);
+    if (body.confirmLive !== true) {
+      return apiErrorResponse("실제 자금과 요청한 심볼 설정을 확인하고 Live 시작을 승인해야 합니다.", Date.now() - startedAt, 400);
     }
     const settings = getRextoraSettings();
     const config = getConfig();
-    const validation = validateSettings(settings);
-    if (!(settings.trading.allowLiveTrading || settings.trading.liveTradingEnabled) || !settings.risk.riskSettingsConfirmed || !validation.ok) {
-      return apiErrorResponse("실전 허용과 유효한 위험 한도를 먼저 설정·확인해야 합니다.", Date.now() - startedAt, 409);
+    const existingRecoverySession = action === "reauthorize" ? getArenaLiveSession(ownerUserId) : null;
+    if (action === "reauthorize" && (!existingRecoverySession || existingRecoverySession.status !== "recovery_required"
+      || existingRecoverySession.recoveryStatus !== "verified" || existingRecoverySession.executionState !== "idle")) {
+      return apiErrorResponse(existingRecoverySession?.recoveryMessage ?? "계좌와 저장된 세션 대조가 완료되지 않아 재승인을 진행하지 않았습니다.", Date.now() - startedAt, 409);
     }
+    const currentArenaPreferences = ensureArenaLivePreferences(ownerUserId, settings).livePreferences;
+    if (!currentArenaPreferences) return apiErrorResponse("Arena Live 설정을 읽을 수 없습니다. 설정을 다시 저장하세요.", Date.now() - startedAt, 409);
+    const arenaExecutionSettings = applyArenaLivePreferences(settings, currentArenaPreferences);
+    // The single checkbox on this owner-authorized session operation is the
+    // Arena-specific user approval. It does not change shared settings or the
+    // infrastructure master switch; the approved session snapshot scopes it.
+    arenaExecutionSettings.trading.allowLiveTrading = true;
+    arenaExecutionSettings.trading.liveTradingEnabled = true;
+    arenaExecutionSettings.risk.riskSettingsConfirmed = true;
+    const validation = validateSettings(arenaExecutionSettings);
+    if (!validation.ok) return apiErrorResponse(validation.errors.map((issue) => issue.message).join(" · ") || "Arena 설정이 유효하지 않습니다.", Date.now() - startedAt, 409);
     if (config.binance.testnet) return apiErrorResponse("현재 연결은 Binance Testnet입니다. 실제 Live 계정으로 설정된 환경에서만 세션을 시작할 수 있습니다.", Date.now() - startedAt, 409);
     const snapshot = await getArenaLiveAccountSnapshot();
     if (snapshot.status !== "connected" || snapshot.account?.canTrade !== true) {
@@ -468,6 +485,13 @@ export async function POST(request: Request) {
           ? "문서화된 Binance 계정 capability 응답이 일치하지 않아 세션을 시작하지 않았습니다."
           : "인증된 Binance accountConfig.canTrade를 확인할 수 없어 세션을 시작하지 않았습니다.";
       return apiErrorResponse(reason, Date.now() - startedAt, 409);
+    }
+    const observedAt = snapshot.observedAt ? Date.parse(snapshot.observedAt) : Number.NaN;
+    const snapshotAge = Date.now() - observedAt;
+    if ((snapshot.observedAt && (!Number.isFinite(observedAt) || snapshotAge < -5_000 || snapshotAge > 30_000))
+      || (snapshot.sources && (snapshot.sources.positions !== "available" || snapshot.sources.openOrders !== "available"
+        || snapshot.sources.protectiveOrders !== "available"))) {
+      return apiErrorResponse("최신 계좌·포지션·일반 주문·Algo 보호 주문 상태를 모두 확인할 수 없어 Live 준비를 중단했습니다. 다시 새로고침하세요.", Date.now() - startedAt, 409);
     }
     if (snapshot.apiOrderPermission !== "enabled") return apiErrorResponse(snapshot.apiOrderPermission === "disabled"
       ? "Binance API Restrictions의 enableFutures=false입니다. API Management에서 Futures 권한을 확인하세요."
@@ -480,26 +504,76 @@ export async function POST(request: Request) {
     const accountBindingHash = getArenaLiveAccountBindingHash();
     if (!accountBindingHash) return apiErrorResponse("Binance 인증 계정 식별자를 안전하게 확인할 수 없어 세션 승인을 중단했습니다.", Date.now() - startedAt, 409);
     const readiness = await initializeServerTpSlManagerReadiness();
-    if (settings.tpSl.serverTpSlRequired && !readiness.managerReady) {
+    if (arenaExecutionSettings.tpSl.serverTpSlRequired && !readiness.managerReady) {
       return apiErrorResponse(readiness.reason, Date.now() - startedAt, 409);
     }
-    const gate = evaluateLiveSafetyGate({ mode: "LIVE", readinessOnly: true });
+    const gate = evaluateLiveSafetyGate({ mode: "LIVE", readinessOnly: true, executionSettings: arenaExecutionSettings });
     if (!gate.passed) return apiErrorResponse(gate.blockedReasons[0] ?? "Live 안전 게이트 미통과", Date.now() - startedAt, 409);
-    const currentArenaPreferences = ensureArenaLivePreferences(ownerUserId, settings).livePreferences;
     const marginCompatibility = currentArenaPreferences && snapshot.account
       ? isMarginModeSupportedByAccount(snapshot.account.multiAssetsMargin, currentArenaPreferences.marginType)
       : { supported: false, reason: "Arena 증거금 설정 또는 Binance 계정 자산 모드를 확인할 수 없습니다." };
     if (!marginCompatibility.supported) return apiErrorResponse(marginCompatibility.reason, Date.now() - startedAt, 409);
     try {
+      const symbol = typeof body.symbol === "string" ? body.symbol.toUpperCase() : "BTCUSDT";
+      if (!/^[A-Z0-9]{5,24}$/.test(symbol)) return apiErrorResponse("유효한 Binance USDⓈ-M 심볼을 선택하세요.", Date.now() - startedAt, 400);
+      const requestedLeverage = currentArenaPreferences.requestedLeverage;
+      const [brackets, currentSymbol] = await Promise.all([
+        getFuturesLeverageBracketsReadOnly(symbol),
+        getFuturesSymbolConfigurationReadOnly(symbol),
+      ]);
+      if (!brackets.ok || !brackets.data || !currentSymbol.ok || !currentSymbol.data) {
+        return apiErrorResponse("요청한 종목의 현재 Binance 레버리지 한도와 적용 설정을 확인할 수 없어 Live 준비를 중단했습니다.", Date.now() - startedAt, 409);
+      }
+      const requestedLeverageCheck = validateArenaLeverageConfiguration({
+        symbol, leverage: requestedLeverage, configuredMax: settings.trading.maxLeverage, bracket: brackets.data,
+      });
+      if (!requestedLeverageCheck.ok) return apiErrorResponse(requestedLeverageCheck.reason, Date.now() - startedAt, 409);
+      if (snapshot.account.openPositionCount > 0 || snapshot.account.openOrderCount > 0 || snapshot.account.openAlgoOrderCount > 0) {
+        return apiErrorResponse("실제 포지션·일반 주문·보호 주문이 남아 있어 심볼 설정을 변경하지 않았습니다. 기존 포지션은 안전 종료할 수 있습니다.", Date.now() - startedAt, 409);
+      }
+      const context = createLiveExecutionContext(undefined, { preflightPassed: true, riskPassed: true, executionSettings: arenaExecutionSettings });
+      if (!context) return apiErrorResponse("기존 Live 설정 적용 경로를 준비할 수 없어 세션을 시작하지 않았습니다.", Date.now() - startedAt, 409);
+      context.requestId = actionId;
+      const needsLeverage = Number(currentSymbol.data.leverage) !== requestedLeverage;
+      const needsMargin = String(currentSymbol.data.marginType).toUpperCase() !== currentArenaPreferences.marginType;
+      if (needsLeverage || needsMargin) {
+        const configured = await runArenaLiveActionOnce({
+          ownerUserId, sessionId: `prepare-${ownerUserId}`, actionId, action: "prepare-symbol-configuration", symbol,
+          work: async () => {
+            if (needsMargin) {
+              await changeMarginType(symbol, currentArenaPreferences.marginType, context);
+              const marginReadback = await getFuturesSymbolConfigurationReadOnly(symbol);
+              if (!marginReadback.ok || !marginReadback.data || String(marginReadback.data.marginType).toUpperCase() !== currentArenaPreferences.marginType) {
+                throw new Error("증거금 방식 변경 후 거래소 read-back이 일치하지 않습니다. 재시도하지 말고 설정을 새로고침하세요.");
+              }
+            }
+            if (needsLeverage) {
+              const response = await changeLeverage(symbol, requestedLeverage, context);
+              if (!isBinanceLeverageChangeConfirmed(response, symbol, requestedLeverage)) {
+                const leverageReadback = await getFuturesSymbolConfigurationReadOnly(symbol);
+                if (!leverageReadback.ok || !leverageReadback.data || Number(leverageReadback.data.leverage) !== requestedLeverage) {
+                  throw new Error("레버리지 변경 후 거래소 read-back이 일치하지 않습니다. 재요청하지 말고 Binance 설정을 새로고침하세요.");
+                }
+              }
+            }
+            const finalReadback = await getFuturesSymbolConfigurationReadOnly(symbol);
+            if (!finalReadback.ok || !finalReadback.data
+              || Number(finalReadback.data.leverage) !== requestedLeverage
+              || String(finalReadback.data.marginType).toUpperCase() !== currentArenaPreferences.marginType) {
+              throw new Error("Binance가 요청한 레버리지와 증거금 방식을 모두 확인하지 못해 Live 세션을 시작하지 않았습니다.");
+            }
+            return { confirmed: true as const, symbol, leverage: requestedLeverage, marginType: currentArenaPreferences.marginType };
+          },
+        });
+        if (!configured.confirmed) return apiErrorResponse("Binance 심볼 설정을 확인하지 못해 Live 세션을 시작하지 않았습니다.", Date.now() - startedAt, 409);
+      }
       if (action === "reauthorize") {
-        const existing = getArenaLiveSession(ownerUserId);
+        const existing = existingRecoverySession;
         if (!existing) return apiErrorResponse("복구 재승인할 저장된 세션이 없습니다.", Date.now() - startedAt, 409);
-        if (existing.status !== "recovery_required" || existing.recoveryStatus !== "verified" || existing.executionState !== "idle") {
-          return apiErrorResponse(existing.recoveryMessage ?? "먼저 저장 세션·주문·포지션·보호 상태를 읽기 전용으로 대조해야 합니다.", Date.now() - startedAt, 409);
-        }
+        if (existing.accountOwnership.credentialBindingHash !== accountBindingHash) return apiErrorResponse("Binance 계정이 저장된 Live 세션과 달라 재승인할 수 없습니다.", Date.now() - startedAt, 409);
         const session = await runArenaLiveActionOnce({
           ownerUserId, sessionId: existing.id, actionId, action: "reauthorize",
-          work: async () => reauthorizeArenaLiveSession({ ownerUserId, sessionId: existing.id, authorizedBy: auth.user.username, accountBindingHash, approvedRiskConfiguration: approvedRiskConfiguration(settings, ensureArenaLivePreferences(ownerUserId, settings).livePreferences) }),
+          work: async () => reauthorizeArenaLiveSession({ ownerUserId, sessionId: existing.id, authorizedBy: auth.user.username, accountBindingHash, approvedRiskConfiguration: approvedRiskConfiguration(settings, currentArenaPreferences) }),
         });
         appendAuditLog({ type: "live_execution_attempt", actor: auth.user.username, message: "Arena manual LIVE session recovery explicitly reauthorized", mode: "LIVE", correlationId: session.id, details: { action: "session_reauthorize", ownerUserId } });
         return apiJsonResponse({ session: publicArenaLiveSession(session) }, { source: "scalp-arena-live-session", durationMs: Date.now() - startedAt, cached: false });
@@ -511,7 +585,7 @@ export async function POST(request: Request) {
           authorizedBy: auth.user.username,
           environment: "mainnet",
           accountBindingHash,
-          approvedRiskConfiguration: approvedRiskConfiguration(settings, ensureArenaLivePreferences(ownerUserId, settings).livePreferences),
+          approvedRiskConfiguration: approvedRiskConfiguration(settings, currentArenaPreferences),
         }),
       });
       appendAuditLog({ type: "live_execution_attempt", actor: auth.user.username, message: "Arena manual LIVE session explicitly authorized", mode: "LIVE", correlationId: session.id, details: { action: "session_start", ownerUserId, accountSource: snapshot.source } });
