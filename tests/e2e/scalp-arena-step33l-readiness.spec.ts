@@ -4,7 +4,7 @@ import { loginAsE2eCeo } from "./e2eAuth";
 test("STEP 33-L reports actual readiness gates and Multi-Assets incompatibility without mutating settings", async ({ page }) => {
   test.setTimeout(60_000);
   await loginAsE2eCeo(page);
-  await page.route("**/api/rextora/scalp-arena/live-account?readOnly=true", async (route) => {
+  await page.route("**/api/rextora/scalp-arena/live-account?*", async (route) => {
     await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ data: {
       status: "connected", readOnly: true, observedAt: new Date().toISOString(), liveModeSelectable: true,
       accountConnected: true, liveSessionAuthorized: false, liveExecutionReady: false, liveExecutionEnabled: false,
@@ -52,8 +52,8 @@ test("STEP 33-L reports actual readiness gates and Multi-Assets incompatibility 
   await expect(readiness).toContainText("accountConfig canTrade");
   await expect(readiness).toContainText("API Restrictions 확인: 사용 · 실제 주문은 미검증");
   await expect(readiness).toContainText("ISOLATED · Multi-Assets 계정은 CROSSED 증거금만 지원합니다");
-  await expect(panel.getByLabel("실전 진입 조건")).toContainText("REXTORA_LIVE_APPROVED가 꺼져 있습니다.");
-  await expect(panel.getByLabel("실전 진입 조건")).toContainText("Multi-Assets 계정은 CROSSED 증거금만 지원합니다.");
+  await expect(panel.getByText(/시작할 수 없는 이유:/)).toContainText("REXTORA_LIVE_APPROVED가 꺼져 있습니다.");
+  await expect(panel.getByText(/시작할 수 없는 이유:/)).toContainText("Multi-Assets 계정은 CROSSED 증거금만 지원합니다.");
   await expect(panel.getByRole("button", { name: /Live 세션 시작/ })).toBeDisabled();
   await panel.getByRole("button", { name: "실전매매 닫기" }).click();
   await page.getByRole("button", { name: "Paper Trading 시작" }).click();
@@ -62,7 +62,7 @@ test("STEP 33-L reports actual readiness gates and Multi-Assets incompatibility 
   const settings = page.getByTestId("arena-live-settings");
   await expect(settings).toBeVisible();
   await expect(settings.getByTestId("arena-live-exchange-compatibility")).toContainText("Multi-Assets (CROSSED만 지원)");
-  await expect(settings.getByRole("alert")).toContainText("요청한 격리 증거금은 현재 Multi-Assets 계정 모드와 호환되지 않습니다");
+  await expect(settings.getByText(/요청한 격리 증거금은 현재 Multi-Assets 계정 모드와 호환되지 않습니다/)).toBeVisible();
   await expect(settings.getByLabel("요청 증거금 방식").locator("option[value='ISOLATED']")).toHaveAttribute("disabled", "");
   await expect(settings.getByRole("button", { name: "BTCUSDT 증거금 방식 별도 적용" })).toBeDisabled();
   await expect(settings.getByRole("button", { name: "Arena Live 설정 저장" })).toBeDisabled();

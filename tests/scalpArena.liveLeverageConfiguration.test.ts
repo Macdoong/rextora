@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { BinanceLeverageBracket } from "../src/lib/rextora/binance/binanceTypes";
 import {
   bracketForNotional,
+  evaluateArenaLiveSymbolReadiness,
   isBinanceLeverageChangeConfirmed,
   isCurrentLeverageConfirmed,
   isCurrentMarginTypeConfirmed,
@@ -20,6 +21,25 @@ const bracket: BinanceLeverageBracket = {
 };
 
 describe("Arena explicit Live leverage request validation", () => {
+  it("blocks entries on confirmed leverage mismatch while allowing a 2x request under a 2.5x global ceiling", () => {
+    const result = evaluateArenaLiveSymbolReadiness({ requestedLeverage: 2, exchangeLeverage: 20, globalMaximum: 2.5, symbolMaximum: 150, requestedMarginType: "CROSSED", exchangeMarginType: "CROSSED", multiAssetsMargin: true });
+    expect(result).toMatchObject({ permitted: false, leverageMatches: false, marginMatches: true, globalMaximum: 2.5, symbolMaximum: 150 });
+    expect(result.reasons.join(" ")).toContain("Arena 요청 2x · Binance 확인 20x");
+  });
+
+  it("allows symbol readiness only when confirmed leverage and margin match and all caps are respected", () => {
+    expect(evaluateArenaLiveSymbolReadiness({ requestedLeverage: 2, exchangeLeverage: 2, globalMaximum: 2.5, symbolMaximum: 150, requestedMarginType: "CROSSED", exchangeMarginType: "CROSSED", multiAssetsMargin: true })).toMatchObject({ permitted: true, leverageMatches: true, marginMatches: true });
+    expect(evaluateArenaLiveSymbolReadiness({ requestedLeverage: 3, exchangeLeverage: 3, globalMaximum: 2.5, symbolMaximum: 150, requestedMarginType: "CROSSED", exchangeMarginType: "CROSSED", multiAssetsMargin: true }).permitted).toBe(false);
+    expect(evaluateArenaLiveSymbolReadiness({ requestedLeverage: 2, exchangeLeverage: 2, globalMaximum: 2.5, symbolMaximum: 1, requestedMarginType: "CROSSED", exchangeMarginType: "CROSSED", multiAssetsMargin: true }).permitted).toBe(false);
+  });
+
+  it("blocks stale/unknown exchange configuration and margin mismatch without affecting closure permission", () => {
+    const unknown = evaluateArenaLiveSymbolReadiness({ requestedLeverage: 2, exchangeLeverage: null, globalMaximum: 2.5, symbolMaximum: 150, requestedMarginType: "CROSSED", exchangeMarginType: null, multiAssetsMargin: true });
+    expect(unknown.permitted).toBe(false);
+    expect(unknown.reasons.join(" ")).toContain("Binance 거래소 확인 레버리지를 읽지 못했습니다.");
+    expect(evaluateArenaLiveSymbolReadiness({ requestedLeverage: 2, exchangeLeverage: 2, globalMaximum: 2.5, symbolMaximum: 150, requestedMarginType: "ISOLATED", exchangeMarginType: "CROSSED", multiAssetsMargin: false }).reasons.join(" ")).toContain("증거금 방식 불일치");
+  });
+
   it("allows CROSSED only in Multi-Assets mode and never guesses when account mode is unknown", () => {
     expect(isMarginModeSupportedByAccount(true, "ISOLATED")).toMatchObject({ supported: false });
     expect(isMarginModeSupportedByAccount(true, "CROSSED")).toMatchObject({ supported: true });

@@ -17,6 +17,79 @@ export function isMarginModeSupportedByAccount(
     : "Single-Asset 모드에서는 요청한 심볼별 증거금 방식이 지원됩니다." };
 }
 
+export type ArenaLiveSymbolReadiness = {
+  permitted: boolean;
+  requestedLeverage: number | null;
+  exchangeLeverage: number | null;
+  globalMaximum: number | null;
+  symbolMaximum: number | null;
+  requestedMarginType: "ISOLATED" | "CROSSED" | null;
+  exchangeMarginType: "ISOLATED" | "CROSSED" | null;
+  leverageMatches: boolean | null;
+  marginMatches: boolean | null;
+  reasons: string[];
+};
+
+/** Shared server-side entry readiness for requested vs exchange-confirmed symbol settings. */
+export function evaluateArenaLiveSymbolReadiness(input: {
+  requestedLeverage: number | null;
+  exchangeLeverage: number | null;
+  globalMaximum: number | null;
+  symbolMaximum: number | null;
+  requestedMarginType: "ISOLATED" | "CROSSED" | null;
+  exchangeMarginType: "ISOLATED" | "CROSSED" | null;
+  multiAssetsMargin: boolean | null;
+}): ArenaLiveSymbolReadiness {
+  const reasons: string[] = [];
+  const leverageValuesKnown = Number.isSafeInteger(input.requestedLeverage) && Number.isSafeInteger(input.exchangeLeverage)
+    && Number.isFinite(input.globalMaximum) && Number.isSafeInteger(input.symbolMaximum);
+  const leverageMatches = leverageValuesKnown ? input.requestedLeverage === input.exchangeLeverage : null;
+  const marginMatches = input.requestedMarginType && input.exchangeMarginType
+    ? input.requestedMarginType === input.exchangeMarginType : null;
+
+  if (input.requestedLeverage == null || !Number.isSafeInteger(input.requestedLeverage) || input.requestedLeverage < 1) {
+    reasons.push("Arena 요청 레버리지를 확인할 수 없습니다.");
+  }
+  if (input.exchangeLeverage == null || !Number.isSafeInteger(input.exchangeLeverage) || input.exchangeLeverage < 1) {
+    reasons.push("Binance 거래소 확인 레버리지를 읽지 못했습니다.");
+  }
+  if (input.globalMaximum == null || !Number.isFinite(input.globalMaximum) || input.globalMaximum < 1) {
+    reasons.push("Rextora 전역 레버리지 상한을 확인할 수 없습니다.");
+  }
+  if (input.symbolMaximum == null || !Number.isSafeInteger(input.symbolMaximum) || input.symbolMaximum < 1) {
+    reasons.push("Binance 심볼 레버리지 상한을 확인할 수 없습니다.");
+  }
+  if (input.requestedLeverage != null && input.globalMaximum != null && input.requestedLeverage > input.globalMaximum) {
+    reasons.push(`Arena 요청 ${input.requestedLeverage}x가 Rextora 전역 상한 ${input.globalMaximum}x를 초과합니다.`);
+  }
+  if (input.requestedLeverage != null && input.symbolMaximum != null && input.requestedLeverage > input.symbolMaximum) {
+    reasons.push(`Arena 요청 ${input.requestedLeverage}x가 Binance 심볼 최대 ${input.symbolMaximum}x를 초과합니다.`);
+  }
+  if (leverageMatches === false) {
+    reasons.push(`레버리지 불일치: Arena 요청 ${input.requestedLeverage}x · Binance 확인 ${input.exchangeLeverage}x. 심볼 설정을 확인하기 전까지 신규 진입을 차단합니다.`);
+  }
+  if (!input.requestedMarginType) reasons.push("Arena 요청 증거금 방식을 확인할 수 없습니다.");
+  if (!input.exchangeMarginType) reasons.push("Binance 증거금 방식을 읽지 못했습니다.");
+  if (marginMatches === false) reasons.push(`증거금 방식 불일치: Arena 요청 ${input.requestedMarginType} · Binance 확인 ${input.exchangeMarginType}.`);
+  if (input.requestedMarginType) {
+    const compatibility = isMarginModeSupportedByAccount(input.multiAssetsMargin, input.requestedMarginType);
+    if (!compatibility.supported) reasons.push(compatibility.reason);
+  }
+
+  return {
+    permitted: reasons.length === 0 && leverageMatches === true && marginMatches === true,
+    requestedLeverage: input.requestedLeverage,
+    exchangeLeverage: input.exchangeLeverage,
+    globalMaximum: input.globalMaximum,
+    symbolMaximum: input.symbolMaximum,
+    requestedMarginType: input.requestedMarginType,
+    exchangeMarginType: input.exchangeMarginType,
+    leverageMatches,
+    marginMatches,
+    reasons,
+  };
+}
+
 export function bracketForNotional(
   row: BinanceLeverageBracket,
   notional: number,

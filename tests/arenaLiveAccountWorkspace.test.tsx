@@ -21,6 +21,13 @@ const accountPayload = {
   protectionReady: true,
   closePermission: true,
   capabilityBlockReasons: [],
+  newExposureBlockReasons: ["기존 포지션이 있어 신규 진입은 차단됩니다."],
+  configurationReadiness: {
+    accountTradingCapability: { futuresAccountV2CanTrade: true, accountConfigurationCanTrade: true, contradictory: false, combinedCanTrade: true },
+    apiOrderPermission: "enabled", multiAssetsMargin: false, positionMode: "one-way", requestedLeverage: 2, requestedMarginType: "CROSSED", marginModeCompatible: true, marginModeReason: "compatible",
+    symbol: "BTCUSDT", exchangeLeverage: 2, globalLeverageMaximum: 2.5, exchangeSymbolMaximum: 150, exchangeMarginType: "CROSSED", leverageMatches: true, marginMatches: true,
+    symbolConfigurationAvailable: true, newExposurePermitted: false, newExposureBlockReasons: ["기존 포지션이 있어 신규 진입은 차단됩니다."], observedAt: new Date().toISOString(), actualOrderExecutionVerified: false,
+  },
   session: { id: "isolated-session", startedAt: "2026-12-04T12:00:00.000Z", authorizedBy: "isolated-user", executionState: "idle", lastExecutionMessage: null, accounting: null },
   source: "Binance authenticated read-only",
   message: "isolated fixture",
@@ -40,21 +47,11 @@ describe("Arena Live execution receipt", () => {
   it("shows exchange-confirmed partial-close quantity, price, and remaining exposure", async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce({ ok: true, json: async () => ({ data: accountPayload }) })
-      .mockResolvedValueOnce({ ok: true, json: async () => ({ data: {
-        ok: true, symbol: "BTCUSDT", currentExchangeLeverage: 2, effectivePositionLeverage: 2,
-        currentMarginType: "ISOLATED", bracketOneMaximum: 150, configuredMaximum: 2,
-        message: "isolated symbol configuration",
-      } }) })
       .mockResolvedValueOnce({ ok: true, json: async () => ({
         ok: false,
         data: { result: { ok: false, message: "부분 종료 확인 · 잔량 0.006", execution: { symbol: "BTCUSDT", positionSide: "LONG", status: "PARTIALLY_FILLED", executedQuantity: 0.004, averagePrice: 50010, remainingQuantity: 0.006 } }, session: null },
       }) })
-      .mockResolvedValueOnce({ ok: true, json: async () => ({ data: { ...accountPayload, account: { ...accountPayload.account, openPositionCount: 1, positions: [{ ...accountPayload.account.positions[0], quantity: 0.006 }] } } }) })
-      .mockResolvedValueOnce({ ok: true, json: async () => ({ data: {
-        ok: true, symbol: "BTCUSDT", currentExchangeLeverage: 2, effectivePositionLeverage: 2,
-        currentMarginType: "ISOLATED", bracketOneMaximum: 150, configuredMaximum: 2,
-        message: "isolated symbol configuration",
-      } }) });
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ data: { ...accountPayload, account: { ...accountPayload.account, openPositionCount: 1, positions: [{ ...accountPayload.account.positions[0], quantity: 0.006 }] } } }) });
     vi.stubGlobal("fetch", fetchMock);
 
     render(<ArenaLiveAccountReadOnly onClose={() => undefined} />);
@@ -68,8 +65,8 @@ describe("Arena Live execution receipt", () => {
     expect(receipt.getAttribute("data-live-confirmed")).toBe("close");
     expect(screen.getByTestId("arena-live-accounting-scope").textContent).toContain("계좌 전체 평가액·미실현 손익은 Arena 세션 손익에 합산하지 않습니다");
     await waitFor(() => expect(screen.getByLabelText("실제 보유 포지션").textContent).toContain("수량 0.006"));
-    expect(fetchMock).toHaveBeenCalledTimes(5);
-    expect(fetchMock.mock.calls[0]?.[0]).toBe("/api/rextora/scalp-arena/live-account?readOnly=true");
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("/api/rextora/scalp-arena/live-account?readOnly=true&symbol=BTCUSDT");
   });
 
   it("marks an old account snapshot stale and blocks new exposure controls", async () => {
@@ -82,6 +79,25 @@ describe("Arena Live execution receipt", () => {
     render(<ArenaLiveAccountReadOnly onClose={() => undefined} />);
 
     expect((await screen.findByTestId("arena-live-account-freshness")).getAttribute("data-fresh")).toBe("false");
+    expect((screen.getByRole("button", { name: "LONG 진입" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "SHORT 진입" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "즉시 종료 · LONG" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("blocks both entry controls on confirmed leverage mismatch while preserving authorized close", async () => {
+    const mismatch = structuredClone(accountPayload);
+    const reason = "레버리지 불일치: Arena 요청 2x · Binance 확인 20x. 심볼 설정을 확인하기 전까지 신규 진입을 차단합니다.";
+    mismatch.newExposurePermitted = false;
+    mismatch.newExposureBlockReasons = [reason];
+    mismatch.configurationReadiness.exchangeLeverage = 20;
+    mismatch.configurationReadiness.leverageMatches = false;
+    mismatch.configurationReadiness.newExposurePermitted = false;
+    mismatch.configurationReadiness.newExposureBlockReasons = [reason];
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({ data: mismatch }) }));
+
+    render(<ArenaLiveAccountReadOnly onClose={() => undefined} />);
+
+    expect(await screen.findByTestId("arena-live-symbol-mismatch")).toBeTruthy();
     expect((screen.getByRole("button", { name: "LONG 진입" }) as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByRole("button", { name: "SHORT 진입" }) as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByRole("button", { name: "즉시 종료 · LONG" }) as HTMLButtonElement).disabled).toBe(false);
@@ -112,13 +128,6 @@ describe("Arena Live execution receipt", () => {
       if (url.includes("/api/rextora/scalp-arena/live-account")) {
         accountReads += 1;
         return { ok: true, json: async () => ({ data: accountReads === 1 ? stale : fresh }) };
-      }
-      if (url.includes("/api/rextora/scalp-arena/live-leverage")) {
-        return { ok: true, json: async () => ({ data: {
-          ok: true, symbol: "BTCUSDT", currentExchangeLeverage: 2, effectivePositionLeverage: null,
-          currentMarginType: "CROSSED", bracketOneMaximum: 150, configuredMaximum: 2.5,
-          message: "isolated read-only fixture",
-        } }) };
       }
       if (url.includes("/api/rextora/scalp-arena/live-session") && init?.method === "POST") sessionPosts += 1;
       return { ok: true, json: async () => ({ ok: true, data: {} }) };

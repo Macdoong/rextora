@@ -1,4 +1,4 @@
-import { apiJsonResponse } from "@/src/lib/rextora/apiResponse";
+import { apiErrorResponse, apiJsonResponse } from "@/src/lib/rextora/apiResponse";
 import { requireAuthenticatedUser } from "@/src/lib/rextora/auth/requireUser";
 import { roleHasPermission } from "@/src/lib/rextora/auth/permissions";
 import { getConfig } from "@/src/lib/rextora/config";
@@ -7,12 +7,12 @@ import { getRextoraSettings } from "@/src/lib/rextora/settings/settingsService";
 import { getServerTpSlReadiness, initializeServerTpSlManagerReadiness } from "@/src/lib/rextora/serverTpSlReadiness";
 import { getArenaLiveAccountBindingHash, getArenaLiveAccountSnapshot } from "@/src/lib/rextora/scalpArena/liveAccount";
 import { getArenaLiveSession, publicArenaLiveSession, reconcileArenaLiveSession } from "@/src/lib/rextora/scalpArena/liveSessionStore";
-import { getOpenOrders, getOrderByClientOrderIdReadOnly } from "@/src/lib/rextora/binance/binanceReadOnlyService";
+import { getFuturesLeverageBracketsReadOnly, getFuturesSymbolConfigurationReadOnly, getOpenOrders, getOrderByClientOrderIdReadOnly } from "@/src/lib/rextora/binance/binanceReadOnlyService";
 import { validateSettings } from "@/src/lib/rextora/settings/settingsValidation";
 import { recoverArenaLiveProtection } from "@/src/lib/rextora/scalpArena/liveProtectionRecovery";
 import { readArenaSettings } from "@/src/lib/rextora/scalpArena/store";
 import { arenaLivePreferencesFromSnapshot, type ArenaLivePreferences } from "@/src/lib/rextora/scalpArena/arenaSettings";
-import { isMarginModeSupportedByAccount } from "@/src/lib/rextora/scalpArena/liveLeverageConfiguration";
+import { evaluateArenaLiveSymbolReadiness, isMarginModeSupportedByAccount } from "@/src/lib/rextora/scalpArena/liveLeverageConfiguration";
 
 export const dynamic = "force-dynamic";
 
@@ -21,8 +21,15 @@ export async function GET(request: Request) {
   const auth = requireAuthenticatedUser(request);
   if (!auth.ok) return auth.response;
   const started = Date.now();
-  const readOnly = new URL(request.url).searchParams.get("readOnly") === "true";
-  const snapshot = await getArenaLiveAccountSnapshot();
+  const url = new URL(request.url);
+  const readOnly = url.searchParams.get("readOnly") === "true";
+  const symbol = (url.searchParams.get("symbol") ?? "BTCUSDT").toUpperCase();
+  if (!/^[A-Z0-9]{5,24}$/.test(symbol)) return apiErrorResponse("유효한 USDⓈ-M 심볼이 필요합니다.", Date.now() - started, 400);
+  const [snapshot, symbolConfigurationResult, leverageBracketResult] = await Promise.all([
+    getArenaLiveAccountSnapshot(),
+    getFuturesSymbolConfigurationReadOnly(symbol),
+    getFuturesLeverageBracketsReadOnly(symbol),
+  ]);
   const currentProtectionReadiness = getServerTpSlReadiness();
   // Initialization is a local readiness check plus read-only exchangeInfo
   // retrieval. It never places, cancels, or recovers an order. Running this
@@ -108,8 +115,31 @@ export async function GET(request: Request) {
     try { activeArenaPreferences = arenaLivePreferencesFromSnapshot(session.approvedRiskConfiguration) ?? activeArenaPreferences; }
     catch { /* A legacy/incomplete snapshot is not permission to invent a setting. */ }
   }
-  const requestedMarginType = activeArenaPreferences?.marginType ?? null;
+  const requestedMarginType = activeArenaPreferences?.marginType === "ISOLATED" || activeArenaPreferences?.marginType === "CROSSED"
+    ? activeArenaPreferences.marginType : null;
   const requestedLeverage = activeArenaPreferences?.requestedLeverage ?? null;
+  const symbolConfiguration = symbolConfigurationResult.ok && symbolConfigurationResult.data?.symbol === symbol
+    ? symbolConfigurationResult.data : null;
+  const symbolBracket = leverageBracketResult.ok && leverageBracketResult.data?.symbol === symbol
+    ? leverageBracketResult.data : null;
+  const firstBracket = symbolBracket?.brackets.slice().sort((left, right) => left.bracket - right.bracket)[0];
+  const symbolMaximum = firstBracket && Number.isSafeInteger(firstBracket.initialLeverage) && firstBracket.initialLeverage > 0
+    ? firstBracket.initialLeverage : null;
+  const exchangeMarginType = symbolConfiguration?.marginType === "ISOLATED" || symbolConfiguration?.marginType === "CROSSED"
+    ? symbolConfiguration.marginType : null;
+  const symbolReadiness = evaluateArenaLiveSymbolReadiness({
+    requestedLeverage,
+    exchangeLeverage: symbolConfiguration?.leverage ?? null,
+    globalMaximum: Number.isFinite(settings.trading.maxLeverage) ? settings.trading.maxLeverage : null,
+    symbolMaximum,
+    requestedMarginType,
+    exchangeMarginType,
+    multiAssetsMargin: snapshot.account?.multiAssetsMargin ?? null,
+  });
+  const snapshotAt = snapshot.observedAt ? Date.parse(snapshot.observedAt) : Number.NaN;
+  const snapshotAgeMs = Date.now() - snapshotAt;
+  const accountFresh = snapshot.status === "connected" && Number.isFinite(snapshotAgeMs)
+    && snapshotAgeMs >= -5_000 && snapshotAgeMs <= 30_000;
   const settingsValid = validateSettings(settings).ok;
   const gate = evaluateLiveSafetyGate({ mode: "LIVE", readinessOnly: true });
   const reasons = [...gate.blockedReasons];
@@ -136,6 +166,9 @@ export async function GET(request: Request) {
   if (!settingsValid) reasons.push("설정된 위험·거래 한도가 유효하지 않습니다.");
   if (!session) reasons.push("신규 노출 전에 Live 세션을 명시적으로 시작해야 합니다.");
   if (session?.status === "recovery_required") reasons.push(session.recoveryMessage ?? "서버 재시작 후 거래소 상태 대조가 필요합니다.");
+  const newExposureBlockReasons = [...reasons];
+  if (!accountFresh) newExposureBlockReasons.push("인증 계좌 스냅샷이 없거나 30초를 초과해 오래되었습니다. 계좌를 새로고침하세요.");
+  newExposureBlockReasons.push(...symbolReadiness.reasons);
   const recoveryReauthorizationPermitted = Boolean(session?.status === "recovery_required" && session.recoveryStatus === "verified"
     && snapshot.account?.openPositionCount === 0 && snapshot.account.openOrderCount === 0 && session.executionState === "idle");
   const sessionStartPermitted = Boolean(snapshot.status === "connected" && snapshot.account?.canTrade && snapshot.apiOrderPermission === "enabled"
@@ -144,13 +177,13 @@ export async function GET(request: Request) {
     && (!session || recoveryReauthorizationPermitted)
     && (settings.trading.allowLiveTrading || settings.trading.liveTradingEnabled)
     && (!settings.tpSl.serverTpSlRequired || protectionReadiness.managerReady) && gate.passed);
-  const newExposurePermitted = Boolean(snapshot.status === "connected" && snapshot.account?.canTrade && snapshot.apiOrderPermission === "enabled"
-    && snapshot.account.openPositionCount === 0 && session?.status === "active" && session.authorizationScope === "new_exposure_and_close"
+  const newExposurePermitted = Boolean(accountFresh && snapshot.account?.canTrade && snapshot.apiOrderPermission === "enabled"
+    && snapshot.account.openPositionCount === 0 && snapshot.account.openOrderCount === 0 && session?.status === "active" && session.authorizationScope === "new_exposure_and_close"
     && session.recoveryStatus === "ready" && session.executionState === "idle" && hasStartPermission
-    && !config.binance.testnet && settings.risk.riskSettingsConfirmed
+    && !config.binance.testnet && settingsValid && settings.risk.riskSettingsConfirmed
     && (settings.trading.allowLiveTrading || settings.trading.liveTradingEnabled)
     && (!settings.tpSl.serverTpSlRequired || protectionReadiness.managerReady)
-    && gate.passed);
+    && gate.passed && symbolReadiness.permitted);
   const positionClosurePermitted = Boolean(snapshot.status === "connected" && snapshot.account?.positions.some(isArenaTrackedPosition)
     && hasClosePermission && !config.binance.testnet);
   return apiJsonResponse({
@@ -166,6 +199,7 @@ export async function GET(request: Request) {
     liveExecutionReady: newExposurePermitted,
     liveExecutionEnabled: newExposurePermitted,
     newExposurePermitted,
+    newExposureBlockReasons: Array.from(new Set(newExposureBlockReasons)),
     positionClosurePermitted,
     sessionStartPermitted,
     sessionEndPermitted: Boolean(snapshot.status === "connected" && snapshot.account?.openPositionCount === 0
@@ -205,10 +239,23 @@ export async function GET(request: Request) {
       requestedMarginType,
       marginModeCompatible: marginCompatibility?.supported ?? null,
       marginModeReason: marginCompatibility?.reason ?? "Arena 저장 증거금 방식 또는 인증 계정 자산 모드를 확인할 수 없습니다.",
+      symbol,
+      exchangeLeverage: symbolConfiguration?.leverage ?? null,
+      globalLeverageMaximum: Number.isFinite(settings.trading.maxLeverage) ? settings.trading.maxLeverage : null,
+      exchangeSymbolMaximum: symbolMaximum,
+      exchangeMarginType,
+      leverageMatches: symbolReadiness.leverageMatches,
+      marginMatches: symbolReadiness.marginMatches,
+      symbolConfigurationAvailable: Boolean(symbolConfiguration && symbolBracket),
+      newExposurePermitted: accountFresh && symbolReadiness.permitted && newExposurePermitted,
+      newExposureBlockReasons: Array.from(new Set(newExposureBlockReasons)),
+      observedAt: symbolConfigurationResult.observedAt && leverageBracketResult.observedAt
+        ? new Date(Math.min(symbolConfigurationResult.observedAt, leverageBracketResult.observedAt)).toISOString()
+        : null,
       actualOrderExecutionVerified: false,
     },
     message: newExposurePermitted
       ? "실전 세션이 승인되어 신규 노출이 허용됩니다. 실제 계좌 데이터와 보호 상태를 계속 확인합니다."
-      : reasons[0] ?? (session ? "실전 세션은 실행 중이나 신규 진입 조건을 충족하지 않습니다." : "Live 모드는 선택 가능하며 읽기 전용 계좌를 확인할 수 있습니다. 주문에는 별도의 명시적 세션 승인이 필요합니다."),
+      : newExposureBlockReasons[0] ?? (session ? "실전 세션은 실행 중이나 신규 진입 조건을 충족하지 않습니다." : "Live 모드는 선택 가능하며 읽기 전용 계좌를 확인할 수 있습니다. 주문에는 별도의 명시적 세션 승인이 필요합니다."),
   }, { source: "scalp-arena-live-account", cached: false, durationMs: Date.now() - started });
 }

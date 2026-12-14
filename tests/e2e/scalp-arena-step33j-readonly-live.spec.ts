@@ -10,7 +10,7 @@ test("STEP 33-J Arena Live panel uses authenticated read-only account data and d
     if (request.method() === "POST" && new URL(request.url()).pathname === "/api/rextora/scalp-arena/live-session") liveSessionPosts += 1;
     if (new URL(request.url()).pathname === "/api/rextora/scalp-arena/live-account" && new URL(request.url()).searchParams.get("readOnly") === "true") readonlyAccountRequests += 1;
   });
-  await page.route("**/api/rextora/scalp-arena/live-account?readOnly=true", async (route) => {
+  await page.route("**/api/rextora/scalp-arena/live-account?*", async (route) => {
     await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ data: {
       readOnly: true, status: "connected", observedAt: new Date().toISOString(), source: "Binance authenticated read-only",
       liveModeSelectable: true, accountConnected: true, liveSessionAuthorized: false, liveExecutionReady: false,

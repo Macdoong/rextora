@@ -36,6 +36,16 @@ type FeasibilityPayload = {
   assumptions: string[];
   actualOrderExecutionVerified: false;
 };
+type EntryReadinessPayload = {
+  newExposurePermitted: boolean;
+  newExposureBlockReasons: string[];
+  configurationReadiness?: {
+    requestedLeverage: number | null; exchangeLeverage: number | null; globalLeverageMaximum: number | null;
+    exchangeSymbolMaximum: number | null; requestedMarginType: "ISOLATED" | "CROSSED" | null;
+    exchangeMarginType: "ISOLATED" | "CROSSED" | null; leverageMatches: boolean | null; marginMatches: boolean | null;
+    newExposurePermitted: boolean; newExposureBlockReasons: string[]; observedAt: string | null;
+  };
+};
 
 function liveSettingsUrl(): string {
   const isolation = new URLSearchParams(window.location.search).get("isolation");
@@ -49,6 +59,10 @@ function orderFeasibilityUrl(symbol: string): string {
   return `/api/rextora/scalp-arena/order-feasibility?${params.toString()}`;
 }
 
+function liveAccountReadinessUrl(symbol: string): string {
+  return `/api/rextora/scalp-arena/live-account?readOnly=true&symbol=${encodeURIComponent(symbol)}`;
+}
+
 export function ArenaLiveTradingSettings() {
   const [saved, setSaved] = useState<Payload | null>(null);
   const [draft, setDraft] = useState<ArenaLivePreferences | null>(null);
@@ -59,6 +73,7 @@ export function ArenaLiveTradingSettings() {
   const [symbol, setSymbol] = useState("BTCUSDT");
   const [leverageInfo, setLeverageInfo] = useState<LeverageState | null>(null);
   const [feasibility, setFeasibility] = useState<FeasibilityPayload | null>(null);
+  const [entryReadiness, setEntryReadiness] = useState<EntryReadinessPayload | null>(null);
   const [exchangeConfirmation, setExchangeConfirmation] = useState("");
   const [exchangeBusy, setExchangeBusy] = useState(false);
 
@@ -76,12 +91,23 @@ export function ArenaLiveTradingSettings() {
 
   useEffect(() => {
     let alive = true;
-    void fetch(`/api/rextora/scalp-arena/live-leverage?symbol=${encodeURIComponent(symbol)}`, { cache: "no-store" })
-      .then(async (response) => {
-        const json = await response.json() as { data?: LeverageState; error?: string };
-        if (!response.ok || !json.data) throw new Error(json.error ?? "읽기 전용 Binance 레버리지 조회 실패");
-        if (alive) setLeverageInfo(json.data);
-      }).catch((cause) => { if (alive) setLeverageInfo({ ok: false, symbol, currentExchangeLeverage: null, currentMarginType: null, bracketOneMaximum: null, configuredMaximum: 0, message: cause instanceof Error ? cause.message : "조회 실패", observedAt: null }); });
+    void Promise.all([
+      fetch(`/api/rextora/scalp-arena/live-leverage?symbol=${encodeURIComponent(symbol)}`, { cache: "no-store" }),
+      fetch(liveAccountReadinessUrl(symbol), { cache: "no-store" }),
+    ]).then(async ([leverageResponse, readinessResponse]) => {
+      const [leverageJson, readinessJson] = await Promise.all([
+        leverageResponse.json() as Promise<{ data?: LeverageState; error?: string }>,
+        readinessResponse.json() as Promise<{ data?: EntryReadinessPayload; error?: string }>,
+      ]);
+      if (!leverageResponse.ok || !leverageJson.data) throw new Error(leverageJson.error ?? "읽기 전용 Binance 레버리지 조회 실패");
+      if (alive) {
+        setLeverageInfo(leverageJson.data);
+        setEntryReadiness(readinessResponse.ok ? readinessJson.data ?? null : null);
+      }
+    }).catch((cause) => { if (alive) {
+      setLeverageInfo({ ok: false, symbol, currentExchangeLeverage: null, currentMarginType: null, bracketOneMaximum: null, configuredMaximum: 0, message: cause instanceof Error ? cause.message : "조회 실패", observedAt: null });
+      setEntryReadiness(null);
+    } });
     return () => { alive = false; };
   }, [symbol]);
 
@@ -151,8 +177,16 @@ export function ArenaLiveTradingSettings() {
       const json = await response.json() as { data?: { confirmed?: boolean; message?: string }; error?: string };
       if (!response.ok || json.data?.confirmed !== true) throw new Error(json.error ?? json.data?.message ?? "거래소 확인 실패");
       setStatus(`Binance에서 ${kind === "leverage" ? `${draft.requestedLeverage}x 레버리지` : draft.marginType} 상태를 확인했습니다.`); setExchangeConfirmation("");
-      const next = await fetch(`/api/rextora/scalp-arena/live-leverage?symbol=${encodeURIComponent(symbol)}`, { cache: "no-store" });
-      const value = await next.json() as { data?: LeverageState }; if (next.ok && value.data) setLeverageInfo(value.data);
+      const [next, readinessResponse] = await Promise.all([
+        fetch(`/api/rextora/scalp-arena/live-leverage?symbol=${encodeURIComponent(symbol)}`, { cache: "no-store" }),
+        fetch(liveAccountReadinessUrl(symbol), { cache: "no-store" }),
+      ]);
+      const [value, readinessValue] = await Promise.all([
+        next.json() as Promise<{ data?: LeverageState }>,
+        readinessResponse.json() as Promise<{ data?: EntryReadinessPayload }>,
+      ]);
+      if (next.ok && value.data) setLeverageInfo(value.data);
+      setEntryReadiness(readinessResponse.ok ? readinessValue.data ?? null : null);
     } catch (cause) { setError(cause instanceof Error ? cause.message : "거래소 적용 실패"); }
     finally { setExchangeBusy(false); }
   }
@@ -213,12 +247,21 @@ export function ArenaLiveTradingSettings() {
     </form>
     <section aria-label="Binance 확인 레버리지 상태" className="arena-live-leverage"><h3>거래소 확인 설정 · 별도 명시 동작</h3>
       <label>심볼<input value={symbol} onChange={(event) => setSymbol(event.target.value.toUpperCase())} /></label>
-      <p>Arena 요청 {draft.requestedLeverage}x / {draft.marginType} · Binance 심볼 설정 {leverageInfo?.currentExchangeLeverage ?? "확인 불가"}x / {leverageInfo?.currentMarginType ?? "확인 불가"} · 공용 최대 {saved.authorization.configuredGlobalMaxLeverage}x · 심볼 티어 최대 {leverageInfo?.bracketOneMaximum ?? "확인 불가"}x · 보유 포지션 실효 {effectivePositionLeverage}</p>
+      <dl className="arena-live-leverage-summary" data-testid="arena-live-leverage-summary">
+        <div><dt>Arena 요청 레버리지</dt><dd>{draft.requestedLeverage}x</dd></div>
+        <div><dt>거래소 적용 레버리지</dt><dd>{leverageInfo?.currentExchangeLeverage ?? "확인 불가"}x</dd></div>
+        <div><dt>Rextora 위험 상한</dt><dd>{saved.authorization.configuredGlobalMaxLeverage}x</dd></div>
+        <div><dt>거래소 종목 한도</dt><dd>{leverageInfo?.bracketOneMaximum ?? "확인 불가"}x</dd></div>
+        <div><dt>증거금 방식</dt><dd>{draft.marginType} 요청 · {leverageInfo?.currentMarginType ?? "거래소 미확인"}</dd></div>
+        <div><dt>신규 진입 가능 여부</dt><dd data-testid="arena-settings-entry-readiness">{entryReadiness?.newExposurePermitted ? "서버 점검 통과" : "차단 또는 확인 중"}</dd></div>
+      </dl>
+      {entryReadiness && !entryReadiness.newExposurePermitted ? <p role="alert" data-testid="arena-settings-entry-blockers">{(entryReadiness.configurationReadiness?.newExposureBlockReasons ?? entryReadiness.newExposureBlockReasons ?? []).slice(0, 3).join(" · ") || "서버 신규 진입 사유를 확인할 수 없어 신규 주문은 차단 상태로 표시합니다."}</p> : null}
       <p>{leverageInfo?.message ?? "읽기 전용 상태 조회 중"}</p>
       <label>별도 거래소 변경 확인<input value={exchangeConfirmation} onChange={(event) => setExchangeConfirmation(event.target.value)} placeholder={expectedLeverage} autoComplete="off" /></label>
       <button type="button" disabled={exchangeBusy || !leverageInfo?.ok || exchangeConfirmation !== expectedLeverage} onClick={() => void applyExchangeConfiguration("leverage")}>{exchangeBusy ? "처리 중…" : `${symbol} 레버리지 별도 적용`}</button>
       <button type="button" disabled={exchangeBusy || !leverageInfo?.ok || !marginModeCompatible || leverageInfo.currentMarginType === draft.marginType || exchangeConfirmation !== expectedMargin} onClick={() => void applyExchangeConfiguration("margin")}>{symbol} 증거금 방식 별도 적용</button>
-      <p>별도 적용은 이미 승인된 Live 세션, 계정 대조, 계정 내 포지션·일반 주문·보호 주문 부재, Binance symbol bracket을 서버가 확인합니다. 본 작업은 거래소 변경 요청을 실행하지 않았습니다.</p>
+      <Link href="/settings">Rextora 전역 최대 레버리지 설정 · 거래 모드</Link>
+      <p>별도 적용은 이미 승인된 Live 세션, 계정 대조, 계정 내 포지션·일반 주문·보호 주문 부재, Binance symbol bracket을 서버가 확인합니다. 적용 후 거래소 설정과 계좌 진입 준비 상태를 다시 읽습니다. 본 작업은 거래소 변경 요청을 실행하지 않았습니다.</p>
     </section>
   </section>;
 }

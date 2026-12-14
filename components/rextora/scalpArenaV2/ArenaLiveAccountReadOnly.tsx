@@ -25,6 +25,7 @@ type LiveAccount = {
   protectionReady: boolean;
   closePermission: boolean;
   capabilityBlockReasons: string[];
+  newExposureBlockReasons?: string[];
   session: null | { id: string; status: "active" | "ended" | "recovery_required"; startedAt: string; authorizedBy: string; authorizationScope: "new_exposure_and_close" | "close_only"; recoveryStatus: "ready" | "recovery_required" | "uncertain" | "verified"; recoveryMessage: string | null; lastReconciledAt: string | null; executionState: "idle" | "pending_or_uncertain"; lastExecutionMessage: string | null; accounting?: null | { fills: Array<{ symbol: string; positionSide: string; orderId: number; tradeId: number; executedAt: number; quantity: number; price: number; realizedPnlUsdt: number; commissionAmount: number; commissionAsset: string; maker: boolean; commissionUsdt: number | null; conversion: null | { source: string; price: number; tradeAt: number } }>; funding: Array<{ symbol: string; transactionId: number; tradeId: string | null; time: number; amount: number; asset: string; status: "attributed" | "unresolved"; reason: string | null }>; history: { tradesComplete: boolean; fundingComplete: boolean; withinExchangeRetention: boolean }; grossRealizedPnlUsdt: number | null; commissionUsdt: number | null; fundingUsdt: number | null; netPnlUsdt: number | null; unresolvedCount: number; unresolvedReasons: string[]; reconciledAt: string } };
   source: string;
   message: string;
@@ -32,7 +33,7 @@ type LiveAccount = {
   account?: { equity: number; walletBalance: number; availableBalance: number; usdtWalletBalance: number | null; usdtAvailableBalance: number | null; unrealizedPnl: number; unit: "USD" | "USDT"; canTrade: boolean; futuresAccountV2CanTrade: boolean | null; accountConfigurationCanTrade: boolean; accountCapabilityContradictory: boolean; positionMode: "hedge" | "one-way"; multiAssetsMargin: boolean; openPositionCount: number; openOrderCount: number; openAlgoOrderCount: number; bnbFeeBurn: boolean | null; positions: LivePosition[] };
   apiOrderPermission?: "enabled" | "disabled" | "authentication_failed" | "unverified";
   apiOrderPermissionFailure?: "authentication" | "unavailable";
-  configurationReadiness?: { accountTradingCapability: { futuresAccountV2CanTrade: boolean | null; accountConfigurationCanTrade: boolean; contradictory: boolean; combinedCanTrade: boolean } | null; apiOrderPermission: "enabled" | "disabled" | "authentication_failed" | "unverified"; multiAssetsMargin: boolean | null; positionMode: "hedge" | "one-way" | null; requestedLeverage: number | null; requestedMarginType: "ISOLATED" | "CROSSED" | null; marginModeCompatible: boolean | null; marginModeReason: string; actualOrderExecutionVerified: false };
+  configurationReadiness?: { accountTradingCapability: { futuresAccountV2CanTrade: boolean | null; accountConfigurationCanTrade: boolean; contradictory: boolean; combinedCanTrade: boolean } | null; apiOrderPermission: "enabled" | "disabled" | "authentication_failed" | "unverified"; multiAssetsMargin: boolean | null; positionMode: "hedge" | "one-way" | null; requestedLeverage: number | null; requestedMarginType: "ISOLATED" | "CROSSED" | null; marginModeCompatible: boolean | null; marginModeReason: string; symbol?: string; exchangeLeverage?: number | null; globalLeverageMaximum?: number | null; exchangeSymbolMaximum?: number | null; exchangeMarginType?: "ISOLATED" | "CROSSED" | null; leverageMatches?: boolean | null; marginMatches?: boolean | null; symbolConfigurationAvailable?: boolean; newExposurePermitted?: boolean; newExposureBlockReasons?: string[]; observedAt?: string | null; actualOrderExecutionVerified: false };
   sources?: Record<string, "available" | "unavailable">;
 };
 type LiveExecutionReceipt = {
@@ -47,8 +48,6 @@ type LiveExecutionReceipt = {
   remainingQuantity?: number;
   protection?: string;
 };
-type LiveSymbolConfiguration = { ok: boolean; symbol: string; currentExchangeLeverage: number | null; effectivePositionLeverage: number | null; currentMarginType: "ISOLATED" | "CROSSED" | null; bracketOneMaximum: number | null; configuredMaximum: number; multiAssetsMargin?: boolean | null; apiOrderPermission?: "enabled" | "disabled" | "authentication_failed" | "unverified"; message: string };
-
 function money(value: number | undefined | null): string {
   return typeof value === "number" && Number.isFinite(value)
     ? new Intl.NumberFormat("ko-KR", { maximumFractionDigits: 2 }).format(value)
@@ -85,7 +84,6 @@ function commissionAssets(fills: NonNullable<NonNullable<LiveAccount["session"]>
 
 export function ArenaLiveAccountReadOnly({ onClose }: { onClose: () => void }) {
   const [result, setResult] = useState<LiveAccount | null>(null);
-  const [symbolConfiguration, setSymbolConfiguration] = useState<LiveSymbolConfiguration | null>(null);
   const [loading, setLoading] = useState(true);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -106,17 +104,10 @@ export function ArenaLiveAccountReadOnly({ onClose }: { onClose: () => void }) {
     setLoading(true);
     setError(null);
     try {
-      const [response, symbolResponse] = await Promise.all([
-        fetch("/api/rextora/scalp-arena/live-account?readOnly=true", { cache: "no-store" }),
-        fetch(`/api/rextora/scalp-arena/live-leverage?symbol=${encodeURIComponent(symbol.trim().toUpperCase())}`, { cache: "no-store" }).catch(() => null),
-      ]);
+      const response = await fetch(`/api/rextora/scalp-arena/live-account?readOnly=true&symbol=${encodeURIComponent(symbol.trim().toUpperCase())}`, { cache: "no-store" });
       const payload = await response.json() as { data?: LiveAccount; error?: string };
       if (!response.ok || !payload.data) throw new Error(payload.error ?? "실계좌 조회 응답을 확인할 수 없습니다.");
       setResult(payload.data);
-      if (symbolResponse?.ok) {
-        const configPayload = await symbolResponse.json() as { data?: LiveSymbolConfiguration };
-        setSymbolConfiguration(configPayload.data ?? null);
-      } else setSymbolConfiguration(null);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "실계좌 조회에 실패했습니다.");
     } finally { setLoading(false); }
@@ -203,7 +194,7 @@ export function ArenaLiveAccountReadOnly({ onClose }: { onClose: () => void }) {
         {result?.capabilityBlockReasons.length ? <ul aria-label="Live 시작 조건">{result.capabilityBlockReasons.map((reason) => <li key={reason}>{reason}</li>)}</ul> : null}
         <Link href="/settings" onClick={onClose}>거래·위험 설정 확인 ↗</Link>
       </section> : <>
-        <p className="v2-live-account-status" role="status" data-testid="arena-live-account-freshness" data-fresh={accountFresh}>{result.liveEnvironment === "mainnet" ? "Binance Mainnet" : "Binance Testnet"} · {accountFresh ? "인증 계좌 연결 · 최신" : "계좌 스냅샷 오래됨 · 새 진입 차단"} · {result.liveSessionAuthorized ? `Live 세션 실행 중 · ${result.session?.authorizedBy ?? "승인 사용자"}` : "Live 세션 비활성"} · 조회 {result.observedAt ? new Date(result.observedAt).toLocaleString("ko-KR") : "시각 확인 불가"}</p>
+        <p className="v2-live-account-status" role="status" data-testid="arena-live-account-freshness" data-fresh={accountFresh}>{result.liveEnvironment === "mainnet" ? "Binance Mainnet" : "Binance Testnet"} · {accountFresh ? "인증 계좌 연결 · 최신" : "계좌 스냅샷 오래됨 · 새 진입 차단"} · {result.liveSessionAuthorized ? `Live 세션 승인·활성 · 신규 진입 ${result.newExposurePermitted ? "허용 조건 통과" : "차단"} · ${result.session?.authorizedBy ?? "승인 사용자"}` : "Live 세션 비활성"} · 조회 {result.observedAt ? new Date(result.observedAt).toLocaleString("ko-KR") : "시각 확인 불가"}</p>
         {!accountFresh ? <p className="v2-live-account-unavailable" role="alert">계좌 스냅샷이 30초를 넘었거나 시각이 없어 현재 연결로 간주하지 않습니다. 새 진입은 차단되며, 청산 요청은 서버가 거래소 상태를 다시 확인합니다.</p> : null}
         <dl className="v2-live-account-metrics">
           <div><dt>계좌 평가액</dt><dd>{money(result.account?.equity)} {result.account?.unit}</dd></div>
@@ -226,22 +217,22 @@ export function ArenaLiveAccountReadOnly({ onClose }: { onClose: () => void }) {
             <div><dt>요청 증거금 호환</dt><dd>{result.configurationReadiness?.requestedMarginType ?? "요청 설정 확인 불가"} · {result.configurationReadiness?.marginModeCompatible === true ? "호환" : result.configurationReadiness?.marginModeCompatible === false ? result.configurationReadiness.marginModeReason : "계정 모드 확인 불가"}</dd></div>
             <div><dt>신규 노출 승인</dt><dd>{result.newExposurePermitted ? "가능 조건 통과" : "차단"}</dd></div>
             <div><dt>TP/SL 매니저</dt><dd>{result.protectionReady ? "준비됨 · 세션 비활성" : "준비되지 않음"}</dd></div>
-            <div><dt>{symbol || "심볼"} 레버리지</dt><dd>Arena 요청 {result.configurationReadiness?.requestedLeverage ?? "확인 불가"}x · 거래소 {symbolConfiguration?.currentExchangeLeverage ?? "확인 불가"}x · 전역 상한 {symbolConfiguration?.configuredMaximum ?? "확인 불가"}x · 심볼 티어 최대 {symbolConfiguration?.bracketOneMaximum ?? "확인 불가"}x</dd></div>
-            <div><dt>{symbol || "심볼"} 증거금</dt><dd>Arena 요청 {result.configurationReadiness?.requestedMarginType ?? "확인 불가"} · 거래소 {symbolConfiguration?.currentMarginType ?? "확인 불가"}</dd></div>
+            <div><dt>{symbol || "심볼"} 레버리지</dt><dd>Arena 요청 {result.configurationReadiness?.requestedLeverage ?? "확인 불가"}x · 거래소 {result.configurationReadiness?.exchangeLeverage ?? "확인 불가"}x · 전역 상한 {result.configurationReadiness?.globalLeverageMaximum ?? "확인 불가"}x · 종목 한도 {result.configurationReadiness?.exchangeSymbolMaximum ?? "확인 불가"}x</dd></div>
+            <div><dt>{symbol || "심볼"} 증거금</dt><dd>Arena 요청 {result.configurationReadiness?.requestedMarginType ?? "확인 불가"} · 거래소 {result.configurationReadiness?.exchangeMarginType ?? "확인 불가"}</dd></div>
           </dl>
           <p>Multi-Assets 모드는 USDⓈ-M 교차 증거금만 지원합니다. 격리 증거금을 쓰려면 Binance에서 Single-Asset 모드로 전환해야 합니다. 반대로 Single-Asset 모드는 종목별 교차 또는 격리를 선택할 수 있습니다. Rextora는 이 계정 모드를 자동 변경하지 않습니다.</p>
           <p>읽기 전용 권한 조회는 API 키의 Futures 허용 플래그를 보여 줄 뿐, 실제 주문 성공이나 체결을 검증하지 않습니다.</p>
-          {symbolConfiguration && (symbolConfiguration.currentExchangeLeverage !== result.configurationReadiness?.requestedLeverage || symbolConfiguration.currentMarginType !== result.configurationReadiness?.requestedMarginType)
-            ? <p role="alert">요청 레버리지·증거금과 Binance {symbol} 설정이 다릅니다. 이 경우 신규 주문은 기존 서버 실행 점검에서 차단됩니다. 아래 설정에서 거래소 확인 동작을 별도로 완료해야 합니다.</p> : null}
+          {!result.configurationReadiness?.newExposurePermitted && result.configurationReadiness?.newExposureBlockReasons?.some((reason) => reason.includes("불일치") || reason.includes("초과") || reason.includes("거래소 확인 레버리지") || reason.includes("증거금 방식을 읽지"))
+            ? <p role="alert" data-testid="arena-live-symbol-mismatch">{result.configurationReadiness.newExposureBlockReasons.filter((reason) => reason.includes("불일치") || reason.includes("초과") || reason.includes("거래소 확인 레버리지") || reason.includes("증거금 방식을 읽지")).join(" · ")}</p> : null}
         </section>
         <section className="v2-live-account-risk" aria-label="현재 매매와 위험 설정">
           <div><strong>현재 적용 설정</strong><Link href="/settings" onClick={onClose}>거래·위험 설정 열기 ↗</Link></div>
           <p>주문 규모 {result.riskSettings?.orderSizeMode === "BALANCE_PERCENT" ? `${money(result.riskSettings.orderSize)}% 잔액` : `${money(result.riskSettings?.orderSize)} USDT`} · 최대 포지션 {money(result.riskSettings?.maxPositionNotionalUsdt)} USDT · 위험 확인 {result.riskSettings?.confirmed ? "완료" : "필요"}</p>
           <p>일 손실 {money(result.riskSettings?.maxDailyLossPct)}% · 전체 손실 {money(result.riskSettings?.maxTotalLossPct)}% · 최대 레버리지 {money(result.riskSettings?.maxLeverage)}x · TP/SL {money(result.riskSettings?.takeProfitPct)}% / {money(result.riskSettings?.stopLossPct)}%</p>
         </section>
-        {result.capabilityBlockReasons.length ? <section className="v2-live-account-unavailable" aria-label="실전 진입 조건">
-          <strong>현재 실행 조건</strong><ul>{result.capabilityBlockReasons.map((reason) => <li key={reason}>{reason}</li>)}</ul>
-        </section> : <p className="v2-live-account-status">신규 노출 가능 · 수동 Live 세션 승인 상태를 확인했습니다.</p>}
+        {!result.newExposurePermitted && result.newExposureBlockReasons?.length ? <section className="v2-live-account-unavailable" aria-label="신규 진입 차단 사유" data-testid="arena-live-entry-blockers">
+          <strong>신규 진입 차단 · 서버 확인 사유</strong><ul>{result.newExposureBlockReasons.map((reason) => <li key={reason}>{reason}</li>)}</ul>
+        </section> : result.newExposurePermitted ? <p className="v2-live-account-status" data-testid="arena-live-entry-permitted">신규 노출 조건 통과 · 계좌·세션·거래소 설정의 서버 확인 결과입니다. 실제 주문은 제출 시 다시 검증됩니다.</p> : <p className="v2-live-account-unavailable">신규 진입 가능 여부를 확인할 수 없습니다. 안전을 위해 새 진입은 차단됩니다.</p>}
         {result.executionPendingOrUncertain ? <p className="v2-live-account-unavailable" role="alert">주문 상태 미확정 · 신규 진입은 차단되어 있습니다. 계좌와 주문 내역을 확인하고, 열린 포지션은 안전 종료만 가능합니다. {result.session?.lastExecutionMessage}</p> : null}
         {result.sessionRecoveryRequired ? <section className="v2-live-account-unavailable" role="alert" aria-label="Live 세션 복구 상태" data-testid="arena-live-recovery-state">
           <strong>{result.sessionRecoveryStatus === "verified" ? "세션 복구 대조 완료 · 새 진입 승인 필요" : "세션 복구 대조 필요 · 신규 진입 차단"}</strong>
@@ -292,6 +283,7 @@ export function ArenaLiveAccountReadOnly({ onClose }: { onClose: () => void }) {
             <button type="button" className="v2-live-action v2-live-long" disabled={working || loading || !accountFresh || !result.newExposurePermitted || result.executionPendingOrUncertain} onClick={() => void perform("long")}>LONG 진입</button>
             <button type="button" className="v2-live-action v2-live-short" disabled={working || loading || !accountFresh || !result.newExposurePermitted || result.executionPendingOrUncertain} onClick={() => void perform("short")}>SHORT 진입</button>
           </div>
+          {!result.newExposurePermitted && result.newExposureBlockReasons?.length ? <ul className="v2-live-exposure-blockers" aria-label="신규 진입 차단 사유" data-testid="arena-live-entry-blockers">{result.newExposureBlockReasons.map((reason) => <li key={reason}>{reason}</li>)}</ul> : null}
         </section>
         {!result.liveSessionAuthorized ? <section className="v2-live-session-start" aria-label="실전 세션 승인">
           <label className="v2-live-confirm"><input type="checkbox" checked={confirmLive} onChange={(event) => setConfirmLive(event.target.checked)} />실제 자금이 사용될 수 있음을 확인했고, {result.liveEnvironment === "mainnet" ? "Binance Mainnet" : "Binance Testnet"} {result.sessionRecoveryRequired ? "Live 신규 진입 재승인" : "Live 세션 시작"}을 승인합니다.</label>
