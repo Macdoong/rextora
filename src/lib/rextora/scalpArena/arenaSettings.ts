@@ -142,12 +142,15 @@ export function applyArenaLivePreferences(global: RextoraSettings, arena: ArenaL
   settings.execution.positionSizePct = effectivePositionSizePct;
   settings.execution.balancePositionPct = effectivePositionSizePct;
   settings.execution.defaultLeverage = arena.requestedLeverage;
-  settings.execution.maxConcurrentPositions = Math.min(global.execution.maxConcurrentPositions, arena.maxConcurrentPositions);
+  // The shared Live TP/SL manager currently owns one verified protection pair;
+  // never let an Arena preference imply it can safely manage concurrent Live
+  // positions. Paper retains its configurable multi-position behavior.
+  settings.execution.maxConcurrentPositions = Math.min(global.execution.maxConcurrentPositions, arena.maxConcurrentPositions, 1);
   settings.trading.defaultLeverage = arena.requestedLeverage;
   settings.trading.marginType = arena.marginType;
   settings.risk.maxPositionNotionalUsdt = Math.min(global.risk.maxPositionNotionalUsdt, arena.maxPositionNotionalUsdt);
   settings.risk.maxPositionSizePct = Math.min(global.risk.maxPositionSizePct, arena.maxPositionSizePct);
-  settings.risk.maxPositions = Math.min(global.risk.maxPositions, arena.maxPositions);
+  settings.risk.maxPositions = Math.min(global.risk.maxPositions, arena.maxPositions, 1);
   settings.risk.maxDailyLossPct = Math.max(global.risk.maxDailyLossPct, arena.maxDailyLossPct);
   settings.risk.maxTotalLossPct = Math.max(global.risk.maxTotalLossPct, arena.maxTotalLossPct);
   settings.risk.maxConsecutiveLosses = Math.min(global.risk.maxConsecutiveLosses, arena.maxConsecutiveLosses);

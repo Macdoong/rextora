@@ -197,18 +197,17 @@ export function ArenaLiveAccountReadOnly({ onClose }: { onClose: () => void }) {
         <dl className="v2-live-account-metrics">
           <div><dt>계좌 평가액</dt><dd>{money(result.account?.equity)} {result.account?.unit}</dd></div>
           <div><dt>주문 가능 잔액</dt><dd>{money(result.account?.availableBalance)} {result.account?.unit}</dd></div>
-          <div><dt>지갑 잔액</dt><dd>{money(result.account?.walletBalance)} {result.account?.unit}</dd></div>
           <div><dt>미실현 손익</dt><dd>{money(result.account?.unrealizedPnl)} {result.account?.unit}</dd></div>
-          <div><dt>USDT 지갑</dt><dd>{money(result.account?.usdtWalletBalance)} USDT</dd></div>
-          <div><dt>USDT 주문 가능</dt><dd>{money(result.account?.usdtAvailableBalance)} USDT</dd></div>
-          <div><dt>포지션 모드</dt><dd>{result.account?.positionMode === "hedge" ? "양방향" : result.account?.positionMode === "one-way" ? "단방향" : "확인 불가"}</dd></div>
-          <div><dt>계정 자산 모드</dt><dd>{result.account?.multiAssetsMargin === true ? "Multi-Assets · 교차 전용" : result.account?.multiAssetsMargin === false ? "Single-Asset" : "확인 불가"}</dd></div>
-          <div><dt>미체결 주문</dt><dd>일반 {result.account?.openOrderCount != null && result.account.openAlgoOrderCount != null ? result.account.openOrderCount - result.account.openAlgoOrderCount : "확인 불가"} · Algo {result.account?.openAlgoOrderCount ?? "확인 불가"}</dd></div>
+          <div><dt>실제 포지션</dt><dd>{result.account?.openPositionCount ?? "확인 불가"}개</dd></div>
         </dl>
-        <p className="v2-live-account-status" data-testid="arena-bnb-fee-burn">BNB 수수료 할인 상태 · {result.account?.bnbFeeBurn === true ? "Binance API 확인: 사용" : result.account?.bnbFeeBurn === false ? "Binance API 확인: 미사용" : "인증 API에서 확인되지 않음"}</p>
+        <p className="v2-live-account-status" data-testid="arena-bnb-fee-burn">BNB 수수료 할인 · {result.account?.bnbFeeBurn === true ? "Binance API 확인: 사용" : result.account?.bnbFeeBurn === false ? "Binance API 확인: 미사용" : "인증 API 확인 불가"}</p>
         <details className="v2-live-account-risk" aria-label="고급 Binance 준비 진단" data-testid="arena-live-readiness-details">
           <summary>고급 계좌·거래소 진단</summary>
           <dl className="v2-live-account-metrics">
+            <div><dt>지갑 / 주문 가능 잔액</dt><dd>{money(result.account?.walletBalance)} / {money(result.account?.availableBalance)} {result.account?.unit}</dd></div>
+            <div><dt>USDT 지갑 / 주문 가능</dt><dd>{money(result.account?.usdtWalletBalance)} / {money(result.account?.usdtAvailableBalance)} USDT</dd></div>
+            <div><dt>포지션 / 자산 모드</dt><dd>{result.account?.positionMode === "hedge" ? "양방향" : result.account?.positionMode === "one-way" ? "단방향" : "확인 불가"} · {result.account?.multiAssetsMargin === true ? "Multi-Assets · 교차 전용" : result.account?.multiAssetsMargin === false ? "Single-Asset" : "확인 불가"}</dd></div>
+            <div><dt>미체결 일반 / Algo</dt><dd>{result.account?.openOrderCount != null && result.account.openAlgoOrderCount != null ? `${result.account.openOrderCount - result.account.openAlgoOrderCount} / ${result.account.openAlgoOrderCount}` : "확인 불가"}</dd></div>
             <div><dt>Futures account V2 canTrade</dt><dd>{result.account?.futuresAccountV2CanTrade === true ? "허용" : result.account?.futuresAccountV2CanTrade === false ? "차단" : "미확인 · 보조 응답"}</dd></div>
             <div><dt>accountConfig canTrade</dt><dd>{result.account?.accountConfigurationCanTrade === true ? "허용" : result.account?.accountConfigurationCanTrade === false ? "차단" : "미확인"}</dd></div>
             <div><dt>API Futures 권한</dt><dd>{result.apiOrderPermission === "enabled" ? "API Restrictions 확인: 사용 · 실제 주문은 미검증" : result.apiOrderPermission === "disabled" ? "API Restrictions 확인: 꺼짐" : result.apiOrderPermission === "authentication_failed" ? `API Restrictions 인증/IP 실패${result.apiOrderPermissionFailure === "authentication" ? " · Futures 권한 미확인" : ""}` : "ORDER_PERMISSION_UNVERIFIED"}</dd></div>
@@ -281,7 +280,6 @@ export function ArenaLiveAccountReadOnly({ onClose }: { onClose: () => void }) {
             <button type="button" className="v2-live-action v2-live-long" disabled={working || loading || !accountFresh || !result.newExposurePermitted || result.executionPendingOrUncertain} onClick={() => void perform("long")}>LONG 진입</button>
             <button type="button" className="v2-live-action v2-live-short" disabled={working || loading || !accountFresh || !result.newExposurePermitted || result.executionPendingOrUncertain} onClick={() => void perform("short")}>SHORT 진입</button>
           </div>
-          {!result.newExposurePermitted && result.newExposureBlockReasons?.length ? <ul className="v2-live-exposure-blockers" aria-label="신규 진입 차단 사유" data-testid="arena-live-entry-blockers">{result.newExposureBlockReasons.map((reason) => <li key={reason}>{reason}</li>)}</ul> : null}
         </section>
         {!result.liveSessionAuthorized ? <section className="v2-live-session-start" aria-label="실전 세션 승인">
           <label className="v2-live-confirm"><input type="checkbox" checked={confirmLive} onChange={(event) => setConfirmLive(event.target.checked)} />실제 자금 사용과 {symbol.trim().toUpperCase()} {result.configurationReadiness?.requestedLeverage ?? "요청"}x / {result.configurationReadiness?.requestedMarginType ?? "요청"} 설정 적용을 확인합니다.</label>

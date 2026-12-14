@@ -51,6 +51,28 @@ test("Arena automatically reconciles a restarted Live session and needs one conf
   await page.getByRole("button", { name: "설정 ›" }).click();
   await expect(page.getByTestId("arena-v2-settings")).toBeVisible();
   await expect(page.getByTestId("arena-live-settings")).toBeVisible();
+  const paperSettings = page.getByTestId("scalp-trade-settings");
+  await expect(paperSettings.getByLabel("새 세션 시작 가상 잔액 (USDT)")).toBeVisible();
+  await expect(paperSettings.getByLabel("주문 증거금").last()).toBeVisible();
+  await expect(paperSettings.getByLabel("최대 낙폭 %").last()).toBeVisible();
+  const liveSettings = page.getByTestId("arena-live-settings");
+  await expect(liveSettings.getByLabel("고정 주문 명목 금액 (USDT)")).toBeVisible();
+  await expect(liveSettings.getByLabel("최대 동시 포지션 수")).toHaveValue("3");
+  await expect(liveSettings).toContainText("Live 동시 포지션 1개");
+  await expect(liveSettings.getByLabel("연속 손실 시 진입 중지 횟수")).toHaveCount(1);
+  await expect(liveSettings.getByLabel("일일 진입 횟수 한도")).toHaveCount(1);
+  await expect(liveSettings.getByLabel("Arena 일 손실 제한 (%)")).toHaveCount(1);
+  await expect(liveSettings.getByTestId("arena-global-risk-scope")).toContainText("다른 Rextora 실행에도 적용");
+  await expect(liveSettings.getByTestId("arena-order-feasibility")).toContainText("요청 명목");
+  await liveSettings.getByLabel("최대 동시 포지션 수").fill("2");
+  await liveSettings.getByRole("button", { name: "Arena 설정 저장" }).click();
+  await expect(liveSettings).toContainText("Arena 전용 Live 설정 저장 완료");
+  await expect(liveSettings.getByLabel("최대 동시 포지션 수")).toHaveValue("2");
+  await expect(liveSettings).toContainText("Live 동시 포지션 1개");
+  await liveSettings.getByLabel("고정 주문 명목 금액 (USDT)").scrollIntoViewIfNeeded();
+  await page.screenshot({ path: "test-results/arena-unified-live-trading-settings-mobile.png" });
+  await liveSettings.getByLabel("Arena 일 손실 제한 (%)").scrollIntoViewIfNeeded();
+  await page.screenshot({ path: "test-results/arena-live-risk-controls-mobile.png" });
   await page.screenshot({ path: "test-results/arena-unified-trading-settings-mobile.png" });
 
   await page.goto(`/scalp-arena?market=live_paper&isolation=${isolation}`);
@@ -60,6 +82,9 @@ test("Arena automatically reconciles a restarted Live session and needs one conf
   const panel = page.getByTestId("arena-live-account-panel");
   const reauthorize = panel.getByTestId("arena-live-single-confirm");
   await expect(panel.getByTestId("arena-live-recovery-state")).toContainText("새 진입 승인 필요");
+  await expect(panel.getByTestId("arena-live-entry-blockers")).toHaveCount(1);
+  await expect(panel.locator(".v2-live-account-metrics").first().locator(":scope > div")).toHaveCount(4);
+  await page.screenshot({ path: "test-results/arena-live-account-summary-mobile.png" });
   await expect(reauthorize).toBeDisabled();
   await expect(panel).toContainText("레버리지 불일치");
   await panel.getByRole("checkbox").check();

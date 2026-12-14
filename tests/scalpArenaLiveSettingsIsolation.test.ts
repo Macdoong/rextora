@@ -80,6 +80,8 @@ describe("Arena Live configuration ownership and effective settings", () => {
     expect(effective.tpSl).toMatchObject({ takeProfitPct: 2, stopLossPct: 1, useAtrBasedTpSl: true, atrTpMultiplier: 2, atrSlMultiplier: 3 });
     expect(effective.risk.maxPositionNotionalUsdt).toBe(global.risk.maxPositionNotionalUsdt);
     expect(effective.risk.maxPositionSizePct).toBe(global.risk.maxPositionSizePct);
+    expect(effective.risk.maxPositions).toBe(1);
+    expect(effective.execution.maxConcurrentPositions).toBe(1);
     expect(effective.risk.maxDailyLossPct).toBeGreaterThanOrEqual(global.risk.maxDailyLossPct);
     expect(effective.risk.maxTotalLossPct).toBeGreaterThanOrEqual(global.risk.maxTotalLossPct);
     expect(effective.risk.maxConsecutiveLosses).toBeLessThanOrEqual(global.risk.maxConsecutiveLosses);

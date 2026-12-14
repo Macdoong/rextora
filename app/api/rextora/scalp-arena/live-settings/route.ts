@@ -47,6 +47,16 @@ export async function GET(request: Request) {
         riskSettingsConfirmed: global.risk.riskSettingsConfirmed,
         configuredGlobalMaxLeverage: global.trading.maxLeverage,
       },
+      globalHardCeilings: {
+        maxPositionNotionalUsdt: global.risk.maxPositionNotionalUsdt,
+        maxPositionSizePct: global.risk.maxPositionSizePct,
+        maxPositions: global.risk.maxPositions,
+        maxConcurrentPositions: global.execution.maxConcurrentPositions,
+        maxDailyLossPct: global.risk.maxDailyLossPct,
+        maxTotalLossPct: global.risk.maxTotalLossPct,
+        maxConsecutiveLosses: global.risk.maxConsecutiveLosses,
+        maxTradesPerDay: global.risk.maxTradesPerDay,
+      },
       applicability: "다음 Arena Live 진입부터 적용 · 열린 포지션/승인 스냅샷은 변경하지 않음",
     }, { source: "arena-live-settings", durationMs: 0, cached: false });
   } catch (error) {

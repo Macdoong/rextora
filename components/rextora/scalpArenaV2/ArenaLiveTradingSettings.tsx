@@ -22,9 +22,10 @@ type Payload = {
   revision: number; updatedAt: string; preferences: ArenaLivePreferences;
   effective: {
     fixedOrderUsdt: number; positionSizePct: number; requestedLeverage: number; marginType: string;
-    takeProfitPct: number; stopLossPct: number; risk: { maxPositionNotionalUsdt: number; maxPositionSizePct: number };
+    takeProfitPct: number; stopLossPct: number; risk: { maxPositionNotionalUsdt: number; maxPositionSizePct: number; maxPositions?: number; maxConcurrentPositions?: number };
   };
   authorization: { liveAllowed: boolean; riskSettingsConfirmed: boolean; configuredGlobalMaxLeverage: number };
+  globalHardCeilings?: { maxPositionNotionalUsdt: number; maxPositionSizePct: number; maxPositions: number; maxConcurrentPositions: number; maxDailyLossPct: number; maxTotalLossPct: number; maxConsecutiveLosses: number; maxTradesPerDay: number };
 };
 type FeasibilityPayload = {
   symbol: string;
@@ -121,7 +122,13 @@ export function ArenaLiveTradingSettings() {
   }, [symbol]);
 
   const update = <K extends keyof ArenaLivePreferences>(key: K, value: ArenaLivePreferences[K]) => {
-    setDraft((current) => current ? { ...current, [key]: value } : current); setStatus(null); setError(null);
+    setDraft((current) => {
+      if (!current) return current;
+      if (key === "maxPositions" || key === "maxConcurrentPositions") {
+        return { ...current, maxPositions: value as number, maxConcurrentPositions: value as number };
+      }
+      return { ...current, [key]: value };
+    }); setStatus(null); setError(null);
   };
   const dirty = Boolean(saved && draft && JSON.stringify(saved.preferences) !== JSON.stringify(draft));
   const currentFeasibility = feasibility?.symbol === symbol ? feasibility : null;
@@ -169,9 +176,11 @@ export function ArenaLiveTradingSettings() {
     <form onSubmit={(event) => void save(event)}>
       <section aria-label="Arena Live 진입 설정"><h3>진입 크기 · 레버리지</h3>
         <label>포지션 크기 방식<select value={draft.positionSizeMode} onChange={(event) => update("positionSizeMode", event.target.value as ArenaLivePreferences["positionSizeMode"])}><option value="FIXED_USDT">고정 USDT 명목 금액</option><option value="BALANCE_PERCENT">가용 잔액 비율</option></select></label>
-        {draft.positionSizeMode === "FIXED_USDT" ? <label>고정 주문 명목 금액 (USDT)<input type="number" min="1" step="1" value={draft.fixedOrderUsdt} onChange={(event) => update("fixedOrderUsdt", Number(event.target.value))} /></label> : <label>주문 비율 (%)<input type="number" min="0.01" max={draft.maxPositionSizePct} step="0.01" value={draft.positionSizePct} onChange={(event) => update("positionSizePct", Number(event.target.value))} /></label>}
-        <label>Arena 최대 주문 명목 (USDT)<input type="number" min="1" step="1" value={draft.maxPositionNotionalUsdt} onChange={(event) => update("maxPositionNotionalUsdt", Number(event.target.value))} /></label>
-        <label>Arena 최대 잔액 대비 포지션 (%)<input type="number" min="0.01" max="100" step="0.01" value={draft.maxPositionSizePct} onChange={(event) => update("maxPositionSizePct", Number(event.target.value))} /></label>
+        {draft.positionSizeMode === "FIXED_USDT" ? <label>고정 주문 명목 금액 (USDT)<input type="number" min="1" step="1" value={draft.fixedOrderUsdt} onChange={(event) => update("fixedOrderUsdt", Number(event.target.value))} /></label> : <label>가용 잔액 기준 주문 명목 비율 (%)<input type="number" min="0.01" max={draft.maxPositionSizePct} step="0.01" value={draft.positionSizePct} onChange={(event) => update("positionSizePct", Number(event.target.value))} /></label>}
+        <p>고정 금액과 비율은 포지션 명목 금액을 정합니다. 증거금은 명목 금액 ÷ 적용 레버리지로 추정하며 수수료·유지증거금은 별도입니다. 최소 주문을 맞추려고 주문을 자동 상향하지 않습니다.</p>
+        <label>Arena 최대 주문·포지션 명목 (USDT)<input type="number" min="1" step="1" value={draft.maxPositionNotionalUsdt} onChange={(event) => update("maxPositionNotionalUsdt", Number(event.target.value))} /></label>
+        <label>잔액 대비 최대 포지션 비율 (%)<input type="number" min="0.01" max="100" step="0.01" value={draft.maxPositionSizePct} onChange={(event) => update("maxPositionSizePct", Number(event.target.value))} /></label>
+        <label>최대 동시 포지션 수<input type="number" min="1" max="10" step="1" value={draft.maxPositions} onChange={(event) => update("maxPositions", Number(event.target.value))} /></label>
         <label>요청 레버리지<input type="number" min="1" max={saved.authorization.configuredGlobalMaxLeverage} step="1" value={draft.requestedLeverage} onChange={(event) => update("requestedLeverage", Number(event.target.value))} /></label>
         <label>요청 증거금 방식<select value={draft.marginType} onChange={(event) => update("marginType", event.target.value as ArenaLivePreferences["marginType"])}><option value="ISOLATED" disabled={leverageInfo?.multiAssetsMargin === true}>격리</option><option value="CROSSED">교차</option></select></label>
         <section aria-label="실제 거래소 규칙 기준 주문 가능 크기" data-testid="arena-order-feasibility">
@@ -190,7 +199,8 @@ export function ArenaLiveTradingSettings() {
           <p>이 표시는 주문 크기 검사만 요약하며 실제 주문 승인은 아닙니다. 심볼 레버리지/증거금 read-back과 승인된 활성 Live 세션도 별도 필요합니다. 진입 시 기존 Live 실행 엔진이 최신 잔액, 위험 한도, 거래소 규칙과 계정 상태를 다시 검사합니다.</p>
         </section>
         <p>저장값: {draft.positionSizeMode === "FIXED_USDT" ? `${draft.fixedOrderUsdt} USDT` : `가용 잔액 ${draft.positionSizePct}%`} · {draft.requestedLeverage}x / {draft.marginType}</p>
-        <p>현재 서버 실효값: 주문 비율 {saved.effective.positionSizePct}% · 최대 명목 {saved.effective.risk.maxPositionNotionalUsdt} USDT · 잔액 대비 {saved.effective.risk.maxPositionSizePct}% · Binance 심볼 설정 {leverageInfo?.currentExchangeLeverage ?? "확인 불가"}x / {leverageInfo?.currentMarginType ?? "확인 불가"} · 보유 포지션 실효 레버리지 {effectivePositionLeverage}</p>
+        <p>현재 서버 실효값: 주문 비율 {saved.effective.positionSizePct}% · 최대 명목 {saved.effective.risk.maxPositionNotionalUsdt} USDT · 잔액 대비 {saved.effective.risk.maxPositionSizePct}% · Live 동시 포지션 {saved.effective.risk.maxPositions ?? 1}개</p>
+        <p>Live 보호 매니저는 검증된 TP/SL 보호 쌍 하나를 관리하므로 현재 동시 Live 포지션 실효 상한은 1개입니다. 더 큰 설정값은 저장할 수 있어도 실효 노출 한도를 늘리지 않습니다. Binance 심볼 설정 {leverageInfo?.currentExchangeLeverage ?? "확인 불가"}x / {leverageInfo?.currentMarginType ?? "확인 불가"} · 보유 포지션 실효 레버리지 {effectivePositionLeverage}</p>
         <p data-testid="arena-live-exchange-compatibility">계정 자산 모드: {leverageInfo?.multiAssetsMargin === true ? "Multi-Assets (CROSSED만 지원)" : leverageInfo?.multiAssetsMargin === false ? "Single-Asset (종목별 CROSSED/ISOLATED 선택 가능)" : "확인 불가"} · accountConfig 거래 상태 {leverageInfo?.accountTradingCapability === true ? "허용" : leverageInfo?.accountTradingCapability === false ? "차단" : "미확인"} · API Futures 권한 {leverageInfo?.apiOrderPermission === "enabled" ? "확인됨(실주문 미검증)" : leverageInfo?.apiOrderPermission === "disabled" ? "꺼짐" : leverageInfo?.apiOrderPermission === "authentication_failed" ? `인증/IP 실패${leverageInfo.apiOrderPermissionFailure === "authentication" ? " · Futures 권한 미확인" : ""}` : "미확인"} · 포지션 모드 {leverageInfo?.positionMode === "hedge" ? "양방향" : leverageInfo?.positionMode === "one-way" ? "단방향" : "미확인"}</p>
         {!marginModeCompatible ? <p role="alert">{leverageInfo?.multiAssetsMargin === true && draft.marginType === "ISOLATED" ? "요청한 격리 증거금은 현재 Multi-Assets 계정 모드와 호환되지 않습니다. Arena가 계정 모드를 바꾸지 않습니다. 교차를 선택하거나 Binance에서 계정 자산 모드를 별도로 변경하세요." : "계정 자산 모드를 확인할 수 없어 증거금 설정 변경을 차단합니다."}</p> : null}
         <p>저장된 요청값은 다음 Live 세션에 스냅샷되어 적용됩니다. 현재 세션의 승인 설정과 열린 포지션은 변경하지 않습니다. 실효값은 공용 한도와 교집합이며 거래소 확인값과 다르면 신규 주문이 차단됩니다. 저장은 레버리지/증거금 거래소 변경을 수행하지 않습니다.</p>
@@ -202,8 +212,10 @@ export function ArenaLiveTradingSettings() {
         {draft.useAtrBasedTpSl ? <><label>ATR 익절 배수<input type="number" min="0.1" step="0.1" value={draft.atrTpMultiplier} onChange={(event) => update("atrTpMultiplier", Number(event.target.value))} /></label><label>ATR 손절 배수<input type="number" min="0.1" step="0.1" value={draft.atrSlMultiplier} onChange={(event) => update("atrSlMultiplier", Number(event.target.value))} /></label></> : null}
         <label>Arena 일 손실 제한 (%)<input type="number" min="0.01" max="99.99" step="0.01" value={Math.abs(draft.maxDailyLossPct)} onChange={(event) => update("maxDailyLossPct", -Math.abs(Number(event.target.value)))} /></label>
         <label>Arena 누적 손실 제한 (%)<input type="number" min="0.01" max="99.99" step="0.01" value={Math.abs(draft.maxTotalLossPct)} onChange={(event) => update("maxTotalLossPct", -Math.abs(Number(event.target.value)))} /></label>
-        <label>Arena 연속 손실 제한 횟수<input type="number" min="1" step="1" value={draft.maxConsecutiveLosses} onChange={(event) => update("maxConsecutiveLosses", Number(event.target.value))} /></label>
-        <label>Arena 일일 거래 횟수 제한<input type="number" min="1" step="1" value={draft.maxTradesPerDay} onChange={(event) => update("maxTradesPerDay", Number(event.target.value))} /></label>
+        <label>연속 손실 시 진입 중지 횟수<input type="number" min="1" max="100" step="1" value={draft.maxConsecutiveLosses} onChange={(event) => update("maxConsecutiveLosses", Number(event.target.value))} /></label>
+        <label>일일 진입 횟수 한도<input type="number" min="1" max="10000" step="1" value={draft.maxTradesPerDay} onChange={(event) => update("maxTradesPerDay", Number(event.target.value))} /></label>
+        <p>Arena/전역 한도 중 더 엄격한 값을 적용합니다. 전역 레버리지·명목·잔액 비율 상한 및 필수 계좌·시세·보호 검사는 꺼지지 않습니다. Live 최대 낙폭 차단은 현재 Live 실행 경로에서 지원되지 않아 Paper 전용으로 남습니다.</p>
+        {saved.globalHardCeilings ? <p data-testid="arena-global-risk-scope">공용 Rextora 상한 (다른 Rextora 실행에도 적용): 레버리지 {saved.authorization.configuredGlobalMaxLeverage}x · 명목 {saved.globalHardCeilings.maxPositionNotionalUsdt} USDT · 잔액 비율 {saved.globalHardCeilings.maxPositionSizePct}% · 일/누적 손실 {saved.globalHardCeilings.maxDailyLossPct}% / {saved.globalHardCeilings.maxTotalLossPct}% · 연속 손실 {saved.globalHardCeilings.maxConsecutiveLosses}회 · 일일 {saved.globalHardCeilings.maxTradesPerDay}회. Arena 저장은 이 공용값을 변경하지 않습니다.</p> : null}
         <p>BE·추적 손절·최대 보유 시간은 Live 실행 경로에서 검증된 지원이 없어 비활성입니다. Paper에서는 기존 기능을 유지합니다. 손실·포지션 한도는 전역 안전 한도보다 완화되지 않습니다.</p>
       </section>
       <div className="arena-live-settings-actions"><button type="submit" disabled={busy || !dirty}>{busy ? "저장 중…" : "Arena 설정 저장"}</button><button type="button" disabled={busy} onClick={() => { setDraft(saved.preferences); setError(null); setStatus(null); }}>저장값 불러오기</button></div>
