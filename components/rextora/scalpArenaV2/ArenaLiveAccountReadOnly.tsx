@@ -146,7 +146,7 @@ export function ArenaLiveAccountReadOnly({ onClose }: { onClose: () => void }) {
     return () => window.removeEventListener("keydown", closeOnEscape);
   }, [onClose, working]);
 
-  const perform = async (action: "start" | "reauthorize" | "end" | "long" | "short" | "close" | "reconcile_accounting", position?: LivePosition) => {
+  const perform = async (action: "start" | "reauthorize" | "end" | "long" | "short" | "close" | "reconcile_accounting" | "reconcile", position?: LivePosition) => {
     if (working) return;
     setWorking(true);
     setNotice(null);
@@ -169,7 +169,7 @@ export function ArenaLiveAccountReadOnly({ onClose }: { onClose: () => void }) {
       if (!response.ok) throw new Error(payload.error ?? payload.data?.result?.message ?? "Live 요청이 거부되었습니다.");
       const execution = payload.data?.result?.execution;
       if (execution?.status) setExecutionReceipt({ ...execution, action: action === "long" || action === "short" || action === "close" ? action : "close" });
-      const message = payload.data?.result?.message ?? (action === "start" ? "Live 세션이 승인되어 시작되었습니다." : action === "end" ? "Live 세션이 종료되었습니다." : "요청이 처리되었습니다.");
+      const message = payload.data?.result?.message ?? (action === "start" ? "Live 세션이 승인되어 시작되었습니다." : action === "end" ? "Live 세션이 종료되었습니다." : action === "reconcile" ? "읽기 전용 Binance 상태 대조를 완료했습니다. 새 진입은 별도 재승인 전까지 차단됩니다." : "요청이 처리되었습니다.");
       if (execution && execution.status !== "UNCERTAIN" && execution.protection !== "unverified") {
         setConfirmedCue(action === "long" ? "long" : action === "short" ? "short" : action === "close" ? "close" : null);
       }
@@ -238,6 +238,9 @@ export function ArenaLiveAccountReadOnly({ onClose }: { onClose: () => void }) {
           <strong>{result.sessionRecoveryStatus === "verified" ? "세션 복구 대조 완료 · 새 진입 승인 필요" : "세션 복구 대조 필요 · 신규 진입 차단"}</strong>
           <p>{result.sessionRecoveryMessage ?? "서버 재시작 이후 저장된 세션과 현재 Binance 상태를 확인해야 합니다."}</p>
           {result.session?.lastReconciledAt ? <small>마지막 대조 {new Date(result.session.lastReconciledAt).toLocaleString("ko-KR")}</small> : null}
+          <button type="button" className="v2-button" data-testid="arena-live-reconcile" disabled={working || loading || !accountFresh || result.sources?.positions !== "available" || result.sources?.openOrders !== "available" || result.sources?.protectiveOrders !== "available"} onClick={() => void perform("reconcile")}>계좌·포지션·일반 주문·Algo 보호 주문 다시 대조</button>
+          {!accountFresh || result.sources?.positions !== "available" || result.sources?.openOrders !== "available" || result.sources?.protectiveOrders !== "available"
+            ? <small>최신 계좌와 포지션·일반 주문·Algo 보호 주문 응답이 모두 확인되어야 대조할 수 있습니다. 확인 불가 값을 0건으로 간주하지 않습니다.</small> : null}
         </section> : null}
         <section className="v2-live-account-positions" aria-label="실제 보유 포지션">
           <h3>Binance 실제 포지션 {result.account?.openPositionCount ?? 0}개 · 미체결 일반·보호 주문 {result.account?.openOrderCount ?? 0}개</h3>

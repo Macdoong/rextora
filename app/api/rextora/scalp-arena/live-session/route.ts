@@ -11,6 +11,7 @@ import {
   getPositionRisk,
   getOpenOrders,
   getOpenAlgoOrders,
+  getOrderByClientOrderIdReadOnly,
 } from "@/src/lib/rextora/binance/binanceReadOnlyService";
 import { createArenaLiveAccountingSnapshot } from "@/src/lib/rextora/scalpArena/liveAccounting";
 import { readFundingRange, readUserTradesRange } from "@/src/lib/rextora/scalpArena/liveAccountingRead";
@@ -34,6 +35,7 @@ import {
   publicArenaLiveSession,
   persistArenaLiveAccounting,
   reauthorizeArenaLiveSession,
+  reconcileArenaLiveSession,
   runArenaLiveActionOnce,
   startArenaLiveSession,
 } from "@/src/lib/rextora/scalpArena/liveSessionStore";
@@ -184,6 +186,83 @@ export async function POST(request: Request) {
   try { body = await request.json() as Record<string, unknown>; }
   catch { return apiErrorResponse("요청 형식이 올바르지 않습니다.", Date.now() - startedAt, 400); }
   const action = body.action;
+  // Reconciliation is an explicit, authenticated read-only exchange operation.
+  // It records what the exchange currently reports, but never places, cancels,
+  // or recovers protection orders and never grants Live authorization.
+  if (action === "reconcile") {
+    const auth = requireAuthenticatedUser(request);
+    if (!auth.ok) return auth.response;
+    const session = getArenaLiveSession(auth.user.userId);
+    if (!session || session.status !== "recovery_required") {
+      return apiErrorResponse("거래소 대조가 필요한 저장 Live 세션이 없습니다.", Date.now() - startedAt, 409);
+    }
+    const config = getConfig();
+    const snapshot = await getArenaLiveAccountSnapshot();
+    const binding = getArenaLiveAccountBindingHash();
+    const sources = snapshot.sources;
+    const observedAt = snapshot.observedAt ? Date.parse(snapshot.observedAt) : Number.NaN;
+    if (snapshot.status !== "connected" || !snapshot.account
+      || sources?.positions !== "available"
+      || sources.openOrders !== "available"
+      || sources.protectiveOrders !== "available"
+      || !Number.isFinite(observedAt) || Date.now() - observedAt < -5_000 || Date.now() - observedAt > 30_000) {
+      return apiErrorResponse(snapshot.message || "계좌·포지션·일반 주문·Algo 보호 주문 중 하나 이상을 확인할 수 없어 복구 대조를 완료하지 않았습니다.", Date.now() - startedAt, 503);
+    }
+    if (!binding || binding !== session.accountOwnership.credentialBindingHash) {
+      return apiErrorResponse("현재 Binance 계정 식별자가 저장된 Live 세션과 일치하지 않아 대조 결과를 적용하지 않았습니다.", Date.now() - startedAt, 409);
+    }
+
+    // The account snapshot already requires successful authenticated reads for
+    // positions, ordinary orders, and Algo orders. Pending order IDs receive
+    // an additional client-ID lookup; an unavailable result remains unresolved.
+    const openOrders = session.pendingOrderIdentifiers.length ? await getOpenOrders() : null;
+    const pendingOrderResults = await Promise.all(session.pendingOrderIdentifiers.map(async (pending) => {
+        const result = await getOrderByClientOrderIdReadOnly(pending.symbol, pending.clientOrderId);
+        if (!result.ok || !result.data) return null;
+        const isOpen = result.data.status === "NEW" || result.data.status === "PARTIALLY_FILLED";
+        return {
+          clientOrderId: result.data.clientOrderId ?? pending.clientOrderId,
+          symbol: result.data.symbol,
+          status: result.data.status,
+          executedQuantity: Number(result.data.executedQty),
+          averagePrice: Number(result.data.avgPrice),
+          orderId: result.data.orderId,
+          isOpen: isOpen || Boolean(openOrders?.data?.some((order) => order.clientOrderId === pending.clientOrderId)),
+        };
+      }));
+    const reconciled = reconcileArenaLiveSession({
+      ownerUserId: auth.user.userId,
+      environment: config.binance.testnet ? "testnet" : "mainnet",
+      accountBindingHash: binding,
+      positions: snapshot.account.positions.map((position) => ({
+        symbol: position.symbol,
+        positionSide: position.positionSide,
+        quantity: position.quantity,
+        entryPrice: position.entryPrice,
+        protection: position.protection === "verified" ? "verified" as const : "missing" as const,
+        protectionOrderIds: position.protectionOrderIds,
+      })),
+      ordersAvailable: sources?.openOrders === "available"
+        && sources?.protectiveOrders === "available"
+        && (!session.pendingOrderIdentifiers.length || openOrders?.ok === true),
+      pendingOrderResults: pendingOrderResults.filter((item): item is NonNullable<typeof item> => item != null),
+    });
+    if (!reconciled) return apiErrorResponse("저장 세션이 대조 중 변경되어 결과를 적용하지 않았습니다. 상태를 다시 새로고침하세요.", Date.now() - startedAt, 409);
+    return apiJsonResponse({
+      session: publicArenaLiveSession(reconciled),
+      reconciliation: {
+        verified: reconciled.recoveryStatus === "verified" && reconciled.executionState === "idle",
+        positionsVerified: sources?.positions === "available",
+        generalOrdersVerified: sources?.openOrders === "available",
+        algoOrdersVerified: sources?.protectiveOrders === "available",
+        openPositionCount: snapshot.account.openPositionCount,
+        openOrderCount: snapshot.account.openOrderCount - snapshot.account.openAlgoOrderCount,
+        openAlgoOrderCount: snapshot.account.openAlgoOrderCount,
+        observedAt: snapshot.observedAt,
+        message: reconciled.recoveryMessage,
+      },
+    }, { source: "scalp-arena-live-session-reconciliation", durationMs: Date.now() - startedAt, cached: false });
+  }
   if (action === "reconcile_accounting") {
     const auth = requireAuthenticatedUser(request);
     if (!auth.ok) return auth.response;

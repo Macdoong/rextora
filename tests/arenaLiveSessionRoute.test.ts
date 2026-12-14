@@ -47,7 +47,7 @@ import { GET, POST } from "../app/api/rextora/scalp-arena/live-session/route";
 import { ensureArenaLivePreferences, saveArenaLivePreferences } from "../src/lib/rextora/scalpArena/store";
 import { getRextoraSettings } from "../src/lib/rextora/settings/settingsService";
 import { readFundingRange, readUserTradesRange } from "../src/lib/rextora/scalpArena/liveAccountingRead";
-import { endArenaLiveSession, getArenaLiveSession, markArenaLiveExecutionState, resetArenaLiveSessionStoreForTests, runArenaLiveActionOnce, startArenaLiveSession } from "../src/lib/rextora/scalpArena/liveSessionStore";
+import { endArenaLiveSession, getArenaLiveSession, markArenaLiveExecutionState, resetArenaLiveSessionStoreForTests, runArenaLiveActionOnce, setArenaLiveRuntimeIdForTests, startArenaLiveSession } from "../src/lib/rextora/scalpArena/liveSessionStore";
 
 const ceo = { userId: "live-user-a", username: "owner", role: "ceo" };
 let previousDataRoot: string | undefined;
@@ -101,6 +101,84 @@ describe("Arena manual Live session API contract", () => {
     expect(accepted.status, await accepted.clone().text()).toBe(200);
     expect(getArenaLiveSession(ceo.userId)).toMatchObject({ status: "active", ownerUserId: ceo.userId, authorizedBy: "owner", explicitConfirmation: true });
     expect(getArenaLiveSession("other-user")).toBeNull();
+  });
+
+  it("supports restart -> exchange reconciliation -> explicit reauthorization without exchange mutations", async () => {
+    const session = startArenaLiveSession({ ownerUserId: ceo.userId, authorizedBy: ceo.username, environment: "mainnet", accountBindingHash: "test-account-binding" });
+    setArenaLiveRuntimeIdForTests("fixture-server-instance-after-restart");
+    expect(getArenaLiveSession(ceo.userId)).toMatchObject({ status: "recovery_required", recoveryStatus: "recovery_required", authorizationScope: "close_only" });
+    mocks.account.mockResolvedValue({
+      status: "connected", source: "isolated authenticated read-only fixture", observedAt: new Date().toISOString(), apiOrderPermission: "enabled",
+      sources: { positions: "available", openOrders: "available", protectiveOrders: "available" },
+      account: { canTrade: true, multiAssetsMargin: false, openPositionCount: 0, openOrderCount: 0, openAlgoOrderCount: 0, positions: [], availableBalance: 10_000 },
+    });
+
+    const reconcileResponse = await POST(request({ action: "reconcile" }));
+    expect(reconcileResponse.status, await reconcileResponse.clone().text()).toBe(200);
+    expect((await reconcileResponse.json()).data.reconciliation).toMatchObject({
+      verified: true, positionsVerified: true, generalOrdersVerified: true, algoOrdersVerified: true,
+      openPositionCount: 0, openOrderCount: 0, openAlgoOrderCount: 0,
+    });
+    expect(getArenaLiveSession(ceo.userId)).toMatchObject({ id: session.id, status: "recovery_required", recoveryStatus: "verified", authorizationScope: "close_only", executionState: "idle" });
+    expect(mocks.manualEntry).not.toHaveBeenCalled();
+    expect(mocks.exit).not.toHaveBeenCalled();
+    expect(mocks.changeLeverage).not.toHaveBeenCalled();
+    expect(mocks.changeMarginType).not.toHaveBeenCalled();
+
+    const reauthorizeResponse = await POST(request({ action: "reauthorize", actionId: "reauth_after_restart", confirmLive: true, confirmationText: "실전 거래 시작" }));
+    expect(reauthorizeResponse.status, await reauthorizeResponse.clone().text()).toBe(200);
+    expect(getArenaLiveSession(ceo.userId)).toMatchObject({ id: session.id, status: "active", authorizationScope: "new_exposure_and_close", recoveryStatus: "ready", authorizedBy: "owner" });
+    expect(mocks.manualEntry).not.toHaveBeenCalled();
+    setArenaLiveRuntimeIdForTests("fixture-server-instance-after-second-restart");
+    expect(getArenaLiveSession(ceo.userId)).toMatchObject({ id: session.id, status: "recovery_required", recoveryStatus: "recovery_required", authorizationScope: "close_only" });
+  });
+
+  it("reconciles protected open positions but keeps the session close-only and refuses reauthorization", async () => {
+    const session = startArenaLiveSession({ ownerUserId: ceo.userId, authorizedBy: ceo.username, environment: "mainnet", accountBindingHash: "test-account-binding" });
+    await runArenaLiveActionOnce({
+      ownerUserId: ceo.userId, sessionId: session.id, actionId: "filled_entry_before_restart", action: "long", symbol: "BTCUSDT",
+      work: async () => ({ ok: true, execution: { symbol: "BTCUSDT", direction: "LONG", clientOrderId: "rxtm-recovered-pos", status: "FILLED", quantity: 0.01, averagePrice: 50_000, protection: "verified", protectionOrderIds: [41, 42] } }),
+    });
+    setArenaLiveRuntimeIdForTests("fixture-runtime-with-open-protected-position");
+    getArenaLiveSession(ceo.userId);
+    mocks.account.mockResolvedValue({
+      status: "connected", source: "isolated authenticated read-only fixture", observedAt: new Date().toISOString(), apiOrderPermission: "enabled",
+      sources: { positions: "available", openOrders: "available", protectiveOrders: "available" },
+      account: { canTrade: true, multiAssetsMargin: false, openPositionCount: 1, openOrderCount: 2, openAlgoOrderCount: 2, positions: [{ symbol: "BTCUSDT", positionSide: "LONG", quantity: 0.01, entryPrice: 50_000, protection: "verified", protectionOrderIds: [41, 42] }] },
+    });
+    const reconciliation = await POST(request({ action: "reconcile" }));
+    expect(reconciliation.status, await reconciliation.clone().text()).toBe(200);
+    expect(getArenaLiveSession(ceo.userId)).toMatchObject({ status: "recovery_required", recoveryStatus: "verified", authorizationScope: "close_only", trackedPositions: [{ symbol: "BTCUSDT", positionSide: "LONG", quantity: 0.01, protection: "verified" }] });
+    const reauthorize = await POST(request({ action: "reauthorize", actionId: "reauth_with_open_position", confirmLive: true, confirmationText: "실전 거래 시작" }));
+    expect(reauthorize.status).toBe(409);
+    expect(await reauthorize.text()).toContain("실제 포지션 1개");
+    expect(getArenaLiveSession(ceo.userId)).toMatchObject({ status: "recovery_required", authorizationScope: "close_only" });
+    expect(mocks.manualEntry).not.toHaveBeenCalled();
+    expect(mocks.exit).not.toHaveBeenCalled();
+  });
+
+  it("does not clear recovery when a position/order source is unavailable or the snapshot is stale", async () => {
+    const session = startArenaLiveSession({ ownerUserId: ceo.userId, authorizedBy: ceo.username, environment: "mainnet", accountBindingHash: "test-account-binding" });
+    setArenaLiveRuntimeIdForTests("fixture-server-instance-after-restart-2");
+    getArenaLiveSession(ceo.userId);
+    mocks.account.mockResolvedValue({
+      status: "connected", source: "incomplete read-only fixture", observedAt: new Date().toISOString(),
+      sources: { positions: "available", openOrders: "available", protectiveOrders: "unavailable" },
+      account: { canTrade: true, openPositionCount: 0, openOrderCount: 0, openAlgoOrderCount: 0, positions: [] },
+    });
+    const incomplete = await POST(request({ action: "reconcile" }));
+    expect(incomplete.status).toBe(503);
+    expect(getArenaLiveSession(ceo.userId)).toMatchObject({ id: session.id, status: "recovery_required", recoveryStatus: "recovery_required" });
+
+    mocks.account.mockResolvedValue({
+      status: "connected", source: "stale read-only fixture", observedAt: new Date(Date.now() - 31_000).toISOString(),
+      sources: { positions: "available", openOrders: "available", protectiveOrders: "available" },
+      account: { canTrade: true, openPositionCount: 0, openOrderCount: 0, openAlgoOrderCount: 0, positions: [] },
+    });
+    const stale = await POST(request({ action: "reconcile" }));
+    expect(stale.status).toBe(503);
+    expect(getArenaLiveSession(ceo.userId)).toMatchObject({ id: session.id, status: "recovery_required", recoveryStatus: "recovery_required" });
+    expect(mocks.manualEntry).not.toHaveBeenCalled();
   });
 
   it("does not start Live when the stored isolated request conflicts with Multi-Assets account mode", async () => {
