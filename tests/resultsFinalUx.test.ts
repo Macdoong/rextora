@@ -29,6 +29,14 @@ describe("results final visual contracts", () => {
     expect(customerCandidateName({ name: stored })).toBe("전략");
   });
 
+  it("keeps the exact stored strategy name reachable in Vault details", () => {
+    const workbench = read("components/rextora/results/ResultsWorkbench.tsx");
+    expect(workbench).toContain('data-testid="library-original-name"');
+    expect(workbench).toContain("저장된 원래 이름: {librarySelection.name}");
+    expect(workbench).toContain("void renameDisplay(s.id)");
+    expect(workbench).toContain("void setLibraryArchive(");
+  });
+
   it("builds the summary pipeline only from provided counts", () => {
     expect(
       summaryPipelineNodes({ evaluated: 10, qualified: 2, review: null }),

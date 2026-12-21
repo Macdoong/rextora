@@ -64,6 +64,10 @@ describe("cache-only storage reads", () => {
     fs.writeFileSync(path.join(dir, "trials", "a", "1.json"), "abc");
     const summary = await buildStorageSummary({ rootDir: dir, fillInBackground: false });
     const before = storageSummaryComputeStarts();
+    takeTrialFileStatCount();
+    const directoryReads = vi.spyOn(fs.promises, "readdir");
+    const trialStats = vi.spyOn(fs.promises, "lstat");
+    const writes = vi.spyOn(fs, "writeFileSync");
     const read = () => readStorageSummaryCacheOnly({ rootDir: dir });
     const results = await Promise.all(Array.from({ length: 12 }, async () => read()));
     for (const result of results) {
@@ -72,6 +76,10 @@ describe("cache-only storage reads", () => {
       expect(result.totalBytes).toBe(summary.totalBytes);
     }
     expect(storageSummaryComputeStarts()).toBe(before);
+    expect(takeTrialFileStatCount()).toBe(0);
+    expect(directoryReads).not.toHaveBeenCalled();
+    expect(trialStats).not.toHaveBeenCalled();
+    expect(writes).not.toHaveBeenCalled();
   });
 
   it("rejects a symlink instead of following it", () => {

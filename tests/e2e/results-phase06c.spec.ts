@@ -27,7 +27,8 @@ test("isolated storage cache-only navigation and refresh", async ({ page }, info
   page.on("request", req => { if (req.url().includes("/strategy-search/storage-summary")) requests++; });
   await page.goto("/results?tab=advanced");
   await expect(page.getByTestId("storage-summary-ready")).toBeVisible();
-  await expect(page.getByText("부분 캐시 · 전체 집계 미확인")).toBeVisible();
+  await expect(page.getByTestId("storage-aggregate-status")).toContainText("캐시된 부분 집계 · 전체 합계 미확인");
+  await expect(page.getByTestId("storage-aggregate-status")).toContainText("기준");
   await expect(page.getByText("총 사용량").locator("..")).toContainText("미확인");
   await page.getByTestId("storage-cache-diagnostics").locator("summary").click();
   await expect(page.getByTestId("storage-cache-diagnostics")).toContainText("조회 1회");
@@ -40,10 +41,10 @@ test("isolated storage cache-only navigation and refresh", async ({ page }, info
   fs.utimesSync(file, old, old);
   await page.getByRole("button", { name: "결과 요약" }).click();
   await page.getByRole("button", { name: "저장소" }).click();
-  await expect(page.getByText("오래된 캐시 · 현재 총량으로 확인되지 않음")).toBeVisible();
+  await expect(page.getByTestId("storage-aggregate-status")).toContainText("오래된 부분 캐시 · 현재 값 아님");
   fs.writeFileSync(file, "{invalid");
   await page.getByRole("button", { name: "저장 상태 조회" }).click();
-  await expect(page.getByText("사용 가능한 집계 캐시 없음 · 자동 집계를 시작하지 않습니다.")).toBeVisible();
+  await expect(page.getByTestId("storage-aggregate-status")).toContainText("집계 값 확인 불가 · 캐시가 유효하지 않음 · 자동 집계를 시작하지 않습니다.");
   await page.goto("/results?tab=advanced&storageTrace=1");
   const trace = page.getByTestId("storage-entry-trace");
   await expect(trace).toBeVisible();

@@ -76,6 +76,10 @@ import {
   type StorageViewPhase,
 } from "@/components/rextora/results/resultsCustomerCopy";
 import { useRelatedBacktestRuns } from "./useRelatedBacktestRuns";
+import {
+  authorizedArchivedResearchCount,
+  storageAggregatePresentation,
+} from "./storageSummaryPresentation";
 import { DemoDataBadge } from "@/components/rextora/DemoDataBadge";
 import { clearPaperPrepareIdempotencyKey, paperPrepareIdempotencyKey } from "@/src/lib/rextora/paper/paperActionIdempotency";
 import {
@@ -414,6 +418,7 @@ export function ResultsWorkbench({isolatedDetailed=false}:{isolatedDetailed?:boo
   const [jobsLoadState, setJobsLoadState] = useState<"loading" | "ready" | "error">(
     "loading",
   );
+  const [archivedQueryState, setArchivedQueryState] = useState<"idle" | "loading" | "ready" | "error">("idle");
   const [category, setCategory] = useState<LibraryCategory>("all");
   const [librarySearch, setLibrarySearch] = useState("");
   const [libraryOrder, setLibraryOrder] = useState("default");
@@ -583,6 +588,7 @@ export function ResultsWorkbench({isolatedDetailed=false}:{isolatedDetailed?:boo
 
   const refreshPrimary = useCallback(async (viewOverride?: "default" | "archived", force = false) => {
     const view = viewOverride ?? historyView;
+    if (view === "archived") setArchivedQueryState("loading");
     refreshAbortRef.current?.abort();
     const controller = new AbortController();
     refreshAbortRef.current = controller;
@@ -623,22 +629,29 @@ export function ResultsWorkbench({isolatedDetailed=false}:{isolatedDetailed?:boo
         setLibraryLoadState("error");
       }
       if (jRes?.ok) {
-        const list = Array.isArray(jRes.data) ? jRes.data : jRes.data?.jobs ?? [];
-        const jobList: JobSummary[] = Array.isArray(list) ? list : [];
-        setJobs(jobList);
-        setRetainedJobId((current) => {
-          if (selectedJobIdOverride !== undefined) return selectedJobIdOverride;
-          if (jobIdFromUrl) return jobIdFromUrl;
-          if (
-            current &&
-            (jobList.length === 0 || jobList.some((job) => job.id === current))
-          ) {
-            return current;
-          }
-          return jobList[0]?.id ?? null;
-        });
-        setJobsLoadState("ready");
+        const list = Array.isArray(jRes.data) ? jRes.data : jRes.data?.jobs;
+        if (Array.isArray(list)) {
+          const jobList: JobSummary[] = list;
+          setJobs(jobList);
+          if (view === "archived") setArchivedQueryState("ready");
+          setRetainedJobId((current) => {
+            if (selectedJobIdOverride !== undefined) return selectedJobIdOverride;
+            if (jobIdFromUrl) return jobIdFromUrl;
+            if (
+              current &&
+              (jobList.length === 0 || jobList.some((job) => job.id === current))
+            ) {
+              return current;
+            }
+            return jobList[0]?.id ?? null;
+          });
+          setJobsLoadState("ready");
+        } else {
+          if (view === "archived") setArchivedQueryState("error");
+          setJobsLoadState((prev) => (prev === "ready" ? prev : "error"));
+        }
       } else {
+        if (view === "archived") setArchivedQueryState("error");
         setJobsLoadState((prev) => (prev === "ready" ? prev : "error"));
       }
       if (pRes?.ok) {
@@ -662,6 +675,7 @@ export function ResultsWorkbench({isolatedDetailed=false}:{isolatedDetailed?:boo
       if (sRes?.ok && jRes?.ok) setResearchSnapshotStale(false);
     } catch (e) {
       if (seq !== refreshSeqRef.current) return;
+      if (view === "archived") setArchivedQueryState("error");
       if (e instanceof DOMException && e.name === "AbortError") return;
       setError(e instanceof Error ? e.message : "결과 로드 실패");
     } finally {
@@ -683,6 +697,7 @@ export function ResultsWorkbench({isolatedDetailed=false}:{isolatedDetailed?:boo
     setLoadingTimedOut,
     setPaperSession,
     setStrategies,
+    setArchivedQueryState,
   ]);
 
   // Seed the read-only research library/history from this owner's in-memory
@@ -721,6 +736,7 @@ export function ResultsWorkbench({isolatedDetailed=false}:{isolatedDetailed?:boo
       if (Array.isArray(list)) {
         setJobs(list);
         setJobsLoadState("ready");
+        setArchivedQueryState("idle");
         setRetainedJobId((current) => {
           if (selectedJobIdOverride !== undefined) return selectedJobIdOverride;
           if (jobIdFromUrl) return jobIdFromUrl;
@@ -1564,6 +1580,19 @@ export function ResultsWorkbench({isolatedDetailed=false}:{isolatedDetailed?:boo
     });
     return sorted;
   }, [jobs, historySearch, historySort]);
+
+  const storagePresentation = storageAggregatePresentation(storageSummary);
+  const archivedCountPresentation = authorizedArchivedResearchCount({
+    requestedView: historyView,
+    loadedView: archivedQueryState === "ready" ? "archived" : null,
+    loadState: archivedQueryState === "loading"
+      ? "loading"
+      : archivedQueryState === "error"
+        ? "error"
+        : "ready",
+    returnedCount: jobs.length,
+    queryLimit: 40,
+  });
   const paperCount = strategies.filter((s) => s.paperActive).length;
   const liveCount = strategies.filter((s) => s.liveActive || s.liveEligible).length;
 
@@ -2064,6 +2093,14 @@ export function ResultsWorkbench({isolatedDetailed=false}:{isolatedDetailed?:boo
           </div>
         ) : (storagePhase === "success" || storagePhase === "loading" || storagePhase === "error") && storageSummary ? (
           <div data-testid="storage-summary-ready">
+            <p
+              className="v3-res-maintenance-note"
+              data-testid="storage-aggregate-status"
+              data-state={storagePresentation.kind}
+            >
+              {storagePresentation.label}
+              {storagePresentation.asOf && <> · 기준 {new Date(storagePresentation.asOf).toLocaleString("ko-KR")}</>}
+            </p>
             {storagePhase === "loading" && <p role="status" className="rx-series-note">이전 조회 결과 · 캐시 다시 확인 중</p>}
             {storagePhase === "error" && <p role="status" className="rx-series-note">새로고침 실패 · 이전 조회 결과를 표시합니다.</p>}
             <div className="rx-profile">
@@ -2072,15 +2109,18 @@ export function ResultsWorkbench({isolatedDetailed=false}:{isolatedDetailed?:boo
                 ["연구 기록", storageSummary.totalJobs?.toLocaleString("ko-KR") ?? "미확인"],
                 ["원본 평가 파일", storageSummary.totalTrialFiles?.toLocaleString("ko-KR") ?? "미확인"],
                 ["TOP 10 파일", storageSummary.top10Files?.toLocaleString("ko-KR") ?? "미확인"],
-              ].map(([label, value]) => <div key={label}><small>{label}</small><strong>{value}</strong></div>)}
+              ].map(([label, value]) => {
+                return (
+                  <div key={label}>
+                    <small>{label}</small>
+                    <strong>{value}</strong>
+                    <small>{value === "미확인" ? "값 확인 불가" : storagePresentation.valueLabel}</small>
+                  </div>
+                );
+              })}
             </div>
-            <p className="v3-res-maintenance-note">{storageSummary.cache
-              ? ({ complete: "저장된 집계 스냅샷", partial: "부분 캐시 · 전체 집계 미확인", stale: "오래된 캐시 · 현재 총량으로 확인되지 않음", unavailable: "사용 가능한 집계 캐시 없음 · 자동 집계를 시작하지 않습니다." })[storageSummary.cache.state]
-              : storageSummary.inventoryComplete ? "집계 완료" : "집계 미완료 · 미확인 값은 총량에 포함해 표시하지 않습니다."}
-              {storageSummary.cache?.asOf && <> · 기준 {new Date(storageSummary.cache.asOf).toLocaleString("ko-KR")}</>}
-            </p>
-            {storageSummary.cache?.reason === "legacy_partial" && <p className="v3-res-maintenance-note">
-              캐시된 디렉터리 {storageSummary.cache.cachedDirectories?.toLocaleString("ko-KR")}개 · 원본 파일 부분 합계 {storageSummary.cache.cachedTrialFiles?.toLocaleString("ko-KR")}개 (전체 아님)
+            {storagePresentation.partialSubtotalLabel && <p className="v3-res-maintenance-note" data-testid="storage-partial-subtotal">
+              {storagePresentation.partialSubtotalLabel}
             </p>}
             {storageSummary.cache && storageTiming && <details className="v3-res-maintenance-note" data-testid="storage-cache-diagnostics">
               <summary>캐시 조회 진단</summary>
@@ -2093,7 +2133,7 @@ export function ResultsWorkbench({isolatedDetailed=false}:{isolatedDetailed?:boo
             <div className="rx-storage-composition" aria-label="연구 기록 상태별 건수">
               <span style={{flex: storageSummary.activeJobs}}/><span style={{flex: storageSummary.archivedJobs}}/>
             </div>
-            <p className="v3-res-maintenance-note">일반 {storageSummary.activeJobs} · 보관 {storageSummary.archivedJobs} · 기록 건수 기준</p>
+            <p className="v3-res-maintenance-note">일반 {storageSummary.activeJobs} · 보관 {storageSummary.archivedJobs} · 기록 건수 기준 · {storagePresentation.valueLabel}</p>
             </section>
             </>}
             <h3>탐색별 원본 후보</h3>
@@ -2367,6 +2407,7 @@ export function ResultsWorkbench({isolatedDetailed=false}:{isolatedDetailed?:boo
                     <h3>개별 검증 근거</h3>
                     <p>{librarySelection.lastBacktest ? "최근 백테스트" : "백테스트 기록 없음"} · 승률 {formatPct(librarySelection.lastBacktest?.winRate)}</p>
                     <details><summary>전략 설정과 연구 출처</summary>
+                      <p data-testid="library-original-name">저장된 원래 이름: {librarySelection.name}</p>
                       <p>{parseSourceResearchJobId(librarySelection.description) ?? "연구 출처 미확인"}</p>
                       <dl className="rx-facts">{Object.entries(librarySelection.params ?? {}).map(([key,value]) =>
                         <div key={key}><dt>{key}</dt><dd>{typeof value==="number" || typeof value==="boolean" ? String(value) : "—"}</dd></div>)}</dl>
@@ -2844,8 +2885,9 @@ export function ResultsWorkbench({isolatedDetailed=false}:{isolatedDetailed?:boo
                 variant={historyView === "archived" ? "primary" : "outline"}
                 onClick={() => switchHistoryView("archived")}
                 data-testid="history-view-archived"
+                aria-label={`보관된 탐색 이력: ${archivedCountPresentation.label}`}
               >
-                보관됨 ({storageSummary?.archivedJobs ?? "—"})
+                보관됨 ({archivedCountPresentation.label})
               </Button>
               <Button
                 size="sm"
@@ -2857,6 +2899,13 @@ export function ResultsWorkbench({isolatedDetailed=false}:{isolatedDetailed?:boo
                 {historyOpen ? "미리보기만" : "전체 탐색 이력 보기"}
               </Button>
             </div>
+            <p
+              className="v3-res-maintenance-note"
+              role="status"
+              data-testid="history-archived-count-status"
+            >
+              {archivedCountPresentation.detail}
+            </p>
         </div>
           <div
             className="mb-3 flex flex-wrap gap-2"
