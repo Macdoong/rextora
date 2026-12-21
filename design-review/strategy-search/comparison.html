@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>REXTORA — Menu 03 전략 탐색 Before vs V1 비교 갤러리</title>
+<style>
+  @font-face {
+    font-family: "Pretendard Variable";
+    src: url("./assets/PretendardVariable.woff2") format("woff2-variations");
+    font-weight: 100 900;
+    font-style: normal;
+    font-display: swap;
+  }
+  :root {
+    --bg-0: #080a0f;
+    --bg-1: #0c1017;
+    --bg-2: #121722;
+    --hairline: rgba(255,255,255,0.09);
+    --ink: #f1f3f7;
+    --ink-2: #c8ced8;
+    --muted: #a0a9b8;
+    --brand: #1cd898;
+    --brand-ink: #8ff4cf;
+    --warn-ink: #fde3ad;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 28px 24px 64px;
+    background: var(--bg-0); color: var(--ink);
+    font-family: "Pretendard Variable", "Pretendard", -apple-system, BlinkMacSystemFont, sans-serif;
+    line-height: 1.56;
+  }
+  .wrap { max-width: 1500px; margin: 0 auto; display: flex; flex-direction: column; gap: 36px; }
+  header {
+    display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+    padding-bottom: 18px; border-bottom: 1px solid var(--hairline);
+  }
+  h1 { margin: 0; font-size: 26px; font-weight: 700; letter-spacing: -0.025em; }
+  .sub { margin-top: 6px; font-size: 14.5px; color: var(--ink-2); }
+  .nav-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+  .btn {
+    display: inline-flex; align-items: center; gap: 6px; padding: 9px 15px; border-radius: 8px;
+    background: var(--bg-2); border: 1px solid var(--hairline); color: var(--ink);
+    text-decoration: none; font-size: 14px; font-weight: 600;
+  }
+  .btn-primary { background: var(--brand); color: #041d15; border-color: transparent; }
+  section { display: flex; flex-direction: column; gap: 14px; }
+  h2 { margin: 0; font-size: 19px; font-weight: 680; letter-spacing: -0.02em; }
+  p.desc { margin: 0; font-size: 14px; color: var(--muted); }
+  .compare-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+  .gallery-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+  figure {
+    margin: 0; background: var(--bg-1); border: 1px solid var(--hairline); border-radius: 12px; overflow: hidden;
+    display: flex; flex-direction: column;
+  }
+  figcaption {
+    padding: 11px 14px; font-size: 13.5px; font-weight: 620; color: var(--ink-2);
+    border-bottom: 1px solid var(--hairline); display: flex; justify-content: space-between; gap: 8px;
+  }
+  .tag-before { color: var(--warn-ink); }
+  .tag-v1 { color: var(--brand-ink); }
+  img, video { display: block; width: 100%; height: auto; background: #05070b; }
+  @media (max-width: 980px) {
+    .compare-grid, .gallery-grid { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>REXTORA — Menu 03 전략 탐색 (Strategy Search) Before vs V1 설계 비교</h1>
+      <div class="sub">기존 3열 좌측 압축(5단계 세로 줄바꿈 붕괴·656.875px 스티키 가림·모바일 4778px) 해소 · 52개 기존 기능 100% 보존 · 14개 연구 시나리오 · 26px KPI 스트립</div>
+    </div>
+    <div class="nav-actions">
+      <a class="btn btn-primary" href="./REXTORA_STRATEGY_SEARCH_V1.html" target="_blank">전략 탐색 V1 인터랙티브 열기 ↗</a>
+      <a class="btn" href="./STRATEGY_SEARCH_FUNCTION_INVENTORY.md">52기능 인벤토리</a>
+      <a class="btn" href="./STRATEGY_SEARCH_FUNCTION_COVERAGE.md">프로토타입 커버리지</a>
+    </div>
+  </header>
+
+  <section>
+    <h2>1. 탐색 구성 · 5단계 최종 확인 비교 (1440×900)</h2>
+    <p class="desc">기존 화면은 좌측 250px 레일에 Step 5 흐름도가 세로 한 글자씩 붕괴되고 하단 스티키 바가 설정 저장 클릭을 가로막았습니다. V1은 1220px 집중 폭의 수평 5단계 빌더·모달·비가림 하단 바로 완전히 해소합니다.</p>
+    <div class="compare-grid">
+      <figure>
+        <figcaption><span>기존 프로덕션 (Before · Step 5 붕괴)</span><span class="tag-before">656.875px 스티키 가림</span></figcaption>
+        <img src="./before/before-guided-review-config-1440x900.png" alt="기존 전략 탐색 Step 5 화면" />
+      </figure>
+      <figure>
+        <figcaption><span>제안 V1 (Step 5 최종 확인)</span><span class="tag-v1">1220px 수평 그리드</span></figcaption>
+        <img src="./verification/v1-review-1440x900.png" alt="V1 전략 탐색 Step 5 화면" />
+      </figure>
+    </div>
+  </section>
+
+  <section>
+    <h2>2. 초기 구성 및 파라미터 탐색 · 오류 상태 (1440×900)</h2>
+    <p class="desc">전략군(SAFE)·패턴(PATTERN) 독립 선택, min/max/step 파라미터 매트릭스, 설정 오류 단계 강조 및 설정 프리셋 모달 비교.</p>
+    <div class="gallery-grid">
+      <figure>
+        <figcaption><span>기존 초기 화면 (3열 압축)</span><span class="tag-before">Before</span></figcaption>
+        <img src="./before/before-desktop-initial-1440x900.png" alt="기존 전략 탐색 초기 화면" />
+      </figure>
+      <figure>
+        <figcaption><span>V1 3단계 전략·파라미터 범위</span><span class="tag-v1">V1 Step 3</span></figcaption>
+        <img src="./verification/v1-builder-step3-params-1440x900.png" alt="V1 파라미터 탐색 매트릭스" />
+      </figure>
+      <figure>
+        <figcaption><span>V1 유효성 오류 감지 (invalid)</span><span class="tag-v1">범위 오류 + 실행 차단</span></figcaption>
+        <img src="./verification/v1-invalid-1440x900.png" alt="V1 설정 오류 상태" />
+      </figure>
+    </div>
+  </section>
+
+  <section>
+    <h2>3. 활성 실행 · 완료 결과 · NO_RECOMMENDATION · 퍼널/산점도 (1440×900)</h2>
+    <p class="desc">기존 완료 화면의 0 집계·상자 중첩 대신 26px 모노스페이스 KPI 스트립, 6단 연결 파이프라인, 전략군 독립 순위 테이블 및 중립적 NO_RECOMMENDATION 분포를 제공합니다.</p>
+    <div class="gallery-grid">
+      <figure>
+        <figcaption><span>기존 완료/비교 화면</span><span class="tag-before">Before</span></figcaption>
+        <img src="./before/before-completed-1440x900.png" alt="기존 완료 화면" />
+      </figure>
+      <figure>
+        <figcaption><span>V1 실행 중 파이프라인 (Indeterminate)</span><span class="tag-v1">V1 Running</span></figcaption>
+        <img src="./verification/v1-running-1440x900.png" alt="V1 실행 중 터미널" />
+      </figure>
+      <figure>
+        <figcaption><span>V1 완료 후보 테이블 (SAFE vs PATTERN)</span><span class="tag-v1">V1 Completed</span></figcaption>
+        <img src="./verification/v1-completed-candidates-1440x900.png" alt="V1 완료 후보 테이블" />
+      </figure>
+      <figure>
+        <figcaption><span>V1 퍼널 · 리스크-수익 분포 산점도</span><span class="tag-v1">호버 툴팁 0px 리사이즈</span></figcaption>
+        <img src="./verification/v1-completed-charts-1440x900.png" alt="V1 퍼널 및 산점도" />
+      </figure>
+      <figure>
+        <figcaption><span>V1 NO_RECOMMENDATION 상태</span><span class="tag-v1">SOLUSDT 84건 탈락</span></figcaption>
+        <img src="./verification/v1-no-recommendation-1440x900.png" alt="V1 NO_RECOMMENDATION 상태" />
+      </figure>
+      <figure>
+        <figcaption><span>V1 좌·우 서랍 + 미집계 null 저장소</span><span class="tag-v1">320px / 380px 서랍</span></figcaption>
+        <img src="./verification/v1-drawers-storage-1440x900.png" alt="V1 좌우 서랍 및 저장소 상태" />
+      </figure>
+    </div>
+  </section>
+
+  <section>
+    <h2>4. 보조 모달 · 모바일 (390×844) · 모션 녹화</h2>
+    <p class="desc">기존 모바일 4778px 스크롤 및 플로팅 AI 버튼 겹침 제거, 후보 상세 모달(ESC 닫기), 실제 시나리오 전환 WebM 녹화.</p>
+    <div class="gallery-grid">
+      <figure>
+        <figcaption><span>기존 모바일 (AI 버튼 겹침 · 4778px)</span><span class="tag-before">Before 390×844</span></figcaption>
+        <img src="./before/before-mobile-390x844.png" alt="기존 모바일 화면" />
+      </figure>
+      <figure>
+        <figcaption><span>V1 모바일 구성 · 실행 (390×844)</span><span class="tag-v1">오버플로 0</span></figcaption>
+        <img src="./verification/v1-mobile-running-390x844.png" alt="V1 모바일 실행 화면" />
+      </figure>
+      <figure>
+        <figcaption><span>V1 인터랙션 모션 녹화 (WebM)</span><span class="tag-v1">단계·실행·차트 전환</span></figcaption>
+        <video controls muted playsinline src="./verification/strategy-search-v1-motion.webm"></video>
+      </figure>
+    </div>
+  </section>
+</div>
+</body>
+</html>

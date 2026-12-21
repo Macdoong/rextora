@@ -88,7 +88,8 @@ describe("results explorer default open", () => {
 
   it("opens candidate comparison by default on explorer presentation", () => {
     const panel = read("components/rextora/results/CurrentResearchResultsPanel.tsx");
-    expect(panel).toContain("comparisonOpen");
+    expect(panel).toContain('className="rx-comparison"');
+    expect(panel).not.toContain('className="rx-comparison"\n          open=');
     expect(panel).toContain('data-testid="results-candidate-comparison-details"');
   });
 });

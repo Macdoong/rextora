@@ -24,7 +24,11 @@ import {
   isDemoSearchName,
   isDemoStrategyRecord,
 } from "./demoIdentity";
-import { loadFirstRunState } from "./firstRunStateStore";
+import {
+  loadFirstRunOnboardingPreferences,
+  loadFirstRunState,
+  type FirstRunOnboardingPreferences,
+} from "./firstRunStateStore";
 
 export type FirstRunMode =
   | "UNAVAILABLE"
@@ -50,6 +54,8 @@ export interface FirstRunStatus {
   demoInitialized: boolean;
   setupDismissed: boolean;
   setupCompleted: boolean;
+  /** Personal onboarding state, keyed by the authenticated stable user id. */
+  onboarding?: FirstRunOnboardingPreferences;
   demoJobId: string | null;
   demoStrategyId: string | null;
   demoRunId: string | null;
@@ -254,6 +260,7 @@ export function classifyFirstRunStatus(viewer?: { userId: string; role: RextoraR
     demoInitialized,
     setupDismissed,
     setupCompleted,
+    ...(viewer?.userId ? { onboarding: loadFirstRunOnboardingPreferences(viewer.userId) } : {}),
     demoJobId,
     demoStrategyId,
     demoRunId,

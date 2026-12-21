@@ -11,11 +11,12 @@ export async function GET(request: Request) {
   const symbol = (url.searchParams.get("symbol") ?? "BTCUSDT").toUpperCase();
   const interval = url.searchParams.get("interval") ?? "15m";
   const limit = Math.min(500, Math.max(50, Number(url.searchParams.get("limit") ?? 200)));
+  const strict = url.searchParams.get("strict") === "1";
 
   const { candles, source, error } = await loadOhlcvCandles(symbol, {
     interval,
     limit,
-    allowSynthetic: true
+    allowSynthetic: !strict,
   });
 
   return NextResponse.json({

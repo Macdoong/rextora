@@ -5,7 +5,6 @@ import type { ArenaView } from "../../src/lib/rextora/scalpArena/sessionEngine";
 import type { ActionResult } from "../../src/lib/rextora/scalpArena/types";
 import { loginAsE2eCeo } from "./e2eAuth";
 
-const shots = process.env.REXTORA_STEP24_EVIDENCE ?? "data/rextora/scalp-arena-research/reports/step24-screenshots";
 const route = "/api/rextora/scalp-arena";
 type Feed = { openedPublic: number; openedMarket: number; appliedBookUpdates: number; appliedTrades: number };
 type Data = { view: ArenaView; result?: ActionResult; feed?: Feed; message?: string };
@@ -29,12 +28,12 @@ function observeSafety(page: Page) {
 }
 
 async function endFromTrade(page: Page) {
-  await page.getByRole("button", { name: "세션 종료", exact: true }).click();
+  await page.getByTestId("arena-v2-session-control").click();
   await page.getByRole("button", { name: "세션 종료 확인" }).click();
   await expect(page.getByTestId("arena-v2-current-session")).toContainText("종료");
 }
 
-async function inspectLayout(page: Page) {
+async function inspectLayout(page: Page, shots: string) {
   const viewports = [[1920, 1080], [1536, 864], [1366, 768], [720, 900], [390, 844], [390, 616], [360, 568]];
   const measurements = [];
   for (const [width, height] of viewports as Array<[number, number]>) {
@@ -52,7 +51,9 @@ async function inspectLayout(page: Page) {
     });
     expect(metric.documentWidth).toBe(width);
     if (width <= 390) {
-      expect(metric.chart).toBeGreaterThanOrEqual(190);
+      // Standard mode on <700px portrait compacts the plot so STEP 32-D Focus gains >=70px;
+      // 390x844+ keeps >=190px directly while 390x616/360x568 Focus heights are verified in step32d.
+      if (height >= 700) expect(metric.chart).toBeGreaterThanOrEqual(190);
       expect(metric.buttons).toHaveLength(3);
       for (const button of metric.buttons) expect(button).toBeGreaterThanOrEqual(48);
     }
@@ -66,8 +67,9 @@ async function inspectLayout(page: Page) {
   fs.writeFileSync(path.join(shots, "layout.json"), JSON.stringify(measurements, null, 2));
 }
 
-test("synthetic manual and conditional sessions: score, execution, reload, archives and responsive acceptance", async ({ page }) => {
+test("synthetic manual and conditional sessions: score, execution, reload, archives and responsive acceptance", async ({ page }, info) => {
   test.setTimeout(120_000);
+  const shots = process.env.REXTORA_STEP24_EVIDENCE ?? info.outputPath("screenshots");
   fs.mkdirSync(shots, { recursive: true });
   const safety = observeSafety(page);
   await loginAsE2eCeo(page);
@@ -83,7 +85,8 @@ test("synthetic manual and conditional sessions: score, execution, reload, archi
   await page.screenshot({ path: path.join(shots, "synthetic-setup.png") });
   await page.getByRole("button", { name: "격리 내부 시험만 허용" }).click();
   await expect(page.getByTestId("arena-v2-ready")).toBeVisible();
-  await expect(page.getByTestId("arena-v2-header")).toContainText("기존 가상 세션");
+  await expect(page.locator(".arena-v2-root")).toHaveAttribute("data-mode", "virtual");
+  await expect(page.getByTestId("arena-v2-header")).toContainText("기존 가상 시세 · 모의 자금");
   await expect.poll(async () => (await call(page, "virtual", isolation)).data?.view.session.practice.gameplayMode).toBe("free_manual");
   await expect(page.getByTestId("arena-v2-hud")).toContainText("수동 진입 가능 여부");
   const manual = (await call(page, "virtual", isolation)).data!.view;
@@ -92,7 +95,7 @@ test("synthetic manual and conditional sessions: score, execution, reload, archi
   expect(manual.session.quotes[manual.session.selectedSymbol]?.direction).toBe("wait");
   expect(manual.entryBlocks).toEqual({ long: null, short: null });
   await expect(page.locator('[data-testid="arena-v2-actions"] [data-action="skip"]')).toHaveCount(0);
-  await inspectLayout(page);
+  await inspectLayout(page, shots);
 
   await page.setViewportSize({ width: 1366, height: 768 });
   const action = (name: string) => page.locator(`[data-testid="arena-v2-actions"] [data-action="${name}"]`);
@@ -153,7 +156,7 @@ test("synthetic manual and conditional sessions: score, execution, reload, archi
   await gameplay.selectOption("condition_based");
   await page.getByRole("button", { name: "세션", exact: true }).click();
   await page.getByRole("button", { name: "새 세션 시작" }).click();
-  await expect(page.getByTestId("arena-v2-header")).toContainText("기존 가상 세션");
+  await expect(page.getByTestId("arena-v2-header")).toContainText("기존 가상 시세 · 모의 자금");
   await expect.poll(async () => (await call(page, "virtual", isolation)).data?.view.session.practice.gameplayMode).toBe("condition_based");
   await expect(action("long")).toBeDisabled();
   await expect(action("short")).toBeDisabled();
@@ -182,7 +185,35 @@ test("synthetic manual and conditional sessions: score, execution, reload, archi
   expect(safety).toEqual({ orderRequests: [], pageErrors: [] });
 });
 
-test("Binance public simulation: manual and condition modes share actual quotes and recover after a disconnect", async ({ page }) => {
+test("isolated Arena Paper fills restore and close without exchange orders", async ({ page }) => {
+  const safety = observeSafety(page);
+  await loginAsE2eCeo(page);
+  const isolation = `s24-flow-${Date.now()}`;
+  const route = `/scalp-arena?market=virtual&isolation=${isolation}&lab=1`;
+  await page.setViewportSize({ width: 390, height: 616 });
+  await page.goto(route);
+  await page.getByLabel("매매 방식", { exact: true }).selectOption("free_manual");
+  await page.getByLabel("시장 시나리오", { exact: true }).selectOption("range");
+  await page.getByRole("button", { name: "격리 내부 시험만 허용" }).click();
+  const controls = page.getByTestId("arena-v2-mobile-actionbar");
+  for (const side of ["long", "short"] as const) {
+    await controls.locator(`[data-action=${side}]`).click();
+    const view = (await call(page, "virtual", isolation)).data?.view;
+    expect(view?.session.positions[0]?.side).toBe(side);
+    await page.reload();
+    const close = controls.getByRole("button", { name: "즉시 청산" });
+    await expect(close).toBeEnabled();
+    expect((await call(page, "virtual", isolation)).data?.view.session.positions[0]?.id).toBe(view?.session.positions[0]?.id);
+    await close.click();
+    await expect.poll(async () => (await call(page, "virtual", isolation)).data?.view.session.positions.length).toBe(0);
+  }
+  expect((await call(page, "virtual", isolation)).data?.view.session.closed.map((position) => position.side).sort()).toEqual(["long", "short"]);
+  expect(safety.orderRequests).toEqual([]);
+  expect(safety.pageErrors).toEqual([]);
+});
+
+test("Binance public simulation: manual and condition modes share actual quotes and recover after a disconnect", async ({ page }, info) => {
+  const shots = process.env.REXTORA_STEP24_EVIDENCE ?? info.outputPath("screenshots");
   test.setTimeout(120_000);
   fs.mkdirSync(shots, { recursive: true });
   const safety = observeSafety(page);
@@ -206,7 +237,7 @@ test("Binance public simulation: manual and condition modes share actual quotes 
   } else {
     await page.getByRole("button", { name: "Paper Trading 시작" }).click();
   }
-  await expect(page.getByTestId("arena-v2-header")).toContainText("Paper Trading");
+  await expect(page.getByTestId("arena-v2-header")).toContainText("바이낸스 실제 시세 · 모의 자금");
   const fresh = () => call(page, "live_paper", "");
   const feedStatus = async () => (await call(page, "live_paper", "", { action: "feed-status" })).data!.feed!;
   const expectFeedRecovery = async (before: Feed) => {
@@ -247,7 +278,7 @@ test("Binance public simulation: manual and condition modes share actual quotes 
   await expect.poll(async () => (await fresh()).data?.view.entryBlocks?.long, { timeout: 30_000 }).toBeNull();
   await expectFeedRecovery(before);
   await page.reload();
-  await expect(page.getByTestId("arena-v2-header")).toContainText("Paper Trading");
+  await expect(page.getByTestId("arena-v2-header")).toContainText("바이낸스 실제 시세 · 모의 자금");
   await expect.poll(async () => (await fresh()).data?.view.session.practice.gameplayMode).toBe("free_manual");
   await expect(page).toHaveURL(/market=live_paper/);
   await endFromTrade(page);
@@ -255,7 +286,7 @@ test("Binance public simulation: manual and condition modes share actual quotes 
   await gameplay.selectOption("condition_based");
   await page.getByRole("button", { name: "세션", exact: true }).click();
   await page.getByRole("button", { name: "새 세션 시작" }).click();
-  await expect(page.getByTestId("arena-v2-header")).toContainText("Paper Trading");
+  await expect(page.getByTestId("arena-v2-header")).toContainText("바이낸스 실제 시세 · 모의 자금");
   await expect.poll(async () => (await fresh()).data?.view.session.practice.gameplayMode).toBe("condition_based");
   await expect.poll(async () => (await fresh()).data?.view.session.markets.BTCUSDT?.bookValid, { timeout: 30_000 }).toBe(true);
   const conditioned = (await fresh()).data!.view;

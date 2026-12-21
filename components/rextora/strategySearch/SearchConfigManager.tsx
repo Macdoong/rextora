@@ -21,6 +21,7 @@ const inputClass = "ss-input ss-strategy-search-control mt-1";
 
 export function SearchConfigManager(props: {
   form: StrategySearchOperatorFormState;
+  sessionUserId?: string;
   readOnly?: boolean;
   onChange: (next: StrategySearchOperatorFormState) => void;
   onConfigLoaded?: (next: StrategySearchOperatorFormState) => void;
@@ -112,7 +113,7 @@ export function SearchConfigManager(props: {
       });
       onChange(next);
       onConfigLoaded?.(next);
-      saveOperatorFormSession(next);
+      saveOperatorFormSession(next, props.sessionUserId);
       setLoadedConfigName(name);
       setConfigFeedback(`"${name}" 설정을 불러왔습니다.`);
     } catch {

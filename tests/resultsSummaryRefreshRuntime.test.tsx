@@ -417,7 +417,8 @@ describe("results workbench manual refresh", () => {
     expect(screen.getByTestId(`history-reason-${JOB_B}`).textContent).toBe(
       "탐색 범위 소진",
     );
-    fireEvent.click(screen.getAllByText("상세 보기", { selector: "summary" })[0]!);
+    fireEvent.click(screen.getByTestId(`history-row-${JOB_A}`).querySelector("summary")!);
+    expect(screen.getByTestId(`history-detail-${JOB_A}`).closest("details")?.open).toBe(true);
     expect(screen.getByTestId(`history-detail-${JOB_A}`).textContent).toContain(
       "종료 사유실험 한도 도달",
     );
@@ -433,7 +434,7 @@ describe("results workbench manual refresh", () => {
     expect(screen.getByTestId("current-research-outcome").textContent).toContain(
       `요약 ${JOB_B}`,
     );
-    expect(screen.getByTestId(`select-job-${JOB_B}`).className).toContain("bg-sky-700");
+    expect(screen.getByTestId(`select-job-${JOB_B}`).getAttribute("aria-pressed")).toBe("true");
   });
 
   it("keeps each job's explorer preferences isolated while switching jobs", async () => {

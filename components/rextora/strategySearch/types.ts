@@ -535,9 +535,11 @@ export type CompletedAnalysisContextView = {
 };
 
 export interface StrategySearchJobDetail extends StrategySearchJobSummary {
+  researchOperations?: import("../../../src/lib/rextora/strategySearch/researchOperations").ResearchOperationEvent[];
   heldOutValidationReserved?: boolean;
   completedAnalysisContext?: CompletedAnalysisContextView | null;
   config: {
+    parentSearchJobId?: string;
     searchVersion: string;
     strategyTemplateId: string;
     symbols: string[];
@@ -758,6 +760,7 @@ export interface StrategySearchApiEnvelope<T> {
 }
 
 export interface StrategySearchCreateJobBody {
+  parentSearchJobId?: string;
   /** Optional explicit ordering basis; omitted retains historical balanced ranking. */
   rankingObjective?: import("@/src/lib/rextora/strategySearch/rankingObjective").StrategySearchRankingObjective;
   searchVersion: string;
@@ -943,6 +946,7 @@ export interface ResearchResultCardView {
   confidence?: string;
   risk?: string;
   miniSeries?: number[] | null;
+  drawdownSeries?: number[] | null;
   totalCost: number | null;
   costStatus: string;
   sampleConfidence: string;

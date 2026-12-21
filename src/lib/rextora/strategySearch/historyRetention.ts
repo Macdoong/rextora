@@ -15,6 +15,7 @@ import { isSearchJobExecutionActive } from "./jobExecutionRegistry";
 import {
   deleteSearchJob,
   getSearchJob,
+  hasSearchJobFollowUp,
   listSearchJobs,
   type StrategySearchStoreOptions,
 } from "./jobStore";
@@ -66,6 +67,7 @@ export type RetentionProtectReason =
   | "execution_active"
   | "open_campaign"
   | "strategy_reference"
+  | "follow_up_reference"
   | "incomplete_promotion"
   | "unclassified"
   | "corrupt";
@@ -222,6 +224,7 @@ export type ManualDeleteBlockReason =
   | "execution_active"
   | "open_campaign"
   | "strategy_reference"
+  | "follow_up_reference"
   | "incomplete_promotion"
   | "unclassified"
   | "corrupt";
@@ -240,6 +243,8 @@ export function manualDeleteBlockMessageKo(
       return "아직 연구가 끝나지 않은 탐색 기록은 삭제할 수 없습니다.";
     case "strategy_reference":
       return "등록된 전략의 출처 기록이라 삭제할 수 없습니다.";
+    case "follow_up_reference":
+      return "후속 탐색이 이 작업을 원본으로 참조하므로 보관만 가능합니다.";
     case "incomplete_promotion":
       return "등록 처리가 끝나지 않은 탐색 기록은 삭제할 수 없습니다.";
     case "corrupt":
@@ -351,6 +356,9 @@ export function classifyJobForRetention(
       reason: "strategy_reference",
       job: normalized,
     };
+  }
+  if (hasSearchJobFollowUp(jobId, options)) {
+    return { eligible: false, jobId, reason: "follow_up_reference", job: normalized };
   }
 
   return { eligible: true, job: normalized };

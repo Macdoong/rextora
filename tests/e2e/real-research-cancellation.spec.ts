@@ -178,8 +178,9 @@ test("an active bounded Search can be cancelled and remains cancelled after relo
 
   await page.goto(`/strategy-search?jobId=${encodeURIComponent(jobId!)}`);
   await page.reload();
-  await expect(page.getByTestId("ss-job-user-name")).toContainText("탐색이 중지되었습니다.");
-  await expect(page.getByTestId("ss-job-user-name")).toContainText("[격리 취소] bounded active Search");
+  const terminal = page.getByTestId("ss-v5-terminal");
+  await expect(terminal.getByText("탐색이 중지되었습니다.", { exact: true })).toBeVisible();
+  await expect(terminal.getByRole("heading", { name: "[격리 취소] bounded active Search" })).toBeVisible();
   const recovered = await page.request.get(
     `${origin}/api/rextora/strategy-search/${encodeURIComponent(jobId!)}`,
   );

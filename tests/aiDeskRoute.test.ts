@@ -20,15 +20,17 @@ describe("primary AI Desk route", () => {
     expect(V3_MOBILE_PRIMARY_NAV_IDS[0]).toBe("ai-desk");
     expect(V3_MORE_SHEET_NAV_IDS).toContain("dashboard");
 
-    const home = fs.readFileSync(path.join(process.cwd(), "app/page.tsx"), "utf8");
+    const home = fs.readFileSync(path.join(process.cwd(), "components/rextora/firstRun/EntryExperience.tsx"), "utf8");
     const gate = fs.readFileSync(path.join(process.cwd(), "components/rextora/shell/AppShellGate.tsx"), "utf8");
     const loginForm = fs.readFileSync(path.join(process.cwd(), "app/login/LoginForm.tsx"), "utf8");
     const sidebar = fs.readFileSync(path.join(process.cwd(), "components/rextora/Sidebar.tsx"), "utf8");
-    expect(home).toContain('redirect("/ai-desk")');
+    expect(home).toContain('href="/ai-desk"');
+    expect(home).toContain('href="/dashboard"');
     expect(gate).toContain('if (user) redirect("/ai-desk")');
     expect(loginForm).toContain('searchParams.get("next") || "/ai-desk"');
     expect(loginForm).toContain('nextPath.startsWith("/") ? nextPath : "/ai-desk"');
-    expect(sidebar).toContain('href="/ai-desk"');
+    expect(sidebar).toContain('href="/dashboard"');
+    expect(sidebar).toContain('data-testid="sidebar-ai-desk-nav"');
     expect(SIDEBAR_NAV_ITEMS.some((entry) => entry.id === "dashboard" && entry.href === "/dashboard")).toBe(true);
   });
 

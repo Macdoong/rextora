@@ -1,28 +1,13 @@
-import { PageHeader } from "@/components/ui/primitives";
+
 import { LifecycleDashboard } from "@/components/rextora/dashboard/LifecycleDashboard";
 import { AgentPanel } from "@/components/rextora/agent/AgentPanel";
-import { FirstRunOnboarding } from "@/components/rextora/firstRun/FirstRunOnboarding";
-import { Suspense } from "react";
 import { ClientHydrated } from "@/components/rextora/ClientHydrated";
-import { LIVE_DISABLED_LABEL, LIVE_ORDERS_BLOCKED_LABEL } from "@/src/lib/rextora/live/liveGateOperatorPresentation";
+import "@/components/rextora/dashboard/workspace-v3.css";
 
 export default function DashboardPage() {
   return (
-    <div className="rextora-page rextora-dashboard-page op-page v3-oc-page">
-      <div className="v3-oc-pagehead">
-        <PageHeader
-          compact
-          title="운영센터"
-          description="현재 상태와 다음 행동을 빠르게 판단합니다."
-        />
-        <p className="v3-oc-asof">
-          모의거래 · {LIVE_DISABLED_LABEL} · {LIVE_ORDERS_BLOCKED_LABEL}
-        </p>
-      </div>
-      <Suspense fallback={null}>
-        <FirstRunOnboarding />
-      </Suspense>
-      <LifecycleDashboard />
+    <div className="rextora-page rextora-dashboard-page op-page v3-oc-page ws-v3">
+      <div role="region" title="운영센터" aria-label="운영센터"><LifecycleDashboard /></div>
       <section
         className="rextora-dashboard-agent-section op-ai-panel v3-oc-agent-legacy"
         aria-label="AI 트레이딩 직원"

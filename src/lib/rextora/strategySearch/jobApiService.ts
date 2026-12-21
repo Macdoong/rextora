@@ -4,6 +4,7 @@
  */
 
 import fs from "node:fs";
+import { readResearchOperations } from "./researchOperations";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { RETIRED_SAFE_FILE_NAME } from "../strategy/retiredSafeBaseline";
@@ -41,6 +42,8 @@ import {
   listSearchTrials,
   type StrategySearchStoreOptions,
 } from "./jobStore";
+import { isValidStrategySearchJobId } from "./searchId";
+import { withResearchReferenceGraphLock } from "./researchReferenceLock";
 import { buildCompletedAnalysisContextApi } from "./completedAnalysisContext";
 import {
   activeElapsedMs,
@@ -487,6 +490,7 @@ export type CompletedAnalysisContextApi =
   import("./completedAnalysisContext").CompletedAnalysisContextApi;
 
 export interface StrategySearchJobDetail extends StrategySearchJobSummary {
+  researchOperations?: import("./researchOperations").ResearchOperationEvent[];
   heldOutValidationReserved?: boolean;
   /** Customer-safe completed analysis context (completed jobs only). */
   completedAnalysisContext?: CompletedAnalysisContextApi | null;
@@ -1672,10 +1676,12 @@ function detailJob(
   }
   return {
     ...summary,
+    researchOperations: readResearchOperations(job.checkpoint.researchOperations),
     heldOutValidationReserved:
       getJobExecutionProfile(job.id, options)?.heldOutValidationReservation != null,
     completedAnalysisContext: buildCompletedAnalysisContextApi(job, plan, options),
     config: {
+      ...(job.config.parentSearchJobId ? { parentSearchJobId: job.config.parentSearchJobId } : {}),
       searchVersion: job.config.searchVersion,
       strategyTemplateId: job.config.strategyTemplateId,
       symbols: [...job.config.symbols],
@@ -1711,6 +1717,17 @@ function detailJob(
 
 export function createStrategySearchJobApi(
   body: unknown,
+  options?: Parameters<typeof createStrategySearchJobApiInternal>[1],
+): StrategySearchJobDetail {
+  const linked = body && typeof body === "object" && !Array.isArray(body) &&
+    (body as Record<string, unknown>).parentSearchJobId != null;
+  return linked
+    ? withResearchReferenceGraphLock(options, () => createStrategySearchJobApiInternal(body, options))
+    : createStrategySearchJobApiInternal(body, options);
+}
+
+function createStrategySearchJobApiInternal(
+  body: unknown,
   options?: StrategySearchStoreOptions & {
     ownerUserId?: string | null;
     researchObjectiveKo?: string | null;
@@ -1729,6 +1746,18 @@ export function createStrategySearchJobApi(
   try {
     const validated = validateCreateSearchJobBody(body);
     let config = validated.config;
+    const parentId = body && typeof body === "object" && !Array.isArray(body)
+      ? (body as Record<string, unknown>).parentSearchJobId : undefined;
+    if (parentId != null) {
+      if (typeof parentId !== "string" || !isValidStrategySearchJobId(parentId) || !ownerUserId) {
+        throw new StrategySearchApiError("INVALID_REQUEST", "후속 탐색 원본을 확인할 수 없습니다.", 400);
+      }
+      const parent = getSearchJob(parentId, store);
+      if (!parent || parent.ownerUserId !== ownerUserId || parent.status !== "completed") {
+        throw new StrategySearchApiError("INVALID_REQUEST", "완료된 본인 탐색만 후속 원본으로 지정할 수 있습니다.", 403);
+      }
+      config = { ...config, parentSearchJobId: parentId };
+    }
     let effectivePlanSpaceIds: string[] = [];
     if (validated.operatorPlan) {
       const depthSpaces = resolveSpacesForDepth(validated.operatorPlan.depthProfile);

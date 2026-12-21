@@ -31,7 +31,7 @@ export default async function BacktestPage({
           입니다.
         </p>
         <ExpertRouteGuard title="전문가 수동 백테스트는 Expert Mode가 필요합니다.">
-          <BacktestWorkbench />
+          <BacktestWorkbench initialStrategyId={sp.strategyId} />
         </ExpertRouteGuard>
       </div>
     );
@@ -52,7 +52,6 @@ export default async function BacktestPage({
           <div className="v3-bt-hydrate" aria-label="백테스트 화면 준비 중" />
         }
       >
-        <AgentContextStrip pageLabelKo="백테스트" />
         <Suspense
           fallback={
             <p className="text-sm text-slate-400">백테스트 화면을 준비합니다…</p>
@@ -60,6 +59,7 @@ export default async function BacktestPage({
         >
           <BacktestReviewWorkbench />
         </Suspense>
+        <AgentContextStrip pageLabelKo="백테스트" />
       </ClientHydrated>
     </div>
   );

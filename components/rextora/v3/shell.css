@@ -39,12 +39,11 @@
 }
 
 .v3-shell-sidebar.rextora-desktop-sidebar {
-  width: 242px;
-  padding: 18px 14px 14px;
+  width: 221px;
+  padding: 17px 12px;
   border-right: 1px solid #17202c;
   background:
-    radial-gradient(circle at 12% -8%, rgba(50, 87, 215, 0.16), transparent 25%),
-    linear-gradient(180deg, #0b1119, #080d13 84%);
+    var(--v3-rail);
   color: #eef3f8;
   z-index: 30;
 }
@@ -60,6 +59,7 @@
   display: block;
   width: 100% !important;
   max-width: 214px;
+  max-height: 44px;
   height: auto !important;
   object-fit: contain;
   background: transparent;
@@ -95,8 +95,8 @@
 }
 
 .v3-shell-mode-card.rextora-sidebar-mode {
-  margin: 15px 0;
-  padding: 13px;
+  margin: 8px 0;
+  padding: 9px;
   border: 1px solid #1f2a36;
   border-radius: 14px;
   background: linear-gradient(180deg, #161f2a, #121923);
@@ -113,7 +113,7 @@
 
 .v3-shell-sidebar .rextora-sidebar-section-label {
   padding: 12px 9px 7px;
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .v3-shell-nav-link.rextora-sidebar-supporting-link,
@@ -127,8 +127,8 @@
   border-radius: 10px;
   background: transparent;
   color: #aeb9c8;
-  font-size: 13px;
-  font-weight: 600;
+  font-size: 15px;
+  font-weight: 500;
   box-shadow: none;
   transform: none;
   transition:
@@ -139,10 +139,10 @@
 
 .v3-shell-nav-link.rextora-sidebar-supporting-link[data-active="true"],
 .v3-shell-sidebar [data-testid="shell-lifecycle-navigation"] a[data-destination="true"] {
-  background: linear-gradient(180deg, #fff, #f3f5f8);
-  color: #10141a;
+  background: var(--v3-brand-soft);
+  color: var(--v3-brand);
   font-weight: 800;
-  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.16);
+  box-shadow: inset 3px 0 var(--v3-brand);
 }
 
 .v3-shell-nav-link.rextora-sidebar-supporting-link[data-active="false"]:hover,
@@ -174,9 +174,17 @@
   opacity: 0.72;
 }
 
+.v3-shell-sidebar-pinned {
+  padding: 4px 0 2px;
+  border-top: 1px solid #1e2733;
+  display: grid;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
 .v3-shell-account-wrap.rextora-sidebar-footer {
-  margin-top: auto;
-  padding: 14px 7px 0;
+  margin-top: 2px;
+  padding: 8px 7px 0;
   border-top: 1px solid #1e2733;
   color: #9da8b7;
 }
@@ -190,8 +198,8 @@
 }
 
 .v3-shell-account [data-testid="auth-logout"] {
-  min-height: 44px;
-  padding: 9px 0 0;
+  min-height: 36px;
+  padding: 6px 0 0;
   color: #9da8b7;
   transition: color var(--v3-motion-instant) var(--v3-ease-micro);
 }
@@ -210,15 +218,15 @@
   flex-direction: row;
   align-items: center;
   gap: 12px;
-  padding: 0 22px;
+  padding: 0 2.5%;
   border: 0;
   border-radius: 0;
-  border-bottom: 1px solid rgba(220, 227, 234, 0.88);
-  background: rgba(255, 255, 255, 0.93);
+  border-bottom: 1px solid var(--v3-border);
+  background: rgba(11, 18, 27, 0.94);
   box-shadow: none;
   backdrop-filter: blur(18px);
   color: var(--v3-text-primary);
-  overflow: hidden;
+  overflow: visible;
 }
 
 .v3-shell-topbar .rextora-context-mobile-summary {
@@ -260,7 +268,7 @@
   padding: 0 11px;
   border: 1px solid var(--v3-border);
   border-radius: 999px;
-  background: #fff;
+  background: var(--v3-surface);
 }
 
 .v3-shell-topbar .rextora-context-primary-label,
@@ -307,7 +315,7 @@
   padding: 0 11px;
   border: 1px solid var(--v3-border);
   border-radius: 999px;
-  background: #fff;
+  background: var(--v3-surface);
   color: var(--v3-text-secondary);
 }
 
@@ -325,7 +333,7 @@
   padding: 12px;
   border: 1px solid var(--v3-border);
   border-radius: 12px;
-  background: #fff;
+  background: var(--v3-surface);
   box-shadow: var(--v3-shadow);
   color: var(--v3-text-primary);
 }
@@ -419,6 +427,7 @@
   display: block;
   width: 100% !important;
   max-width: 240px;
+  max-height: 48px;
   height: auto !important;
   object-fit: contain;
   background: transparent;
@@ -461,10 +470,10 @@
 }
 
 .v3-shell-mobile-drawer .v3-shell-nav-link.rextora-sidebar-supporting-link[data-active="true"] {
-  background: linear-gradient(180deg, #fff, #f3f5f8);
-  color: #10141a;
+  background: var(--v3-brand-soft);
+  color: var(--v3-brand);
   font-weight: 800;
-  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.16);
+  box-shadow: inset 3px 0 var(--v3-brand);
 }
 
 .v3-shell-mobile-drawer .v3-shell-nav-link.rextora-sidebar-supporting-link[data-active="false"]:hover {
@@ -542,7 +551,7 @@
 
 @media (min-width: 1400px) {
   .v3-shell.dashboard-shell {
-    grid-template-columns: 242px minmax(0, 1fr);
+    grid-template-columns: 221px minmax(0, 1fr);
   }
 }
 
@@ -683,7 +692,7 @@
     height: 64px;
     padding-bottom: env(safe-area-inset-bottom);
     border-top: 1px solid rgba(23, 32, 44, 0.12);
-    background: rgba(255, 255, 255, 0.98);
+    background: var(--v3-surface);
     box-shadow: 0 -8px 24px rgba(16, 24, 40, 0.06);
   }
 
@@ -692,7 +701,7 @@
   }
 
   .v3-shell-bottom-link {
-    color: #5b6573;
+    color: var(--v3-text-secondary);
   }
 
   .v3-shell-bottom-link.is-active {
@@ -726,7 +735,7 @@
 
 @media (max-width: 767px) {
   .v3-shell .dashboard-main {
-    padding: 0 0 84px;
+    padding: 0 0 96px;
   }
 
   .v3-shell .rextora-main-workspace {
@@ -773,3 +782,21 @@
     animation: none !important;
   }
 }
+.v3-shell { background:var(--v3-background); font-variant-numeric:tabular-nums; }
+.v3-shell-sidebar .rextora-sidebar-nav { overflow-y:auto; scrollbar-width:thin; gap:5px; }
+.v3-shell-sidebar .rextora-sidebar-lifecycle,.v3-shell-sidebar .rextora-sidebar-supporting {padding-top:0;margin:0}
+.v3-shell-sidebar .rextora-sidebar-agent-entry {padding:0;margin:0;border:none}
+.studio-tools,.studio-tools a,.studio-search {display:flex;align-items:center;gap:8px}
+@media(min-width:1180px){.v3-shell-topbar-row {flex:1}}
+.v3-shell-topbar .studio-tools {margin-left:auto;flex-shrink:0}
+.studio-tools a,.studio-search {min-height:36px;padding:7px;color:#bed0dd;border-radius:10px}
+.studio-tools a:hover,.studio-search:hover {background:#203549}
+.studio-search {background:#172330;border:1px solid #2a3b4b;font-size:14px;cursor:pointer}
+.studio-picker {margin:auto;padding:20px;border:1px solid #395064;border-radius:20px;background:#101b27;color:#edf4f7;width:min(480px,94vw);max-height:80dvh;overflow:auto}
+.studio-picker::backdrop {background:#03080dbc}
+.studio-picker button {float:right;padding:8px;cursor:pointer}
+.studio-picker input {background:#0a121c;padding:10px;width:80%;border-radius:9px}
+.studio-picker a {display:block;padding:10px;border-radius:9px}
+.studio-picker a:is(:hover,:focus-visible){background:#14332f;color:#5ce7b5}
+@media(max-width:1179px){.studio-tools{display:none}}
+@media(min-width:1180px) and (max-width:1399px){.studio-tools a{display:none}}

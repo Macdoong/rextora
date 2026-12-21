@@ -260,7 +260,7 @@ function isWorkspaceSectionHidden(
     return activeSection !== "overview" && activeSection !== "summary";
   }
   if (!isWorkspaceTabId(id)) return false;
-  if (activeSection === "overview") return id !== "equity";
+  if (activeSection === "overview") return !["price", "equity", "trades"].includes(id);
   if (activeSection === "technical" || activeSection === "expert") return true;
   return activeSection !== id;
 }
@@ -1403,7 +1403,7 @@ export function BacktestAnalysisView({
               zones={patternZones}
               segments={patternSegments}
               lifecycleMarkers={lifecycleMarkers}
-              height={600}
+              height={activeSection === "overview" ? 460 : 600}
               showVolume={showVolume}
               selectedTradeId={selectedTradeId}
               onSelectTrade={(id) => selectTrade(id, "chart")}
@@ -2003,21 +2003,18 @@ export function BacktestAnalysisView({
             </button>
           ) : (
             <>
-              <Button
-                size="sm"
-                variant="outline"
-                className="mb-3"
-                onClick={() => setEquityExpanded(false)}
-              >
-                접기
-              </Button>
+              {activeSection !== "overview" && activeSection !== "equity" && (
+                <Button size="sm" variant="outline" className="mb-3" onClick={() => setEquityExpanded(false)}>
+                  접기
+                </Button>
+              )}
               {hasEquity ? (
-                <div className="grid gap-4 xl:grid-cols-2">
+                <div className={activeSection === "overview" ? "grid min-w-0 grid-cols-1 gap-3" : "grid gap-4 xl:grid-cols-2"}>
                   <EquityCurveChart
                     title={EQUITY_BASIS_TITLE_KO}
                     help={`${EQUITY_BASIS_SUBTITLE_KO}. ${EQUITY_BASIS_HELP_KO}`}
                     series={model.equitySeries}
-                    height={320}
+                    height={activeSection === "overview" ? 190 : 320}
                     unit="usdt"
                     syncCrosshairX={syncX}
                     onCrosshairX={setSyncX}
@@ -2026,7 +2023,7 @@ export function BacktestAnalysisView({
                     title={DRAWDOWN_BASIS_TITLE_KO}
                     help={DRAWDOWN_BASIS_HELP_KO}
                     series={model.drawdownSeries}
-                    height={320}
+                    height={activeSection === "overview" ? 190 : 320}
                     syncCrosshairX={syncX}
                     onCrosshairX={setSyncX}
                   />

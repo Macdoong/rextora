@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useCallback, useRef, useEffect } from "react";
+import { waitForStorageEntry } from "@/src/lib/rextora/client/storageEntryPriority";
 import type {
   AgentLifecycleContext,
   AgentResponse,
@@ -388,6 +389,9 @@ export function useAgentSession(): UseAgentSessionResult {
     void (async () => {
       // Defer the external-store hydration until after the mount effect returns.
       await Promise.resolve();
+      if (cancelled) return;
+      // A direct Storage visit should not compete with the large Agent snapshot.
+      await waitForStorageEntry();
       if (cancelled) return;
       let fetched: Awaited<ReturnType<typeof fetchAgentSession>>;
       try {

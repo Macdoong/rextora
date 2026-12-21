@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import {
   createDefaultOperatorFormState,
 } from "../../components/rextora/strategySearch/formDefaults";
-import { OPERATOR_FORM_SESSION_KEY } from "../../components/rextora/strategySearch/operatorFormSession";
+import { operatorFormSessionKey } from "../../components/rextora/strategySearch/operatorFormSession";
 import { E2E_CEO_PASSWORD, E2E_CEO_USERNAME } from "./e2eAuth";
 
 test("walk-forward launch persists the protocol before its coordinator request", async ({ page }) => {
@@ -17,6 +17,9 @@ test("walk-forward launch persists the protocol before its coordinator request",
     headers: { Origin: origin },
   });
   expect(login.ok(), await login.text()).toBe(true);
+  const me = await page.request.get(`${origin}/api/rextora/auth/me`);
+  expect(me.ok()).toBe(true);
+  const {data:{user}} = await me.json();
 
   const form = createDefaultOperatorFormState();
   form.periodPreset = "custom";
@@ -42,7 +45,7 @@ test("walk-forward launch persists the protocol before its coordinator request",
         form: storedForm,
       }));
     },
-    { key: OPERATOR_FORM_SESSION_KEY, storedForm: form },
+    { key: operatorFormSessionKey(user.userId), storedForm: form },
   );
 
   const writes: Array<{ method: string; url: string; body: Record<string, any> }> = [];

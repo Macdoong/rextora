@@ -21,6 +21,10 @@ import {
   uiLabel,
 } from "@/src/lib/rextora/displayLabels";
 import { computeDayPresetRange } from "@/src/lib/rextora/backtest/backtestDateRange";
+import {
+  resolveStrategySymbolCompatibility,
+  type StrategySymbolInput,
+} from "@/src/lib/rextora/backtest/strategySymbolCompatibility";
 
 type TradeRow = {
   side: string;
@@ -49,9 +53,13 @@ const PRESETS: Array<[string, number]> = [
   ["최근 1년", 365],
 ];
 
-export function BacktestWorkbench() {
+export function BacktestWorkbench({
+  initialStrategyId,
+}: {
+  initialStrategyId?: string;
+} = {}) {
   const [strategies, setStrategies] = useState<StoredStrategy[]>([]);
-  const [strategyId, setStrategyId] = useState("");
+  const [strategyId, setStrategyId] = useState(initialStrategyId ?? "");
   const [symbolsText, setSymbolsText] = useState("BTCUSDT");
   const [timeframe, setTimeframe] = useState("15m");
   const [fromDate, setFromDate] = useState("");
@@ -88,12 +96,22 @@ export function BacktestWorkbench() {
         .then((j) => {
           const list = (j.data ?? []) as StoredStrategy[];
           setStrategies(list);
-          if (list[0])
-            setStrategyId(list.find((s) => s.paperActive)?.id ?? list[0].id);
+          const matched =
+            initialStrategyId && list.find((s) => s.id === initialStrategyId);
+          const chosen =
+            matched || list.find((s) => s.paperActive) || list[0] || null;
+          if (chosen) {
+            setStrategyId(chosen.id);
+            const compat = resolveStrategySymbolCompatibility(
+              chosen as StrategySymbolInput,
+            );
+            if (compat.defaultSymbol) setSymbolsText(compat.defaultSymbol);
+            if (chosen.timeframe?.trim()) setTimeframe(chosen.timeframe);
+          }
         });
     }, 0);
     return () => clearTimeout(timer);
-  }, []);
+  }, [initialStrategyId]);
 
   const strategy = useMemo(
     () => strategies.find((s) => s.id === strategyId) ?? null,

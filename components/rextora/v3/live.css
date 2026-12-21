@@ -68,7 +68,7 @@
 
 .v3-lv-asof {
   margin: 0;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 650;
   color: var(--v3-text-muted);
   text-align: right;
@@ -116,7 +116,7 @@
 
 .v3-lv-hero-main small {
   display: block;
-  font-size: 10px;
+  font-size: 12px;
   color: #9ca6b4;
 }
 
@@ -130,7 +130,7 @@
 
 .v3-lv-hero-main p {
   margin: 5px 0 0;
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.45;
   color: #adb7c3;
 }
@@ -144,7 +144,7 @@
 }
 
 .v3-lv-hero-cell span {
-  font-size: 10px;
+  font-size: 12px;
   color: #919baa;
 }
 
@@ -172,14 +172,14 @@
 
 .v3-lv-flag,
 .v3-lv-blocker {
-  border: 1px solid #f0dfb0;
+  border: 1px solid color-mix(in srgb, var(--v3-warning) 40%, var(--v3-border));
   background: var(--v3-warning-soft);
   color: var(--v3-text-primary);
 }
 
 .v3-lv-mismatch,
 .v3-lv-blocked {
-  border: 1px solid #f0c7c7;
+  border: 1px solid color-mix(in srgb, var(--v3-danger) 40%, var(--v3-border));
   background: var(--v3-danger-soft);
   color: var(--v3-text-primary);
 }
@@ -224,13 +224,13 @@
 }
 
 .v3-lv-metric.is-mismatch {
-  border-color: #f0dfb0;
+  border-color: color-mix(in srgb, var(--v3-warning) 40%, var(--v3-border));
   background: var(--v3-warning-soft);
 }
 
 .v3-lv-metric span {
   display: block;
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 650;
   color: var(--v3-text-muted);
 }
@@ -248,7 +248,7 @@
 .v3-lv-metric small {
   display: block;
   margin-top: 4px;
-  font-size: 11px;
+  font-size: 13px;
   line-height: 1.4;
   color: var(--v3-text-secondary);
 }
@@ -289,7 +289,7 @@
   min-height: 44px;
   padding: 0 14px;
   border-radius: 10px;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 730;
   text-decoration: none;
 }
@@ -297,13 +297,13 @@
 .v3-lv-btn-primary {
   border: 0;
   background: linear-gradient(180deg, var(--v3-brand), var(--v3-brand-hover));
-  color: #fff;
+  color: var(--v3-text-on-brand);
   box-shadow: 0 7px 15px rgba(50, 87, 215, 0.16);
 }
 
 .v3-lv-btn-secondary {
   border: 1px solid var(--v3-border);
-  background: #fff;
+  background: var(--v3-surface-subtle);
   color: var(--v3-text-primary);
 }
 
@@ -314,7 +314,7 @@
 }
 
 .v3-lv-btn-danger {
-  border: 1px solid #f0c7c7;
+  border: 1px solid color-mix(in srgb, var(--v3-danger) 45%, var(--v3-border));
   background: var(--v3-danger-soft);
   color: var(--v3-danger);
 }
@@ -323,7 +323,7 @@
   min-height: 44px;
 }
 
-/* Warning actions sit on V3 light surfaces; keep their white labels legible. */
+/* Warning actions use dark status surfaces; maintain readable ink on the amber fill. */
 .v3-live button[data-testid="live-gate-dry-run"],
 .v3-live button[data-testid="live-stop"] {
   background: var(--v3-warning) !important;
@@ -338,7 +338,7 @@
 
 .v3-live button[data-testid="live-start"]:disabled,
 .v3-live .v3-lv-start:disabled {
-  background: #e8edf2 !important;
+  background: var(--v3-surface-muted) !important;
   color: var(--v3-text-disabled) !important;
   border: 1px solid var(--v3-border) !important;
   box-shadow: none !important;
@@ -347,8 +347,8 @@
 }
 
 .v3-lv-danger {
-  border: 1px solid #f0c7c7;
-  background: #fff;
+  border: 1px solid color-mix(in srgb, var(--v3-danger) 45%, var(--v3-border));
+  background: var(--v3-danger-soft);
   border-radius: 16px;
   padding: 16px 18px;
 }
@@ -378,7 +378,7 @@
 .v3-lv-status-grid dt,
 .v3-lv-field span {
   display: block;
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 650;
   color: var(--v3-text-muted);
 }
@@ -408,7 +408,7 @@
 
 .v3-lv-control-grid dt {
   display: block;
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 650;
   color: var(--v3-text-muted);
 }
@@ -437,7 +437,7 @@
   padding: 10px 11px;
   border: 1px solid var(--v3-border);
   border-radius: 10px;
-  background: #fff;
+  background: #0a121c;
   color: var(--v3-text-primary);
   font: inherit;
 }
@@ -465,7 +465,7 @@
 .v3-lv-tech {
   border: 1px solid var(--v3-border);
   border-radius: 16px;
-  background: #fff;
+  background: var(--v3-surface);
   padding: 4px 17px 14px;
 }
 
@@ -495,7 +495,7 @@
 }
 
 .v3-lv-tech-grid dt {
-  font-size: 11px;
+  font-size: 13px;
   color: var(--v3-text-muted);
 }
 
@@ -657,7 +657,7 @@
 
 .v3-lv-flow-step span {
   display: block;
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 650;
   color: var(--v3-text-muted);
 }
@@ -784,7 +784,7 @@
 
 .v3-lv-metric small,
 .v3-lv-tech-grid dt {
-  font-size: 11px;
+  font-size: 13px;
 }
 
 .v3-live details[open] > :not(summary) {

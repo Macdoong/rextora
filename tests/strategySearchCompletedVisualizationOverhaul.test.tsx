@@ -354,8 +354,8 @@ describe("Completed dashboard visualization overhaul", () => {
     expect(dash).not.toMatch(/ss-completed-actions__primary[\s\S]*ss-btn-primary/);
     const css = read("components/rextora/v3/strategy-search.css");
     expect(css).toMatch(/ss-completed-actions__primary[\s\S]*rgb\(37 99 235/);
-    expect(css).toMatch(/ss-completed-actions__secondary[\s\S]*rgb\(219 234 254/);
-    expect(css).toMatch(/ss-completed-actions__tertiary[\s\S]*rgb\(255 255 255/);
+    expect(css).toMatch(/ss-completed-actions__secondary\.rextora-btn-text\s*\{[^}]*background: var\(--v3-ai-soft\)/);
+    expect(css).toMatch(/ss-completed-actions__tertiary\.rextora-btn-text\s*\{[^}]*background: var\(--v3-surface\)/);
   });
 
   it("S-T: AI ask preserved; no fake equity series", () => {

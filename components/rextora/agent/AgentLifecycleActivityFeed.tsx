@@ -79,7 +79,14 @@ function eventTime(value: string): string {
     : "시각 확인 불가";
 }
 
-export function AgentLifecycleActivityFeed({ sessionId }: { sessionId: string }) {
+export function AgentLifecycleActivityFeed({
+  sessionId,
+  variant = "drawer",
+}: {
+  sessionId: string;
+  variant?: "drawer" | "embedded" | "workspace";
+}) {
+  const isWorkspace = variant === "workspace";
   const [feed, setFeed] = useState<LifecycleFeedState>({
     sessionId,
     events: [],
@@ -166,34 +173,66 @@ export function AgentLifecycleActivityFeed({ sessionId }: { sessionId: string })
 
   return (
     <section
-      className="rounded-lg border border-slate-800/80 bg-slate-900/45 p-2.5"
+      className={isWorkspace ? "rx-ins-section" : "rounded-lg border border-slate-800/80 bg-slate-900/45 p-2.5"}
       aria-label="저장된 작업 이벤트"
       data-testid="agent-lifecycle-event-feed"
     >
-      <div className="flex items-center justify-between gap-2">
-        <h3 className="text-xs font-medium text-slate-200">저장된 작업 이벤트</h3>
-        <span className="text-[10px] text-slate-500">최근 {Math.min(visibleFeed.events.length, 12)}건</span>
+      <div className={isWorkspace ? "rx-ins-title" : "flex items-center justify-between gap-2"}>
+        <h3 className={isWorkspace ? "text-[13.5px] font-semibold text-[#f1f3f7]" : "text-xs font-medium text-slate-200"}>
+          저장된 작업 이벤트
+        </h3>
+        <span className={isWorkspace ? "text-[12.5px] text-[#a0a9b8]" : "text-[10px] text-slate-500"}>
+          최근 {Math.min(visibleFeed.events.length, 12)}건
+        </span>
       </div>
       {visibleFeed.integrityPartial ? (
-        <p role="status" className="mt-2 rounded-md border border-amber-500/25 bg-amber-950/20 px-2 py-1.5 text-[11px] text-amber-100">
+        <p role="status" className="mt-2 rounded-md border border-amber-500/25 bg-amber-950/20 px-2.5 py-2 text-[12.5px] text-amber-100">
           이벤트 이력이 일부 누락되었거나 보관 기간이 지나 전체 기록이 아닐 수 있습니다.
         </p>
       ) : null}
       {visibleFeed.olderAvailable ? (
-        <p className="mt-1 text-[10px] text-slate-500">이전 이벤트는 최근 목록 범위에 포함되지 않았습니다.</p>
+        <p className={isWorkspace ? "mt-1 text-[12.5px] text-[#a0a9b8]" : "mt-1 text-[10px] text-slate-500"}>
+          이전 이벤트는 최근 목록 범위에 포함되지 않았습니다.
+        </p>
       ) : null}
       {visibleFeed.error ? (
-        <p role="status" className="mt-2 text-[11px] text-amber-100">저장된 작업 이벤트를 불러오지 못했습니다. 잠시 후 다시 확인합니다.</p>
+        <p role="status" className="mt-2 text-[12.5px] text-amber-100">
+          저장된 작업 이벤트를 불러오지 못했습니다. 잠시 후 다시 확인합니다.
+        </p>
       ) : null}
       {visibleFeed.events.length === 0 && !visibleFeed.error ? (
-        <p className="mt-2 text-[11px] text-slate-500">아직 저장된 작업 이벤트가 없습니다.</p>
+        <p className={isWorkspace ? "mt-2 text-[13px] text-[#a0a9b8]" : "mt-2 text-[11px] text-slate-500"}>
+          아직 저장된 작업 이벤트가 없습니다.
+        </p>
       ) : null}
       {visibleFeed.events.length > 0 ? (
-        <ol className="mt-2 max-h-48 space-y-1 overflow-y-auto" data-testid="agent-lifecycle-event-list">
+        <ol
+          className={isWorkspace ? "rx-timeline-list mt-1 max-h-60 overflow-y-auto" : "mt-2 max-h-48 space-y-1 overflow-y-auto"}
+          data-testid="agent-lifecycle-event-list"
+        >
           {visibleFeed.events.slice(-12).reverse().map((event) => (
-            <li key={event.eventId} className="flex min-w-0 items-start justify-between gap-2 rounded-md bg-slate-950/50 px-2 py-1.5 text-[11px]">
-              <span className="min-w-0 break-words text-slate-200">{eventLabel(event)}</span>
-              <time className="shrink-0 tabular-nums text-slate-500" dateTime={event.occurredAt}>{eventTime(event.occurredAt)}</time>
+            <li
+              key={event.eventId}
+              className={isWorkspace
+                ? "rx-tl-row"
+                : "flex min-w-0 items-start justify-between gap-2 rounded-md bg-slate-950/50 px-2 py-1.5 text-[11px]"}
+              data-tone={isWorkspace
+                ? event.type.includes("failed") || event.type.includes("risk_halted")
+                  ? "error"
+                  : event.type.includes("progress") || event.type.includes("started")
+                    ? "active"
+                    : undefined
+                : undefined}
+            >
+              <span className={isWorkspace ? "min-w-0 break-words text-[#f1f3f7]" : "min-w-0 break-words text-slate-200"}>
+                {eventLabel(event)}
+              </span>
+              <time
+                className={isWorkspace ? "shrink-0 tabular-nums text-[12px] text-[#a0a9b8]" : "shrink-0 tabular-nums text-slate-500"}
+                dateTime={event.occurredAt}
+              >
+                {eventTime(event.occurredAt)}
+              </time>
             </li>
           ))}
         </ol>

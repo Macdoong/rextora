@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Badge, Button, Card } from "@/components/ui/primitives";
 import type {
@@ -313,12 +314,16 @@ export function StrategyManagerPanel() {
             </Button>
           </>
         )}
-        <a
-          href="/backtest"
+        <Link
+          href={
+            selected
+              ? `/backtest?strategyId=${encodeURIComponent(selected.id)}`
+              : "/backtest"
+          }
           className="rounded-lg border border-slate-700 px-3 py-2 text-sm text-slate-200"
         >
           백테스트 실행
-        </a>
+        </Link>
         {!selected?.locked && (
           <div className="relative">
             <Button tone="muted" onClick={() => setMenuOpen((v) => !v)}>

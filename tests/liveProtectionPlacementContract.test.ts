@@ -52,8 +52,8 @@ describe("existing Binance protection placement contract", () => {
     mocks.getExchangeInfo.mockResolvedValue({ ok: true, data: { symbols: [{
       symbol: "BTCUSDT", status: "TRADING", pricePrecision: 1, quantityPrecision: 3,
       filters: [
-        { filterType: "LOT_SIZE", stepSize: "0.001", minQty: "0.001" },
-        { filterType: "PRICE_FILTER", tickSize: "0.1" },
+        { filterType: "LOT_SIZE", stepSize: "0.001", minQty: "0.001", maxQty: "1000" },
+        { filterType: "PRICE_FILTER", tickSize: "0.1", minPrice: "0.1", maxPrice: "1000000" },
         { filterType: "MIN_NOTIONAL", notional: "5" },
       ],
     }] } });
@@ -91,7 +91,7 @@ describe("existing Binance protection placement contract", () => {
       { algoId: 21, clientAlgoId: `${base}tp`, algoType: "CONDITIONAL", orderType: "TAKE_PROFIT_MARKET", symbol: "BTCUSDT", side: exitSide, positionSide: "BOTH", algoStatus: "NEW", triggerPrice: String(takePrice), closePosition: true, workingType: "MARK_PRICE" },
     ] });
     const result = await placeServerTpSlAfterEntry({ symbol: "BTCUSDT", side, entryPrice: 100, positionSide: "BOTH", context: requestContext, executionSettings: protectionSettings });
-    expect(result).toMatchObject({ ok: true, verified: true, slOrderId: 20, tpOrderId: 21 });
+    expect(result, result.message).toMatchObject({ ok: true, verified: true, slOrderId: 20, tpOrderId: 21 });
     expect(mocks.placeStopLossOrder).toHaveBeenCalledWith(expect.objectContaining({ side: exitSide, stopPrice }), requestContext);
     expect(mocks.placeTakeProfitOrder).toHaveBeenCalledWith(expect.objectContaining({ side: exitSide, stopPrice: takePrice }), requestContext);
     expect(mocks.getRextoraSettings).not.toHaveBeenCalled();

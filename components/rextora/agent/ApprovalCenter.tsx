@@ -358,7 +358,7 @@ export function ApprovalCenter({
   if (!pendingAction && !pendingPlan) {
     return (
       <div
-        className="rounded-xl border border-slate-800/70 bg-slate-950/40 px-3 py-2.5 text-xs text-slate-500"
+        className="rounded-xl border border-white/10 bg-[#0c1017] px-4 py-3 text-[13.5px] text-[#a0a9b8]"
         data-testid="agent-approval-center-empty"
       >
         대기 중인 승인 없음
@@ -369,7 +369,7 @@ export function ApprovalCenter({
   if (!title) {
     return (
       <div
-        className="rounded-xl border border-slate-800/70 bg-slate-950/40 px-3 py-2.5 text-xs text-slate-500"
+        className="rounded-xl border border-white/10 bg-[#0c1017] px-4 py-3 text-[13.5px] text-[#a0a9b8]"
         data-testid="agent-approval-center-empty"
       >
         대기 중인 승인 없음
@@ -388,22 +388,22 @@ export function ApprovalCenter({
 
   return (
     <section
-      className="space-y-2 rounded-xl border border-amber-500/25 bg-amber-950/15 px-3 py-3"
+      className="space-y-4 rounded-xl border border-[#e9b456]/35 bg-gradient-to-b from-[#e9b456]/[0.08] to-[#121722]/95 px-5 py-5"
       data-testid="agent-approval-center"
       aria-label="통합 승인 센터"
     >
-      <div className="flex items-start justify-between gap-2">
+      <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <p className="flex items-center gap-1.5 text-xs font-semibold text-amber-100">
-            <ShieldCheck className="size-3.5" />
-            승인 센터
+          <p className="flex items-center gap-1.5 text-[13.5px] font-semibold text-[#fde3ad]">
+            <ShieldCheck className="size-4" />
+            {isPaperPreparationApproval ? "승인 센터 · 대기 Paper 준비 승인" : "승인 센터 · 1회 한정 실행 승인"}
           </p>
-          <p className="mt-1 text-sm text-slate-100" data-testid="agent-approval-title">
+          <h3 className="mt-1.5 text-[19px] font-semibold tracking-[-0.02em] text-[#f1f3f7]" data-testid="agent-approval-title">
             {sanitizePrimaryUserText(title)}
-          </p>
+          </h3>
           <p
             id="agent-approval-unavailable"
-            className="mt-1 text-[11px] text-amber-100/70"
+            className="mt-1.5 text-[14px] leading-relaxed text-[#c8ced8]"
             data-testid="agent-approval-policy"
           >
             {isPaperPreparationApproval
@@ -413,21 +413,21 @@ export function ApprovalCenter({
                   ? "AI 실행 기능이 꺼져 있어 Paper 세션을 준비할 수 없습니다. 계획만 검토할 수 있습니다."
                   : "Paper 준비 계획을 검토하세요. 이 승인은 AI 추천이나 독립 검증 통과를 의미하지 않습니다."
               : approvalExecutionAvailable
-                ? "승인하면 표시된 계획을 한 번 실행합니다."
+                ? "승인하면 아래 고정된 조건과 한도 범위로 표시된 계획을 단 1회 실행합니다. 실전 진입은 실행되지 않습니다."
                 : hasToolPlan
                   ? "AI 실행 기능이 꺼져 있어 지금은 실행할 수 없습니다. 계획은 검토할 수 있습니다."
                   : "승인하면 관련 화면을 엽니다."}
           </p>
           {approvalReviewFields.length > 0 ? (
             <dl
-              className="mt-2 grid grid-cols-1 gap-x-4 gap-y-2 rounded-lg border border-amber-500/15 bg-slate-950/35 p-2.5 sm:grid-cols-2"
+              className="mt-3.5 grid grid-cols-1 gap-x-6 gap-y-3 border-y border-white/10 py-3.5 sm:grid-cols-2 lg:grid-cols-3"
               data-testid="agent-approval-plan-fields"
               aria-label={pendingPlan?.typedCommand?.commandType === "run_backtest" ? "승인할 백테스트 설정" : "승인할 탐색 설정"}
             >
               {approvalReviewFields.map((field) => (
                 <div key={field.key} className="min-w-0">
-                  <dt className="text-[11px] text-amber-100/65">{sanitizePrimaryUserText(field.labelKo)}</dt>
-                  <dd className="break-words text-xs text-slate-100">{sanitizePrimaryUserText(field.value)}</dd>
+                  <dt className="text-[13px] font-medium text-[#a0a9b8]">{sanitizePrimaryUserText(field.labelKo)}</dt>
+                  <dd className="mt-0.5 break-words text-[14.5px] font-medium leading-snug text-[#f1f3f7]">{sanitizePrimaryUserText(field.value)}</dd>
                 </div>
               ))}
             </dl>
@@ -437,7 +437,7 @@ export function ApprovalCenter({
           <button
             type="button"
             onClick={onExplain}
-            className="shrink-0 rounded-lg border border-amber-500/30 px-2 py-1 text-[11px] text-amber-100 hover:bg-amber-900/30"
+            className="min-h-9 shrink-0 rounded-lg border border-white/15 bg-transparent px-3 py-1.5 text-[13.5px] font-medium text-[#c8ced8] hover:bg-white/[0.06] hover:text-[#f1f3f7]"
             data-testid="agent-approval-explain"
           >
             왜 대기?
@@ -445,14 +445,14 @@ export function ApprovalCenter({
         ) : null}
       </div>
 
-      <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+      <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
         {hasExecutableApproval && onApprove ? (
           <button
             type="button"
             onClick={onApprove}
             disabled={!canExecuteApproval}
             aria-describedby={!canExecuteApproval ? "agent-approval-unavailable" : undefined}
-            className="inline-flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-lg bg-emerald-600/90 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-500 disabled:cursor-not-allowed disabled:bg-slate-700 disabled:text-slate-400 disabled:hover:bg-slate-700"
+            className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-lg bg-[#1cd898] px-4 py-2 text-[14px] font-semibold text-[#041d15] hover:bg-[#36e4a8] disabled:cursor-not-allowed disabled:bg-slate-700 disabled:text-slate-300"
             data-testid="agent-approval-approve"
           >
             <Play className="size-3.5" />
@@ -462,10 +462,10 @@ export function ApprovalCenter({
         {reviewHref ? (
           <Link
             href={reviewHref}
-            className={`inline-flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-sm font-semibold ${
+            className={`inline-flex min-h-10 items-center justify-center gap-1.5 rounded-lg px-4 py-2 text-[14px] font-semibold ${
               hasExecutableApproval
-                ? "border border-emerald-500/40 text-emerald-100 hover:bg-emerald-900/40"
-                : "bg-emerald-600/90 text-white hover:bg-emerald-500"
+                ? "border border-white/15 bg-[#121722] text-[#f1f3f7] hover:bg-[#181e2c]"
+                : "bg-[#1cd898] text-[#041d15] hover:bg-[#36e4a8]"
             }`}
             data-testid="agent-approval-review"
           >
@@ -476,7 +476,7 @@ export function ApprovalCenter({
         {openHref ? (
           <Link
             href={openHref}
-            className="inline-flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-600 px-3 py-2 text-sm font-semibold text-slate-200 hover:bg-slate-800"
+            className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-lg border border-white/10 px-4 py-2 text-[14px] font-semibold text-[#c8ced8] hover:bg-white/[0.06] hover:text-[#f1f3f7]"
             data-testid="agent-approval-open"
           >
             화면 열기
@@ -487,7 +487,7 @@ export function ApprovalCenter({
           <button
             type="button"
             onClick={onCancel}
-            className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-lg border border-slate-600 px-3 py-2 text-sm font-semibold text-slate-300 hover:bg-slate-800"
+            className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-lg border border-[#eb6674]/45 px-4 py-2 text-[14px] font-semibold text-[#ffccd2] hover:bg-[#eb6674]/10 sm:ml-auto"
             data-testid="agent-approval-cancel"
           >
             <X className="size-3.5" />

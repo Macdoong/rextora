@@ -17,6 +17,7 @@ export type LifecycleNavigationVariant = "default" | "compact-sidebar";
 export interface LifecycleNavigationProps {
   /** Optional container className merged onto the variant base nav classes. */
   className?: string;
+  researchOnly?: boolean;
   /** Presentation variant; defaults to current GlobalShell inline layout. */
   variant?: LifecycleNavigationVariant;
 }
@@ -88,6 +89,7 @@ function linkStateClassName(active: boolean): string {
 export function LifecycleNavigation({
   className,
   variant = "default",
+  researchOnly = false,
 }: LifecycleNavigationProps = {}) {
   const pathname = usePathname() ?? "";
   const currentStage = getLifecycleStageForRoute(pathname);
@@ -102,7 +104,7 @@ export function LifecycleNavigation({
         ? { "data-navigation-variant": variant }
         : {})}
     >
-      {LIFECYCLE_NAVIGATION_ITEMS.map((item, index) => {
+      {LIFECYCLE_NAVIGATION_ITEMS.filter(item=>!researchOnly || !["/paper-trading","/live-trading"].includes(item.href)).map((item, index) => {
         const active = isActiveStage(currentStage, item.stage);
         const compact = variant === "compact-sidebar";
         const destinationOwner = compact
@@ -134,6 +136,7 @@ export function LifecycleNavigation({
             ) : null}
             <Link
               href={item.href}
+              prefetch={true}
               title={visibleLabel}
               data-testid={`shell-lifecycle-nav-${item.id}`}
               data-active={active ? "true" : "false"}

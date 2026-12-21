@@ -234,16 +234,17 @@ describe("Completed dashboard last visual correction", () => {
       ".ss-completed-actions--hierarchy button.ss-completed-actions__tertiary",
     );
     expect(css).toMatch(
-      /ss-completed-actions__tertiary[\s\S]*background:\s*rgb\(255 255 255/,
+      /ss-completed-actions__tertiary\.rextora-btn-text\s*\{[^}]*background: var\(--v3-surface\)[^}]*box-shadow: none/,
     );
     expect(css).toMatch(
-      /ss-completed-actions__secondary[\s\S]*background:\s*rgb\(219 234 254/,
+      /ss-completed-actions__secondary\.rextora-btn-text\s*\{[^}]*background: var\(--v3-ai-soft\)[^}]*box-shadow: none/,
     );
   });
 
-  it("O: AI ask button uses violet contract", () => {
+  it("O: AI ask button uses the AI theme and has a visible focus rule", () => {
     const css = read("components/rextora/v3/strategy-search.css");
-    expect(css).toMatch(/ss-completed-ask-ai__button[\s\S]*rgb\(67 56 202\)/);
+    expect(css).toMatch(/ss-completed-ask-ai__button\s*\{[^}]*color: var\(--v3-ai\)/);
+    expect(css).toMatch(/ss-completed-ask-ai__button:focus-visible\s*\{[^}]*outline:/);
     render(
       <CompletedDashboard
         job={jobFixture()}

@@ -117,7 +117,7 @@ describe("results final visual contracts", () => {
     expect(panel).toContain('data-testid="candidate-bar-scale"');
     expect(panel).toContain("현재 표시 후보 내 상대 비교");
     expect(panel).toContain("CandidateReturnDrawdownPlot");
-    expect(panel).toContain("summaryPipelineNodes");
+    expect(panel).toContain("V6QualificationFlow");
     expect(panel).toContain("customerMddLabel");
     expect(panel).not.toContain("막대 없이 숫자로 비교합니다");
     expect(panel).toContain(

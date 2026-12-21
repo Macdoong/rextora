@@ -262,10 +262,15 @@ export function ArenaV2App() {
     showNext();
   }, [reduceMotion]);
 
-  useEffect(() => () => {
-    if (cueTimer.current != null) window.clearTimeout(cueTimer.current);
-    cueTimer.current = null;
-    cueQueue.current.length = 0;
+  useEffect(() => {
+    const previousTitle = document.title;
+    document.title = "REXTORA ARENA";
+    return () => {
+      document.title = previousTitle;
+      if (cueTimer.current != null) window.clearTimeout(cueTimer.current);
+      cueTimer.current = null;
+      cueQueue.current.length = 0;
+    };
   }, []);
 
   const acceptPayload = useCallback((next: Payload, selectedMode: ArenaMode) => {
@@ -570,6 +575,22 @@ export function ArenaV2App() {
     if (next === "sessions" || next === "journal" || next === "analytics") void loadHistory();
   };
 
+  const settingsPanel = page === "settings" ? (
+    <ArenaV2Settings
+      session={session}
+      mode={mode}
+      savedSettings={payload?.settings ?? defaultArenaSettingsRecord("pending")}
+      settingsTab={settingsTab}
+      effects={effects}
+      onSettingsTab={setSettingsTab}
+      onConfigure={(body) => act(body, true)}
+      onSaveDefaults={saveArenaDefaults}
+      onSaveEffects={writeEffectSettings}
+      onOpenSymbolManager={() => setSymbolManageOpen(true)}
+      busy={busy}
+      practiceSelection={practiceSelection}
+    />
+  ) : null;
   const supportsFixtures = fixturesEnabled && mode === "virtual" && internalLabMode;
   const legacyCleanupComplete = !internalLabMode && mode === "virtual"
     && payload?.view?.session.mode === "virtual"
@@ -613,7 +634,12 @@ export function ArenaV2App() {
               onClick={() => changeMode("live_paper")}>Binance Paper Trading으로 돌아가기</button>
           </section>
         ) : null}
-        {!session ? (
+        {!session && page === "settings" ? (
+          <>
+            <button type="button" className="v2-button" onClick={() => selectPage("trade")}>← 세션 준비로 돌아가기</button>
+            {payload?.settings ? settingsPanel : <p role="status">{loadError || "저장한 설정을 조회하고 있습니다."}</p>}
+          </>
+        ) : !session ? (
           <section className="arena-v2-welcome" data-testid="arena-v2-start">
             <div className="arena-v2-welcome-art"><ArenaArtwork name="brand" className="v2-welcome-crystal" /></div>
             <div className="arena-v2-welcome-copy">
@@ -693,20 +719,7 @@ export function ArenaV2App() {
                 fixturesEnabled={supportsFixtures}
               />
             ) : page === "settings" ? (
-              <ArenaV2Settings
-                session={session}
-                mode={mode}
-                savedSettings={payload?.settings ?? defaultArenaSettingsRecord("pending")}
-                settingsTab={settingsTab}
-                effects={effects}
-                onSettingsTab={setSettingsTab}
-                onConfigure={(body) => act(body, true)}
-                onSaveDefaults={saveArenaDefaults}
-                onSaveEffects={writeEffectSettings}
-                onOpenSymbolManager={() => setSymbolManageOpen(true)}
-                busy={busy}
-                practiceSelection={practiceSelection}
-              />
+              settingsPanel
             ) : (
               <ArenaV2SecondaryViews
                 page={page}

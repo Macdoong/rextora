@@ -162,7 +162,7 @@ export const SHELL_NAVIGATION_GROUPS: readonly ShellNavigationGroup[] = [
         isActive: (pathname) =>
           pathname === "/settings" ||
           pathname.startsWith("/system-status") ||
-          pathname.startsWith("/strategies"),
+          pathname.startsWith("/system/api-status"),
       },
       {
         id: "admin-users",
@@ -242,7 +242,31 @@ export const V3_MORE_SHEET_NAV_IDS = [
   "scalp-arena",
 ] as const;
 
+const SUPPORTING_ROUTE_LOCATION_LABELS: ReadonlyArray<readonly [string, string]> = [
+  ["/ai-candidates", "AI 후보"],
+  ["/alerts", "알림 설정"],
+  ["/learning-log", "학습 기록"],
+  ["/cost-analysis", "비용 분석"],
+  ["/ai-reports", "AI 브리핑"],
+  ["/strategy-performance", "전략 성과 요약"],
+  ["/system-status", "시스템 상태"],
+  ["/system/api-status", "API 상태"],
+  ["/help", "사용 안내"],
+  ["/trades", "거래 기록"],
+];
+
 /** Visible destination label for the current route. Independent of lifecycle stage. */
 export function shellPageLocationLabel(pathname: string): string | null {
-  return SIDEBAR_NAV_ITEMS.find((item) => item.isActive(pathname))?.label ?? null;
+  if (pathname === "/strategies" || pathname.startsWith("/strategies/")) {
+    return "전략 빌더";
+  }
+  const sidebarLabel = SIDEBAR_NAV_ITEMS.find((item) =>
+    item.isActive(pathname),
+  )?.label;
+  if (sidebarLabel) return sidebarLabel;
+  return (
+    SUPPORTING_ROUTE_LOCATION_LABELS.find(
+      ([prefix]) => pathname === prefix || pathname.startsWith(`${prefix}/`),
+    )?.[1] ?? null
+  );
 }

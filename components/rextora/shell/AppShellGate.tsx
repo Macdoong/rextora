@@ -5,13 +5,20 @@ import { AuthenticatedShell } from "@/components/rextora/shell/AuthenticatedShel
 import { AUTH_SESSION_COOKIE } from "@/src/lib/rextora/auth/authTypes";
 import { resolveSessionToken } from "@/src/lib/rextora/auth/sessionStore";
 
+function resolveTimedSession(token: string | undefined) {
+  const start = performance.now();
+  const user = resolveSessionToken(token ?? null);
+  return { user, ms: performance.now() - start };
+}
+
 export async function AppShellGate({ children }: { children: ReactNode }) {
   const headerList = await headers();
   const pathname = headerList.get("x-rextora-pathname") ?? "";
+  if (pathname === "/") return <>{children}</>;
   const isLogin = pathname === "/login" || pathname.startsWith("/login/");
 
   const jar = await cookies();
-  const user = resolveSessionToken(jar.get(AUTH_SESSION_COOKIE)?.value ?? null);
+  const { user, ms: authMs } = resolveTimedSession(jar.get(AUTH_SESSION_COOKIE)?.value);
 
   if (isLogin) {
     if (user) redirect("/ai-desk");
@@ -22,5 +29,9 @@ export async function AppShellGate({ children }: { children: ReactNode }) {
     redirect("/login");
   }
 
-  return <AuthenticatedShell user={user}>{children}</AuthenticatedShell>;
+  return <AuthenticatedShell user={user}>
+    {headerList.get("x-rextora-storage-trace") === "1" && (user.role === "ceo" || user.role === "admin") &&
+      <span hidden data-rextora-shell-auth-ms={authMs.toFixed(2)} />}
+    {children}
+  </AuthenticatedShell>;
 }

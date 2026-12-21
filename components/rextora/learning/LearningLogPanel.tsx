@@ -97,7 +97,8 @@ export function LearningLogPanel({ logs, showDebugCandidates, coinRates, signalR
               key={item.id}
               type="button"
               data-testid={`learning-log-tab-${item.id}`}
-              className={`rounded-full border px-3 py-1 text-sm ${
+              aria-pressed={tab === item.id}
+              className={`min-h-11 rounded-full border px-3 py-1 text-sm ${
                 tab === item.id
                   ? "border-violet-400 bg-violet-500/20 text-violet-100"
                   : "border-slate-700 text-slate-300 hover:border-slate-500"
@@ -113,7 +114,7 @@ export function LearningLogPanel({ logs, showDebugCandidates, coinRates, signalR
         </p>
 
         {tab === "trade" && (
-          <div className="overflow-x-auto" data-testid="learning-log-trade-table">
+          <div className="overflow-x-auto" data-testid="learning-log-trade-table" role="region" aria-label="학습 거래 기록" tabIndex={0}>
             <table className="rextora-table w-full min-w-[900px] text-left">
               <thead>
                 <tr className="border-b border-slate-800 text-slate-400">
@@ -128,6 +129,7 @@ export function LearningLogPanel({ logs, showDebugCandidates, coinRates, signalR
                 </tr>
               </thead>
               <tbody>
+                {filteredLogs.length === 0 && <tr><td colSpan={8} className="px-2 py-4 text-center text-slate-400">기록된 거래가 없습니다.</td></tr>}
                 {filteredLogs.map((log) => (
                   <tr key={log.id} className="border-b border-slate-800/60" data-testid={`learning-log-row-${log.id}`}>
                     <td className="px-2 py-2">{log.time}</td>

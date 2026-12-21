@@ -1,0 +1,77 @@
+/**
+ * V2 compatibility surfaces for customer routes that still use legacy utility
+ * classes. This is deliberately excluded from the migrated V3 pages, dashboard,
+ * admin console, and standalone Arena so their screen-specific systems remain
+ * authoritative. It changes presentation only.
+ */
+
+.v3-shell .dashboard-main:not(:has(.v3, .v3-oc-page, .v3-admin-users)) {
+  background: var(--v3-background);
+  color: var(--v3-text-primary);
+  font-family: var(--font-sans), "Pretendard Variable", "Apple SD Gothic Neo", sans-serif;
+}
+
+.v3-shell .dashboard-main:not(:has(.v3, .v3-oc-page, .v3-admin-users)) [class~="bg-white"],
+.v3-shell .dashboard-main:not(:has(.v3, .v3-oc-page, .v3-admin-users)) [class~="bg-gray-50"],
+.v3-shell .dashboard-main:not(:has(.v3, .v3-oc-page, .v3-admin-users)) [class~="bg-slate-50"] {
+  background-color: var(--v3-surface) !important;
+  border-color: var(--v3-border);
+  color: var(--v3-text-primary);
+}
+
+.v3-shell .dashboard-main:not(:has(.v3, .v3-oc-page, .v3-admin-users)) [class~="bg-gray-100"],
+.v3-shell .dashboard-main:not(:has(.v3, .v3-oc-page, .v3-admin-users)) [class~="bg-slate-100"] {
+  background-color: var(--v3-surface-muted) !important;
+  color: var(--v3-text-primary);
+}
+
+.v3-shell .dashboard-main:not(:has(.v3, .v3-oc-page, .v3-admin-users)) [class~="text-gray-900"],
+.v3-shell .dashboard-main:not(:has(.v3, .v3-oc-page, .v3-admin-users)) [class~="text-gray-800"],
+.v3-shell .dashboard-main:not(:has(.v3, .v3-oc-page, .v3-admin-users)) [class~="text-slate-900"],
+.v3-shell .dashboard-main:not(:has(.v3, .v3-oc-page, .v3-admin-users)) [class~="text-slate-800"] {
+  color: var(--v3-text-primary) !important;
+}
+
+.v3-shell .dashboard-main:not(:has(.v3, .v3-oc-page, .v3-admin-users)) [class~="text-gray-700"],
+.v3-shell .dashboard-main:not(:has(.v3, .v3-oc-page, .v3-admin-users)) [class~="text-gray-600"],
+.v3-shell .dashboard-main:not(:has(.v3, .v3-oc-page, .v3-admin-users)) [class~="text-slate-700"],
+.v3-shell .dashboard-main:not(:has(.v3, .v3-oc-page, .v3-admin-users)) [class~="text-slate-600"] {
+  color: var(--v3-text-secondary) !important;
+}
+
+.v3-shell .dashboard-main:not(:has(.v3, .v3-oc-page, .v3-admin-users)) [class~="text-gray-500"],
+.v3-shell .dashboard-main:not(:has(.v3, .v3-oc-page, .v3-admin-users)) [class~="text-gray-400"],
+.v3-shell .dashboard-main:not(:has(.v3, .v3-oc-page, .v3-admin-users)) [class~="text-slate-500"],
+.v3-shell .dashboard-main:not(:has(.v3, .v3-oc-page, .v3-admin-users)) [class~="text-slate-400"] {
+  color: var(--v3-text-muted) !important;
+}
+
+.v3-shell .dashboard-main:not(:has(.v3, .v3-oc-page, .v3-admin-users)) [class~="border-gray-100"],
+.v3-shell .dashboard-main:not(:has(.v3, .v3-oc-page, .v3-admin-users)) [class~="border-gray-200"],
+.v3-shell .dashboard-main:not(:has(.v3, .v3-oc-page, .v3-admin-users)) [class~="border-slate-100"],
+.v3-shell .dashboard-main:not(:has(.v3, .v3-oc-page, .v3-admin-users)) [class~="border-slate-200"] {
+  border-color: var(--v3-border) !important;
+}
+
+.v3-shell .dashboard-main:not(:has(.v3, .v3-oc-page, .v3-admin-users)) input,
+.v3-shell .dashboard-main:not(:has(.v3, .v3-oc-page, .v3-admin-users)) select,
+.v3-shell .dashboard-main:not(:has(.v3, .v3-oc-page, .v3-admin-users)) textarea {
+  color-scheme: dark;
+}
+
+.v3-shell .dashboard-main:not(:has(.v3, .v3-oc-page, .v3-admin-users)) input::placeholder,
+.v3-shell .dashboard-main:not(:has(.v3, .v3-oc-page, .v3-admin-users)) textarea::placeholder {
+  color: var(--v3-text-muted);
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .v3-shell .dashboard-main:not(:has(.v3, .v3-oc-page, .v3-admin-users)) *,
+  .v3-shell .dashboard-main:not(:has(.v3, .v3-oc-page, .v3-admin-users)) *::before,
+  .v3-shell .dashboard-main:not(:has(.v3, .v3-oc-page, .v3-admin-users)) *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

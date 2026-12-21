@@ -6,6 +6,7 @@
  */
 
 import crypto from "node:crypto";
+import { recordResearchOperation } from "./researchOperationStore";
 import type { OhlcvCandle } from "../data/ohlcvTypes";
 import { loadHistoricalCandles } from "../data/historicalCandleLoader";
 import { assertHistoricalDataCoverage } from "../data/historicalDataCoverage";
@@ -732,6 +733,9 @@ export function startSearchJobExecution(
 
   let releaseReason = "runner_finished";
   const promise = (async (): Promise<RunSearchJobResult | void> => {
+    const observe = (event: Parameters<typeof recordResearchOperation>[1]) =>
+      recordResearchOperation(jobId, event, { ...store, executionOwnerId: ownerId });
+    observe({ operation: "initializing" });
     const initialPlan = getSearchPlan(jobId, store);
     if (initialPlan && initialPlan.campaignStartedAtMs == null) {
       const now = Date.now();
@@ -792,6 +796,7 @@ export function startSearchJobExecution(
       }
     }, 100);
     try {
+      observe({ operation: "loading_history" });
       const resolvedCandles = await resolveCandles(
         job,
         effectiveProfile,
@@ -804,6 +809,9 @@ export function startSearchJobExecution(
             windows: [...evidenceAttempt.windows, window],
           };
           saveJobDataEvidenceAttempt(evidenceAttempt, store);
+          observe({ operation: "history_loaded", symbol: window.symbol,
+            candleCount: window.candleCount, from: window.actualFirstCandleUtc ?? undefined,
+            to: window.actualLastCandleUtc ?? undefined });
         },
         dataLoadAbortController.signal,
       );
@@ -984,6 +992,7 @@ export function startSearchJobExecution(
 
     if (preloadedCandlesByKey) {
       try {
+        observe({ operation: "validating_coverage" });
         const verifiedCoverageKeys = assertResolvedResearchCandleCoverage({
           candlesByKey: preloadedCandlesByKey,
           symbols: job.config.symbols,
@@ -1002,6 +1011,8 @@ export function startSearchJobExecution(
           })),
         };
         saveJobDataEvidenceAttempt(evidenceAttempt, store);
+        if (evidenceAttempt.windows.length > 0 && evidenceAttempt.windows.every(w => w.coverageVerified))
+          observe({ operation: "coverage_verified" });
       } catch (err) {
         evidenceAttempt = {
           ...evidenceAttempt,

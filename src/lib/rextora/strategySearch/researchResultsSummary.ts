@@ -4,6 +4,7 @@
  * Does not fabricate metrics or auto-register strategies.
  */
 
+import { presentationDrawdown } from "./presentationDrawdown";
 import { evaluateHighlightEligibility } from "../results/eligibility";
 import {
   buildStrategyDisplayAlias,
@@ -179,6 +180,8 @@ export interface ResearchResultCard {
   risk?: string;
   /** Bounded actual persisted series; null when the trial did not store one. */
   miniSeries?: number[] | null;
+  /** Drawdown fractions sampled from the persisted equity series, including its trough. */
+  drawdownSeries?: number[] | null;
   totalCost: number | null;
   costStatus: CostStatusKo;
   sampleConfidence: SampleConfidenceKo;
@@ -361,6 +364,7 @@ function primaryWindow(trial: StrategySearchTrial): {
   winRate: number | null;
   sharpe: number | null;
   miniSeries: number[] | null;
+  drawdownSeries: number[] | null;
 } {
   const w = (trial.windowResults?.[0] ?? {}) as Record<string, unknown>;
   const num = (k: string) =>
@@ -439,6 +443,7 @@ function primaryWindow(trial: StrategySearchTrial): {
             );
             return rawSeries[sourceIndex]!;
           });
+  const drawdownSeries = presentationDrawdown(isEquitySeries ? rawSeries : null);
   return {
     totalReturn: num("totalReturn"),
     mdd: num("mdd"),
@@ -448,6 +453,7 @@ function primaryWindow(trial: StrategySearchTrial): {
     winRate: num("winRate"),
     sharpe,
     miniSeries,
+    drawdownSeries,
   };
 }
 
@@ -839,6 +845,7 @@ function toCard(
     risk:
       jitterPassed == null ? "검증 대기" : jitterPassed ? "낮음" : "높음",
     miniSeries: multiMarket ? null : w.miniSeries,
+    drawdownSeries: multiMarket ? null : w.drawdownSeries,
     totalCost: multiMarket ? null : w.totalCost,
     costStatus,
     sampleConfidence: sample.level,

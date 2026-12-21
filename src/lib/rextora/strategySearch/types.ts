@@ -382,6 +382,8 @@ export interface StrategySearchValidationResult {
 }
 
 export interface StrategySearchConfig {
+  /** Explicit completed source job, validated against the requesting owner on creation. */
+  parentSearchJobId?: string;
   searchVersion: string;
   strategyTemplateId: string;
   symbols: string[];
@@ -439,6 +441,7 @@ export interface StrategySearchCheckpoint {
    * Never store params, hashes, candidate IDs, or runner internals here.
    */
   recentActivityEvents?: import("./activityTelemetry").StrategySearchActivityEvent[];
+  researchOperations?: import("./researchOperations").ResearchOperationEvent[];
   updatedAt: string;
 }
 
@@ -525,6 +528,7 @@ export interface StrategySearchTrial {
 /** Index row synchronized with jobs on disk. */
 export interface StrategySearchJobIndexEntry {
   id: string;
+  parentSearchJobId?: string;
   /** Additive owner mirror for bounded per-owner admission after process loss. */
   ownerUserId?: string | null;
   status: StrategySearchJobStatus;

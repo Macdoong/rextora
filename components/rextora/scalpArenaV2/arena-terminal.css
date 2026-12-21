@@ -1,0 +1,97 @@
+/* Keep the existing fixed mobile dock, while restoring the desktop
+   equal-height three-column workspace (chart, radial HUD, order controls). */
+.arena-v2-root[data-presentation]:not([data-presentation="desktop"]) .arena-order-inspector {display:contents}
+.arena-v2-root[data-presentation="desktop"] .arena-v2-workspace {
+  grid-template-columns:minmax(0,53fr) minmax(228px,20fr) minmax(314px,27fr);
+  grid-template-rows:auto;
+  align-items:stretch;
+  gap:12px;
+}
+.arena-v2-root[data-presentation="desktop"] .arena-v2-workspace > .v2-chart-panel {
+  grid-area:auto;
+  display:flex;
+  flex-direction:column;
+  align-self:stretch;
+  min-height:630px;
+  max-height:none;
+}
+.arena-v2-root[data-presentation="desktop"] .arena-v2-workspace .v2-chart-canvas {
+  display:flex;
+  flex-direction:column;
+  min-height:510px;
+  height:auto;
+  flex:1 1 auto;
+  overflow:hidden;
+}
+.arena-v2-root[data-presentation="desktop"] .arena-v2-workspace .v2-chart-canvas .arena-plot {
+  min-height:494px;
+  flex:1 1 auto;
+}
+.arena-v2-root[data-presentation="desktop"] .arena-v2-workspace > .v2-instrument-panel {
+  grid-area:auto;
+  display:flex;
+  flex-direction:column;
+  align-self:stretch;
+  padding:12px 14px;
+  gap:6px;
+  min-height:0;
+  max-height:none;
+  overflow:visible;
+}
+.arena-v2-root[data-presentation="desktop"] .v2-instrument-panel > * {flex-shrink:0}
+.arena-v2-root[data-presentation="desktop"] .v2-instrument-panel .v2-unvalidated-note {margin-top:auto}
+.arena-v2-root[data-presentation="desktop"] .v2-instrument-panel :is(.v2-gate-heading,.v2-observation-summary,.v2-primary-blocker,.v2-unvalidated-note,.v2-readiness-grid>div) {margin-block:0;padding-block:4px}
+.arena-v2-root[data-presentation="desktop"] .v2-instrument-panel .v2-observation-summary {display:flex;justify-content:space-between;flex-wrap:wrap}
+.arena-v2-root[data-presentation="desktop"] .v2-instrument-panel .v2-instrument-wrap {margin-block:0}
+.arena-v2-root[data-presentation="desktop"] .arena-v2-main .v2-mobile-position-empty {display:flex;align-items:center;gap:12px;min-height:24px;padding:0;flex-wrap:wrap}
+.arena-v2-root[data-presentation="desktop"] .arena-v2-main .v2-mobile-position-summary {padding:7px 12px;min-height:0}
+.arena-v2-root[data-presentation="desktop"] .arena-v2-main .v2-chart-panel {min-height:630px}
+.arena-v2-root[data-presentation="desktop"] .arena-v2-main .v2-account-hero {padding-block:2px}
+.arena-v2-root[data-presentation="desktop"] .arena-v2-main .v2-account-primary em {line-height:1.25;font-size:13px}
+.arena-v2-root[data-presentation="desktop"] .arena-v2-main .arena-v2-watchlist {padding-block:3px}
+.arena-v2-root[data-presentation="desktop"] .arena-v2-main .arena-v2-account {padding:0}
+.arena-v2-root[data-presentation="desktop"] .arena-v2-main .v2-account-metric {padding-block:4px}
+.arena-v2-root[data-presentation] .arena-v2-main :is(.v2-gate-heading strong,.v2-primary-blocker strong,.v2-readiness-grid strong,.v2-unvalidated-note,.v2-watch-price,.v2-watch-change,.v2-mobile-position-empty,.v2-mobile-position-protection,.v2-action-message,.v2-watch-manage) {font-size:13px}
+.arena-v2-root[data-presentation="desktop"] .arena-v2-workspace > .v2-mobile-position-summary {
+  display:none;
+}
+.arena-v2-root[data-presentation="desktop"] .arena-v2-workspace > .v2-order-panel {
+  grid-area:auto;
+  display:flex;
+  flex-direction:column;
+  align-self:stretch;
+  gap:10px;
+  min-height:0;
+  padding:13px 14px;
+}
+.arena-v2-root[data-presentation="desktop"] .v2-actions-wrap {
+  grid-area:auto;
+  align-self:stretch;
+  margin:0;
+}
+.arena-v2-root[data-presentation="desktop"] .arena-order-inspector {
+  grid-area:auto;
+  border-top:1px solid #243039;
+  padding-top:10px;
+}
+.arena-v2-root[data-presentation="desktop"] .v2-order-essentials {
+  display:grid;
+  grid-template-columns:1fr;
+  gap:2px;
+}
+.arena-v2-root[data-presentation="desktop"] .v2-session-controls {grid-area:auto;align-self:stretch;margin-top:auto}
+.arena-v2-root[data-presentation="desktop"] .v2-order-panel > .v2-disclaimer {grid-area:auto;margin:0}
+.arena-v2-root[data-presentation="desktop"] .v2-instrument-wrap {max-width:194px}
+.arena-v2-root[data-presentation="desktop"] .arena-v2-account {padding-block:6px;min-height:0}
+.arena-v2-root[data-presentation="desktop"] .v2-crystal-stage {height:54px}
+.arena-v2-root[data-presentation="desktop"] .v2-watch-item {min-height:56px}
+.arena-v2-root[data-presentation="desktop"] .v2-action-grid .v2-action {min-height:56px}
+body .arena-v2-root {
+  --v2-font-small:13px;
+  --v2-font-secondary:13px;
+}
+.arena-v2-root[data-presentation] :is(.v2-eyebrow,.v2-watch-change,.v2-mode-chip small,.v2-instrument-value small,.v2-instrument-status,.v2-session-controls button,.v2-fee-note,.v2-disclaimer,.v2-live-marker,.v2-observation-summary,.v2-readiness-grid span,.v2-gate-heading,.v2-gate-disclosure summary,.v2-mobile-position-protection) {font-size:13px}
+.arena-v2-root[data-presentation="compact-portrait"] .arena-v2-main .v2-watch-item {min-height:49px;padding-inline:2px}
+.arena-v2-root[data-presentation="compact-portrait"] .arena-v2-main .v2-watch-strip {overflow-x:auto;grid-template-columns:repeat(5,minmax(60px,1fr));grid-auto-flow:column;grid-auto-columns:minmax(60px,1fr)}
+.arena-v2-root[data-presentation="compact-portrait"] .arena-v2-main .v2-watch-manage {white-space:normal;word-break:keep-all}
+.arena-v2-root[data-presentation="compact-portrait"] .arena-v2-main :is(.v2-account-primary>strong,.v2-account-metric>strong) {display:flex;flex-wrap:wrap;align-items:baseline;gap:2px}

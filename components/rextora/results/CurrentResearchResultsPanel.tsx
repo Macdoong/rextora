@@ -19,13 +19,14 @@ import type {
   ResearchResultsSummaryView as ResearchResultsSummary,
 } from "@/components/rextora/strategySearch/types";
 import { CandidateReturnDrawdownPlot } from "@/components/rextora/results/CandidateReturnDrawdownPlot";
+import { ResultsPerformanceChart } from "@/components/rextora/results/ResultsPerformanceChart";
+import { IsolatedDetailedAnalysis } from "@/components/rextora/results/IsolatedDetailedAnalysis";
+import { ResultsMetricValue } from "./ResultsMetricValue";
+import { V6FinancialStats, V6QualificationFlow, V6EmptyAnalysis, v6Return, v6Drawdown } from "./ResultsV6Presentation";
 import { customerCandidateName, customerCardTitle, customerEvidenceLines, customerMddLabel, customerRecommendationStatus, dedupeCustomerParts } from "@/components/rextora/results/resultsCustomerCopy";
-import { buildSearchCompareHref } from "@/components/rextora/strategySearch/searchJobComparison";
-import { SearchJobExportMenu } from "@/components/rextora/strategySearch/SearchJobExportMenu";
 import { historyStatusLabelKo } from "@/components/rextora/strategySearch/formatters";
 import type { StrategySearchJobStatus } from "@/components/rextora/strategySearch/types";
 import { ResultsIcon } from "@/components/rextora/results/resultsIcons";
-import { summaryPipelineNodes } from "@/components/rextora/results/resultsVisualModel";
 import {
   shouldSetFullPageLoadOnFetch,
   shouldShowInitialSummaryLoading,
@@ -92,15 +93,6 @@ function MiniSeries({ values }: { values: number[] | null | undefined }) {
       <polyline points={points} fill="none" stroke="currentColor" strokeWidth="1.5" />
     </svg>
   );
-}
-
-function comparisonScale(values: Array<number | null | undefined>): number {
-  let max = 0;
-  for (const value of values) {
-    if (value == null || !Number.isFinite(value)) continue;
-    max = Math.max(max, Math.abs(value));
-  }
-  return max;
 }
 
 function aliasOf(card: ResearchResultCard): string {
@@ -389,8 +381,8 @@ function RowDetail(props: { card: ResearchResultCard }) {
               <tbody>
                 {marketResults.map((row, index) => (
                   <tr key={`${row.symbol}:${row.windowId ?? index}`} className="border-t border-slate-800">
-                    <th scope="row" className="px-2 py-2 text-left font-medium">{row.symbol}</th>
-                    <td className="px-2 py-2">
+                    <th scope="row" data-label="시장" className="px-2 py-2 text-left font-medium">{row.symbol}</th>
+                    <td data-label="평가 구간" className="px-2 py-2">
                       <span>{row.windowLabel ?? row.windowId ?? "구간 정보 없음"}</span>
                       {formatWindowRange(row.requestedFrom, row.requestedTo) ? (
                         <span className="block text-xs text-slate-400">
@@ -398,18 +390,18 @@ function RowDetail(props: { card: ResearchResultCard }) {
                         </span>
                       ) : null}
                     </td>
-                    <td className="px-2 py-2" data-testid={`candidate-market-required-${card.iteration}-${index}`}>
+                    <td data-label="통과 필수 여부" className="px-2 py-2" data-testid={`candidate-market-required-${card.iteration}-${index}`}>
                       {row.requiredForPass == null
                         ? "미기록"
                         : row.requiredForPass
                           ? "필수"
                           : "필수 아님"}
                     </td>
-                    <td className="px-2 py-2 tabular-nums">{formatPct(row.totalReturn)}</td>
-                    <td className="px-2 py-2 tabular-nums">{formatMdd(row.mdd)}</td>
-                    <td className="px-2 py-2 tabular-nums">{formatCount(row.trades)}</td>
-                    <td className="px-2 py-2 tabular-nums">{row.profitFactor == null ? "없음" : row.profitFactor.toFixed(2)}</td>
-                    <td className="px-2 py-2 tabular-nums">{formatPct(row.winRate)}</td>
+                    <td data-label="순수익" className="px-2 py-2 tabular-nums">{formatPct(row.totalReturn)}</td>
+                    <td data-label="최대 낙폭" className="px-2 py-2 tabular-nums">{formatMdd(row.mdd)}</td>
+                    <td data-label="거래" className="px-2 py-2 tabular-nums">{formatCount(row.trades)}</td>
+                    <td data-label="수익계수" className="px-2 py-2 tabular-nums">{row.profitFactor == null ? "없음" : row.profitFactor.toFixed(2)}</td>
+                    <td data-label="승률" className="px-2 py-2 tabular-nums">{formatPct(row.winRate)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -472,6 +464,8 @@ function RowDetail(props: { card: ResearchResultCard }) {
 
 export function CurrentResearchResultsPanel(props: {
   jobId: string | null;
+  isolatedDetailed?: boolean;
+  loadEnabled?: boolean;
   candidateIteration?: number | null;
   candidateReviewToken?: string | null;
   onMessage?: (msg: string) => void;
@@ -479,6 +473,7 @@ export function CurrentResearchResultsPanel(props: {
   onCompareCandidates?: () => void;
   refreshNonce?: number;
   onRefreshSettled?: (ok: boolean) => void;
+  onResearchCards?: (cards: ResearchResultCard[]) => void;
   onRefreshError?: (message: string | null) => void;
   summaryRefresh?: {
     refreshing: boolean;
@@ -500,14 +495,11 @@ export function CurrentResearchResultsPanel(props: {
   const [hydratedSessionJobId, setHydratedSessionJobId] = useState<
     string | null | undefined
   >(undefined);
-  const [comparisonOpen, setComparisonOpen] = useState(
-    () => (props.presentation ?? "all") === "explorer",
-  );
   const [promoting, setPromoting] = useState(false);
   const [busyIteration, setBusyIteration] = useState<number | null>(null);
   const [search, setSearch] = useState("");
   const [filters, setFilters] = useState<ExplorerFilterId[]>(["all"]);
-  const [showAllCandidates, setShowAllCandidates] = useState(false);
+  const [showAllCandidates, setShowAllCandidates] = useState(true);
   const [sortKey, setSortKey] = useState<ExplorerSortKey>("score");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState<ExplorerPageSize>(10);
@@ -515,7 +507,11 @@ export function CurrentResearchResultsPanel(props: {
   const [pickedCandidateKey, setPickedCandidateKey] = useState<string | null>(
     null,
   );
+  const [hoverCandidateKey, setHoverCandidateKey] = useState<string | null>(null);
+  const [comparisonKeys, setComparisonKeys] = useState<string[]>([]);
+  const [closing, setClosing] = useState(false);
   const [top10Expanded, setTop10Expanded] = useState(false);
+  const [byTrades, setByTrades] = useState(false);
   const [recDetail, setRecDetail] = useState<number | null>(
     () => props.candidateIteration ?? null,
   );
@@ -526,6 +522,7 @@ export function CurrentResearchResultsPanel(props: {
   function applyExplorerSession(jobId: string | null) {
     setExpandedRow(null);
     setPickedCandidateKey(null);
+    setComparisonKeys([]);
     setTop10Expanded(false);
     setRecDetail(null);
     setPage(1);
@@ -681,6 +678,8 @@ export function CurrentResearchResultsPanel(props: {
   }, [props.jobId]);
 
   useEffect(() => {
+    if (props.loadEnabled === false) return;
+    if (committedSummaryRef.current?.jobId === props.jobId) return;
     const boot = window.setTimeout(() => {
       void load();
     }, 0);
@@ -689,29 +688,24 @@ export function CurrentResearchResultsPanel(props: {
       summaryAbortRef.current?.abort();
       summaryAbortRef.current = null;
     };
-  }, [load]);
+  }, [load, props.loadEnabled, props.jobId]);
 
   useEffect(() => {
-    if (!props.refreshNonce) return;
+    if (!props.refreshNonce || props.loadEnabled === false) return;
     const timer = window.setTimeout(() => {
       void load();
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [props.refreshNonce, load]);
+  }, [props.refreshNonce, load, props.loadEnabled]);
 
   useEffect(() => {
-    if ((props.presentation ?? "all") !== "explorer") return;
-    startTransition(() => setComparisonOpen(true));
-  }, [props.presentation]);
-
-  useEffect(() => {
-    if (!loading || summary) return;
+    if (!loading || summary || props.loadEnabled === false) return;
     const failsafe = window.setTimeout(() => {
       setLoading(false);
       setError((prev) => prev ?? "결과 요약 로드가 지연되어 중단했습니다.");
     }, 22_000);
     return () => window.clearTimeout(failsafe);
-  }, [loading, summary]);
+  }, [loading, summary, props.loadEnabled]);
 
   useEffect(() => {
     if (!sessionKey || hydratedSessionJobId !== props.jobId) return;
@@ -722,6 +716,10 @@ export function CurrentResearchResultsPanel(props: {
   }, [sessionKey, props.jobId, hydratedSessionJobId, search, filters, sortKey, pageSize]);
 
   const resolvedSummary = summary?.jobId === props.jobId ? summary : null;
+  const { onResearchCards } = props;
+  useEffect(() => {
+    onResearchCards?.(resolvedSummary?.representatives ?? []);
+  }, [resolvedSummary, onResearchCards]);
 
   const pageModel = useMemo(() => {
     if (!resolvedSummary) {
@@ -865,10 +863,12 @@ export function CurrentResearchResultsPanel(props: {
   if (!props.jobId) {
     return (
       <Card title="이번 탐색 요약" data-testid="current-research-empty">
-        <EmptyState
-          message="선택된 탐색 작업이 없습니다."
-          hint="전략 탐색 완료 후 「탐색 결과 확인」으로 들어오거나, 아래 연구 이력에서 작업을 고르세요."
-        />
+        <p className="text-base text-slate-200">선택된 탐색 작업이 없습니다.</p>
+        <p className="mt-1 text-sm text-slate-300">탐색 이력에서 작업을 선택하거나 새 탐색 조건을 설정하세요.</p>
+        <div className="mt-4 flex flex-wrap gap-3">
+          <Link className="inline-flex min-h-11 items-center rounded-lg bg-emerald-300 px-4 font-semibold text-slate-950" href="/strategy-search">탐색 조건 설정</Link>
+          <Link className="inline-flex min-h-11 items-center px-2 text-sm text-emerald-200" href="/strategies?expert=1">전략 직접 만들기 →</Link>
+        </div>
       </Card>
     );
   }
@@ -959,11 +959,6 @@ export function CurrentResearchResultsPanel(props: {
     pageModel.pageRows.find((card) => strategyRowKey(card) === pickedCandidateKey) ??
     pageModel.pageRows[0] ??
     null;
-  const returnScale = comparisonScale(pageModel.pageRows.map((card) => card.netReturn));
-  const drawdownScale = comparisonScale(pageModel.pageRows.map((card) => card.maxDrawdown));
-  const tradeScale = comparisonScale(
-    pageModel.pageRows.map((card) => card.tradeCount),
-  );
   const reviewTokenCard = props.candidateReviewToken
     ? [
         ...top10,
@@ -973,16 +968,29 @@ export function CurrentResearchResultsPanel(props: {
       ].find((card) => card.reviewToken === props.candidateReviewToken) ?? null
     : null;
   const activeRecDetail = props.candidateIteration ?? reviewTokenCard?.iteration ?? recDetail;
+  const overview = groupAware ? [...summaryForRender.representatives] : [...(top10.length ? top10 : recs)];
+  if (byTrades) overview.sort((a,b)=>(b.tradeCount ?? -1)-(a.tradeCount ?? -1));
+  const inspected = overview.find(row=>strategyRowKey(row)===pickedCandidateKey) ?? overview[0];
+  const focus = inspected ?? primaryCard ?? selectedCandidate ?? summaryForRender.representatives[0];
+  function profile(card: ResearchResultCard) {
+    return <V6FinancialStats scope={summaryForRender.jobId} metrics={[
+        ["누적 수익률", card.netReturn, v6Return],
+        ["최대 낙폭", card.maxDrawdown, v6Drawdown],
+        ["거래 수", card.tradeCount, formatCount],
+        ["수익 팩터", card.profitFactor, (n: number|null|undefined) => n?.toFixed(2) ?? "없음"],
+      ]}/>;
+  }
   const drawerCard =
     activeRecDetail != null
-      ? top10.find((card) => card.iteration === activeRecDetail) ??
+      ? pageModel.pageRows.find(card=>card.iteration===activeRecDetail) ??
+        top10.find((card) => card.iteration === activeRecDetail) ??
         recs.find((card) => card.iteration === activeRecDetail) ??
         summaryForRender.representatives.find((card) => card.iteration === activeRecDetail) ??
         null
       : null;
 
   return (
-    <div className="space-y-5 v3-res-research" data-testid="current-research-panel">
+    <div className="v3-res-research" data-testid="current-research-panel">
       {showSummary ? (
       <>
       <div className="v3-res-summary-stack">
@@ -994,23 +1002,24 @@ export function CurrentResearchResultsPanel(props: {
               : summaryForRender.symbol),
             summaryForRender.timeframe,
           ]).join(" · ") || "이름 없는 탐색";
-        const statusLine = [
-          customerJobStatus(summaryForRender.status),
-          summaryForRender.outcome?.detailKo,
-        ]
-          .filter(Boolean)
-          .join(" · ");
+        const statusLine = summaryForRender.outcome?.detailKo;
         const refreshError =
           props.summaryRefresh?.error ??
           (error && resolvedSummary && !props.onRefreshError ? error : null);
         return (
       <section
         id="results-section-outcome"
-        className="v3-res-context v3-res-selected-search"
+          className="rx-status"
         data-testid="current-research-outcome"
       >
-        <div className="v3-res-context-head">
-          <p className="v3-res-kicker">선택한 탐색</p>
+          <div className="rx-line">
+            <div className="rx-outcome-heading">
+              <h2>{customerJobStatus(summaryForRender.status) ?? "상태 미확인"} · {
+                c.stageFinalRecommendable == null ? "최종 자격 미확인" :
+                  c.stageFinalRecommendable > 0 ? "최종 검토 후보 발견" : "추천 보류"
+              }</h2>
+              <small>{marketIdentity} · 연구 결과이며 실전 승인이 아닙니다.</small>
+            </div>
           {props.summaryRefresh ? (
             <button
               type="button"
@@ -1023,13 +1032,23 @@ export function CurrentResearchResultsPanel(props: {
               {props.summaryRefresh.refreshing ? "새로고침 중" : "새로고침"}
             </button>
           ) : null}
-        </div>
-        <h2 className="v3-res-context-identity">{marketIdentity}</h2>
-        {statusLine ? (
-          <p className="v3-res-context-status" data-testid="current-research-outcome-detail">
-            {statusLine}
-          </p>
-        ) : null}
+          <Button
+            size="sm"
+            className="v3-res-touch"
+            onClick={() => props.onCompareCandidates?.()}
+            data-testid="results-open-comparison"
+          >
+            후보 비교하기
+          </Button>
+          {primaryCard && isRegisteredCard(primaryCard) ? (
+            <Link href={backtestHref(primaryCard)}>
+              <Button size="sm" variant="outline" className="v3-res-touch">
+                백테스트 준비
+              </Button>
+            </Link>
+          ) : null}
+          </div>
+        {statusLine && <p className="rx-outcome-detail" data-testid="current-research-outcome-detail">{statusLine}</p>}
         {summaryForRender.symbols && summaryForRender.symbols.length > 1 ? (
           <p className="mt-2 rounded-lg border border-amber-700/50 bg-amber-950/20 px-3 py-2 text-sm text-amber-100" data-testid="multi-market-review-policy">
             여러 시장을 함께 탐색했습니다. 시장별 결과는 후보 상세에서 확인할 수 있지만, 현재 단일 수치 추천과 자동 백테스트 연결은 지원하지 않습니다.
@@ -1059,97 +1078,31 @@ export function CurrentResearchResultsPanel(props: {
             )}
           </p>
         ) : null}
-        <div className="v3-res-flow-track" data-testid="results-context-counts">
-          {summaryPipelineNodes({
-            evaluated: c.evaluatedStrategies,
-            qualified: c.qualifiedStrategies,
-            review: c.recommendationEligibleStrategies,
-          }).map((node, index) => (
-            <div key={node.id} className="v3-res-flow-segment">
-              {index > 0 ? (
-                <span className="v3-res-flow-connector" aria-hidden="true" />
-              ) : null}
-              <div
-                className="v3-res-flow-stage"
-                data-stage={node.id}
-                data-missing={node.value == null ? "yes" : "no"}
-              >
-                <span className="v3-res-flow-icon">
-                  <ResultsIcon
-                    name={
-                      node.id === "evaluated"
-                        ? "search"
-                        : node.id === "qualified"
-                          ? "nodes"
-                          : "star"
-                    }
-                  />
-                </span>
-                <span className="v3-res-flow-label">{node.label}</span>
-                <b className="v3-res-flow-value">
-                  {node.value == null ? "없음" : formatCount(node.value)}
-                </b>
-              </div>
-            </div>
-          ))}
-        </div>
-        <div className="v3-res-next-row v3-res-next-row-primary">
-          <Button
-            size="sm"
-            className="v3-res-touch"
-            onClick={() => props.onCompareCandidates?.()}
-            data-testid="results-open-comparison"
-          >
-            후보 비교하기
-          </Button>
-          {primaryCard && isRegisteredCard(primaryCard) ? (
-            <Link href={backtestHref(primaryCard)}>
-              <Button size="sm" variant="outline" className="v3-res-touch">
-                백테스트 준비
-              </Button>
-            </Link>
-          ) : null}
-        </div>
-        {props.exportJob?.jobId ? (
-          <section className="v3-res-tools" data-testid="results-secondary-tools">
-            <h3>비교 · 내보내기</h3>
-            <div className="v3-res-tools-grid grid grid-cols-1 sm:grid-cols-2">
-              <article className="v3-res-tool">
-                <span className="v3-res-tool-icon" aria-hidden="true">
-                  <ResultsIcon name="nodes" />
-                </span>
-                <div>
-                  <strong>탐색 결과 비교</strong>
-                  <p>이 탐색을 기준으로 다른 완료된 탐색과 결과를 비교합니다.</p>
-                  <Link
-                    href={buildSearchCompareHref({ left: props.exportJob.jobId })}
-                    className="v3-res-tool-link"
-                    data-testid="ss-compare-entry"
-                  >
-                    비교 화면 열기
-                  </Link>
-                </div>
-              </article>
-              <article className="v3-res-tool">
-                <span className="v3-res-tool-icon" aria-hidden="true">
-                  <ResultsIcon name="archive" />
-                </span>
-                <div>
-                  <strong>결과 내보내기</strong>
-                  <p>현재 탐색 결과를 파일로 저장합니다.</p>
-                  <SearchJobExportMenu
-                    jobId={props.exportJob.jobId}
-                    status={props.exportJob.status}
-                  />
-                </div>
-              </article>
-            </div>
-          </section>
-        ) : null}
+          <V6QualificationFlow stages={[["평가", c.evaluatedStrategies],["기본 통과",c.stageBasicQualified],["비용 통과",c.stageCostPassed],["민감도 통과",c.stageOverfitOk],["최종 자격",c.stageFinalRecommendable]]}/>
       </section>
         );
       })()}
 
+        {focus ? <ResultsPerformanceChart cards={[focus]} active={focus} title={aliasOf(focus)}
+          metrics={profile(focus)} onDetail={()=>setRecDetail(focus.iteration)}/> : <V6EmptyAnalysis title="저장된 후보가 없습니다"><p>{summaryForRender.outcome?.detailKo}</p></V6EmptyAnalysis>}
+      {inspected && <section className="rx-overview-list" data-testid="results-overview-inspector">
+        <header><h2>주요 후보 · {overview.length}</h2>
+          <button type="button" onClick={props.onCompareCandidates}>전체 비교</button></header>
+        <div className="rx-overview-entry rx-entry-head" aria-hidden="true">
+          <span>전략</span><button type="button" onClick={()=>setByTrades(!byTrades)}>거래 수 {byTrades ? "↓" : "↕"}</button>
+          <span>수익률</span><span>최대 낙폭</span><span>상태</span><span>근거</span>
+        </div>
+        {overview.slice(0,5).map(card => <div key={strategyRowKey(card)} className="rx-overview-entry"
+          data-selected={strategyRowKey(card)===strategyRowKey(inspected)}>
+          <button type="button" aria-pressed={strategyRowKey(card)===strategyRowKey(inspected)}
+            onClick={()=>setPickedCandidateKey(strategyRowKey(card))}>{aliasOf(card)}</button>
+          <span data-label="거래 수">{card.tradeCount ?? "—"}</span><b data-label="수익률">{formatPct(card.netReturn)}</b>
+          <span data-label="최대 낙폭">{formatMdd(card.maxDrawdown)}</span><small>{customerRecommendationStatus(card).label}</small>
+          <button type="button" onClick={()=>setRecDetail(card.iteration)}>상세</button>
+        </div>)}
+      </section>}
+      <details className="rx-extended-evidence">
+      <summary>대표 후보 판단 및 검증 근거</summary>
       <section id="results-section-summary" data-testid="current-research-summary">
         {primaryCard ? (
           (() => {
@@ -1226,22 +1179,28 @@ export function CurrentResearchResultsPanel(props: {
                   <span className="v3-res-metric-tile-icon">
                     <ResultsIcon name="chart" />
                   </span>
-                  <b>{formatPct(primaryCard.netReturn)}</b>
+                  <b><ResultsMetricValue value={primaryCard.netReturn} scope={summaryForRender.jobId + ":return"} format={formatPct} /></b>
                   <span>수익률</span>
                 </div>
                 <div className="v3-res-metric-tile" data-metric="drawdown">
                   <span className="v3-res-metric-tile-icon">
                     <ResultsIcon name="shield" />
                   </span>
-                  <b>{formatMdd(primaryCard.maxDrawdown)}</b>
+                  <b><ResultsMetricValue value={primaryCard.maxDrawdown} scope={summaryForRender.jobId + ":mdd"} format={formatMdd} /></b>
                   <span>최대 낙폭</span>
                 </div>
                 <div className="v3-res-metric-tile" data-metric="trades">
                   <span className="v3-res-metric-tile-icon">
                     <ResultsIcon name="clock" />
                   </span>
-                  <b>{primaryCard.tradeCount ?? "없음"}</b>
+                  <b><ResultsMetricValue value={primaryCard.tradeCount} scope={summaryForRender.jobId + ":trades"}
+                    format={v => v == null ? "없음" : Math.round(v).toLocaleString("ko-KR")} /></b>
                   <span>거래</span>
+                </div>
+                <div className="v3-res-metric-tile">
+                  <b><ResultsMetricValue value={primaryCard.profitFactor} scope={summaryForRender.jobId + ":pf"}
+                    format={v => v == null ? "미확인" : v.toFixed(2)} /></b>
+                  <span>수익 팩터</span>
                 </div>
               </div>
             </div>
@@ -1262,9 +1221,8 @@ export function CurrentResearchResultsPanel(props: {
           <EmptyState message="표시할 대표 후보가 없습니다." />
         )}
       </section>
-      </div>
 
-      <div hidden aria-hidden="true" data-testid="results-internal-analysis">
+        <details data-testid="results-internal-analysis"><summary>검증 단계 · 일괄 등록</summary>
         <div className="v3-res-analysis-body">
           <div className="v3-res-next-row">
             <Button
@@ -1387,6 +1345,8 @@ export function CurrentResearchResultsPanel(props: {
             <p className="mt-2">편중: {summaryForRender.selectionSummary.overfittingNote}</p>
           </details>
         </div>
+        </details>
+      </details>
       </div>
 
       </>
@@ -1510,133 +1470,20 @@ export function CurrentResearchResultsPanel(props: {
 
       {showExplorer ? (
       <>
-      <section id="results-section-rank-history" data-testid="top10-rank-changes">
-        {groupAware ? (
-          <p
-            className="v3-res-rank-note"
-            data-testid="rank-history-group-unavailable"
-            data-available={groupedRankHistory?.available ? "yes" : "no"}
-          >
-            <strong>순위 변화 기록</strong>
-            <span>현재 그룹 기준의 이전 순위 기록은 아직 제공되지 않습니다.</span>
-          </p>
-        ) : (
-          <Card title="기존 평가 형식 · TOP 10 순위 변동">
-            {rankChanges.length === 0 ? (
-              <EmptyState message="이번 탐색에서 TOP 10 순위 변동 기록이 없습니다." />
-            ) : (
-              <ul className="space-y-2 text-sm" data-testid="rank-change-list">
-                {rankChanges.map((entry) => {
-                  const card = top10.find((candidate) => candidate.paramsHash === entry.strategyHash);
-                  return (
-                    <li
-                      key={`${entry.strategyHash}-${entry.currentRank ?? "x"}-${entry.previousRank ?? "y"}`}
-                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 px-3 py-2"
-                      data-testid={`rank-change-${entry.strategyHash.slice(0, 8)}`}
-                    >
-                    <span className="text-sm font-medium text-slate-200">
-                      {card ? aliasOf(card) : "순위 변동 전략"}
-                    </span>
-                    <Badge tone={entry.change === "신규 진입" ? "success" : "info"}>
-                      {entry.change}
-                    </Badge>
-                    <span className="text-xs text-slate-300">
-                      {entry.previousRank != null ? `${entry.previousRank}위` : "—"} →{" "}
-                      {entry.currentRank != null ? `${entry.currentRank}위` : "제외"}
-                    </span>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </Card>
-        )}
-      </section>
 
       <section id="results-raw-candidates" data-testid="results-raw-candidates">
-        <details
-          className="rounded-xl border border-slate-800 bg-slate-950/30"
-          open={comparisonOpen}
-          onToggle={(event) => setComparisonOpen(event.currentTarget.open)}
+        <div
+          className="rx-comparison"
           data-testid="results-candidate-comparison-details"
         >
-          <summary className="cursor-pointer select-none px-4 py-3 text-sm font-medium text-slate-200">
+          <h2 className="rx-section-heading">
             후보 비교
             {showAllCandidates
               ? ` · 전체 후보 ${formatCount(c.clusteredRepresentatives)}개`
               : ` · 추천 후보 ${formatCount(pageModel.total)}개`}
-          </summary>
+          </h2>
           <div className="border-t border-slate-800 p-4" data-testid="current-research-list">
-      <p className="v3-res-scale-note" data-testid="candidate-bar-scale">
-        현재 표시 후보 내 상대 비교. 막대 길이는 이 목록의 최댓값 대비이며 합격 기준이 아닙니다.
-      </p>
-      <div className="v3-res-plot-layout">
-      <CandidateReturnDrawdownPlot
-        rows={pageModel.pageRows.map((card, index) => ({
-          id: strategyRowKey(card),
-          netReturn: card.netReturn,
-          maxDrawdown: card.maxDrawdown,
-          qualified: card.recommendable === true,
-          finalRecommendable: card.roles.includes("최종 추천"),
-          tradeCount: card.tradeCount,
-          selected: selectedCandidate != null && strategyRowKey(selectedCandidate) === strategyRowKey(card),
-          label: aliasOf(card),
-          rank: pageModel.startIndex + index + 1,
-          statusLabel: customerRecommendationStatus(card).label,
-        }))}
-        onSelect={(id) => setPickedCandidateKey(id)}
-      />
-      {selectedCandidate ? (
-        <aside className="v3-res-plot-context" data-testid="scatter-selected-context">
-          <div
-            key={strategyRowKey(selectedCandidate)}
-            className="v3-res-plot-context-body"
-          >
-            <p className="v3-res-plot-context-kicker">선택한 후보</p>
-            <p className="v3-res-plot-context-title">
-              {(() => {
-                const idx = pageModel.pageRows.findIndex(
-                  (row) => strategyRowKey(row) === strategyRowKey(selectedCandidate),
-                );
-                const rank = idx >= 0 ? pageModel.startIndex + idx + 1 : null;
-                const title = aliasOf(selectedCandidate);
-                return rank != null ? `#${rank} · ${title}` : title;
-              })()}
-            </p>
-            <span
-              className="v3-res-plot-context-status"
-              data-kind={customerRecommendationStatus(selectedCandidate).kind}
-            >
-              {customerRecommendationStatus(selectedCandidate).label}
-            </span>
-            <dl className="v3-res-plot-context-metrics">
-              <div>
-                <dt>수익률</dt>
-                <dd>{formatPct(selectedCandidate.netReturn)}</dd>
-              </div>
-              <div>
-                <dt>최대 낙폭</dt>
-                <dd>{formatMdd(selectedCandidate.maxDrawdown)}</dd>
-              </div>
-              <div>
-                <dt>거래</dt>
-                <dd>{selectedCandidate.tradeCount ?? "없음"}</dd>
-              </div>
-            </dl>
-            <div className="v3-res-plot-judgment">
-              <p>현재 판단</p>
-              <ul>
-                <li>{customerRecommendationStatus(selectedCandidate).label}</li>
-                {registrationDisplayLabel(selectedCandidate) !== "미등록" ? (
-                  <li>{registrationDisplayLabel(selectedCandidate)}</li>
-                ) : null}
-              </ul>
-            </div>
-          </div>
-        </aside>
-      ) : null}
-      </div>
-          <div className="v3-res-chip-row mb-3" hidden={!showAllCandidates}>
+          <div className="sr-only" hidden={!showAllCandidates}>
             {summaryForRender.symbol ? <span className="v3-res-tag">{summaryForRender.symbol}</span> : null}
             {summaryForRender.timeframe ? <span className="v3-res-tag">{summaryForRender.timeframe}</span> : null}
             {summaryForRender.searchName ? (
@@ -1802,11 +1649,84 @@ export function CurrentResearchResultsPanel(props: {
               개 표시
             </p>
           </div>
-
-          {pageModel.pageRows.length === 0 ? (
-            <EmptyState message="표시할 대표 전략이 없습니다." />
-          ) : (
-            <>
+            <div className="rx-pair">
+      <ResultsPerformanceChart title={selectedCandidate ? aliasOf(selectedCandidate) : undefined} metrics={selectedCandidate && profile(selectedCandidate)} onDetail={selectedCandidate ? ()=>setRecDetail(selectedCandidate.iteration) : undefined} cards={pageModel.pageRows}
+        active={selectedCandidate} compare onSelect={setPickedCandidateKey} highlight={hoverCandidateKey} onHighlight={setHoverCandidateKey}
+        selectedKeys={comparisonKeys} onSelectedKeys={setComparisonKeys} />
+              <div className="rx-scatter">
+                <h3>수익률과 최대 낙폭</h3>
+                <p className="rx-series-note" data-testid="scatter-scope">현재 페이지 {pageModel.pageRows.length}개 / 필터 적용 후보 {pageModel.total}개 · 전체 분포가 아닙니다.</p>
+      <CandidateReturnDrawdownPlot
+        highlight={hoverCandidateKey} onHighlight={setHoverCandidateKey}
+        rows={pageModel.pageRows.map((card, index) => ({
+          id: strategyRowKey(card),
+          netReturn: card.netReturn,
+          maxDrawdown: card.maxDrawdown,
+          qualified: card.recommendable === true,
+          finalRecommendable: card.roles.includes("최종 추천"),
+          tradeCount: card.tradeCount,
+          selected: selectedCandidate != null && strategyRowKey(selectedCandidate) === strategyRowKey(card),
+          label: aliasOf(card),
+          rank: pageModel.startIndex + index + 1,
+          statusLabel: customerRecommendationStatus(card).label,
+        }))}
+        onSelect={(id) => setPickedCandidateKey(id)}
+      />
+              </div>
+            </div>
+            <details><summary>선택 후보 분석 · 표시 기준</summary>
+      {selectedCandidate ? (
+        <aside className="v3-res-plot-context" data-testid="scatter-selected-context">
+          <div
+            key={strategyRowKey(selectedCandidate)}
+            className="v3-res-plot-context-body"
+          >
+            <p className="v3-res-plot-context-kicker">선택한 후보</p>
+            <p className="v3-res-plot-context-title">
+              {(() => {
+                const idx = pageModel.pageRows.findIndex(
+                  (row) => strategyRowKey(row) === strategyRowKey(selectedCandidate),
+                );
+                const rank = idx >= 0 ? pageModel.startIndex + idx + 1 : null;
+                const title = aliasOf(selectedCandidate);
+                return rank != null ? `#${rank} · ${title}` : title;
+              })()}
+            </p>
+            <span
+              className="v3-res-plot-context-status"
+              data-kind={customerRecommendationStatus(selectedCandidate).kind}
+            >
+              {customerRecommendationStatus(selectedCandidate).label}
+            </span>
+            <dl className="v3-res-plot-context-metrics">
+              <div>
+                <dt>수익률</dt>
+                <dd>{formatPct(selectedCandidate.netReturn)}</dd>
+              </div>
+              <div>
+                <dt>최대 낙폭</dt>
+                <dd>{formatMdd(selectedCandidate.maxDrawdown)}</dd>
+              </div>
+              <div>
+                <dt>거래</dt>
+                <dd>{selectedCandidate.tradeCount ?? "없음"}</dd>
+              </div>
+            </dl>
+            <div className="v3-res-plot-judgment">
+              <p>현재 판단</p>
+              <ul>
+                <li>{customerRecommendationStatus(selectedCandidate).label}</li>
+                {registrationDisplayLabel(selectedCandidate) !== "미등록" ? (
+                  <li>{registrationDisplayLabel(selectedCandidate)}</li>
+                ) : null}
+              </ul>
+            </div>
+          </div>
+        </aside>
+      ) : null}
+      <p className="v3-res-scale-note" data-testid="candidate-bar-scale">
+        현재 표시 후보 내 상대 비교. 막대 길이는 이 목록의 최댓값 대비이며 합격 기준이 아닙니다.
+      </p>
               <section
                 className="v3-res-legend-bar"
                 aria-label="표시 기준"
@@ -1824,98 +1744,55 @@ export function CurrentResearchResultsPanel(props: {
                   ))}
                 </ul>
               </section>
+            </details>
+
+          {pageModel.pageRows.length === 0 ? (
+            <EmptyState message="표시할 대표 전략이 없습니다." />
+          ) : (
+            <>
               <div data-testid="explorer-table">
               <div className="v3-res-compare" data-testid="explorer-mobile-cards">
-                <div className="v3-res-compare-head" aria-hidden="true">
-                  <span>순위</span>
+                <div className="rx-entry rx-entry-head" aria-hidden="true">
+                  <span>선택</span>
                   <span>전략</span>
                   <span>수익률</span>
                   <span>최대 낙폭</span>
-                  <span>거래</span>
+                  <span>거래 수</span>
                   <span>상태</span>
+                  <span>근거</span>
                 </div>
-                {pageModel.pageRows.map((card, idx) => {
+                {pageModel.pageRows.map((card) => {
                   const key = strategyRowKey(card);
                   const registrationLabel = registrationDisplayLabel(card, {
                     busy: busyIteration === card.iteration || promoting,
                   });
                   const selected = selectedCandidate != null && strategyRowKey(selectedCandidate) === key;
                   const detailOpen = expandedRow === key;
-                  const rank = pageModel.startIndex + idx + 1;
                   return (
                     <article
                       key={key}
+                      data-linked={key === hoverCandidateKey}
+                      onPointerEnter={() => setHoverCandidateKey(key)}
+                      onPointerLeave={() => setHoverCandidateKey(null)}
                       className={selected ? "v3-res-compare-row is-selected" : "v3-res-compare-row"}
                       data-testid={`research-row-${card.iteration}`}
                       data-mobile-testid={`research-mobile-row-${card.iteration}`}
                     >
-                      <button
-                        type="button"
-                        className="v3-res-compare-select"
-                        aria-pressed={selected}
-                        onClick={() => setPickedCandidateKey(key)}
-                      >
-                        <span className="v3-res-compare-rank">#{rank}</span>
-                        <span className="v3-res-compare-name">{aliasOf(card)}</span>
-                        <span className="v3-res-compare-metric">
-                          <span>수익</span>
-                          <b>{formatPct(card.netReturn)}</b>
-                          {returnScale > 0 && card.netReturn != null ? (
-                            <span
-                              className="v3-res-compare-bar"
-                              title="이 목록에서 수익률 절대값이 가장 큰 후보를 100%로 둔 비교"
-                              style={{
-                                width: `${Math.min(100, (Math.abs(card.netReturn) / returnScale) * 100)}%`,
-                              }}
-                            />
-                          ) : null}
-                        </span>
-                        <span className="v3-res-compare-metric">
-                          <span>최대 낙폭</span>
-                          <b>{formatMdd(card.maxDrawdown)}</b>
-                          {drawdownScale > 0 && card.maxDrawdown != null ? (
-                            <span
-                              className="v3-res-compare-bar is-risk"
-                              title="이 목록에서 낙폭 절대값이 가장 큰 후보를 100%로 둔 비교"
-                              style={{
-                                width: `${Math.min(100, (Math.abs(card.maxDrawdown) / drawdownScale) * 100)}%`,
-                              }}
-                            />
-                          ) : null}
-                        </span>
-                        <span className="v3-res-compare-metric">
-                          <span>거래</span>
-                          <b>{card.tradeCount ?? "없음"}</b>
-                          {tradeScale > 0 && card.tradeCount != null ? (
-                            <span
-                              className="v3-res-compare-bar is-neutral"
-                              title="이 목록에서 거래 수가 가장 많은 후보를 100%로 둔 비교"
-                              style={{
-                                width: `${Math.min(100, (card.tradeCount / tradeScale) * 100)}%`,
-                              }}
-                            />
-                          ) : null}
-                        </span>
-                        <span
-                          className={
-                            customerRecommendationStatus(card).kind === "final"
-                              ? "v3-res-compare-status v3-res-final-mark"
-                              : "v3-res-compare-status"
-                          }
-                          data-kind={customerRecommendationStatus(card).kind}
-                        >
-                          {customerRecommendationStatus(card).label}
-                        </span>
-                        <span className="v3-res-compare-reg">{registrationLabel}</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="v3-res-detail-toggle"
-                        aria-expanded={detailOpen}
-                        onClick={() => setExpandedRow(detailOpen ? null : key)}
-                      >
-                        {detailOpen ? "상세 닫기" : "상세"}
-                      </button>
+                      <div className="rx-entry">
+                        <input type="checkbox" aria-label={`${aliasOf(card)} 비교 선택`}
+                          checked={selected || comparisonKeys.includes(key)}
+                          disabled={selected || (!comparisonKeys.includes(key) && comparisonKeys.filter(k => k !== (selectedCandidate && strategyRowKey(selectedCandidate))).length >= 3)}
+                          onChange={e => setComparisonKeys(prev => e.target.checked ? [...prev, key] : prev.filter(k => k !== key))}/>
+                        <button type="button" className="rx-entry-name" aria-pressed={selected}
+                          onClick={() => { setPickedCandidateKey(key); setComparisonKeys(prev => prev.filter(k => k !== key)); }}>
+                          {aliasOf(card)}
+                        </button>
+                        <span className="rx-entry-value"><small>수익률</small><b>{formatPct(card.netReturn)}</b></span>
+                        <span className="rx-entry-value"><small>최대 낙폭</small>{formatMdd(card.maxDrawdown)}</span>
+                        <span className="rx-entry-value"><small>거래 수</small>{card.tradeCount ?? "없음"}</span>
+                        <span className="rx-entry-status"><small>{customerRecommendationStatus(card).label}</small><small>{registrationLabel}</small></span>
+                        <button type="button" className="rx-entry-detail" onClick={() => setRecDetail(card.iteration)}>근거</button>
+                      </div>
                       {detailOpen ? (
                         <div className="v3-res-inline-detail" data-testid={`research-mobile-row-${card.iteration}`}>
                           <RowDetail
@@ -1924,7 +1801,8 @@ export function CurrentResearchResultsPanel(props: {
                         </div>
                       ) : null}
                       {selected ? (
-                        <div className="v3-res-action v3-res-action-inline" data-testid="candidate-action-area">
+                        <details className="v3-res-action v3-res-action-inline" data-testid="candidate-action-area">
+                          <summary>후보 작업</summary>
                           <div className="v3-res-action-copy">
                             <strong>{aliasOf(card)}</strong>
                             <span>{customerRecommendationStatus(card).label}</span>
@@ -1972,7 +1850,7 @@ export function CurrentResearchResultsPanel(props: {
                               ? undefined
                               : () => void promoteOne(card.iteration)}
                           />
-                        </div>
+                        </details>
                       ) : null}
                     </article>
                   );
@@ -2027,14 +1905,61 @@ export function CurrentResearchResultsPanel(props: {
             </>
           )}
           </div>
-        </details>
+        </div>
+      </section>
+      <section id="results-section-rank-history" data-testid="top10-rank-changes">
+        {groupAware ? (
+          <p
+            className="v3-res-rank-note"
+            data-testid="rank-history-group-unavailable"
+            data-available={groupedRankHistory?.available ? "yes" : "no"}
+          >
+            <strong>순위 변화 기록</strong>
+            <span>현재 그룹 기준의 이전 순위 기록은 아직 제공되지 않습니다.</span>
+          </p>
+        ) : (
+          <Card title="기존 평가 형식 · TOP 10 순위 변동">
+            {rankChanges.length === 0 ? (
+              <EmptyState message="이번 탐색에서 TOP 10 순위 변동 기록이 없습니다." />
+            ) : (
+              <ul className="space-y-2 text-sm" data-testid="rank-change-list">
+                {rankChanges.map((entry) => {
+                  const card = top10.find((candidate) => candidate.paramsHash === entry.strategyHash);
+                  return (
+                    <li
+                      key={`${entry.strategyHash}-${entry.currentRank ?? "x"}-${entry.previousRank ?? "y"}`}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 px-3 py-2"
+                      data-testid={`rank-change-${entry.strategyHash.slice(0, 8)}`}
+                    >
+                    <span className="text-sm font-medium text-slate-200">
+                      {card ? aliasOf(card) : "순위 변동 전략"}
+                    </span>
+                    <Badge tone={entry.change === "신규 진입" ? "success" : "info"}>
+                      {entry.change}
+                    </Badge>
+                    <span className="text-xs text-slate-300">
+                      {entry.previousRank != null ? `${entry.previousRank}위` : "—"} →{" "}
+                      {entry.currentRank != null ? `${entry.currentRank}위` : "제외"}
+                    </span>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </Card>
+        )}
       </section>
       </>
       ) : null}
 
       <V3Drawer
         open={drawerCard != null}
+        className={closing ? "rx-drawer rx-exit" : "rx-drawer"}
         onClose={() => {
+          if (closing) return;
+          setClosing(true);
+          window.setTimeout(() => {
+            setClosing(false);
           setExpandedRow(null);
           setRecDetail(null);
           if ((props.candidateIteration != null || props.candidateReviewToken != null) && typeof window !== "undefined") {
@@ -2043,12 +1968,24 @@ export function CurrentResearchResultsPanel(props: {
             url.searchParams.delete("candidateReviewToken");
             router.replace(`${url.pathname}${url.search}`, { scroll: false });
           }
+          }, window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? 0 : 220);
         }}
         title={drawerCard ? aliasOf(drawerCard) : "후보 상세"}
         wide
       >
         {drawerCard ? (
-          <RowDetail card={drawerCard} />
+          <><ResultsPerformanceChart metrics={profile(drawerCard)} cards={[drawerCard]} active={drawerCard}/>
+          {props.isolatedDetailed && <IsolatedDetailedAnalysis key={drawerCard.candidateId} card={drawerCard}/>}
+          <h3>개별 검증 근거</h3>
+          <RowDetail card={drawerCard}/>
+          <div className="rx-line">
+            {drawerCard.symbols && drawerCard.symbols.length > 1 ? "시장 선택 후 검증이 필요합니다." :
+              isRegisteredCard(drawerCard) ? <Link href={backtestHref(drawerCard)}>백테스트</Link> :
+              <>
+                <Button disabled={busyIteration != null || promoting} onClick={()=>void promoteOne(drawerCard.iteration)}>전략 등록</Button>
+                <Button disabled={busyIteration != null || promoting} onClick={()=>void registerThenBacktest(drawerCard.iteration)}>등록 후 백테스트</Button>
+              </>}
+          </div></>
         ) : null}
       </V3Drawer>
     </div>

@@ -1,6 +1,8 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useState } from "react";
+import "./live-terminal.css";
+
+import { Suspense, useCallback, useEffect, useState, useRef } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Button } from "@/components/ui/primitives";
@@ -55,12 +57,29 @@ function LiveTradingPageInner() {
     gateTotal: number;
   } | null>(null);
 
+  const currentRefresh = useRef<AbortController | null>(null);
+  const [refreshError, setRefreshError] = useState(false);
   async function refresh() {
-    const [dash, bot, settingsRes] = await Promise.all([
-      fetch("/api/rextora/trading/dashboard").then((r) => r.json()),
-      fetch("/api/rextora/bot/status").then((r) => r.json()),
-      fetch("/api/rextora/settings").then((r) => r.json()),
-    ]);
+    currentRefresh.current?.abort();
+    const controller = new AbortController();
+    currentRefresh.current = controller;
+    const result = await Promise.all(["/api/rextora/trading/dashboard","/api/rextora/bot/status","/api/rextora/settings"].map(async url=>{
+      const response = await fetch(url,{signal:controller.signal,cache:"no-store"});
+      if (!response.ok) throw Error();
+      const json = await response.json();
+      if (!json || json.ok === false) throw Error();
+      return json;
+    })).catch(()=>null);
+    if (controller.signal.aborted) return;
+    currentRefresh.current = null;
+    setRefreshError(!result);
+    if (!result) {
+      setStatus(null);
+      setRiskView(null);
+      setFlags({liveTradingEnabled:false,allowLiveTrading:false});
+      return;
+    }
+    const [dash,bot,settingsRes] = result;
     setStatus(dash.data?.status ?? dash.status ?? null);
     setRiskView(bot.data?.riskView ?? null);
     const trading = settingsRes.data?.settings?.trading as
@@ -76,10 +95,11 @@ function LiveTradingPageInner() {
     const timer = setTimeout(() => {
       void refresh();
     }, 0);
-    const t = setInterval(() => void refresh(), 8000);
+    const t = setInterval(() => { if (!currentRefresh.current) void refresh(); }, 8000);
     return () => {
       clearTimeout(timer);
       clearInterval(t);
+      currentRefresh.current?.abort();
     };
   }, []);
 
@@ -210,15 +230,19 @@ function LiveTradingPageInner() {
     <div className="rextora-page v3 v3-live" data-testid="live-trading-page">
       <div className="v3-lv-pagehead">
         <header>
-          <h1 className="rextora-page-title">실전 진입</h1>
+          <small className="v5-mode">실전매매</small>
+          <h1 className="rextora-page-title">실전 진입 · 준비 상태</h1>
           <p>
             승인과 안전 조건을 모두 통과해야 실전 매매를 시작할 수 있습니다.
           </p>
         </header>
-        <p className="v3-lv-asof">{liveStatus}</p>
+        <div><p className="v3-lv-asof">{liveStatus}</p>
+          <nav className="studio-actions" aria-label="실전 점검"><Link href="/risk">위험 한도 보기</Link><Link href="/settings">연결 설정</Link></nav>
+        </div>
       </div>
-      <AgentContextStrip pageLabelKo="실전 진입" />
-
+      {refreshError && <div role="alert" className="workspace-warning">실전 상태를 확인할 수 없습니다. 현재 설정과 위험 상태를 다시 조회하세요.
+        <button type="button" onClick={()=>void refresh()}>다시 조회</button>
+      </div>}
       <LiveSafetyHeader
         modeLabel="검증 모드"
         liveStatus={liveStatus}
@@ -239,11 +263,18 @@ function LiveTradingPageInner() {
         </p>
       ) : null}
 
+      <div className="v3-lv-split v5-live-terminal">
+        <section className="v5-live-review" aria-label="운영 전 확인 항목">
+          <h2>운영 전 확인 항목</h2>
+        <V3Card className="v3-lv-s6" title="API 권한" meta="구성 · 조회 · 주문" interactive>
+          <ApiPermissionPanel rows={permissionRows} />
+        </V3Card>
       <Suspense fallback={<p className="v3-lv-note">게이트를 불러오는 중…</p>}>
         <LiveActivationGates onSnapshot={onSnapshot} />
       </Suspense>
-
-      <div className="v3-lv-grid v3-lv-split">
+        </section>
+        <aside className="v5-live-inspector" aria-label="계정과 위험">
+          <h2>계정과 위험</h2>
         <V3Card className="v3-lv-s6" title="위험 상태" meta="읽기 전용" interactive>
           <RiskLimitsPanel
             stateLabel={riskState.labelKo}
@@ -260,11 +291,6 @@ function LiveTradingPageInner() {
             </Link>
           </div>
         </V3Card>
-        <V3Card className="v3-lv-s6" title="API 권한" meta="구성 · 조회 · 주문" interactive>
-          <ApiPermissionPanel rows={permissionRows} />
-        </V3Card>
-      </div>
-
       <V3Card
         title="실전 제어"
         meta={liveEnabled ? "시작 가능" : "시작 불가"}
@@ -333,6 +359,9 @@ function LiveTradingPageInner() {
         </div>
         {message ? <p className="v3-lv-note">{message}</p> : null}
       </V3Card>
+        </aside>
+      </div>
+      <AgentContextStrip pageLabelKo="실전 진입" />
 
       {liveSessionActive ? (
         <V3Card title="통일 지표" meta="실행 중">

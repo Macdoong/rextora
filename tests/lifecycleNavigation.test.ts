@@ -9,6 +9,7 @@ import {
 
 import {
   LIFECYCLE_NAVIGATION_ITEMS,
+  SIDEBAR_NAV_ITEMS,
   shellPageLocationLabel,
 } from "../components/rextora/shell/navigationModel";
 import { getLifecycleStageForRoute } from "../components/rextora/shell/routeLifecycle";
@@ -115,6 +116,10 @@ describe("lifecycle navigation", () => {
     expect(shellPageLocationLabel("/risk")).toBe("위험 관리");
     expect(shellPageLocationLabel("/live-trading")).toBe("실전 진입");
     expect(shellPageLocationLabel("/results")).toBe("탐색 결과");
+    expect(shellPageLocationLabel("/strategies")).toBe("전략 빌더");
+    expect(
+      SIDEBAR_NAV_ITEMS.find((item) => item.id === "settings")?.isActive("/strategies"),
+    ).toBe(false);
 
     for (const removed of [
       "고급 전략 편집",

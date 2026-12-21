@@ -4,6 +4,19 @@ import { recoverOrphanSearchJobs } from "../src/lib/rextora/strategySearch/orpha
 import { resolveOrphanJobRecoveryForTests } from "../src/lib/rextora/strategySearch/orphanJobRecoveryLoader";
 
 describe("instrumentation orphan recovery boot", () => {
+  it("does not schedule operating-store recovery in explicit local verification mode", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("REXTORA_SKIP_STARTUP_RECOVERY", "1");
+    const timeoutSpy = vi.spyOn(globalThis, "setTimeout");
+    try {
+      await register();
+      expect(timeoutSpy).not.toHaveBeenCalled();
+    } finally {
+      timeoutSpy.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("does not schedule recovery against the runtime store in tests", async () => {
     vi.stubEnv("NODE_ENV", "test");
     const timeoutSpy = vi.spyOn(globalThis, "setTimeout");

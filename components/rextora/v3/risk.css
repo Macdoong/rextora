@@ -68,7 +68,7 @@
 
 .v3-rk-asof {
   margin: 0;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 650;
   color: var(--v3-text-muted);
   text-align: right;
@@ -84,14 +84,14 @@
   display: grid;
   grid-template-columns: minmax(240px, 1.5fr) repeat(4, minmax(110px, 0.6fr));
   border: 1px solid var(--v3-border);
-  background: #fff;
+  background: var(--v3-surface);
   border-radius: 14px;
   overflow: hidden;
   min-width: 0;
 }
 
 .v3-rk-statusbar.is-danger {
-  border-color: #f0c7c7;
+  border-color: color-mix(in srgb, var(--v3-danger) 45%, var(--v3-border));
   background: var(--v3-danger-soft);
 }
 
@@ -108,7 +108,7 @@
 .v3-rk-status-main span,
 .v3-rk-status-cell span {
   display: block;
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 650;
   color: var(--v3-text-muted);
 }
@@ -129,7 +129,7 @@
 
 .v3-rk-status-main p {
   margin: 6px 0 0;
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.45;
   color: var(--v3-text-secondary);
 }
@@ -195,13 +195,13 @@
 }
 
 .v3-rk-metric.is-breached {
-  border-color: #f0c7c7;
+  border-color: color-mix(in srgb, var(--v3-danger) 45%, var(--v3-border));
   background: var(--v3-danger-soft);
 }
 
 .v3-rk-metric span {
   display: block;
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 650;
   color: var(--v3-text-muted);
 }
@@ -218,7 +218,7 @@
 .v3-rk-metric small {
   display: block;
   margin-top: 4px;
-  font-size: 11px;
+  font-size: 13px;
   line-height: 1.4;
   color: var(--v3-text-secondary);
 }
@@ -233,7 +233,7 @@
 
 .v3-rk-unavailable {
   margin: 8px 0 0;
-  font-size: 11px;
+  font-size: 13px;
   color: var(--v3-text-muted);
 }
 
@@ -253,7 +253,7 @@
   position: relative;
   display: grid;
   place-items: center;
-  background: conic-gradient(var(--fill) 0 var(--deg), #e5eaf0 var(--deg) 360deg);
+  background: conic-gradient(var(--fill) 0 var(--deg), var(--v3-surface-muted) var(--deg) 360deg);
 }
 
 .v3-rk-gauge::after {
@@ -262,7 +262,7 @@
   width: 72px;
   height: 72px;
   border-radius: 50%;
-  background: #fff;
+  background: var(--v3-surface);
 }
 
 .v3-rk-gauge b {
@@ -280,7 +280,7 @@
 
 .v3-rk-breach {
   padding: 16px 18px;
-  border: 1px solid #f0c7c7;
+  border: 1px solid color-mix(in srgb, var(--v3-danger) 45%, var(--v3-border));
   border-radius: 16px;
   background: var(--v3-danger-soft);
 }
@@ -320,20 +320,20 @@
   min-height: 44px;
   padding: 0 14px;
   border-radius: 10px;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 730;
   text-decoration: none;
 }
 
 .v3-rk-btn-secondary {
   border: 1px solid var(--v3-border);
-  background: #fff;
+  background: var(--v3-surface-subtle);
   color: var(--v3-text-primary);
 }
 
 .v3-rk-btn-secondary:hover {
   background: var(--v3-surface-subtle);
-  border-color: #cdd6df;
+  border-color: #35485a;
   transform: translateY(-1px);
 }
 
@@ -350,7 +350,7 @@
 .v3-rk-tech {
   border: 1px solid var(--v3-border);
   border-radius: 16px;
-  background: #fff;
+  background: var(--v3-surface);
   padding: 4px 17px 14px;
 }
 
@@ -380,7 +380,7 @@
 }
 
 .v3-rk-tech-grid dt {
-  font-size: 11px;
+  font-size: 13px;
   color: var(--v3-text-muted);
 }
 

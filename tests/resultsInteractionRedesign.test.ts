@@ -57,9 +57,8 @@ describe("results interaction redesign", () => {
   });
 
   it("keeps compare routing and the existing export menu", () => {
-    expect(panel).toContain("buildSearchCompareHref({ left: props.exportJob.jobId })");
-    expect(panel).toContain("<SearchJobExportMenu");
-    expect(panel).toContain("비교 화면 열기");
+    expect(workbench).toContain("buildSearchCompareHref({left:selectedJobId})");
+    expect(workbench).toContain("<SearchJobExportMenu");
     expect(panel).toContain("후보 비교하기");
     expect(panel).not.toMatch(/xlsx/i);
     expect(exportMenu).toContain('runExport("pdf")');

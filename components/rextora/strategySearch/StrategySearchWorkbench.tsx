@@ -1,9 +1,13 @@
 "use client";
 
+import "../research-workspaces.css";
+
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { formatMddAbsPct, formatPct } from "./formatters";
 import Link from "next/link";
 import { Button, ConfirmDialog } from "@/components/ui/primitives";
 import { useAuth } from "@/components/rextora/auth/AuthSessionProvider";
+import { invalidateUserJsonCache, readJsonCacheSnapshot } from "@/src/lib/rextora/client/requestCache";
 import { V3Card } from "@/components/rextora/v3/V3Card";
 import { V3PermissionGate } from "@/components/rextora/v3/V3PermissionGate";
 import {
@@ -16,6 +20,7 @@ import {
   getStrategySearchJobWithRetry,
   isOperationallyActiveStatus,
   listStrategySearchJobs,
+  strategySearchJobsListUrl,
   listStrategySearchTrials,
   pauseStrategySearchJob,
   promoteStrategySearchTrials,
@@ -245,8 +250,9 @@ function readSearchQueryBootstrap(): {
 }
 
 export function StrategySearchWorkbench() {
-  const { can } = useAuth();
+  const { can, user } = useAuth();
   const canRunResearch = can("research:run");
+  const ownerScope = user?.userId ?? "";
   // Hydration-safe: never read window/localStorage/sessionStorage during first render.
   const [form, setForm] = useState<FormState>(() =>
     createDefaultOperatorFormState(),
@@ -264,8 +270,11 @@ export function StrategySearchWorkbench() {
   });
 
   const [jobs, setJobs] = useState<StrategySearchJobSummary[]>([]);
+  const [inspectedTrial,setInspectedTrial] = useState<string>();
+  const [sortByTrades,setSortByTrades] = useState(false);
   const [listLoading, setListLoading] = useState(true);
   const [listError, setListError] = useState<string | null>(null);
+  const [listSnapshotStale, setListSnapshotStale] = useState(false);
   const [recoveryJobs, setRecoveryJobs] = useState<StrategySearchJobSummary[]>(
     [],
   );
@@ -339,16 +348,16 @@ export function StrategySearchWorkbench() {
   useEffect(() => {
     if (!clientReady) return;
     const timer = window.setTimeout(() => {
-      saveOperatorFormSession(form);
+      saveOperatorFormSession(form, user?.userId);
     }, 300);
     return () => window.clearTimeout(timer);
-  }, [form, clientReady]);
+  }, [form, clientReady, user?.userId]);
 
   // Reload form session after external tab focus or hash navigation refresh.
   useEffect(() => {
     const syncFromSession = () => {
       if (!bootDoneRef.current) return;
-      const stored = loadOperatorFormSession();
+      const stored = loadOperatorFormSession(user?.userId);
       if (!stored) return;
       setForm((prev) => ({ ...prev, ...stored }));
     };
@@ -358,23 +367,53 @@ export function StrategySearchWorkbench() {
       window.removeEventListener("focus", syncFromSession);
       window.removeEventListener("pageshow", syncFromSession);
     };
-  }, []);
+  }, [user?.userId]);
 
-  const refreshList = useCallback(async () => {
+  const refreshList = useCallback(async (forceFresh = false) => {
     try {
+      if (forceFresh && ownerScope) {
+        [
+          strategySearchJobsListUrl({ limit: HISTORY_PAGE, offset: 0 }),
+          "/api/rextora/strategy-search?limit=100",
+          "/api/rextora/strategy-search?limit=40",
+          "/api/rextora/strategy-search?limit=40&archivedOnly=true",
+        ].forEach((url) => invalidateUserJsonCache(ownerScope, url));
+      }
       const data = await listStrategySearchJobs({
         limit: HISTORY_PAGE,
         offset: 0,
+        ownerScope,
       });
       setJobs(data.slice(0, HISTORY_PAGE));
       setListError(null);
+      setListSnapshotStale(false);
     } catch (err) {
       const mapped = toUserError(err);
       setListError(mapped.message);
     } finally {
       setListLoading(false);
     }
-  }, [HISTORY_PAGE]);
+  }, [HISTORY_PAGE, ownerScope]);
+
+  useEffect(() => {
+    if (!ownerScope) return;
+    let active = true;
+    const url = strategySearchJobsListUrl({ limit: HISTORY_PAGE, offset: 0 });
+    const snapshot = readJsonCacheSnapshot<{
+      ok?: boolean;
+      data?: StrategySearchJobSummary[];
+    }>(url, ownerScope, 120_000);
+    if (!snapshot?.value.ok || !Array.isArray(snapshot.value.data)) return;
+    const snapshotJobs = snapshot.value.data.slice(0, HISTORY_PAGE);
+    queueMicrotask(() => {
+    if (!active) return;
+    setJobs(snapshotJobs);
+    setListLoading(false);
+    setListError(null);
+    setListSnapshotStale(!snapshot.fresh);
+    });
+    return () => { active = false; };
+  }, [HISTORY_PAGE, ownerScope]);
 
   const refreshRecovery = useCallback(async (signal?: AbortSignal) => {
     try {
@@ -583,7 +622,7 @@ export function StrategySearchWorkbench() {
         if (typeof document !== "undefined" && document.hidden) return;
         const data = await refreshDetail(jobId);
         if (!data) {
-          await refreshList();
+          await refreshList(true);
           return;
         }
         if (
@@ -623,7 +662,7 @@ export function StrategySearchWorkbench() {
             });
           }
           // Terminal: one final list sync, then detail polling stops via pollActive.
-          await refreshList();
+          await refreshList(true);
           return;
         }
         // While active, refresh list less often than detail (detail already ticks).
@@ -680,7 +719,7 @@ export function StrategySearchWorkbench() {
     if (bootDoneRef.current) return;
     bootDoneRef.current = true;
     const boot = readSearchQueryBootstrap();
-    const stored = loadOperatorFormSession();
+    const stored = loadOperatorFormSession(user?.userId);
     setForm({
       ...createDefaultOperatorFormState(),
       ...(stored ?? {}),
@@ -956,7 +995,7 @@ export function StrategySearchWorkbench() {
       setDetail(started);
       if (started.status === "completed") setOutcomeViewPrimary(true);
       pendingScrollToRunningRef.current = created.id;
-      await refreshList();
+      await refreshList(true);
       setFeedback({
         message: form.walkForwardEnabled
           ? "탐색과 워크포워드 검증을 시작했습니다."
@@ -1001,7 +1040,7 @@ export function StrategySearchWorkbench() {
         clearCompletedCancellationFeedback(next.status);
         if (next.status === "completed") setOutcomeViewPrimary(true);
       }
-      await refreshList();
+      await refreshList(true);
       await refreshRecovery();
       if (action === "cancel") {
         const pendingCopy = searchCancellationPendingCopy(next.status);
@@ -1029,6 +1068,9 @@ export function StrategySearchWorkbench() {
           .map((t) => trialToCard(t, detail))
       : [];
   const multiMarketSearch = Boolean(detail && detail.symbols.length > 1);
+  const comparable = detail?.id === selectedId && !jobMissing ? qualifiedFromTrials : [];
+  if (sortByTrades) comparable.sort((a,b)=>(b.trades ?? -1)-(a.trades ?? -1));
+  const inspected = comparable.find(c=>c.jobId+":"+c.iteration===inspectedTrial) ?? comparable[0];
 
   const selectedJobForName =
     detail ?? jobs.find((job) => job.id === selectedId) ?? null;
@@ -1280,6 +1322,7 @@ export function StrategySearchWorkbench() {
     >
       <JobCreateForm
         form={form}
+        sessionUserId={user?.userId}
         errors={formErrors}
         submitting={creating}
         searchProgress={searchProgress}
@@ -1301,7 +1344,7 @@ export function StrategySearchWorkbench() {
   const beginFreshSearch = () => {
     setOutcomeViewPrimary(false);
     setForm(createDefaultOperatorFormState());
-    saveOperatorFormSession(createDefaultOperatorFormState());
+    saveOperatorFormSession(createDefaultOperatorFormState(), user?.userId);
     window.setTimeout(() => scrollToCreate(), 0);
   };
 
@@ -1348,6 +1391,14 @@ export function StrategySearchWorkbench() {
             </aside>
           ) : null}
           {showRunningVisual ? (
+            <div className="rx-lab">
+            <aside className="rx-lab-side" aria-label="실행 중인 탐색 설정">
+              <h2>탐색 설정</h2>
+              <strong>{runningConfigSummary.titleKo}</strong>
+              <p>{runningConfigSummary.marketLine}</p>
+              <p>{runningConfigSummary.scopeLine}</p>
+              <a href="#rx-running-config">설정 검토 ↓</a>
+            </aside>
             <StrategySearchRunningVisual
               progress={searchProgress}
               familyIds={runningFamilyIds}
@@ -1376,6 +1427,26 @@ export function StrategySearchWorkbench() {
                 ) : null
               }
             />
+            <aside className="rx-lab-side" aria-label="현재 탐색 검증 근거">
+              <h2>검증 근거</h2>
+              {searchProgress && detail && !jobMissing ? (
+                <>
+                  <dl>
+                    {([
+                      ["평가", searchProgress.evaluatedCount],
+                      ["기준 통과", searchProgress.gatePassedCount],
+                      ["탈락", searchProgress.rejectedCount],
+                      ["오류", searchProgress.errorCount],
+                    ] as const).map(([label, count]) => (
+                      <div key={label}><dt>{label}</dt><dd>{count == null ? "—" : formatCount(count)}</dd></div>
+                    ))}
+                  </dl>
+                  <p>진행 중인 평가로, 최종 추천 결과가 아닙니다.</p>
+                  <Link href={`/results?jobId=${encodeURIComponent(detail.id)}`}>후보 · 근거 보기 →</Link>
+                </>
+              ) : <p>확인된 평가 기록이 없습니다.</p>}
+            </aside>
+            </div>
           ) : showCompletedResultLoading ? (
             <CompletedResultLoading />
           ) : showCompletedDashboardPrimary && detail ? (
@@ -1415,7 +1486,48 @@ export function StrategySearchWorkbench() {
               }}
             />
           ) : (
-            <>{createForm}</>
+            <div className="rx-search-terminal" data-testid="research-terminal">
+              <section className="rx-scope">
+                <h2>연구 범위</h2>
+                {createForm}
+              </section>
+              <section className="rx-activity">
+                <article className="rx-lab-state">
+                  <small>LAB / {selectedStatusKo}</small>
+                  <h2>{selectedName ?? "연구 준비"}</h2>
+                  <p>{symbolChip} · {timeframeChip} · {patternChip}</p>
+                  <dl className="rx-facts">
+                    <div><dt>평가 완료</dt><dd>{detail?.completedIterations ?? "—"}</dd></div>
+                    <div><dt>기준 통과</dt><dd>{detail?.qualifiedCount ?? "—"}</dd></div>
+                  </dl>
+                </article>
+                <header><h2>후보 비교</h2><button type="button" aria-pressed={sortByTrades} onClick={()=>setSortByTrades(!sortByTrades)}>거래 수 ↓</button></header>
+                {comparable.map(c=><button key={c.iteration} type="button" className="rx-record"
+                  aria-pressed={inspected?.iteration===c.iteration} onClick={()=>setInspectedTrial(c.jobId+":"+c.iteration)}>
+                  <span>{c.name}</span><span>{c.trades ?? "—"}건</span><b>{formatPct(c.totalReturn)}</b>
+                </button>)}
+                {!inspected && <p>{detail ? "현재 표시할 통과 후보 없음" : "탐색 기록을 선택하면 저장된 후보를 확인할 수 있습니다."}</p>}
+                <header><h2>탐색 기록</h2><Link href="/results">전체 결과 ↗</Link></header>
+                {jobs.slice(0,6).map(job=><button key={job.id} className="rx-record" type="button"
+                  aria-pressed={job.id===selectedId} onClick={()=>{setGuidedOperationalExpanded(true);void handleSelect(job.id)}}>
+                  <span>{displayJobSearchTitle(job)}</span><span>{job.completedIterations}회</span>
+                </button>)}
+                {!jobs.length && <p>{listLoading?"기록 확인 중":listError || "저장된 기록이 없습니다."}</p>}
+              </section>
+              <aside className="rx-evidence" aria-label="후보 검증 근거">
+                <small>EVIDENCE</small><h2>{inspected?.name ?? "검증 근거"}</h2>
+                <dl className="rx-facts">
+                  <div><dt>시장</dt><dd>{symbolChip}</dd></div>
+                  <div><dt>주기</dt><dd>{timeframeChip}</dd></div>
+                  <div><dt>거래</dt><dd>{inspected?.trades ?? "—"}</dd></div>
+                  <div><dt>수익률</dt><dd>{inspected ? formatPct(inspected.totalReturn) : "—"}</dd></div>
+                  <div><dt>최대 낙폭</dt><dd>{inspected ? formatMddAbsPct(inspected.mdd) : "—"}</dd></div>
+                  <div><dt>등록</dt><dd>{inspected?.status ?? "—"}</dd></div>
+                </dl>
+                {detail && !jobMissing && <Link href={`/results?jobId=${encodeURIComponent(detail.id)}${inspected ? "&candidateIteration="+inspected.iteration : ""}`}>상세 근거 보기 →</Link>}
+                <Link href="/strategy-search/advanced">고급 설정 ↗</Link>
+              </aside>
+            </div>
           )}
 
           {hideLegacyWorkbenchSurfaces ? null : showGuidedCompactSecondary ? (
@@ -1582,6 +1694,7 @@ export function StrategySearchWorkbench() {
           </div>
 
           {showRunningVisual ? (
+            <div id="rx-running-config">
             <RunningConfigSummary
               titleKo={runningConfigSummary.titleKo}
               marketLine={runningConfigSummary.marketLine}
@@ -1591,6 +1704,7 @@ export function StrategySearchWorkbench() {
             >
               {createForm}
             </RunningConfigSummary>
+            </div>
           ) : null}
 
           {recoveryBanner ? (
@@ -1681,7 +1795,7 @@ export function StrategySearchWorkbench() {
               {strategiesSavedHint ? (
                 <div className="mt-2 text-xs">
                   <Link
-                    href="/strategies"
+                    href="/results?tab=library"
                     className="font-medium underline underline-offset-2"
                     data-testid="ss-strategies-link"
                   >
@@ -2004,6 +2118,11 @@ export function StrategySearchWorkbench() {
                 {listError ? (
                   <p className="v3-ss-note" role="alert">
                     {listError}
+                  </p>
+                ) : null}
+                {listSnapshotStale ? (
+                  <p className="v3-ss-note" role="status" data-testid="ss-list-stale">
+                    최근 확인한 탐색 목록을 표시하고 있습니다. 최신 목록을 다시 확인하는 중입니다.
                   </p>
                 ) : null}
                 {listLoading && jobs.length === 0 ? (

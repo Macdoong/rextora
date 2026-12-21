@@ -1,5 +1,8 @@
 "use client";
 
+import { ModeBadge } from "../ModeBadge";
+import Link from "next/link";
+import { Bell, Search, Settings } from "lucide-react";
 import { usePathname } from "next/navigation";
 import { Badge } from "@/components/ui/primitives";
 import { useSharedAgentSession } from "@/components/rextora/agent/AgentSessionProvider";
@@ -217,7 +220,10 @@ export function ContextBar() {
     session.sessionHydrated && session.canResume && !session.isThinking;
 
   const hideTechnicalShell =
-    pathname === "/results" || pathname.startsWith("/results/");
+    pathname === "/dashboard" ||
+    pathname === "/" ||
+    pathname === "/results" ||
+    pathname.startsWith("/results/");
 
   return (
     <div
@@ -230,9 +236,12 @@ export function ContextBar() {
       <div className="v3-shell-topbar-row">
         <div className="v3-shell-breadcrumb" data-testid="shell-context-breadcrumb">
           <span>Rextora / </span>
-          <strong>{pageLocationLabel}</strong>
+          <strong>{pathname==="/dashboard"?"워크스페이스":pageLocationLabel}</strong>
         </div>
 
+      <div className="v5-account-mode"><ModeBadge /></div>
+      <details className="v5-context">
+        <summary title="거래 모드와 작업 상태 확인">작업 상태</summary>
       <div className="rextora-context-primary v3-shell-top-actions" aria-label={OPERATOR_LABEL.currentWork}>
         <div className="rextora-context-primary-item rextora-context-stage-item v3-shell-chip">
           <span className="rextora-context-primary-label">
@@ -343,6 +352,12 @@ export function ContextBar() {
         </div>
       </div>
 
+      </details>
+      <div className="studio-tools">
+        <button className="studio-search" aria-label="화면 검색" type="button" onClick={()=>document.querySelector<HTMLDialogElement>(".studio-picker")?.showModal()}><Search size={16}/></button>
+        <Link href="/alerts" aria-label="알림"><Bell size={18}/></Link>
+        <Link href="/settings" aria-label="시스템 설정"><Settings size={18}/></Link>
+      </div>
       {hideTechnicalShell ? null : (
       <details className="rextora-context-tech v3-shell-tech">
         <summary>{OPERATOR_LABEL.technicalDetail}</summary>

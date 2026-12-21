@@ -6,9 +6,9 @@ import manifest from "../app/manifest";
 import { isPublicPath } from "../proxy";
 
 const root = path.join(process.cwd());
-const SOCIAL_PREVIEW = "public/brand/rextora-share-1200x630-v1.png";
-const FULL_LOGO = "/brand/rextora-logo-main-transparent.png";
-const MARK = "/brand/rextora-mark-v3.png";
+const SOCIAL_PREVIEW = "public/brand/rextora-share-1200x630-v2.png";
+const FULL_LOGO = "/brand/rextora-v2-horizontal.svg";
+const MARK = "/brand/rextora-v2-mark.svg";
 const LAUNCHER_ASSETS = [
   "/icons/icon-192.png",
   "/icons/icon-512.png",
@@ -156,7 +156,7 @@ describe("approved Rextora brand assets", () => {
     expect(pngSize("public/brand/rextora-mark-v3.png").colorType).toBe(6);
   });
 
-  it("manifest exists, parses, and points at real V3 icon files", () => {
+  it("manifest exists, parses, and points at real V4 icon files", () => {
     const data = manifest();
     expect(data.name).toBe("Rextora");
     expect(data.short_name).toBe("Rextora");
@@ -164,9 +164,9 @@ describe("approved Rextora brand assets", () => {
     expect(data.start_url).toBe("/");
     const icons = data.icons ?? [];
     const srcs = icons.map((icon) => icon.src);
-    expect(srcs).toContain("/icons/icon-192-v3.png");
-    expect(srcs).toContain("/icons/icon-512-v3.png");
-    expect(srcs).toContain("/icons/icon-512-maskable-v3.png");
+    expect(srcs).toContain("/icons/icon-192-v4.png");
+    expect(srcs).toContain("/icons/icon-512-v4.png");
+    expect(srcs).toContain("/icons/icon-512-maskable-v4.png");
     expect(srcs).not.toContain("/icons/icon-192-v2.png");
     expect(srcs).not.toContain("/icons/icon-512-v2.png");
     expect(srcs).not.toContain("/icons/icon-512-maskable-v2.png");
@@ -176,7 +176,7 @@ describe("approved Rextora brand assets", () => {
       expect(fs.statSync(file).size).toBeGreaterThan(400);
     }
     const maskable = icons.find((icon) => icon.purpose === "maskable");
-    expect(maskable?.src).toBe("/icons/icon-512-maskable-v3.png");
+    expect(maskable?.src).toBe("/icons/icon-512-maskable-v4.png");
     expect(maskable?.sizes).toBe("512x512");
   });
 
@@ -204,7 +204,7 @@ describe("approved Rextora brand assets", () => {
     expect(isPublicPath("/brand/rextora-logo-main-transparent.png")).toBe(true);
     expect(isPublicPath("/brand/rextora-icon-main.png")).toBe(true);
     expect(isPublicPath("/brand/rextora-mark-v3.png")).toBe(true);
-    expect(isPublicPath("/brand/rextora-share-1200x630-v1.png")).toBe(true);
+    expect(isPublicPath("/brand/rextora-share-1200x630-v2.png")).toBe(true);
     expect(isPublicPath("/icons/icon-192-v3.png")).toBe(true);
     expect(isPublicPath("/icons/icon-512-v3.png")).toBe(true);
     expect(isPublicPath("/icons/icon-512-maskable-v3.png")).toBe(true);
@@ -225,11 +225,18 @@ describe("approved Rextora brand assets", () => {
     expect(buf[25]).toBe(6);
     const login = read("app/login/page.tsx");
     const sidebar = read("components/rextora/Sidebar.tsx");
-    expect(login).toContain("/brand/rextora-logo-main-transparent.png");
+    expect(login).toContain("/brand/rextora-v2.svg");
+    const master = read("public/brand/rextora-v2.svg");
+    expect(master).not.toMatch(/<text|<image/);
+    const silhouette = master.match(/id="symbol"[^>]* d="([^"]+)"/)?.[1];
+    expect(silhouette).toBeTruthy();
+    for (const file of ["public"+FULL_LOGO, "public"+MARK, "app/icon.svg"]) {
+      expect(read(file)).toContain(silhouette!);
+    }
+    expect(isPublicPath("/icon.svg")).toBe(true);
     expect(login).not.toContain('src="/brand/rextora-logo-main.png"');
-    expect(sidebar).toContain("/brand/rextora-logo-main-transparent.png");
-    expect(sidebar).toContain("/brand/rextora-icon-main.png");
-    expect(sidebar.match(/rextora-icon-main\.png/g)?.length).toBe(1);
+    expect(sidebar).toContain(FULL_LOGO);
+    expect(sidebar.split(MARK)).toHaveLength(3);
   });
 
   it("mobile header uses the clean R mark and the drawer uses the full horizontal logo", () => {
@@ -237,7 +244,7 @@ describe("approved Rextora brand assets", () => {
     expect(sidebar).toContain(MARK);
     expect(sidebar).toContain('className="rextora-mobile-brand-mark"');
     expect(sidebar).toContain('className="v3-shell-mobile-drawer-logo"');
-    expect(sidebar).toContain("/brand/rextora-logo-main-transparent.png");
+    expect(sidebar).toContain(FULL_LOGO);
     for (const launcher of LAUNCHER_ASSETS) {
       expect(sidebar).not.toContain(`src="${launcher}"`);
     }
@@ -265,11 +272,11 @@ describe("approved Rextora brand assets", () => {
     expect(layout).toContain("https://rextora.com");
     expect(layout).toContain("openGraph");
     expect(layout).toContain("twitter");
-    expect(layout).toContain("/brand/rextora-share-1200x630-v1.png");
+    expect(layout).toContain("/brand/rextora-share-1200x630-v2.png");
     expect(layout).toContain("summary_large_image");
     expect(layout).not.toContain('url: "/icon.png"');
     expect(layout).not.toContain('url: "/apple-icon.png"');
     expect(layout).not.toContain("/icons/icon-512");
-    expect(isPublicPath("/brand/rextora-share-1200x630-v1.png")).toBe(true);
+    expect(isPublicPath("/brand/rextora-share-1200x630-v2.png")).toBe(true);
   });
 });

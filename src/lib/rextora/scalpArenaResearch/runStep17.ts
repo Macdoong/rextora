@@ -43,6 +43,7 @@ import {
   step17Allows,
 } from "./step17Hypotheses";
 import { holmAdjust } from "./step17Statistics";
+import { runStep17ArenaCandidateExperiment } from "./runStep17ArenaCandidates";
 
 const PRODUCTION_HASH = "3f9e28d5e2bc7b909e7180b536059950725973b0fd19d3d4baa43a126eeb6b5e";
 
@@ -633,6 +634,11 @@ export async function runStep17Cli(argv: string[]): Promise<void> {
   }
   if (command === "status") {
     console.log(JSON.stringify({ comparisons: plan.length, confirmatory: confirmatorySpecs().length, replication: STEP17_REPLICATION }, null, 2));
+    return;
+  }
+  if (command === "arena-candidates") {
+    const experiment = await runStep17ArenaCandidateExperiment({ researchRoot: root, judgmentSha256: PRODUCTION_HASH });
+    console.log(JSON.stringify({ experimentId: experiment.experimentId, reportJsonPath: experiment.reportJsonPath, reportMarkdownPath: experiment.reportMarkdownPath, outputBytes: experiment.outputBytes }, null, 2));
     return;
   }
   console.log(`비교 ${plan.length}개, 확인 ${confirmatorySpecs().length}개`);

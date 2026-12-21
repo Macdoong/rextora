@@ -8,6 +8,7 @@ import type {
   StrategySearchTrialsPage,
 } from "./types";
 import { StrategySearchClientError } from "./types";
+import { fetchJsonCached, invalidateUserJsonCache } from "@/src/lib/rextora/client/requestCache";
 
 const BASE = "/api/rextora/strategy-search";
 const PENDING_CREATE_KEYS_STORAGE = "rextora.strategy-search.pending-create-keys.v1";
@@ -101,12 +102,23 @@ async function parseEnvelope<T>(res: Response): Promise<T> {
   return body.data;
 }
 
-export async function listStrategySearchJobs(opts?: {
+function parseEnvelopeBody<T>(body: StrategySearchApiEnvelope<T>, status = 200): T {
+  if (!body.ok || body.data == null) {
+    throw new StrategySearchClientError(
+      body.code ?? "INTERNAL_EXECUTION_FAILURE",
+      body.error ?? "요청에 실패했습니다.",
+      status,
+      Array.isArray(body.details) ? [...body.details] : [],
+    );
+  }
+  return body.data;
+}
+
+export function strategySearchJobsListUrl(opts?: {
   limit?: number;
   offset?: number;
   before?: { createdAt: string; id: string };
-  signal?: AbortSignal;
-}): Promise<StrategySearchJobSummary[]> {
+}): string {
   const params = new URLSearchParams();
   if (opts?.limit != null) params.set("limit", String(opts.limit));
   if (opts?.offset != null) params.set("offset", String(opts.offset));
@@ -115,7 +127,26 @@ export async function listStrategySearchJobs(opts?: {
     params.set("beforeJobId", opts.before.id);
   }
   const qs = params.toString();
-  const res = await fetch(qs ? `${BASE}?${qs}` : BASE, {
+  return qs ? `${BASE}?${qs}` : BASE;
+}
+
+export async function listStrategySearchJobs(opts?: {
+  limit?: number;
+  offset?: number;
+  before?: { createdAt: string; id: string };
+  signal?: AbortSignal;
+  ownerScope?: string;
+}): Promise<StrategySearchJobSummary[]> {
+  const url = strategySearchJobsListUrl(opts);
+  if (opts?.ownerScope) {
+    const body = await fetchJsonCached<StrategySearchApiEnvelope<StrategySearchJobSummary[]>>(
+      url,
+      { signal: opts.signal, ttlMs: 2_000, scope: opts.ownerScope },
+    );
+    if (!body.ok || body.data == null) invalidateUserJsonCache(opts.ownerScope, url);
+    return parseEnvelopeBody(body);
+  }
+  const res = await fetch(url, {
     cache: "no-store",
     signal: opts?.signal,
   });

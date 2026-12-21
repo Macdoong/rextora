@@ -112,7 +112,8 @@ describe("AI Desk saved conversation history states", () => {
     mocks.listStrategySearchJobs.mockResolvedValueOnce(firstPage).mockResolvedValueOnce(lastPage);
 
     render(<AgentPanel variant="workspace" shared />);
-    const history = screen.getByTestId("agent-research-history");
+    fireEvent.click(screen.getByTestId("agent-conversation-history"));
+    const history = await screen.findByTestId("agent-research-history");
     expect(await within(history).findAllByTestId("agent-research-history-item")).toHaveLength(20);
     fireEvent.click(within(history).getByTestId("agent-research-history-load-more"));
 
@@ -154,7 +155,8 @@ describe("AI Desk saved conversation history states", () => {
       }]);
 
     render(<AgentPanel variant="workspace" shared />);
-    const history = screen.getByTestId("agent-research-history");
+    fireEvent.click(screen.getByTestId("agent-conversation-history"));
+    const history = await screen.findByTestId("agent-research-history");
     expect(await within(history).findAllByTestId("agent-research-history-item")).toHaveLength(20);
     fireEvent.click(within(history).getByTestId("agent-research-history-load-more"));
     expect(await within(history).findByRole("alert")).toBeTruthy();
@@ -212,8 +214,9 @@ describe("AI Desk saved conversation history states", () => {
     mocks.session.switchSession.mockResolvedValue(true);
 
     render(<AgentPanel variant="workspace" shared />);
+    fireEvent.click(screen.getByTestId("agent-conversation-history"));
 
-    const researchHistory = screen.getByTestId("agent-research-history");
+    const researchHistory = await screen.findByTestId("agent-research-history");
     const item = await within(researchHistory).findByTestId("agent-research-history-item");
     expect(item.textContent).toContain("BTC momentum review");
     expect(item.textContent).toContain("정상 완료");
@@ -269,7 +272,8 @@ describe("AI Desk saved conversation history states", () => {
     mocks.session.switchSession.mockResolvedValue(true);
 
     render(<AgentPanel variant="workspace" shared />);
-    const researchHistory = screen.getByTestId("agent-research-history");
+    fireEvent.click(screen.getByTestId("agent-conversation-history"));
+    const researchHistory = await screen.findByTestId("agent-research-history");
     fireEvent.click(await within(researchHistory).findByTestId("agent-research-history-item"));
 
     const findOlder = await within(researchHistory).findByTestId("agent-research-history-find-conversation");
@@ -330,7 +334,8 @@ describe("AI Desk saved conversation history states", () => {
     });
 
     render(<AgentPanel variant="workspace" shared />);
-    const item = await within(screen.getByTestId("agent-research-history")).findByTestId("agent-research-history-item");
+    fireEvent.click(screen.getByTestId("agent-conversation-history"));
+    const item = await within(await screen.findByTestId("agent-research-history")).findByTestId("agent-research-history-item");
     fireEvent.click(item);
 
     expect(await screen.findByTestId("agent-research-history-conversation-not-found")).toBeTruthy();
@@ -341,12 +346,13 @@ describe("AI Desk saved conversation history states", () => {
   it("does not label a failed research-history read as an empty store", async () => {
     mocks.listStrategySearchJobs.mockRejectedValue(new Error("offline"));
     render(<AgentPanel variant="workspace" shared />);
+    fireEvent.click(screen.getByTestId("agent-conversation-history"));
 
     expect((await screen.findByRole("alert")).textContent).toContain("탐색 기록을 불러오지 못했습니다");
     expect(screen.queryByTestId("agent-research-history-empty")).toBeNull();
   });
 
-  it("loads saved research conversations into the persistent AI Desk history rail", async () => {
+  it("loads saved research conversations when the collapsible history drawer is opened", async () => {
     mocks.fetchAgentSessions.mockResolvedValue({
       ok: true,
       sessions: [{
@@ -361,8 +367,12 @@ describe("AI Desk saved conversation history states", () => {
 
     render(<AgentPanel variant="workspace" shared />);
 
+    expect(screen.getByTestId("agent-conversation-history").getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("region", { name: "저장된 대화 목록" })).toBeNull();
+
+    fireEvent.click(screen.getByTestId("agent-conversation-history"));
+    expect(await screen.findByRole("region", { name: "저장된 대화 목록" })).toBeTruthy();
     expect(screen.getByTestId("agent-conversation-history").getAttribute("aria-expanded")).toBe("true");
-    expect(screen.getByRole("region", { name: "저장된 대화 목록" })).toBeTruthy();
     expect(await screen.findByText("BTC 연구 진행")).toBeTruthy();
     expect(mocks.fetchAgentSessions).toHaveBeenCalledOnce();
 
@@ -371,16 +381,19 @@ describe("AI Desk saved conversation history states", () => {
     expect(screen.queryByRole("region", { name: "저장된 대화 목록" })).toBeNull();
   });
 
-  it("shows the persisted workspace by default on AI Desk and keeps compact sheets collapsed", () => {
+  it("keeps the workspace inspector collapsed by default on AI Desk and toggles open on demand", () => {
     render(<AgentPanel variant="workspace" shared />);
 
     const toggle = screen.getByTestId("agent-details-toggle");
     const detailsId = toggle.getAttribute("aria-controls");
-    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
     expect(detailsId).toBeTruthy();
+    expect(screen.queryByTestId("agent-workspace-panel")).toBeNull();
+
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
     expect(document.getElementById(detailsId!)).toBeTruthy();
     expect(screen.getByTestId("agent-workspace-panel").textContent).toContain("Persisted engine status");
-    expect(toggle.textContent).toContain("워크스페이스 접기");
 
     fireEvent.click(toggle);
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
@@ -389,6 +402,18 @@ describe("AI Desk saved conversation history states", () => {
     cleanup();
     render(<AgentPanel variant="mobile-sheet" shared />);
     expect(screen.getByTestId("agent-details-toggle").getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("keeps mobile conversation in front without fetching closed history", () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: false }));
+    try {
+      render(<AgentPanel variant="workspace" shared />);
+      expect(screen.getByTestId("agent-details-toggle").getAttribute("aria-expanded")).toBe("false");
+      expect(screen.getByTestId("agent-conversation-history").getAttribute("aria-expanded")).toBe("false");
+      expect(mocks.fetchAgentSessions).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("announces while saved conversations are loading", async () => {
@@ -434,6 +459,7 @@ describe("AI Desk saved conversation history states", () => {
   it("explains when the saved-session list requires recovery and avoids a useless retry", async () => {
     mocks.fetchAgentSessions.mockResolvedValue({ ok: false, recoveryRequired: true });
     render(<AgentPanel variant="workspace" shared />);
+    fireEvent.click(screen.getByTestId("agent-conversation-history"));
 
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("서로 일치하지 않는 기록");

@@ -290,6 +290,7 @@ function SettingsSection(props: {
 
 export function JobCreateForm(props: {
   form: StrategySearchOperatorFormState;
+  sessionUserId?: string;
   errors: FormFieldError[];
   submitting: boolean;
   readOnly?: boolean;
@@ -2646,6 +2647,7 @@ export function JobCreateForm(props: {
         <div className="ss-config-entry__body space-y-3">
           <SearchConfigManager
             form={form}
+            sessionUserId={props.sessionUserId}
             readOnly={inputDisabled}
             onChange={onChange}
             onConfigLoaded={(next) => guided.recalculateFromLoadedForm(next)}

@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>REXTORA — AI Desk V1 디자인 비교 및 검수</title>
+<style>
+  @font-face {
+    font-family: "Pretendard Variable";
+    src: url("./assets/PretendardVariable.woff2") format("woff2-variations");
+    font-weight: 100 900;
+    font-style: normal;
+    font-display: swap;
+  }
+  :root {
+    --bg-0: #080a0f;
+    --bg-1: #0c1017;
+    --bg-2: #121722;
+    --hairline: rgba(255,255,255,0.09);
+    --ink: #f1f3f7;
+    --ink-2: #c4cad4;
+    --muted: #a0a9b8;
+    --brand: #1cd898;
+    --brand-ink: #8ff4cf;
+    --warn: #e9b456;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 28px 24px 64px;
+    background: var(--bg-0); color: var(--ink);
+    font-family: "Pretendard Variable", "Pretendard", -apple-system, BlinkMacSystemFont, sans-serif;
+    line-height: 1.55;
+  }
+  .wrap { max-width: 1460px; margin: 0 auto; display: flex; flex-direction: column; gap: 36px; }
+  header {
+    display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+    padding-bottom: 18px; border-bottom: 1px solid var(--hairline);
+  }
+  h1 { margin: 0; font-size: 26px; font-weight: 700; letter-spacing: -0.025em; }
+  .sub { margin-top: 6px; font-size: 14.5px; color: var(--ink-2); }
+  .nav-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+  .btn {
+    display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border-radius: 8px;
+    background: var(--bg-2); border: 1px solid var(--hairline); color: var(--ink);
+    text-decoration: none; font-size: 14px; font-weight: 600;
+  }
+  .btn-primary { background: var(--brand); color: #041d15; border-color: transparent; }
+  section { display: flex; flex-direction: column; gap: 14px; }
+  h2 { margin: 0; font-size: 19px; font-weight: 660; letter-spacing: -0.02em; }
+  p.desc { margin: 0; font-size: 14px; color: var(--muted); }
+  .compare-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+  .compare-grid.is-mobile-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .gallery-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+  figure {
+    margin: 0; background: var(--bg-1); border: 1px solid var(--hairline); border-radius: 12px; overflow: hidden;
+    display: flex; flex-direction: column;
+  }
+  figcaption {
+    padding: 10px 14px; font-size: 13.5px; font-weight: 600; color: var(--ink-2);
+    border-bottom: 1px solid var(--hairline); display: flex; justify-content: space-between; gap: 8px;
+  }
+  .tag-before { color: #ffd0d5; }
+  .tag-after { color: var(--brand-ink); }
+  img, video { display: block; width: 100%; height: auto; background: #05070b; }
+  @media (max-width: 980px) {
+    .compare-grid, .compare-grid.is-mobile-grid, .gallery-grid { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>REXTORA — Menu 02 AI Desk (Before vs Proposed V1)</h1>
+      <div class="sub">실제 운영 빌드(`/ai-desk`) 실사 캡처 대비 신규 AI Desk V1 인터랙티브 프로토타입 및 14개 상태 검증 결과</div>
+    </div>
+    <div class="nav-actions">
+      <a class="btn btn-primary" href="./REXTORA_AI_DESK_V1.html" target="_blank">AI Desk V1 인터랙티브 프리뷰 열기 ↗</a>
+      <a class="btn" href="./AI_DESK_FUNCTION_INVENTORY.md">기능 인벤토리(52건)</a>
+    </div>
+  </header>
+
+  <section>
+    <h2>1. 데스크톱 주요 상태 비교 (1440×900)</h2>
+    <p class="desc">기존 3단 상시 노출로 인한 중앙 대화창 압박, 승인 센터 버튼 하단 클리핑, 근거 토글 잘림 결함을 접이식 이력/인스펙터 드로어와 풀-위드 승인 카드로 해소했습니다.</p>
+    <div class="compare-grid">
+      <figure>
+        <figcaption><span>BEFORE · 실제 `/ai-desk` 빈 화면</span><span class="tag-before">좌/우 패널 상시 개방</span></figcaption>
+        <img src="./verification/before-desktop-1440x900.png" alt="Before Desktop Empty" loading="lazy" />
+      </figure>
+      <figure>
+        <figcaption><span>PROPOSED V1 · 집중형 AiCoreOrb 빈 화면</span><span class="tag-after">개방형 캔버스 + 2×3 프롬프트</span></figcaption>
+        <img src="./verification/01-empty-ai-desk.png" alt="Proposed V1 Desktop Empty" loading="lazy" />
+      </figure>
+      <figure>
+        <figcaption><span>BEFORE · 실제 `/ai-desk` BTC 계획 승인 화면</span><span class="tag-before">승인 버튼 스크롤 밖 잘림</span></figcaption>
+        <img src="./verification/before-desktop-active-1440x900.png" alt="Before Desktop Approval" loading="lazy" />
+      </figure>
+      <figure>
+        <figcaption><span>PROPOSED V1 · 통합 승인 센터</span><span class="tag-after">2열 가독성 + 상시 스티키 컴포저</span></figcaption>
+        <img src="./verification/04-approval-state.png" alt="Proposed V1 Desktop Approval" loading="lazy" />
+      </figure>
+    </div>
+  </section>
+
+  <section>
+    <h2>2. 모바일 비교 (390×844)</h2>
+    <p class="desc">기존 모바일 첫 화면을 통째로 가렸던 이력/타임라인 카드를 상단 드로어 토글로 분리해, 첫 화면에서 대화와 승인 계획 및 입력창을 즉시 사용할 수 있습니다.</p>
+    <div class="compare-grid is-mobile-grid">
+      <figure>
+        <figcaption><span>BEFORE · 모바일 첫 화면</span><span class="tag-before">대화·입력창 미노출</span></figcaption>
+        <img src="./verification/before-mobile-390x844.png" alt="Before Mobile" loading="lazy" />
+      </figure>
+      <figure>
+        <figcaption><span>PROPOSED V1 · 모바일 활성 대화</span><span class="tag-after">대화 + 컴포저 즉시 가시화</span></figcaption>
+        <img src="./verification/12-mobile-conversation.png" alt="Proposed Mobile Conversation" loading="lazy" />
+      </figure>
+      <figure>
+        <figcaption><span>PROPOSED V1 · 모바일 승인 대기</span><span class="tag-after">가로 오버플로우 0px</span></figcaption>
+        <img src="./verification/13-mobile-approval.png" alt="Proposed Mobile Approval" loading="lazy" />
+      </figure>
+    </div>
+  </section>
+
+  <section>
+    <h2>3. 모션 프리뷰 (AI 상태 전환 · 승인 · 탐색 진행 · 후보 상세)</h2>
+    <p class="desc">타이핑 입력 감지(Listening) → 계획 수립(Planning) → 연구 컨텍스트 드로어 → 승인 실행 → 탐색 진행 → 4-탭 보고서 → 후보 상세 모달 전환 시퀀스입니다.</p>
+    <figure>
+      <figcaption><span>AI Desk V1 인터랙션 모션 프리뷰 (.webm)</span><span class="tag-after">1280×800 실녹화</span></figcaption>
+      <video controls playsinline preload="metadata" src="./verification/ai-desk-motion-preview.webm"></video>
+    </figure>
+  </section>
+
+  <section>
+    <h2>4. 보조 상태 및 2차 화면 검증 갤러리</h2>
+    <div class="gallery-grid">
+      <figure><figcaption><span>활성 대화 및 근거 접기/펼치기</span></figcaption><img src="./verification/02-active-conversation.png" alt="Active Conversation" loading="lazy" /></figure>
+      <figure><figcaption><span>가설 설계 및 연구 계획 초안</span></figcaption><img src="./verification/03-research-plan.png" alt="Research Plan" loading="lazy" /></figure>
+      <figure><figcaption><span>탐색 실행 진행 + 인스펙터 모니터</span></figcaption><img src="./verification/05-research-progress.png" alt="Research Progress" loading="lazy" /></figure>
+      <figure><figcaption><span>검증·PBO 과적합·시장 국면 · 이벤트</span></figcaption><img src="./verification/06-evidence-inspection.png" alt="Evidence Inspection" loading="lazy" /></figure>
+      <figure><figcaption><span>완료된 탐색 보고서 (4-Tab 요약)</span></figcaption><img src="./verification/07-completed-research-report.png" alt="Completed Research Report" loading="lazy" /></figure>
+      <figure><figcaption><span>후보 상세 모달 및 검토 제외 토글</span></figcaption><img src="./verification/08-candidate-details.png" alt="Candidate Details" loading="lazy" /></figure>
+      <figure><figcaption><span>추천 없음 (NO_RECOMMENDATION)</span></figcaption><img src="./verification/09-no-recommendation.png" alt="No Recommendation" loading="lazy" /></figure>
+      <figure><figcaption><span>오류·AI 한도 초과·폴백·저장 복구</span></figcaption><img src="./verification/10-error-and-recovery.png" alt="Error and Recovery" loading="lazy" /></figure>
+      <figure><figcaption><span>대화 및 최근 탐색 이력 드로어</span></figcaption><img src="./verification/11-history-management.png" alt="History Management" loading="lazy" /></figure>
+    </div>
+  </section>
+</div>
+</body>
+</html>

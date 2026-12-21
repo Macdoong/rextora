@@ -1,0 +1,1345 @@
+/* REXTORA AI Desk V2 — Strictly scoped under .rextora-ai-desk-page (zero leakage to Workspace or other menus) */
+
+.rextora-ai-desk-page {
+  --rx-bg-0: #080a0f;
+  --rx-bg-1: #0c1017;
+  --rx-bg-2: #121722;
+  --rx-bg-3: #181e2c;
+  --rx-bg-overlay: rgba(15, 20, 30, 0.96);
+
+  --rx-hairline: rgba(255, 255, 255, 0.085);
+  --rx-hairline-strong: rgba(255, 255, 255, 0.16);
+  --rx-hairline-subtle: rgba(255, 255, 255, 0.05);
+
+  /* WCAG AA High-Contrast Luminance Ladder */
+  --rx-ink: #f1f3f7;
+  --rx-ink-2: #c8ced8;
+  --rx-ink-3: #b3bccb;
+  --rx-muted: #a0a9b8;
+
+  --rx-brand: #1cd898;
+  --rx-brand-ink: #8ff4cf;
+  --rx-brand-soft: rgba(28, 216, 152, 0.11);
+  --rx-violet: #9c86f2;
+  --rx-violet-ink: #d4c9ff;
+  --rx-violet-soft: rgba(156, 134, 242, 0.13);
+  --rx-sky: #78a9ff;
+  --rx-sky-ink: #c6dcff;
+  --rx-sky-soft: rgba(120, 169, 255, 0.12);
+  --rx-warn: #e9b456;
+  --rx-warn-ink: #fde3ad;
+  --rx-warn-soft: rgba(233, 180, 86, 0.12);
+  --rx-danger: #eb6674;
+  --rx-danger-ink: #ffccd2;
+  --rx-danger-soft: rgba(235, 102, 116, 0.13);
+
+  --rx-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --rx-canvas-max: 960px;
+
+  font-family: "Pretendard Variable", "Pretendard", -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", sans-serif;
+  font-variant-numeric: tabular-nums;
+  color: var(--rx-ink);
+  display: flex;
+  flex-direction: column;
+  height: calc(100dvh - 64px);
+  min-height: 0;
+  overflow: hidden;
+  width: 100%;
+  background:
+    radial-gradient(ellipse 64% 40% at 24% -6%, rgba(156, 134, 242, 0.085), transparent 64%),
+    radial-gradient(ellipse 50% 36% at 85% 2%, rgba(28, 216, 152, 0.06), transparent 60%),
+    var(--rx-bg-0);
+}
+
+.rextora-ai-desk-page .tnum {
+  font-feature-settings: "tnum" 1, "ss01" 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.rextora-ai-desk-page .rextora-ai-desk-workspace {
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  width: 100%;
+  overflow: hidden;
+}
+
+.rextora-ai-desk-page .rextora-agent-panel--workspace[data-content-mode="conversation"] {
+  --rx-canvas-max: 960px;
+}
+.rextora-ai-desk-page .rextora-agent-panel--workspace[data-content-mode="execution"] {
+  --rx-canvas-max: 1120px;
+}
+.rextora-ai-desk-page .rextora-agent-panel--workspace[data-content-mode="report"] {
+  --rx-canvas-max: 1240px;
+}
+
+.rextora-ai-desk-page .rextora-ai-desk-workspace .rextora-agent-panel--workspace,
+.rextora-ai-desk-page .rextora-ai-desk-workspace .rextora-agent-panel--workspace.rextora-agent-panel--history-open,
+.rextora-ai-desk-page .rextora-ai-desk-workspace .rextora-agent-panel--workspace[data-desk-expanded],
+.rextora-ai-desk-page .rextora-ai-desk-workspace .rextora-agent-panel--workspace[data-desk-expanded].rextora-agent-panel--history-open {
+  display: flex !important;
+  flex-direction: column !important;
+  flex: 1 1 0 !important;
+  height: 100% !important;
+  max-height: none !important;
+  min-height: 0 !important;
+  background: transparent !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  position: relative;
+  overflow: hidden !important;
+}
+
+/* ── AI Research Core Orb (124px Hero + 34px Header Sync + 10 Meaningful States) ── */
+.rx-ai-core {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.rx-ai-core.is-hero {
+  width: 124px;
+  height: 124px;
+}
+.rx-ai-core.is-compact {
+  width: 34px;
+  height: 34px;
+}
+.rx-core-halo {
+  position: absolute;
+  inset: 4px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(28, 216, 152, 0.28), rgba(156, 134, 242, 0.16) 54%, transparent 74%);
+  filter: blur(12px);
+  animation: rxCoreBreath 3.6s ease-in-out infinite;
+  transition: background 0.3s var(--rx-ease), opacity 0.3s;
+}
+.rx-ai-core.is-compact .rx-core-halo {
+  inset: 1px;
+  filter: blur(5px);
+}
+@keyframes rxCoreBreath {
+  0%, 100% { transform: scale(0.92); opacity: 0.72; }
+  50% { transform: scale(1.08); opacity: 1; }
+}
+.rx-core-svg {
+  width: 100%;
+  height: 100%;
+  position: relative;
+  z-index: 1;
+  overflow: visible;
+}
+.rx-ring-outer { transform-origin: 60px 60px; animation: rxOrbCw 22s linear infinite; }
+.rx-ring-mid { transform-origin: 60px 60px; animation: rxOrbCcw 13s linear infinite; }
+.rx-ring-inner { transform-origin: 60px 60px; animation: rxOrbCw 8s linear infinite; }
+.rx-core-particles { transform-origin: 60px 60px; animation: rxOrbCw 16s linear infinite; }
+.rx-core-crystal { transform-origin: 60px 60px; animation: rxCrystalFloat 4.2s ease-in-out infinite; }
+@keyframes rxOrbCw { to { transform: rotate(360deg); } }
+@keyframes rxOrbCcw { to { transform: rotate(-360deg); } }
+@keyframes rxCrystalFloat {
+  0%, 100% { transform: scale(0.97); }
+  50% { transform: scale(1.03); }
+}
+
+.rx-ai-core[data-ai-state="idle"] .rx-core-halo {
+  background: radial-gradient(circle, rgba(28,216,152,0.28), rgba(156,134,242,0.16) 54%, transparent 74%);
+}
+.rx-ai-core[data-ai-state="listening"] .rx-core-halo {
+  background: radial-gradient(circle, rgba(120,169,255,0.44), rgba(28,216,152,0.2) 55%, transparent 74%);
+  animation-duration: 1.8s;
+}
+.rx-ai-core[data-ai-state="listening"] .rx-ring-inner { animation-duration: 3.4s; }
+.rx-ai-core[data-ai-state="planning"] .rx-core-halo {
+  background: radial-gradient(circle, rgba(156,134,242,0.48), rgba(120,169,255,0.22) 56%, transparent 76%);
+  animation-duration: 1.6s;
+}
+.rx-ai-core[data-ai-state="planning"] .rx-ring-mid { animation-duration: 3.8s; }
+.rx-ai-core[data-ai-state="approval"] .rx-core-halo {
+  background: radial-gradient(circle, rgba(233,180,86,0.46), rgba(233,180,86,0.12) 58%, transparent 76%);
+  animation-duration: 2.5s;
+}
+.rx-ai-core[data-ai-state="approval"] .rx-ring-outer,
+.rx-ai-core[data-ai-state="approval"] .rx-core-particles { animation-play-state: paused; }
+.rx-ai-core[data-ai-state="executing"] .rx-core-halo {
+  background: radial-gradient(circle, rgba(28,216,152,0.52), rgba(120,169,255,0.24) 56%, transparent 76%);
+  animation-duration: 1.4s;
+}
+.rx-ai-core[data-ai-state="executing"] .rx-ring-outer { animation-duration: 5s; }
+.rx-ai-core[data-ai-state="executing"] .rx-ring-mid { animation-duration: 2.8s; }
+.rx-ai-core[data-ai-state="validating"] .rx-core-halo {
+  background: radial-gradient(circle, rgba(156,134,242,0.45), rgba(28,216,152,0.28) 58%, transparent 76%);
+  animation-duration: 2.0s;
+}
+.rx-ai-core[data-ai-state="validating"] .rx-ring-inner { animation-duration: 2.6s; }
+.rx-ai-core[data-ai-state="synthesizing"] .rx-core-halo {
+  background: radial-gradient(circle, rgba(120,169,255,0.48), rgba(28,216,152,0.28) 56%, transparent 76%);
+  animation-duration: 1.6s;
+}
+.rx-ai-core[data-ai-state="completed"] .rx-core-halo {
+  background: radial-gradient(circle, rgba(28,216,152,0.45), transparent 72%);
+  animation-duration: 4.6s;
+}
+.rx-ai-core[data-ai-state="cancelled"] .rx-core-halo {
+  background: radial-gradient(circle, rgba(160,169,184,0.24), transparent 72%);
+  animation: none;
+  opacity: 0.5;
+}
+.rx-ai-core[data-ai-state="cancelled"] .rx-ring-outer,
+.rx-ai-core[data-ai-state="cancelled"] .rx-ring-mid,
+.rx-ai-core[data-ai-state="cancelled"] .rx-ring-inner,
+.rx-ai-core[data-ai-state="cancelled"] .rx-core-particles,
+.rx-ai-core[data-ai-state="cancelled"] .rx-core-crystal {
+  animation-play-state: paused;
+  opacity: 0.55;
+}
+.rx-ai-core[data-ai-state="error"] .rx-core-halo {
+  background: radial-gradient(circle, rgba(235,102,116,0.52), transparent 74%);
+  animation-duration: 2.4s;
+}
+
+/* ── V2 Header Bar ── */
+.rextora-ai-desk-page .rx-desk-bar {
+  padding: 10px 28px;
+  border-bottom: 1px solid var(--rx-hairline);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  background: rgba(8, 10, 15, 0.9);
+  position: relative;
+  z-index: 30;
+  flex: none;
+}
+.rextora-ai-desk-page .rx-desk-bar-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.rextora-ai-desk-page .rx-desk-bar h1 {
+  margin: 0;
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1.2;
+  color: var(--rx-ink);
+}
+.rextora-ai-desk-page .rx-policy-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 11px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 620;
+  background: var(--rx-brand-soft);
+  color: var(--rx-brand-ink);
+  border: 1px solid rgba(28, 216, 152, 0.28);
+}
+.rextora-ai-desk-page .rx-orb-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 12px 3px 6px;
+  border-radius: 999px;
+  background: var(--rx-bg-2);
+  border: 1px solid var(--rx-hairline);
+  font-size: 13.5px;
+  color: var(--rx-ink-2);
+  font-weight: 540;
+}
+.rextora-ai-desk-page .rx-desk-bar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.rextora-ai-desk-page .rextora-agent-panel-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 13px;
+  border-radius: 8px;
+  border: 1px solid var(--rx-hairline);
+  background: transparent;
+  color: var(--rx-ink-2);
+  font-size: 14px;
+  font-weight: 560;
+  transition: background 0.14s, border-color 0.14s, color 0.14s;
+  white-space: nowrap;
+}
+.rextora-ai-desk-page .rextora-agent-panel-action:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: var(--rx-hairline-strong);
+  color: var(--rx-ink);
+}
+.rextora-ai-desk-page .rextora-agent-panel-action[aria-expanded="true"],
+.rextora-ai-desk-page .rextora-agent-panel-action.is-active {
+  background: var(--rx-brand-soft);
+  border-color: rgba(28, 216, 152, 0.38);
+  color: var(--rx-brand-ink);
+}
+.rextora-ai-desk-page .rextora-agent-panel-action:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* ── Three-Zone Adaptive Workspace Stage ── */
+.rextora-ai-desk-page .rx-desk-stage {
+  position: relative;
+  flex: 1 1 0;
+  display: flex;
+  min-height: 0;
+  width: 100%;
+  overflow: hidden;
+}
+
+/* Left Collapsible History Drawer (320px) */
+.rextora-ai-desk-page .rx-history-drawer {
+  width: 0;
+  flex: 0 0 auto;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+  background: var(--rx-bg-1);
+  border-right: 0 solid var(--rx-hairline);
+  display: flex;
+  flex-direction: column;
+  transition: width 0.22s var(--rx-ease), opacity 0.18s var(--rx-ease);
+}
+.rextora-ai-desk-page .rx-history-drawer.is-open {
+  width: 320px;
+  opacity: 1;
+  pointer-events: auto;
+  border-right-width: 1px;
+}
+.rextora-ai-desk-page .rx-drawer-inner {
+  width: 320px;
+  min-width: 320px;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 14px 14px 16px;
+  gap: 12px;
+  overflow-y: auto;
+}
+.rextora-ai-desk-page .rextora-agent-conversation-history-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 14px;
+  font-weight: 660;
+  color: var(--rx-ink);
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--rx-hairline);
+}
+.rextora-ai-desk-page .rextora-agent-conversation-history-heading button {
+  font-size: 13px;
+  font-weight: 560;
+  color: var(--rx-sky-ink);
+  background: none;
+  border: 0;
+}
+.rextora-ai-desk-page .rx-history-drawer .rextora-agent-conversation-history {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  background: transparent !important;
+  border: 0 !important;
+  padding: 0 !important;
+  max-height: none !important;
+  overflow: visible !important;
+}
+.rextora-ai-desk-page .rx-history-drawer .rextora-agent-conversation-history-item {
+  display: flex;
+  flex-direction: column;
+  flex: none !important;
+  gap: 4px;
+  height: auto !important;
+  min-height: 54px;
+  padding: 10px 11px !important;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  text-align: left;
+  width: 100%;
+  overflow: visible !important;
+  line-height: 1.4 !important;
+  transition: background 0.14s, border-color 0.14s;
+}
+.rextora-ai-desk-page .rextora-agent-conversation-history-item:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.04);
+  border-color: var(--rx-hairline);
+}
+.rextora-ai-desk-page .rextora-agent-conversation-history-item[aria-current="true"],
+.rextora-ai-desk-page .rextora-agent-conversation-history-item[aria-pressed="true"] {
+  background: var(--rx-brand-soft);
+  border-color: rgba(28, 216, 152, 0.34);
+}
+.rextora-ai-desk-page .rextora-agent-conversation-history-title {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--rx-ink);
+  line-height: 1.45;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rextora-ai-desk-page .rextora-agent-conversation-history-meta {
+  font-size: 12.5px;
+  color: var(--rx-muted);
+}
+.rextora-ai-desk-page .rextora-agent-conversation-history-empty {
+  font-size: 13.5px;
+  color: var(--rx-muted);
+  margin: 4px 0;
+}
+
+/* Center Adaptive Canvas */
+.rextora-ai-desk-page .rx-chat-stage {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  position: relative;
+}
+.rextora-ai-desk-page .rx-chat-scroll {
+  width: 100%;
+  max-width: var(--rx-canvas-max);
+  flex: 1 0 auto;
+  padding: 18px 32px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  transition: max-width 0.24s var(--rx-ease);
+}
+
+/* Mission Strip */
+.rextora-ai-desk-page .rx-mission-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 8px 0 12px;
+  border-bottom: 1px solid var(--rx-hairline);
+}
+.rextora-ai-desk-page .rx-mission-steps {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.rextora-ai-desk-page .rx-m-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13.5px;
+  font-weight: 540;
+  color: var(--rx-muted);
+}
+.rextora-ai-desk-page .rx-m-step-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--rx-hairline-strong);
+}
+.rextora-ai-desk-page .rx-m-step.is-done { color: var(--rx-ink-2); }
+.rextora-ai-desk-page .rx-m-step.is-done .rx-m-step-dot { background: var(--rx-brand); }
+.rextora-ai-desk-page .rx-m-step.is-current { color: var(--rx-ink); font-weight: 640; }
+.rextora-ai-desk-page .rx-m-step.is-current .rx-m-step-dot {
+  background: var(--rx-warn);
+  box-shadow: 0 0 0 3px var(--rx-warn-soft);
+}
+.rextora-ai-desk-page .rx-m-step-sep {
+  color: var(--rx-muted);
+  opacity: 0.45;
+  font-size: 12.5px;
+}
+.rextora-ai-desk-page .rx-mission-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13.5px;
+  color: var(--rx-ink-2);
+  font-weight: 560;
+}
+.rextora-ai-desk-page .rx-sym-pill {
+  padding: 2px 9px;
+  border-radius: 6px;
+  background: var(--rx-bg-2);
+  border: 1px solid var(--rx-hairline);
+  font-size: 13px;
+  color: var(--rx-ink);
+  font-weight: 620;
+  white-space: nowrap;
+  flex: none;
+}
+
+/* ── Empty Hero V2 (124px Core + 30px H2 + Borderless Command Rows) ── */
+.rextora-ai-desk-page .rextora-ai-desk-workspace .rextora-agent-panel--workspace .rextora-agent-empty {
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  justify-content: center !important;
+  text-align: center !important;
+  padding: 10px 8px 8px !important;
+  gap: 10px !important;
+  width: 100% !important;
+  max-width: 820px !important;
+  margin: auto !important;
+  height: auto !important;
+  background: transparent !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+}
+.rextora-ai-desk-page .rx-empty-kicker {
+  font-size: 13px;
+  font-weight: 620;
+  letter-spacing: 0.06em;
+  color: var(--rx-brand-ink);
+}
+.rextora-ai-desk-page .rextora-agent-empty-title {
+  margin: 0;
+  font-size: 30px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  color: var(--rx-ink);
+  line-height: 1.24;
+}
+.rextora-ai-desk-page .rx-empty-sub {
+  margin: 0;
+  font-size: 15.5px;
+  color: var(--rx-ink-3);
+  max-width: 620px;
+  line-height: 1.6;
+}
+.rextora-ai-desk-page .rx-resume-strip {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  justify-content: center;
+  padding: 8px 16px;
+  border-radius: 999px;
+  background: rgba(28, 216, 152, 0.08);
+  border: 1px solid rgba(28, 216, 152, 0.28);
+  font-size: 13.5px;
+  color: var(--rx-ink-2);
+}
+.rextora-ai-desk-page .rx-command-rows {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 32px;
+  margin-top: 6px;
+  text-align: left;
+  border-top: 1px solid var(--rx-hairline);
+}
+.rextora-ai-desk-page .rx-cmd-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 10px;
+  border: 0;
+  border-bottom: 1px solid var(--rx-hairline);
+  background: transparent;
+  text-align: left;
+  width: 100%;
+  transition: background 0.15s var(--rx-ease);
+}
+.rextora-ai-desk-page .rx-cmd-row:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.035);
+}
+.rextora-ai-desk-page .rx-cmd-row:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.rextora-ai-desk-page .rx-cmd-row-left {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+}
+.rextora-ai-desk-page .rx-cmd-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--rx-bg-2);
+  border: 1px solid var(--rx-hairline);
+  color: var(--rx-brand-ink);
+}
+.rextora-ai-desk-page .rx-cmd-row:hover .rx-cmd-icon {
+  border-color: rgba(28, 216, 152, 0.42);
+  color: var(--rx-brand);
+}
+.rextora-ai-desk-page .rx-cmd-title {
+  display: block;
+  font-size: 14.5px;
+  font-weight: 620;
+  color: var(--rx-ink);
+  line-height: 1.35;
+}
+.rextora-ai-desk-page .rx-cmd-desc {
+  display: block;
+  font-size: 13px;
+  color: var(--rx-muted);
+  line-height: 1.4;
+  margin-top: 2px;
+}
+.rextora-ai-desk-page .rx-cmd-arrow {
+  color: var(--rx-muted);
+  transition: transform 0.16s var(--rx-ease), color 0.16s;
+  flex: none;
+}
+.rextora-ai-desk-page .rx-cmd-row:hover .rx-cmd-arrow {
+  color: var(--rx-brand-ink);
+  transform: translateX(3px);
+}
+
+/* ── Connected 6-Node Pipeline (Workspace V3 Architecture) ── */
+.rx-pipeline-panel {
+  padding: 16px 0 8px;
+  border-top: 1px solid var(--rx-hairline);
+  border-bottom: 1px solid var(--rx-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.rx-pipeline-rail-area {
+  position: relative;
+  margin: 4px 0;
+}
+.rx-pipeline-svg-track {
+  position: absolute;
+  top: 18px;
+  left: 7%;
+  width: 86%;
+  height: 6px;
+  pointer-events: none;
+  z-index: 0;
+}
+.rx-track-flow {
+  stroke-dasharray: 8 6;
+  animation: rxFlowMove 1.8s linear infinite;
+}
+@keyframes rxFlowMove { to { stroke-dashoffset: -28; } }
+.rx-pipeline-nodes {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.rx-p-node {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  background: none;
+  border: 0;
+  padding: 2px 4px;
+  text-align: center;
+  width: 100%;
+}
+.rx-p-squircle {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--rx-bg-2);
+  border: 1px solid var(--rx-hairline-strong);
+  color: var(--rx-muted);
+  font-size: 13px;
+  font-weight: 640;
+}
+.rx-p-node[data-state="active"] .rx-p-squircle {
+  background: var(--rx-brand);
+  border-color: transparent;
+  color: #041d15;
+  box-shadow: 0 0 18px rgba(28, 216, 152, 0.28);
+}
+.rx-p-node[data-state="done"] .rx-p-squircle {
+  background: var(--rx-bg-2);
+  border-color: rgba(28, 216, 152, 0.45);
+  color: var(--rx-brand);
+}
+.rx-p-node[data-state="failed"] .rx-p-squircle {
+  background: var(--rx-danger-soft);
+  border-color: rgba(235, 102, 116, 0.4);
+  color: var(--rx-danger-ink);
+}
+.rx-p-title { font-size: 13px; font-weight: 600; color: var(--rx-ink); }
+.rx-p-sub { font-size: 12px; color: var(--rx-muted); }
+.rx-p-node[data-state="active"] .rx-p-sub { color: var(--rx-brand-ink); }
+
+/* ── Sticky Layered Composer ── */
+.rextora-ai-desk-page .rextora-ai-desk-workspace .rextora-agent-panel--workspace .rextora-agent-composer {
+  position: sticky;
+  bottom: 0;
+  z-index: 20;
+  width: 100%;
+  max-width: var(--rx-canvas-max);
+  margin: 0 auto;
+  padding: 10px 32px 10px !important;
+  background: linear-gradient(180deg, rgba(8, 10, 15, 0) 0%, #080a0f 24%, #080a0f 100%) !important;
+  transition: max-width 0.24s var(--rx-ease);
+}
+.rextora-ai-desk-page .rx-composer-shell {
+  border-radius: 13px;
+  background: var(--rx-bg-2);
+  border: 1px solid var(--rx-hairline-strong);
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.48);
+  transition: border-color 0.18s, box-shadow 0.18s, background 0.18s;
+  overflow: hidden;
+}
+.rextora-ai-desk-page .rx-composer-shell:focus-within {
+  border-color: rgba(28, 216, 152, 0.56);
+  background: var(--rx-bg-3);
+  box-shadow: 0 0 0 3px rgba(28, 216, 152, 0.1), 0 14px 36px rgba(0, 0, 0, 0.52);
+}
+.rextora-ai-desk-page .rx-composer-context-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 14px;
+  border-bottom: 1px solid var(--rx-hairline-subtle);
+  font-size: 12.5px;
+  color: var(--rx-muted);
+  background: rgba(255, 255, 255, 0.015);
+}
+.rextora-ai-desk-page .rx-composer-box {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  padding: 8px 12px 10px 14px;
+}
+.rextora-ai-desk-page .rx-composer-ta {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 44px;
+  max-height: 160px;
+  resize: none;
+  background: transparent;
+  border: 0;
+  outline: none;
+  padding: 8px 0;
+  color: var(--rx-ink);
+  font-size: 15.5px;
+  line-height: 1.5;
+}
+.rextora-ai-desk-page .rx-composer-ta::placeholder {
+  color: var(--rx-muted);
+}
+.rextora-ai-desk-page .rx-composer-send {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  border: 0;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--rx-brand);
+  color: #041d15;
+  font-weight: 700;
+  transition: background 0.14s;
+}
+.rextora-ai-desk-page .rx-composer-send:hover:not(:disabled) {
+  background: #36e4a8;
+}
+.rextora-ai-desk-page .rx-composer-send.is-stop {
+  background: var(--rx-bg-2);
+  color: var(--rx-danger-ink);
+  border: 1px solid rgba(235, 102, 116, 0.45);
+}
+.rextora-ai-desk-page .rx-composer-send:disabled {
+  background: #232b3b;
+  color: #c8ced8;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  opacity: 1;
+  cursor: not-allowed;
+}
+.rextora-ai-desk-page .rx-composer-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+  padding: 0 4px;
+  font-size: 13px;
+  color: var(--rx-muted);
+}
+
+/* ── Right Collapsible Inspector Drawer (380px) ── */
+.rextora-ai-desk-page .rx-inspector-drawer {
+  width: 0;
+  flex: 0 0 auto;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+  background: var(--rx-bg-1);
+  border-left: 0 solid var(--rx-hairline);
+  display: flex;
+  flex-direction: column;
+  transition: width 0.22s var(--rx-ease), opacity 0.18s var(--rx-ease);
+}
+.rextora-ai-desk-page .rx-inspector-drawer.is-open {
+  width: 380px;
+  opacity: 1;
+  pointer-events: auto;
+  border-left-width: 1px;
+}
+.rextora-ai-desk-page .rx-inspector-inner {
+  width: 380px;
+  min-width: 380px;
+  padding: 14px 16px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  overflow-y: auto;
+  height: 100%;
+}
+
+/* ── Financial Typography & High Contrast Inside Report / Conversation ── */
+.rextora-ai-desk-page [data-testid="agent-conversational-answer"],
+.rextora-ai-desk-page [data-testid="agent-conversational-answer"] p {
+  font-size: 15.5px;
+  line-height: 1.66;
+  color: var(--rx-ink);
+}
+.rextora-ai-desk-page [data-testid="agent-research-report-summary"] h3 {
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--rx-ink);
+}
+.rextora-ai-desk-page .rx-metric-primary {
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1.18;
+  letter-spacing: -0.025em;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Conversation Turn, Metric Strip, Hypotheses & Notice Surfaces ── */
+.rextora-ai-desk-page .rx-turn-block {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.rextora-ai-desk-page .rx-user-row-turn {
+  display: flex;
+  justify-content: flex-end;
+  align-items: flex-end;
+  gap: 8px;
+}
+.rextora-ai-desk-page .rx-user-bubble {
+  max-width: min(720px, 84%);
+  padding: 12px 16px;
+  border-radius: 14px 14px 4px 14px;
+  background: rgba(120, 169, 255, 0.14);
+  border: 1px solid rgba(120, 169, 255, 0.28);
+  color: var(--rx-ink);
+  font-size: 15px;
+  line-height: 1.56;
+}
+.rextora-ai-desk-page .rx-turn-time {
+  font-size: 12.5px;
+  color: var(--rx-muted);
+  font-variant-numeric: tabular-nums;
+}
+.rextora-ai-desk-page .rx-ai-turn {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+.rextora-ai-desk-page .rx-ai-meta-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--rx-muted);
+  flex-wrap: wrap;
+}
+.rextora-ai-desk-page .rx-stage-tag {
+  color: var(--rx-brand-ink);
+  font-weight: 560;
+}
+.rextora-ai-desk-page .rx-metric-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border-top: 1px solid var(--rx-hairline);
+  border-bottom: 1px solid var(--rx-hairline);
+  padding: 14px 0;
+}
+.rextora-ai-desk-page .rx-metric-col {
+  padding: 0 16px;
+  border-right: 1px solid var(--rx-hairline);
+  min-width: 0;
+}
+.rextora-ai-desk-page .rx-metric-col:first-child { padding-left: 0; }
+.rextora-ai-desk-page .rx-metric-col:last-child { border-right: 0; padding-right: 0; }
+.rextora-ai-desk-page .rx-metric-lbl {
+  font-size: 13px;
+  color: var(--rx-muted);
+}
+.rextora-ai-desk-page .rx-metric-val {
+  font-size: 26px;
+  font-weight: 700;
+  color: var(--rx-ink);
+  line-height: 1.2;
+  margin-top: 3px;
+  letter-spacing: -0.025em;
+  font-variant-numeric: tabular-nums;
+  word-break: break-word;
+}
+.rextora-ai-desk-page .rx-metric-val.is-sm { font-size: 17px; }
+.rextora-ai-desk-page .rx-metric-val.is-mint { color: var(--rx-brand-ink); }
+.rextora-ai-desk-page .rx-metric-val.is-rose { color: var(--rx-danger-ink); }
+.rextora-ai-desk-page .rx-metric-val.is-warn { color: var(--rx-warn-ink); }
+
+.rextora-ai-desk-page .rx-hypo-section {
+  padding: 18px 20px;
+  border-radius: 11px;
+  background: rgba(156, 134, 242, 0.06);
+  border: 1px solid rgba(156, 134, 242, 0.28);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.rextora-ai-desk-page .rx-hypo-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.rextora-ai-desk-page .rx-hypo-head h3 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 680;
+  color: var(--rx-violet-ink);
+}
+.rextora-ai-desk-page .rx-origin-badge {
+  font-size: 13px;
+  font-weight: 580;
+  padding: 4px 10px;
+  border-radius: 6px;
+  background: var(--rx-violet-soft);
+  color: var(--rx-violet-ink);
+  border: 1px solid rgba(156, 134, 242, 0.28);
+}
+.rextora-ai-desk-page .rx-hypo-dl {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 22px;
+  margin: 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--rx-hairline);
+}
+.rextora-ai-desk-page .rx-hypo-dl dt { font-size: 13px; color: var(--rx-muted); }
+.rextora-ai-desk-page .rx-hypo-dl dd { margin: 2px 0 0; font-size: 14px; color: var(--rx-ink-2); line-height: 1.5; }
+
+/* ── 4-Tab Financial Report Surface ── */
+.rextora-ai-desk-page .rx-report-surface {
+  padding: 20px 22px;
+  border-radius: 12px;
+  background: var(--rx-bg-1);
+  border: 1px solid var(--rx-hairline-strong);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.rextora-ai-desk-page .rx-report-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.rextora-ai-desk-page .rx-outcome-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 11px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 620;
+}
+.rextora-ai-desk-page .rx-outcome-badge.is-review {
+  background: var(--rx-sky-soft);
+  color: var(--rx-sky-ink);
+  border: 1px solid rgba(120, 169, 255, 0.3);
+}
+.rextora-ai-desk-page .rx-outcome-badge.is-norec {
+  background: var(--rx-warn-soft);
+  color: var(--rx-warn-ink);
+  border: 1px solid rgba(233, 180, 86, 0.34);
+}
+.rextora-ai-desk-page .rx-report-tabs {
+  display: flex;
+  gap: 6px;
+  border-bottom: 1px solid var(--rx-hairline);
+  overflow-x: auto;
+}
+.rextora-ai-desk-page .rx-report-tab {
+  min-height: 40px;
+  padding: 9px 14px;
+  background: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  color: var(--rx-ink-3);
+  font-size: 14px;
+  font-weight: 560;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.rextora-ai-desk-page .rx-report-tab:hover { color: var(--rx-ink); }
+.rextora-ai-desk-page .rx-report-tab.is-active {
+  color: var(--rx-ink);
+  font-weight: 660;
+  border-bottom-color: var(--rx-brand);
+}
+.rextora-ai-desk-page .rx-report-tab-hidden {
+  display: none;
+}
+.rextora-ai-desk-page .rx-funnel-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+.rextora-ai-desk-page .rx-funnel-step {
+  padding: 12px 14px;
+  border-radius: 9px;
+  background: var(--rx-bg-2);
+  border: 1px solid var(--rx-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.rextora-ai-desk-page .rx-funnel-step span { font-size: 13px; color: var(--rx-muted); }
+.rextora-ai-desk-page .rx-funnel-step strong { font-size: 24px; font-weight: 700; color: var(--rx-ink); line-height: 1.15; font-variant-numeric: tabular-nums; }
+.rextora-ai-desk-page .rx-mini-bar {
+  height: 5px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+.rextora-ai-desk-page .rx-mini-bar > i {
+  display: block;
+  height: 100%;
+  border-radius: 99px;
+  background: var(--rx-brand);
+}
+.rextora-ai-desk-page .rx-report-split {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  align-items: stretch;
+}
+.rextora-ai-desk-page .rx-chart-card {
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: var(--rx-bg-2);
+  border: 1px solid var(--rx-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.rextora-ai-desk-page .rx-candidate-card {
+  padding: 16px 18px;
+  border-radius: 10px;
+  background: var(--rx-bg-2);
+  border: 1px solid var(--rx-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.rextora-ai-desk-page .rx-candidate-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.rextora-ai-desk-page .rx-candidate-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* ── Accordions, Timelines, Inspector Tabs & Candidate Modal ── */
+.rextora-ai-desk-page .rx-accordion-box {
+  border-radius: 9px;
+  border: 1px solid var(--rx-hairline);
+  background: var(--rx-bg-1);
+}
+.rextora-ai-desk-page .rx-accordion-trigger {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 14px;
+  background: none;
+  border: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 14px;
+  font-weight: 560;
+  color: var(--rx-ink-2);
+  text-align: left;
+  cursor: pointer;
+}
+.rextora-ai-desk-page .rx-accordion-trigger:hover { color: var(--rx-ink); }
+.rextora-ai-desk-page .rx-accordion-body {
+  padding: 12px 14px 14px;
+  border-top: 1px solid var(--rx-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 14px;
+  color: var(--rx-ink-2);
+}
+.rextora-ai-desk-page .rx-timeline-list {
+  position: relative;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+}
+.rextora-ai-desk-page .rx-timeline-list::before {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: 10px;
+  bottom: 10px;
+  width: 1px;
+  background: var(--rx-hairline-strong);
+}
+.rextora-ai-desk-page .rx-tl-row {
+  position: relative;
+  padding: 8px 6px;
+  border-bottom: 1px solid var(--rx-hairline-subtle);
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  font-size: 13.5px;
+  color: var(--rx-ink-2);
+}
+.rextora-ai-desk-page .rx-tl-row:last-child { border-bottom: 0; }
+.rextora-ai-desk-page .rx-tl-row::before {
+  content: "";
+  position: absolute;
+  left: -17px;
+  top: 15px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--rx-brand);
+}
+.rextora-ai-desk-page .rx-tl-row[data-tone="active"]::before { background: var(--rx-violet); }
+.rextora-ai-desk-page .rx-tl-row[data-tone="warn"]::before { background: var(--rx-warn); }
+.rextora-ai-desk-page .rx-tl-row[data-tone="error"]::before { background: var(--rx-danger); }
+
+.rextora-ai-desk-page .rx-ins-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--rx-bg-2);
+  border: 1px solid var(--rx-hairline);
+}
+.rextora-ai-desk-page .rx-ins-tab {
+  min-height: 36px;
+  border-radius: 6px;
+  border: 0;
+  background: transparent;
+  color: var(--rx-ink-3);
+  font-size: 13px;
+  font-weight: 560;
+  cursor: pointer;
+}
+.rextora-ai-desk-page .rx-ins-tab.is-active {
+  background: var(--rx-bg-3);
+  color: var(--rx-ink);
+  font-weight: 640;
+}
+.rextora-ai-desk-page .rx-ins-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--rx-hairline);
+}
+.rextora-ai-desk-page .rx-ins-section:last-child { border-bottom: 0; }
+.rextora-ai-desk-page .rx-ins-title {
+  font-size: 13.5px;
+  font-weight: 660;
+  color: var(--rx-ink);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rextora-ai-desk-page .rx-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(4, 6, 10, 0.76);
+  backdrop-filter: blur(10px);
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+.rextora-ai-desk-page .rx-modal-surface {
+  width: 100%;
+  max-width: 720px;
+  max-height: 88vh;
+  overflow-y: auto;
+  padding: 22px 24px;
+  background: var(--rx-bg-overlay);
+  border: 1px solid var(--rx-hairline-strong);
+  border-radius: 13px;
+  box-shadow: 0 28px 68px rgba(0, 0, 0, 0.72);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.rextora-ai-desk-page .rx-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.rextora-ai-desk-page .rx-modal-head h2 {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 680;
+  color: var(--rx-ink);
+}
+.rextora-ai-desk-page .rx-stage-inspector-bar {
+  padding: 11px 14px;
+  border-radius: 9px;
+  background: var(--rx-bg-1);
+  border: 1px solid var(--rx-hairline);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 14px;
+  color: var(--rx-ink-2);
+}
+.rextora-ai-desk-page .rx-progress-track {
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+.rextora-ai-desk-page .rx-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--rx-violet), var(--rx-brand));
+  transition: width 0.35s var(--rx-ease);
+}
+
+.rextora-ai-desk-page footer {
+  padding: 6px 28px 12px;
+  font-size: 13px;
+  color: var(--rx-muted);
+  border-top: 1px solid var(--rx-hairline-subtle);
+  background: var(--rx-bg-0);
+}
+.rextora-ai-desk-page footer small {
+  font-size: 13px;
+  color: var(--rx-muted);
+}
+
+/* ── Overlay Drawers & Mobile Breakpoints ── */
+@media (max-width: 1360px) {
+  .rextora-ai-desk-page .rx-history-drawer.is-open,
+  .rextora-ai-desk-page .rx-inspector-drawer.is-open {
+    position: fixed;
+    top: 56px;
+    bottom: 0;
+    z-index: 45;
+    box-shadow: 0 16px 48px rgba(0, 0, 0, 0.68);
+  }
+  .rextora-ai-desk-page .rx-history-drawer.is-open { left: 226px; }
+  .rextora-ai-desk-page .rx-inspector-drawer.is-open { right: 0; }
+}
+@media (max-width: 1179px) {
+  .rextora-ai-desk-page {
+    height: calc(100dvh - 110px);
+    min-height: 0;
+  }
+  .rextora-ai-desk-page .rx-history-drawer.is-open,
+  .rextora-ai-desk-page .rx-inspector-drawer.is-open {
+    top: 48px;
+    bottom: 58px;
+    left: 0;
+    right: 0;
+    width: min(92vw, 380px);
+  }
+  .rextora-ai-desk-page .rx-inspector-drawer.is-open { left: auto; }
+  .rextora-ai-desk-page .rx-desk-bar { padding: 10px 16px; gap: 8px; }
+  .rextora-ai-desk-page .rx-chat-scroll { padding: 14px 16px 18px; gap: 16px; }
+  .rextora-ai-desk-page .rextora-ai-desk-workspace .rextora-agent-panel--workspace .rextora-agent-composer { padding: 10px 16px 8px !important; }
+}
+@media (max-width: 760px) {
+  .rextora-ai-desk-page .rx-command-rows,
+  .rextora-ai-desk-page .rx-hypo-dl,
+  .rextora-ai-desk-page .rx-report-split { grid-template-columns: 1fr; }
+  .rextora-ai-desk-page .rx-metric-strip,
+  .rextora-ai-desk-page .rx-funnel-row { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 12px; }
+  .rextora-ai-desk-page .rx-metric-col:nth-child(2) { border-right: 0; }
+  .rextora-ai-desk-page .rx-pipeline-nodes { grid-template-columns: repeat(3, minmax(0, 1fr)); row-gap: 12px; }
+  .rextora-ai-desk-page .rx-pipeline-svg-track { display: none; }
+  .rextora-ai-desk-page .rx-desk-bar h1 { font-size: 22px; }
+  .rextora-ai-desk-page .rextora-agent-empty-title { font-size: 24px; }
+  .rextora-ai-desk-page .rx-composer-ta { font-size: 14px; }
+  .rextora-ai-desk-page .rx-orb-badge,
+  .rextora-ai-desk-page .rx-composer-context-top,
+  .rextora-ai-desk-page .rx-composer-foot-hint { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rx-ai-core *,
+  .rx-track-flow,
+  .rextora-ai-desk-page .rx-history-drawer,
+  .rextora-ai-desk-page .rx-inspector-drawer,
+  .rextora-ai-desk-page .rx-chat-scroll {
+    animation: none !important;
+    transition: none !important;
+  }
+}

@@ -200,11 +200,21 @@ export function AlertPanel({
   alerts: AlertItem[];
 }) {
   const [testResult, setTestResult] = useState("");
+  const [testPending, setTestPending] = useState(false);
 
   async function sendTest() {
-    const res = await fetch("/api/telegram/test", { method: "POST" });
-    const body = await res.json();
-    setTestResult(body.message ?? "테스트 완료");
+    if (testPending) return;
+    setTestPending(true);
+    setTestResult("");
+    try {
+      const res = await fetch("/api/telegram/test", { method: "POST" });
+      const body = await res.json();
+      setTestResult(body.message ?? (res.ok ? "테스트 완료" : "테스트 발송 실패"));
+    } catch {
+      setTestResult("발송 결과를 확인하지 못했습니다. 알림 기록을 확인하세요.");
+    } finally {
+      setTestPending(false);
+    }
   }
 
   const settingRows: Array<[string, boolean]> = [
@@ -221,33 +231,15 @@ export function AlertPanel({
   );
 
   return (
-    <div className="space-y-3">
-      <PaperMonitoringCard />
-      <Card title="Telegram 연결" action={<Badge tone={telegramStatus.configured ? "success" : "muted"}>{displayLabel(telegramStatus.serviceState)}</Badge>}>
-        <Metric label="상태" value={telegramStatus.message} />
-        <Button tone="purple" className="mt-3" onClick={sendTest}>테스트 발송</Button>
-        {testResult && <p className="mt-2 text-xs text-slate-300">{testResult}</p>}
-      </Card>
-      <Card title="알림 설정">
-        <p className="rextora-helper mb-3" role="note">
-          현재 ON/OFF 값은 참고용 표시이며 이벤트 감지·실제 발송 규칙에 연결되지 않았습니다.
-        </p>
-        <div className="grid grid-cols-2 gap-2 md:grid-cols-3">
-          {settingRows.map(([label, enabled]) => (
-            <div key={label} className="flex items-center justify-between rounded-lg border border-slate-800 px-3 py-2 text-xs">
-              <span>{label}</span>
-              <Badge tone={enabled ? "success" : "muted"}>{enabled ? displayLabel("ON") : displayLabel("OFF")}</Badge>
-            </div>
-          ))}
-        </div>
-      </Card>
+    <div className="v5-inspection">
+      <div className="space-y-3">
       <Card title="최근 알림">
         {hasMockAlerts ? (
           <p className="mb-3 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-100" role="note">
             모의 예시 기록은 실제로 감지되거나 Telegram으로 전송된 알림이 아닙니다.
           </p>
         ) : null}
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto" role="region" aria-label="최근 알림 표" tabIndex={0}>
           <table className="rextora-table w-full text-left">
             <thead>
               <tr className="border-b border-slate-800 text-slate-400">
@@ -269,7 +261,7 @@ export function AlertPanel({
                 <tr key={a.id} className="border-b border-slate-800/60">
                   <td className="px-2 py-2">{a.time}</td>
                   <td className="px-2 py-2">{a.symbol}</td>
-                  <td className="px-2 py-2">{a.content}</td>
+                  <td className="break-words px-2 py-2">{a.content}</td>
                   <td className="px-2 py-2">{a.riskLevel}</td>
                   <td className="px-2 py-2">
                     {a.status === "mock" || a.serviceState === "mock" ? (
@@ -286,6 +278,28 @@ export function AlertPanel({
           </table>
         </div>
       </Card>
+      <PaperMonitoringCard />
+      </div>
+      <aside className="space-y-3">
+      <Card title="Telegram 연결" action={<Badge tone={telegramStatus.configured ? "success" : "muted"}>{displayLabel(telegramStatus.serviceState)}</Badge>}>
+        <Metric label="상태" value={telegramStatus.message} />
+        <Button tone="purple" className="mt-3" type="button" disabled={testPending} onClick={sendTest}>{testPending ? "발송 확인 중…" : "테스트 발송"}</Button>
+        {testResult && <p role="status" className="mt-2 text-sm text-slate-300">{testResult}</p>}
+      </Card>
+      <Card title="알림 설정">
+        <p className="rextora-helper mb-3" role="note">
+          현재 ON/OFF 값은 참고용 표시이며 이벤트 감지·실제 발송 규칙에 연결되지 않았습니다.
+        </p>
+        <div className="grid grid-cols-1 gap-2">
+          {settingRows.map(([label, enabled]) => (
+            <div key={label} className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 px-3 py-2 text-sm">
+              <span>{label}</span>
+              <Badge tone={enabled ? "success" : "muted"}>{enabled ? displayLabel("ON") : displayLabel("OFF")}</Badge>
+            </div>
+          ))}
+        </div>
+      </Card>
+      </aside>
     </div>
   );
 }

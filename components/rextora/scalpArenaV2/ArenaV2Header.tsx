@@ -61,7 +61,7 @@ export function ArenaV2Header({
     : "기존 합성 기록 경로 · 새 합성 세션은 격리 내부 시험에서만 허용";
   return (
     <header className="arena-v2-header" data-testid="arena-v2-header">
-      <Link className="arena-v2-brand" href="/scalp-arena" aria-label="Rextora Arena 홈">
+      <Link className="arena-v2-brand" href="/scalp-arena" prefetch={true} aria-label="Rextora Arena 홈">
         <span className="arena-v2-brand-art"><Image src="/arena-assets/arena-crystal-r.webp" width={512} height={512} alt="" unoptimized priority /></span>
         <span className="arena-v2-brand-copy"><strong>REXTORA <em>ARENA</em></strong><small>SIMULATION STUDIO</small></span>
       </Link>
@@ -89,7 +89,7 @@ export function ArenaV2Header({
         <button className="arena-v2-settings-shortcut" type="button" onClick={onOpenSettings} aria-label="매매 설정 바로 열기">설정</button>
         {presentationPreference === "focus" ? <button className="arena-v2-focus-menu-trigger" type="button" aria-haspopup="dialog" aria-expanded={menuOpen} aria-label="집중 매매 메뉴 열기" onClick={onOpenMenu}><span aria-hidden="true">☰</span></button> : null}
         <span className="arena-v2-source-tip" title={dataSource}>주문 없음</span>
-        <Link className="arena-v2-return" href="/dashboard"><span aria-hidden="true">←</span><span>운영센터로 돌아가기</span></Link>
+        <Link className="arena-v2-return" href="/dashboard" prefetch={true}><span aria-hidden="true">←</span><span>운영센터로 돌아가기</span></Link>
       </div>
     </header>
   );

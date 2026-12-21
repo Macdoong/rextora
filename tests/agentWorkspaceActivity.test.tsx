@@ -305,10 +305,13 @@ describe("AI workspace persisted search activity", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
     expect(sessionReadCount()).toBe(2);
     expect(screen.getByTestId("agent-engine-status-search").textContent).toBe("실행 중");
+    expect(screen.getByTestId("agent-search-manage-job").getAttribute("href"))
+      .toBe("/strategy-search?jobId=task-linked-search");
 
     await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
     expect(sessionReadCount()).toBe(3);
     expect(screen.getByTestId("agent-engine-status-search").textContent).toBe("완료");
+    expect(screen.queryByTestId("agent-search-manage-job")).toBeNull();
 
     await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
     expect(sessionReadCount()).toBe(3);
@@ -1142,7 +1145,7 @@ describe("AI workspace persisted search activity", () => {
     expect(screen.getByText(/세션 기록 갱신/)).toBeTruthy();
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/rextora/agent/session?sessionId=agent_owner_session",
-      { cache: "no-store", credentials: "same-origin" },
+      { method: "GET", cache: "no-store", credentials: "same-origin" },
     );
   });
 
@@ -1412,7 +1415,7 @@ describe("AI workspace persisted search activity", () => {
     expect(screen.getByText("저장된 실행 상태를 확인하는 중입니다.")).toBeTruthy();
     await waitFor(() => expect(fetchMock).toHaveBeenLastCalledWith(
       "/api/rextora/agent/session?sessionId=agent-second-session",
-      { cache: "no-store", credentials: "same-origin" },
+      { method: "GET", cache: "no-store", credentials: "same-origin" },
     ));
   });
 

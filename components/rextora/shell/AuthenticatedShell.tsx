@@ -23,7 +23,7 @@ export function AuthenticatedShell({
   children: ReactNode;
 }) {
   const pathname = usePathname() ?? "";
-  if (isScalpArenaPath(pathname)) {
+  if (pathname === "/" || isScalpArenaPath(pathname)) {
     return <AuthSessionProvider user={user}>{children}</AuthSessionProvider>;
   }
   return <GlobalShell user={user}>{children}</GlobalShell>;

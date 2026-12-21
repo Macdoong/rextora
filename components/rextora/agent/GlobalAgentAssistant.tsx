@@ -8,6 +8,7 @@ import { useGlobalAgentPresentation } from "./GlobalAgentPresentationContext";
 import { AgentPanel, type AgentPanelVariant } from "./AgentPanel";
 import { OPEN_EVENT } from "./agentPersistence";
 import { useAgentPresentationSurface } from "@/components/rextora/shell/ShellAgentWorkspace";
+import { finishStorageEntry } from "@/src/lib/rextora/client/storageEntryPriority";
 
 /** Shared bottom slot so FAB never covers sticky primary CTAs. */
 export const REXTORA_FAB_OFFSET_VAR = "--rextora-fab-offset";
@@ -30,6 +31,7 @@ export function GlobalAgentAssistant() {
   const pathname = usePathname() ?? "";
   const surface = useAgentPresentationSurface();
   const { open, setOpen } = useGlobalAgentPresentation();
+  useEffect(() => { if (open) finishStorageEntry(); }, [open]);
   const fabRef = useRef<HTMLButtonElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -132,6 +134,11 @@ export function GlobalAgentAssistant() {
   const fabMode = hasStickyPrimary ? "raised" : "default";
   const panelVariant = panelVariantForSurface(surface);
 
+  const hideFabOnDesk =
+    pathname === "/ai-desk" ||
+    pathname.startsWith("/ai-desk/") ||
+    pathname === "/dashboard";
+
   return (
     <div
       className="rextora-agent-root"
@@ -141,7 +148,7 @@ export function GlobalAgentAssistant() {
       data-agent-host="global"
       data-agent-backtest={pathname === "/backtest" || pathname.startsWith("/backtest/") ? "true" : "false"}
     >
-      {!open ? (
+      {!open && !hideFabOnDesk ? (
         <button
           ref={fabRef}
           type="button"

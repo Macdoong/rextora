@@ -137,6 +137,13 @@ test("persisted Results evidence remains authoritative in the customer Compare r
   await expect(page.getByTestId("current-research-outcome")).toBeVisible({ timeout: 15_000 });
   await page.getByTestId("nav-results-raw-candidates").click();
   await page.getByRole("button", { name: "전체 후보 보기" }).click();
+  if(process.env.REXTORA_BENCHMARK_FOLDER==="v5-integration-02"){
+    for(const [width,height] of [[1920,1080],[390,844],[768,1024],[1440,900]]){
+      await page.setViewportSize({width,height});
+      await page.waitForTimeout(300);
+      await page.screenshot({path:`test-results/v5-integration-02/saved-results-${width}x${height}.png`});
+    }
+  }
   const candidateRow = page.getByTestId("research-row-1");
   await expect(candidateRow).toBeVisible();
   await candidateRow.getByRole("button", { name: "상세" }).click();

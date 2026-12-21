@@ -257,6 +257,9 @@ describe("Strategy Search running visualization v2", () => {
     expect(visual).toContain("실시간 탐색 활동");
     expect(visual).toContain('data-testid="ss-running-activity-feed"');
     expect(visual).toContain('data-feed-priority="secondary"');
+    expect(visual).toContain('data-event-source="persisted-job-detail"');
+    expect(visual).toContain('role="log"');
+    expect(visual).toContain('aria-live="polite"');
     expect(visual).toContain("평가 통과");
     expect(visual).toContain("탐색 적격");
     expect(visual).not.toContain("최종 적격");
@@ -276,5 +279,14 @@ describe("Strategy Search running visualization v2", () => {
       css.lastIndexOf("@media (prefers-reduced-motion: reduce)"),
     );
     expect(reduced).toContain("animation: none !important");
+  });
+
+  it("AA: V2 research surfaces use dark tokens while print reports stay white", () => {
+    const css = read("components/rextora/v3/strategy-search.css");
+    expect(css).toContain("--panel-hover: var(--v3-surface-muted)");
+    expect(css).toContain("background: var(--v3-surface);");
+    expect(css).toContain(".rextora-ai-desk-page .rextora-agent-panel--workspace");
+    expect(css.match(/background:\s*#fff;/gi)).toHaveLength(1);
+    expect(css).toContain(".ss-print-page {");
   });
 });

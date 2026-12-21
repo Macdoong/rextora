@@ -64,6 +64,35 @@ async function frameTiming(page: Page) {
   }));
 }
 
+async function captureAmbientFrame(page: Page, side: "long" | "short", label: string, evidenceRoot: string) {
+  const ambient = page.getByTestId("arena-position-ambient");
+  await expect(ambient).toHaveAttribute("data-side", side);
+  const motion = await ambient.evaluate((element) => {
+    const tint = element.querySelector<HTMLElement>(`.arena-ambient-tint[data-direction="${element.getAttribute("data-side")}"]`);
+    const flow = element.querySelector<HTMLElement>(`.arena-ambient-flow[data-direction="${element.getAttribute("data-side")}"]`);
+    return {
+      side: element.getAttribute("data-side"),
+      level: element.getAttribute("data-level"),
+      tint: tint ? getComputedStyle(tint).backgroundColor : null,
+      tintDrift: tint ? getComputedStyle(tint, "::before").transform : null,
+      tintBreath: tint ? getComputedStyle(tint, "::after").transform : null,
+      flowTransform: flow ? getComputedStyle(flow).transform : null,
+      flowOpacity: flow ? getComputedStyle(flow).opacity : null,
+    };
+  });
+  const screenshot = `${label}.png`;
+  const ambientLayerScreenshot = `${label}-ambient-layer.png`;
+  await page.screenshot({ path: path.join(evidenceRoot, screenshot), fullPage: false });
+  const box = await ambient.boundingBox();
+  if (!box) throw new Error(`Position ambient layer was not measurable: ${side}`);
+  await page.screenshot({
+    path: path.join(evidenceRoot, ambientLayerScreenshot),
+    clip: { x: box.x, y: box.y, width: box.width, height: box.height },
+    fullPage: false,
+  });
+  return { ...motion, screenshot, ambientLayerScreenshot };
+}
+
 test("STEP 28-A-FINAL: isolated customer Paper uses Binance public data and renders all effect intensities", async ({ browser, baseURL }, info) => {
   test.setTimeout(240_000);
   const evidenceRoot = process.env.REXTORA_STEP28A_EVIDENCE ?? info.outputPath("step28a-final-evidence");
@@ -90,7 +119,8 @@ test("STEP 28-A-FINAL: isolated customer Paper uses Binance public data and rend
   const isolation = `step28af-${crypto.randomUUID().replaceAll("-", "").slice(0, 20)}`;
   const screenshots: string[] = [];
   const effectMetrics: Array<Record<string, unknown>> = [];
-  const entryStyles = new Map<string, { chartBorder: string; chartEventVisible: boolean; waveWidth: string | null; ringWidth: string | null; particleLayer: boolean; actionAnimation: string; positionAnimation: string; hasMotion: boolean }>();
+  const ambientFrameMetrics: Array<Record<string, unknown>> = [];
+  const entryStyles = new Map<string, { chartBorder: string; chartEventObservedOnEntry: boolean; waveWidth: string | null; ringWidth: string | null; particleLayer: boolean; actionAnimation: string; positionAnimation: string; hasMotion: boolean }>();
   let timing: Awaited<ReturnType<typeof frameTiming>> | null = null;
   let liveReadiness: Record<string, boolean | string> | null = null;
   let sessionId = "";
@@ -182,7 +212,14 @@ test("STEP 28-A-FINAL: isolated customer Paper uses Binance public data and rend
       await setEffectLevel(page, level.label);
       const before = await readSession(page, isolation);
       await expect(long).toBeEnabled({ timeout: 15_000 });
+      const chartEventObserved = level.id === "normal" || level.id === "rich"
+        ? page.waitForFunction(() => {
+          const event = document.querySelector<HTMLElement>(".arena-chart-confirmed");
+          return Boolean(event && !event.hidden && event.dataset.event === "long");
+        }, { timeout: 5_000 }).then(() => true)
+        : Promise.resolve(false);
       await long.click();
+      const chartEventObservedOnEntry = await chartEventObserved;
       await expect(page.locator(".v2-position-card.is-open")).toBeVisible({ timeout: 10_000 });
       await expect.poll(async () => (await readSession(page, isolation)).positions.length).toBe(1);
       if (level.id === "off") {
@@ -208,7 +245,7 @@ test("STEP 28-A-FINAL: isolated customer Paper uses Binance public data and rend
           cue: root.dataset.motionCue,
           hasMotion: root.classList.contains("has-motion"),
           reducedMotion: matchMedia("(prefers-reduced-motion: reduce)").matches,
-          chartEventVisible: Boolean(event && !event.hidden),
+          chartEventVisibleAfterSettlement: Boolean(event && !event.hidden),
           waveWidth: wave ? getComputedStyle(wave).width : null,
           ringWidth: ring ? getComputedStyle(ring).width : null,
           particleLayer: Boolean(event?.querySelector(".arena-event-sparks")),
@@ -223,7 +260,10 @@ test("STEP 28-A-FINAL: isolated customer Paper uses Binance public data and rend
       expect(entryStyle.level).toBe(level.id);
       expect(entryStyle.positionCue).toBe("long");
       expect(entryStyle.reducedMotion).toBe(false);
-      entryStyles.set(level.id, entryStyle);
+      entryStyles.set(level.id, { ...entryStyle, chartEventObservedOnEntry });
+      if (chartEventObservedOnEntry) {
+        await page.screenshot({ path: path.join(evidenceRoot, `${level.id}-long-entry-effect-active.png`) });
+      }
       await expect.poll(async () => page.locator(".arena-trade-marker.is-entry-long").count(), { timeout: 5_000 }).toBeGreaterThan(0);
       const entryPath = `${level.id}-long-entry-confirmed.png`;
       await page.screenshot({ path: path.join(evidenceRoot, entryPath) });
@@ -232,6 +272,28 @@ test("STEP 28-A-FINAL: isolated customer Paper uses Binance public data and rend
       if (level.id === "rich") timing = await frameTiming(page);
 
       await expect(close).toBeEnabled();
+      const markerGeometry = await page.locator(".arena-trade-marker.is-entry-long").evaluateAll((nodes) => nodes.map((node) => {
+        const rect = node.getBoundingClientRect();
+        const style = getComputedStyle(node);
+        return { width: rect.width, height: rect.height, cssWidth: style.width, cssHeight: style.height, markerSize: getComputedStyle(node.parentElement!.parentElement!).getPropertyValue("--arena-marker-size").trim() };
+      }));
+      expect(markerGeometry.length).toBeGreaterThan(0);
+      for (const marker of markerGeometry) {
+        expect(marker.width, "entry marker uses its visible collision-aware plotted size").toBeGreaterThanOrEqual(14);
+        expect(marker.width, "entry marker never exceeds its density-adjusted 18px cap").toBeLessThanOrEqual(18);
+        expect(Math.abs(marker.width - marker.height), "entry marker stays square").toBeLessThanOrEqual(0.5);
+      }
+      if (level.id === "rich") {
+        const start = await captureAmbientFrame(page, "long", "rich-long-holding-0000ms", evidenceRoot);
+        await page.waitForTimeout(3_200);
+        const middle = await captureAmbientFrame(page, "long", "rich-long-holding-3200ms", evidenceRoot);
+        await page.waitForTimeout(3_300);
+        const end = await captureAmbientFrame(page, "long", "rich-long-holding-6500ms", evidenceRoot);
+        expect(middle.tintDrift).not.toBe(start.tintDrift);
+        expect(middle.tintBreath).not.toBe(start.tintBreath);
+        expect(middle.flowTransform).not.toBe(start.flowTransform);
+        ambientFrameMetrics.push({ side: "long", durationMs: 6_500, frames: [start, middle, end] });
+      }
       await close.click();
       await expect(page.locator(".v2-position-card.is-open")).toHaveCount(0);
       await expect.poll(async () => (await readSession(page, isolation)).closed.length).toBe(before.closed.length + 1);
@@ -264,15 +326,15 @@ test("STEP 28-A-FINAL: isolated customer Paper uses Binance public data and rend
       effectMetrics.push({ level: level.id, event: "manual-close", rendered: closeStyle });
     }
 
-    expect(entryStyles.get("off")?.chartEventVisible).toBe(false);
+    expect(entryStyles.get("off")?.chartEventObservedOnEntry).toBe(false);
     expect(entryStyles.get("off")?.positionAnimation).toBe("none");
     expect(entryStyles.get("minimal")?.positionAnimation).toBe("none");
     expect(entryStyles.get("normal")?.positionAnimation).toBe("v2-confirm");
-    expect(entryStyles.get("minimal")?.chartEventVisible).toBe(false);
+    expect(entryStyles.get("minimal")?.chartEventObservedOnEntry).toBe(false);
     expect(entryStyles.get("minimal")?.chartBorder).not.toBe(entryStyles.get("off")?.chartBorder);
-    expect(entryStyles.get("normal")?.chartEventVisible).toBe(true);
+    expect(entryStyles.get("normal")?.chartEventObservedOnEntry).toBe(true);
     expect(entryStyles.get("normal")?.actionAnimation).toBe("v2-normal-action-confirm");
-    expect(entryStyles.get("rich")?.chartEventVisible).toBe(true);
+    expect(entryStyles.get("rich")?.chartEventObservedOnEntry).toBe(true);
     expect(entryStyles.get("normal")?.waveWidth).not.toBe(entryStyles.get("rich")?.waveWidth);
     expect(entryStyles.get("normal")?.ringWidth).not.toBe(entryStyles.get("rich")?.ringWidth);
     expect(entryStyles.get("rich")?.actionAnimation).toBe("v2-rich-action-confirm");
@@ -311,6 +373,15 @@ test("STEP 28-A-FINAL: isolated customer Paper uses Binance public data and rend
     await expect.poll(async () => (await readSession(page, isolation)).positions[0]?.side).toBe("short");
     await expect.poll(() => page.getByTestId("arena-position-ambient").getAttribute("data-side")).toBe("short");
     await expect(close).toBeEnabled();
+    const shortStart = await captureAmbientFrame(page, "short", "rich-short-holding-0000ms", evidenceRoot);
+    await page.waitForTimeout(3_200);
+    const shortMiddle = await captureAmbientFrame(page, "short", "rich-short-holding-3200ms", evidenceRoot);
+    await page.waitForTimeout(3_300);
+    const shortEnd = await captureAmbientFrame(page, "short", "rich-short-holding-6500ms", evidenceRoot);
+    expect(shortMiddle.tintDrift).not.toBe(shortStart.tintDrift);
+    expect(shortMiddle.tintBreath).not.toBe(shortStart.tintBreath);
+    expect(shortMiddle.flowTransform).not.toBe(shortStart.flowTransform);
+    ambientFrameMetrics.push({ side: "short", durationMs: 6_500, frames: [shortStart, shortMiddle, shortEnd] });
     await close.click();
     await expect.poll(async () => (await readSession(page, isolation)).closed.length).toBe(6);
     session = await readSession(page, isolation);
@@ -397,6 +468,7 @@ test("STEP 28-A-FINAL: isolated customer Paper uses Binance public data and rend
     expect(timing).not.toBeNull();
 
     fs.writeFileSync(path.join(evidenceRoot, "effect-intensity-rendering.json"), JSON.stringify(effectMetrics, null, 2) + "\n");
+    fs.writeFileSync(path.join(evidenceRoot, "ambient-holding-frame-metrics.json"), JSON.stringify(ambientFrameMetrics, null, 2) + "\n");
     fs.writeFileSync(path.join(evidenceRoot, "frame-timing.json"), JSON.stringify(timing, null, 2) + "\n");
     fs.writeFileSync(path.join(evidenceRoot, "market-verification.json"), JSON.stringify({
       isolated: true,

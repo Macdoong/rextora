@@ -1,0 +1,11 @@
+.v5-live-terminal {display:grid;grid-template-columns:minmax(0,1.7fr) minmax(350px,1fr);align-items:start;gap:24px}
+.v5-live-terminal > * {display:flex;flex-direction:column;gap:16px;min-width:0}
+.v5-live-terminal h2 {font-size:19px;font-weight:650}
+.v5-live-terminal .v5-live-inspector {padding-left:22px;border-left:1px solid var(--v3-border)}
+.v5-live-terminal .v5-live-inspector .v3-lv-control-grid {grid-template-columns:repeat(2,minmax(0,1fr))}
+.v5-live-terminal .v5-live-inspector .v3-lv-toolbar {flex-wrap:wrap}
+.v5-live-terminal .v3-card {min-width:0;overflow-wrap:anywhere}
+@media(max-width:1040px) {
+  .v5-live-terminal {grid-template-columns: minmax(0,1fr)}
+  .v5-live-terminal .v5-live-inspector {padding-left:0;border:0}
+}

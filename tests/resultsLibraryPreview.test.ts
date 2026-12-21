@@ -19,7 +19,7 @@ describe("Results Library preview", () => {
   it("does not block primary content on storage-summary", () => {
     expect(src).toContain("refreshPrimary");
     expect(src).toContain("refreshStorageSummary");
-    expect(src).toMatch(/storageOpen/);
+    expect(src).toContain('resultsTab !== "advanced"');
     expect(src).toContain("deletion-impact");
     expect(src).toContain("historyOpen");
   });

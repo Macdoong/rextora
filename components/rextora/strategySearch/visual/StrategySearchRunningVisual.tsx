@@ -327,6 +327,7 @@ export function StrategySearchRunningVisual({
         className="ss-run-feed ss-run-feed--secondary"
         data-testid="ss-running-activity-feed"
         data-feed-priority="secondary"
+        data-event-source="persisted-job-detail"
         aria-label="최근 활동 로그"
       >
         <h3 className="ss-run-feed__title">실시간 탐색 활동</h3>
@@ -338,7 +339,12 @@ export function StrategySearchRunningVisual({
             평가가 시작되면 탐색 활동이 여기에 표시됩니다.
           </p>
         ) : (
-          <ol className="ss-run-feed__list">
+          <ol
+            className="ss-run-feed__list"
+            role="log"
+            aria-live="polite"
+            aria-relevant="additions"
+          >
             {feed.map((event, index) => {
               const clock = formatActivityClock(event.at);
               return (

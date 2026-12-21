@@ -23,8 +23,13 @@ test("dashboard labels unverified trade data and hides mock account equity", asy
   expect(["persisted_paper", "sample", "exchange", "unavailable"]).toContain(positionProvenance);
   expect(tradingDashboard.data?.status?.dataProvenance?.accountEquity).toBe("unavailable");
 
+  await page.request.post("/api/rextora/first-run/onboarding", {
+    data: { action: "dismiss" },
+    headers: { Origin: "http://127.0.0.1:3100" },
+  });
   await page.goto("/dashboard");
 
+  await page.getByRole("tab", { name: "포지션 · 실행" }).click();
   const provenance = page.getByTestId("operator-data-provenance");
   await expect(provenance).toBeVisible();
   await expect(provenance).toContainText("예시 또는 미확인 거래 데이터");
@@ -73,13 +78,19 @@ test("dashboard never renders account equity when its provenance is unavailable"
     });
   });
 
+  await page.request.post("/api/rextora/first-run/onboarding", {
+    data: { action: "dismiss" },
+    headers: { Origin: "http://127.0.0.1:3100" },
+  });
   await page.goto("/dashboard");
   await page.reload();
+  await page.getByRole("tab", { name: "포지션 · 실행" }).click();
   const equityKpi = page.getByTestId("operator-trading").locator(".v3-kpi").filter({ hasText: "계좌 자산" });
   await expect.poll(() => intercepted).toBe(true);
   await expect(equityKpi).toContainText("확인 가능한 잔고 없음");
   await expect(equityKpi).toContainText("—");
   await expect(equityKpi).not.toContainText("55555.55");
+  await page.getByRole("tab", { name: "위험 · 시스템" }).click();
   const riskSummary = page.getByTestId("dash-live-summary");
   await expect(riskSummary).toBeVisible();
   await expect(riskSummary).not.toContainText("98,765.43");

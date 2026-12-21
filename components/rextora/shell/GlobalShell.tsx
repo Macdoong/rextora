@@ -1,6 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
+import { MarketSelectionProvider } from "./MarketSelection";
 import { Sidebar } from "@/components/rextora/Sidebar";
 import { AgentSessionProvider } from "@/components/rextora/agent/AgentSessionProvider";
 import { GlobalAgentPresentationProvider } from "@/components/rextora/agent/GlobalAgentPresentationContext";
@@ -31,7 +32,9 @@ export function GlobalShell({
               <ContextBar />
             </header>
             <div className="rextora-main-workspace">
-              <div className="rextora-main-content">{children}</div>
+              <div className="rextora-main-content">
+                <MarketSelectionProvider key={user.userId} ownerId={user.userId}>{children}</MarketSelectionProvider>
+              </div>
               <ShellAgentWorkspace>
                 <ClientHydrated>
                   <GlobalAgentAssistant />

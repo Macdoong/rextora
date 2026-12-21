@@ -1,0 +1,2143 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>REXTORA — 전략 탐색 V2 (Menu 03)</title>
+<style>
+  @font-face {
+    font-family: "Pretendard Variable";
+    src: url("./assets/PretendardVariable.woff2") format("woff2-variations");
+    font-weight: 100 900;
+    font-style: normal;
+    font-display: swap;
+  }
+
+  :root {
+    --bg-0: #080a0f;
+    --bg-1: #0c1017;
+    --bg-2: #121722;
+    --bg-3: #181e2c;
+    --bg-overlay: rgba(14, 19, 29, 0.97);
+
+    --hairline: rgba(255, 255, 255, 0.085);
+    --hairline-strong: rgba(255, 255, 255, 0.16);
+    --hairline-subtle: rgba(255, 255, 255, 0.045);
+
+    --ink: #f1f3f7;
+    --ink-2: #c8ced8;
+    --ink-3: #b3bccb;
+    --muted: #a0a9b8;
+
+    --brand: #1cd898;
+    --brand-ink: #8ff4cf;
+    --brand-soft: rgba(28, 216, 152, 0.11);
+    --violet: #9c86f2;
+    --violet-ink: #d4c9ff;
+    --violet-soft: rgba(156, 134, 242, 0.13);
+    --sky: #78a9ff;
+    --sky-ink: #c6dcff;
+    --sky-soft: rgba(120, 169, 255, 0.12);
+    --warn: #e9b456;
+    --warn-ink: #fde3ad;
+    --warn-soft: rgba(233, 180, 86, 0.12);
+    --danger: #eb6674;
+    --danger-ink: #ffccd2;
+    --danger-soft: rgba(235, 102, 116, 0.13);
+
+    --sidebar-w: 226px;
+    --canvas-max: 1280px;
+    --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    --font-ui: "Pretendard Variable", "Pretendard", -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", sans-serif;
+    --font-code: ui-monospace, "JetBrains Mono", "SFMono-Regular", Menlo, monospace;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    background: var(--bg-0);
+    color: var(--ink);
+    font-family: var(--font-ui);
+    font-size: 14.5px;
+    font-weight: 430;
+    line-height: 1.54;
+    letter-spacing: -0.008em;
+    -webkit-font-smoothing: antialiased;
+    overflow-x: hidden;
+  }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  a { color: inherit; text-decoration: none; }
+  :focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+  .tnum { font-feature-settings: "tnum" 1, "ss01" 1; font-variant-numeric: tabular-nums; }
+  .code-id { font-family: var(--font-code); font-size: 12.5px; }
+
+  .atmosphere {
+    position: fixed; inset: 0; pointer-events: none; z-index: 0;
+    background:
+      radial-gradient(ellipse 66% 42% at 24% -6%, rgba(28, 216, 152, 0.06), transparent 64%),
+      radial-gradient(ellipse 52% 36% at 86% 2%, rgba(156, 134, 242, 0.06), transparent 60%),
+      var(--bg-0);
+  }
+
+  .app-shell { position: relative; z-index: 1; display: flex; min-height: 100vh; width: 100%; }
+
+  /* ── Approved Desktop Left Navigation Rail (Workspace V3 Parity) ── */
+  .sidebar {
+    width: var(--sidebar-w); flex: 0 0 var(--sidebar-w);
+    background: rgba(10, 13, 19, 0.92); backdrop-filter: blur(20px);
+    border-right: 1px solid var(--hairline);
+    display: flex; flex-direction: column;
+    height: 100vh; position: sticky; top: 0; z-index: 30;
+    padding: 14px 10px 12px;
+  }
+  .sidebar-brand { padding: 4px 10px 14px; display: flex; align-items: center; }
+  .sidebar-brand svg { width: 132px; height: 22px; display: block; }
+  .sidebar-search {
+    display: flex; align-items: center; justify-content: space-between;
+    width: 100%; height: 36px; padding: 0 10px; margin-bottom: 10px;
+    border-radius: 8px; border: 1px solid var(--hairline);
+    background: var(--bg-2); color: var(--ink-3); font-size: 13.5px;
+    transition: border-color .15s, color .15s, background .15s;
+  }
+  .sidebar-search:hover { border-color: var(--hairline-strong); color: var(--ink); background: var(--bg-3); }
+  .kbd {
+    font-family: var(--font-code); font-size: 12px; padding: 1px 5px;
+    border-radius: 4px; background: rgba(255,255,255,0.06); color: var(--ink-3);
+    border: 1px solid var(--hairline);
+  }
+  .sidebar-nav { flex: 1 1 0; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+  .nav-group { font-size: 12.5px; font-weight: 620; color: var(--muted); padding: 12px 10px 4px; }
+  .nav-group:first-child { padding-top: 2px; }
+  .nav-item {
+    display: flex; align-items: center; gap: 10px;
+    height: 34px; padding: 0 10px; border-radius: 8px; border: 0;
+    background: transparent; color: var(--ink-2); font-size: 14px; font-weight: 500;
+    text-align: left; width: 100%; transition: background .14s var(--ease), color .14s var(--ease);
+  }
+  .nav-item:hover { background: rgba(255,255,255,0.05); color: var(--ink); }
+  .nav-item.is-active { background: rgba(28,216,152,0.11); color: var(--ink); font-weight: 640; }
+  .nav-item.is-active svg { color: var(--brand); }
+  .nav-item svg { width: 16px; height: 16px; flex: none; color: var(--muted); }
+  .sidebar-footer { border-top: 1px solid var(--hairline); padding: 10px 10px 2px; margin-top: 8px; display: grid; gap: 3px; }
+  .user-row { display: flex; align-items: center; justify-content: space-between; }
+  .user-name { font-size: 14px; font-weight: 620; color: var(--ink); }
+  .user-role { font-size: 12.5px; color: var(--ink-3); }
+  .footer-link { font-size: 13px; color: var(--ink-3); padding: 2px 0; text-align: left; background: none; border: 0; }
+  .footer-link:hover { color: var(--ink); }
+
+  /* Separated Prototype Switcher Docked inside Sidebar Footer (Zero Workspace Overlap) */
+  .review-sidebar-slot { margin-top: 6px; padding-top: 8px; border-top: 1px dashed rgba(156,134,242,0.28); }
+  .review-trigger {
+    width: 100%; height: 32px; padding: 0 10px; border-radius: 7px;
+    border: 1px solid rgba(156,134,242,0.38); background: rgba(156,134,242,0.1);
+    color: var(--violet-ink); font-size: 12.5px; font-weight: 620;
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .review-panel {
+    position: fixed; left: 238px; bottom: 16px; z-index: 90;
+    width: 344px; max-width: calc(100vw - 24px); max-height: 74vh; overflow-y: auto;
+    padding: 14px; border-radius: 12px; background: var(--bg-overlay); border: 1px solid var(--hairline-strong);
+    box-shadow: 0 24px 56px rgba(0,0,0,0.72); display: none; flex-direction: column; gap: 10px;
+    animation: popReveal .18s var(--ease);
+  }
+  .review-panel.is-open { display: flex; }
+  .review-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+  .review-scn-btn {
+    padding: 7px 9px; border-radius: 7px; border: 1px solid var(--hairline); background: var(--bg-2);
+    font-size: 12.5px; color: var(--ink-2); text-align: left;
+  }
+  .review-scn-btn.is-active { border-color: var(--violet); background: var(--violet-soft); color: var(--violet-ink); font-weight: 650; }
+  @keyframes popReveal { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+
+  /* ── Mobile Chrome ── */
+  .mobile-topbar {
+    display: none; align-items: center; justify-content: space-between;
+    padding: 10px 14px; background: rgba(10, 13, 19, 0.96); backdrop-filter: blur(16px);
+    border-bottom: 1px solid var(--hairline); position: sticky; top: 0; z-index: 35;
+  }
+  .mobile-brand-left { display: flex; align-items: center; gap: 9px; }
+  .mobile-brand-left svg { width: 24px; height: 20px; }
+  .mobile-review-btn {
+    height: 30px; padding: 0 9px; border-radius: 999px;
+    border: 1px solid rgba(156,134,242,0.4); background: rgba(156,134,242,0.12); color: var(--violet-ink); font-size: 12px; font-weight: 640;
+  }
+  .mobile-bottom-nav {
+    display: none; position: fixed; left: 0; right: 0; bottom: 0; height: 58px;
+    background: rgba(10, 13, 19, 0.96); backdrop-filter: blur(18px);
+    border-top: 1px solid var(--hairline); z-index: 40;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+  .mobile-bottom-btn {
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 3px; font-size: 12px; color: var(--ink-3); background: none; border: 0; font-weight: 540;
+  }
+  .mobile-bottom-btn.is-active { color: var(--ink); font-weight: 640; }
+
+  /* ── Topbar ── */
+  .main-col { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; min-height: 100vh; }
+  .topbar {
+    height: 50px; padding: 0 28px;
+    background: rgba(8, 10, 15, 0.84); backdrop-filter: blur(14px);
+    border-bottom: 1px solid var(--hairline);
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    position: sticky; top: 0; z-index: 25;
+  }
+  .topbar-left { display: flex; align-items: center; gap: 12px; min-width: 0; }
+  .breadcrumb { font-size: 13.5px; color: var(--muted); display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .breadcrumb strong { color: var(--ink); font-weight: 620; }
+  .status-inline { display: inline-flex; align-items: center; gap: 6px; font-size: 13.5px; color: var(--ink-2); white-space: nowrap; }
+  .status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--brand); flex: none; }
+  .status-dot.is-warn { background: var(--warn); }
+  .status-dot.is-danger { background: var(--danger); }
+  .status-dot.is-sky { background: var(--sky); }
+  .status-dot.is-violet { background: var(--violet); }
+  .topbar-right { display: flex; align-items: center; gap: 6px; flex: none; }
+  .top-btn {
+    display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 11px; border-radius: 8px; border: 0;
+    background: transparent; color: var(--ink-2); font-size: 13.5px; font-weight: 540; white-space: nowrap;
+    transition: background .14s, color .14s;
+  }
+  .top-btn:hover { background: rgba(255,255,255,0.06); color: var(--ink); }
+  .top-btn.is-active { background: var(--bg-2); color: var(--ink); border: 1px solid var(--hairline-strong); }
+
+  /* ── Interactive Buttons & Chips ── */
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+    min-height: 36px; padding: 0 14px; border-radius: 8px;
+    border: 1px solid var(--hairline-strong); background: var(--bg-2); color: var(--ink);
+    font-size: 14px; font-weight: 580; white-space: nowrap;
+    transition: background .14s var(--ease), border-color .14s var(--ease), transform .12s;
+  }
+  .btn:hover:not(:disabled) { background: var(--bg-3); border-color: rgba(255,255,255,0.24); }
+  .btn:active:not(:disabled) { transform: scale(0.985); }
+  .btn:disabled { opacity: 0.42; cursor: not-allowed; }
+  .btn-primary { background: var(--brand); color: #041d15; border-color: transparent; font-weight: 680; }
+  .btn-primary:hover:not(:disabled) { background: #36e4a8; }
+  .btn-warn { background: var(--warn-soft); color: var(--warn-ink); border-color: rgba(233,180,86,0.34); }
+  .btn-danger { background: var(--danger-soft); color: var(--danger-ink); border-color: rgba(235,102,116,0.34); }
+  .btn-ghost { background: transparent; border-color: transparent; color: var(--ink-2); }
+  .btn-ghost:hover:not(:disabled) { background: rgba(255,255,255,0.06); color: var(--ink); border-color: transparent; }
+  .btn-sm { min-height: 32px; padding: 0 11px; font-size: 13.5px; }
+
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px; border-radius: 999px;
+    font-size: 12px; font-weight: 600; border: 1px solid var(--hairline); background: var(--bg-2); color: var(--ink-2); white-space: nowrap;
+  }
+  .pill.is-mint { background: var(--brand-soft); color: var(--brand-ink); border-color: rgba(28,216,152,0.28); }
+  .pill.is-sky { background: var(--sky-soft); color: var(--sky-ink); border-color: rgba(120,169,255,0.28); }
+  .pill.is-warn { background: var(--warn-soft); color: var(--warn-ink); border-color: rgba(233,180,86,0.28); }
+  .pill.is-danger { background: var(--danger-soft); color: var(--danger-ink); border-color: rgba(235,102,116,0.3); }
+  .pill.is-violet { background: var(--violet-soft); color: var(--violet-ink); border-color: rgba(156,134,242,0.3); }
+
+  /* ── Stage & Collapsible Side Drawers ── */
+  .stage-shell { flex: 1 1 auto; display: flex; min-width: 0; position: relative; }
+  .drawer-left, .drawer-right {
+    width: 0; flex: 0 0 auto; overflow: hidden; background: var(--bg-1);
+    transition: width .24s var(--ease); display: flex; flex-direction: column;
+  }
+  .drawer-left { border-right: 1px solid transparent; }
+  .drawer-left.is-open { width: 320px; border-right-color: var(--hairline); }
+  .drawer-right { border-left: 1px solid transparent; }
+  .drawer-right.is-open { width: 380px; border-left-color: var(--hairline); }
+  .drawer-inner {
+    height: calc(100vh - 50px); position: sticky; top: 50px;
+    display: flex; flex-direction: column; overflow-y: auto; padding: 16px; gap: 14px;
+  }
+  .drawer-left .drawer-inner { width: 320px; }
+  .drawer-right .drawer-inner { width: 380px; }
+  .drawer-head { display: flex; align-items: center; justify-content: space-between; padding-bottom: 10px; border-bottom: 1px solid var(--hairline); }
+  .drawer-head h2 { margin: 0; font-size: 15px; font-weight: 660; }
+
+  /* Compact Hairline History Rows (Zero Repeated Cards!) */
+  .hist-row {
+    width: 100%; text-align: left; padding: 10px 8px; border: 0; border-bottom: 1px solid var(--hairline-subtle);
+    border-radius: 7px; background: transparent; display: flex; flex-direction: column; gap: 3px;
+    transition: background .14s;
+  }
+  .hist-row:hover { background: rgba(255,255,255,0.04); }
+  .hist-row.is-active { background: rgba(28,216,152,0.09); }
+  .hist-row-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .hist-row-title { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 13.5px; font-weight: 600; color: var(--ink); }
+  .hist-row-title span.txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .hist-row-sub { font-size: 12.5px; color: var(--muted); padding-left: 14px; }
+
+  /* ── Main Borderless Workspace Canvas ── */
+  .workspace-canvas {
+    flex: 1 1 auto; min-width: 0; padding: 24px 32px 68px;
+    display: flex; flex-direction: column; align-items: center;
+  }
+  .canvas-inner { width: 100%; max-width: var(--canvas-max); display: flex; flex-direction: column; gap: 22px; }
+
+  /* ── Page Header Row ── */
+  .ss-head {
+    display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+    padding-bottom: 16px; border-bottom: 1px solid var(--hairline);
+  }
+  .ss-head-title { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .ss-head-title h1 { margin: 0; font-size: 28px; font-weight: 700; letter-spacing: -0.03em; line-height: 1.2; }
+  .ss-head-right { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+
+  .segmented {
+    display: inline-flex; padding: 3px; border-radius: 9px;
+    background: var(--bg-1); border: 1px solid var(--hairline); gap: 2px;
+  }
+  .seg-btn {
+    border: 0; background: transparent; color: var(--muted); font-size: 14px; font-weight: 560;
+    padding: 6px 14px; border-radius: 7px; transition: background .15s, color .15s; white-space: nowrap;
+  }
+  .seg-btn:hover { color: var(--ink); }
+  .seg-btn.is-active { background: var(--bg-3); color: var(--ink); font-weight: 660; }
+
+  .campaign-select {
+    height: 36px; padding: 0 11px; border-radius: 8px;
+    border: 1px solid var(--hairline); background: var(--bg-2); color: var(--ink);
+    font-size: 13.5px; max-width: 280px;
+  }
+
+  /* Minimal Borderless Context Bar (No Card Box!) */
+  .context-bar {
+    display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
+    padding: 4px 0 14px; border-bottom: 1px solid var(--hairline-subtle);
+  }
+  .context-left { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 13.5px; color: var(--ink-2); }
+  .inline-link { background: none; border: 0; padding: 0; color: var(--brand-ink); font-size: 13.5px; font-weight: 600; display: inline-flex; align-items: center; gap: 4px; }
+  .inline-link:hover { text-decoration: underline; }
+  .storage-inline { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+  .storage-inline strong { color: var(--ink-2); font-weight: 600; }
+
+  /* ── Notice Hairline Strips ── */
+  .notice-strip {
+    display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
+    padding: 12px 16px; border-radius: 9px; background: var(--bg-1); border: 1px solid var(--hairline);
+  }
+  .notice-strip.is-warn { border-color: rgba(233,180,86,0.34); background: rgba(233,180,86,0.055); }
+  .notice-strip.is-danger { border-color: rgba(235,102,116,0.36); background: rgba(235,102,116,0.065); }
+  .notice-strip-text strong { font-size: 14px; color: var(--ink); }
+  .notice-strip-text span { font-size: 13.5px; color: var(--ink-2); margin-left: 8px; }
+
+  /* ── Tooltip Helper (`?` Icon, Cuts Visible Text Wall!) ── */
+  .tip-btn {
+    position: relative; display: inline-flex; align-items: center; justify-content: center;
+    width: 18px; height: 18px; border-radius: 50%; border: 1px solid var(--hairline-strong);
+    background: transparent; color: var(--muted); font-size: 12px; font-weight: 700; flex: none;
+  }
+  .tip-btn:hover, .tip-btn:focus-visible { border-color: var(--brand); color: var(--brand-ink); }
+  .tip-pop {
+    position: absolute; bottom: calc(100% + 7px); left: 50%; transform: translateX(-50%);
+    width: 240px; padding: 9px 11px; border-radius: 8px; background: var(--bg-overlay);
+    border: 1px solid var(--hairline-strong); color: var(--ink-2); font-size: 12.5px; font-weight: 430;
+    line-height: 1.45; text-align: left; box-shadow: 0 12px 32px rgba(0,0,0,0.62);
+    display: none; z-index: 60; pointer-events: none;
+  }
+  .tip-btn:hover .tip-pop, .tip-btn:focus-visible .tip-pop { display: block; }
+
+  /* ═════════════════════════════════════════════════════ */
+  /* VIEW A: BORDERLESS QUANT CONFIGURATION BUILDER         */
+  /* ═════════════════════════════════════════════════════ */
+  .preset-rail {
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0;
+    border-bottom: 1px solid var(--hairline);
+  }
+  .preset-item {
+    display: flex; align-items: center; gap: 12px; padding: 12px 16px;
+    border: 0; border-right: 1px solid var(--hairline-subtle); background: transparent;
+    text-align: left; transition: background .15s;
+  }
+  .preset-item:last-child { border-right: 0; }
+  .preset-item:hover { background: rgba(255,255,255,0.03); }
+  .preset-item.is-active { background: rgba(28,216,152,0.065); box-shadow: inset 0 -2px 0 var(--brand); }
+  .preset-icon { width: 20px; height: 20px; color: var(--muted); flex: none; }
+  .preset-item.is-active .preset-icon { color: var(--brand); }
+  .preset-meta { min-width: 0; display: grid; gap: 2px; }
+  .preset-meta strong { font-size: 14px; font-weight: 640; color: var(--ink); }
+  .preset-meta span { font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  /* Connected 5-Step SVG Rail (Zero Rectangular Boxes!) */
+  .step-rail {
+    position: relative; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));
+    padding: 8px 0 18px; border-bottom: 1px solid var(--hairline);
+  }
+  .step-rail-line {
+    position: absolute; top: 24px; left: 8%; right: 8%; height: 1px; background: var(--hairline-strong); z-index: 0;
+  }
+  .step-node {
+    position: relative; z-index: 1; border: 0; background: transparent; padding: 0 8px;
+    display: flex; flex-direction: column; align-items: center; text-align: center; gap: 7px;
+  }
+  .step-circle {
+    width: 34px; height: 34px; border-radius: 10px;
+    display: flex; align-items: center; justify-content: center;
+    background: var(--bg-1); border: 1px solid var(--hairline-strong); color: var(--muted);
+    transition: all .18s var(--ease);
+  }
+  .step-node:hover .step-circle { border-color: rgba(255,255,255,0.3); color: var(--ink); }
+  .step-node.is-active .step-circle { background: var(--brand); border-color: var(--brand); color: #041d15; box-shadow: 0 0 0 4px rgba(28,216,152,0.14); }
+  .step-node.is-done .step-circle { background: var(--bg-2); border-color: rgba(28,216,152,0.5); color: var(--brand-ink); }
+  .step-node.is-error .step-circle { background: var(--danger-soft); border-color: var(--danger); color: var(--danger-ink); }
+  .step-node strong { font-size: 13.5px; font-weight: 620; color: var(--ink-2); }
+  .step-node.is-active strong { color: var(--ink); font-weight: 680; }
+  .step-node span.sval { font-size: 12px; color: var(--muted); max-width: 140px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  /* Builder Workspace Body (Open Plane, Hairline Sections) */
+  .builder-plane {
+    display: flex; flex-direction: column; gap: 22px;
+    animation: softFade .2s var(--ease);
+  }
+  @keyframes softFade { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+  .plane-head { display: flex; align-items: baseline; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+  .plane-head h2 { margin: 0; font-size: 22px; font-weight: 680; letter-spacing: -0.02em; }
+  .plane-head-right { font-size: 13.5px; color: var(--muted); }
+
+  /* Instrument Picker w/ Approved CC0 SVGs */
+  .inst-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+  .inst-search { width: 240px; min-height: 36px; padding: 6px 11px; border-radius: 8px; border: 1px solid var(--hairline-strong); background: var(--bg-1); font-size: 14px; }
+  .inst-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
+  .inst-btn {
+    display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 9px;
+    border: 1px solid var(--hairline); background: var(--bg-1); text-align: left;
+    transition: border-color .14s, background .14s;
+  }
+  .inst-btn:hover { border-color: var(--hairline-strong); background: var(--bg-2); }
+  .inst-btn.is-selected { border-color: var(--brand); background: rgba(28,216,152,0.08); }
+  .inst-icon { width: 22px; height: 22px; flex: none; display: block; }
+  .inst-info { min-width: 0; display: grid; gap: 1px; }
+  .inst-info strong { font-size: 14px; font-weight: 660; color: var(--ink); }
+  .inst-info span { font-size: 12px; color: var(--muted); }
+
+  /* Timeframe Segmented Financial Strip & Historical Range Timeline */
+  .tf-strip { display: inline-flex; padding: 3px; border-radius: 9px; background: var(--bg-1); border: 1px solid var(--hairline); gap: 2px; flex-wrap: wrap; }
+  .tf-btn {
+    min-width: 52px; height: 34px; padding: 0 12px; border: 0; border-radius: 6px;
+    background: transparent; color: var(--ink-2); font-size: 14px; font-weight: 600;
+  }
+  .tf-btn:hover { color: var(--ink); background: rgba(255,255,255,0.04); }
+  .tf-btn.is-selected { background: var(--brand); color: #041d15; font-weight: 700; }
+
+  .range-visual-block {
+    padding: 16px 0; border-top: 1px solid var(--hairline-subtle); border-bottom: 1px solid var(--hairline-subtle);
+    display: flex; flex-direction: column; gap: 12px;
+  }
+  .range-timeline-track {
+    position: relative; height: 10px; border-radius: 999px; background: var(--bg-2);
+    border: 1px solid var(--hairline); overflow: hidden;
+  }
+  .range-timeline-coverage {
+    position: absolute; top: 0; bottom: 0; right: 0; left: 0;
+    background: repeating-linear-gradient(90deg, rgba(255,255,255,0.03) 0 12px, transparent 12px 24px);
+  }
+  .range-timeline-selected {
+    position: absolute; top: 0; bottom: 0; border-radius: 999px;
+    background: linear-gradient(90deg, rgba(120,169,255,0.75), var(--brand));
+    transition: left .22s var(--ease), width .22s var(--ease);
+  }
+  .range-axis { display: flex; justify-content: space-between; font-size: 12.5px; color: var(--muted); }
+
+  /* Form Controls */
+  .form-split { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+  .form-split-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+  .field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+  .field-label { display: flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 600; color: var(--ink); }
+  .input, .select {
+    width: 100%; min-height: 40px; padding: 8px 12px; border-radius: 8px;
+    border: 1px solid var(--hairline-strong); background: var(--bg-1); color: var(--ink); font-size: 14.5px;
+    transition: border-color .14s;
+  }
+  .input:focus, .select:focus { border-color: var(--brand); outline: none; }
+  .choice-row { display: flex; flex-wrap: wrap; gap: 8px; }
+  .choice-pill {
+    min-height: 36px; padding: 6px 13px; border-radius: 8px;
+    border: 1px solid var(--hairline); background: var(--bg-1); color: var(--ink-2);
+    font-size: 13.5px; font-weight: 560; transition: all .14s;
+  }
+  .choice-pill:hover { border-color: var(--hairline-strong); color: var(--ink); }
+  .choice-pill.is-selected { border-color: var(--brand); background: var(--brand-soft); color: var(--brand-ink); font-weight: 640; }
+
+  /* Borderless Mode Split */
+  .mode-split { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border-top: 1px solid var(--hairline); border-bottom: 1px solid var(--hairline); }
+  .mode-pane {
+    padding: 18px 20px; border: 0; background: transparent; text-align: left;
+    display: flex; flex-direction: column; gap: 6px; transition: background .15s;
+  }
+  .mode-pane:first-child { border-right: 1px solid var(--hairline); }
+  .mode-pane:hover { background: rgba(255,255,255,0.025); }
+  .mode-pane.is-selected { background: rgba(28,216,152,0.06); box-shadow: inset 0 -2px 0 var(--brand); }
+  .mode-pane strong { font-size: 16px; color: var(--ink); }
+  .mode-pane p { margin: 0; font-size: 13.5px; color: var(--ink-2); }
+
+  /* Strategy Family Matrix (Zero Nested Card Cages) */
+  .family-row-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+  .family-chip {
+    display: flex; align-items: center; gap: 9px; padding: 10px 12px; border-radius: 8px;
+    border: 1px solid var(--hairline); background: var(--bg-1); text-align: left;
+    transition: border-color .14s, background .14s;
+  }
+  .family-chip:hover { border-color: var(--hairline-strong); }
+  .family-chip.is-selected { border-color: var(--brand); background: var(--brand-soft); color: var(--ink); }
+  .family-chip svg { width: 16px; height: 16px; color: var(--muted); flex: none; }
+  .family-chip.is-selected svg { color: var(--brand); }
+  .family-chip span { font-size: 13.5px; font-weight: 600; }
+
+  /* Dual-Handle Interactive Parameter Range Slider */
+  .dual-range-cell { min-width: 190px; display: flex; flex-direction: column; gap: 6px; }
+  .dual-track-wrap { position: relative; height: 22px; display: flex; align-items: center; }
+  .dual-track-bg { position: absolute; left: 0; right: 0; height: 4px; border-radius: 999px; background: var(--bg-3); }
+  .dual-track-fill { position: absolute; height: 4px; border-radius: 999px; background: var(--brand); }
+  .dual-range-input {
+    position: absolute; left: 0; right: 0; width: 100%; margin: 0; pointer-events: none;
+    appearance: none; -webkit-appearance: none; background: transparent; height: 22px;
+  }
+  .dual-range-input::-webkit-slider-thumb {
+    -webkit-appearance: none; pointer-events: auto; cursor: ew-resize;
+    width: 14px; height: 14px; border-radius: 50%; background: var(--ink); border: 2px solid var(--brand);
+  }
+  .param-num {
+    width: 72px; min-height: 32px; padding: 4px 7px; border-radius: 6px;
+    border: 1px solid var(--hairline-strong); background: var(--bg-1); color: var(--ink); text-align: right; font-size: 13.5px;
+  }
+  .param-num.is-invalid { border-color: var(--danger); background: rgba(235,102,116,0.08); }
+
+  /* Borderless Hairline Tables (Awwwards Directory Style) */
+  .data-table { width: 100%; border-collapse: collapse; }
+  .data-table th {
+    text-align: left; font-size: 12.5px; font-weight: 600; color: var(--muted);
+    padding: 10px 10px; border-bottom: 1px solid var(--hairline-strong); white-space: nowrap;
+  }
+  .data-table th.num, .data-table td.num { text-align: right; }
+  .data-table td {
+    padding: 12px 10px; border-bottom: 1px dotted var(--hairline);
+    font-size: 14px; color: var(--ink-2); vertical-align: middle;
+  }
+  .data-table tr:last-child td { border-bottom: 0; }
+  .data-table tbody tr { transition: background .14s; }
+  .data-table tbody tr:hover { background: rgba(255,255,255,0.03); }
+
+  .disclosure-row { border-top: 1px solid var(--hairline); padding-top: 14px; }
+  .disclosure-toggle {
+    display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 8px 0;
+    border: 0; background: transparent; color: var(--ink); font-size: 14.5px; font-weight: 620; text-align: left;
+  }
+  .disclosure-toggle:hover { color: var(--brand-ink); }
+
+  .builder-footer {
+    display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
+    padding-top: 16px; border-top: 1px solid var(--hairline);
+  }
+
+  /* ═════════════════════════════════════════════════════ */
+  /* VIEW B: LIVE QUANT EXECUTION & EVALUATION TERMINAL    */
+  /* ═════════════════════════════════════════════════════ */
+  .exec-top {
+    display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+    padding-bottom: 16px; border-bottom: 1px solid var(--hairline);
+  }
+  .exec-identity { display: flex; align-items: center; gap: 14px; min-width: 0; }
+  /* Compact Computational Core Orb (Workspace V3 & AI Desk V2 Lineage) */
+  .comp-core { position: relative; width: 40px; height: 40px; flex: none; display: flex; align-items: center; justify-content: center; }
+  .comp-core-glow {
+    position: absolute; inset: 2px; border-radius: 50%;
+    background: radial-gradient(circle, rgba(28,216,152,0.32), transparent 72%); filter: blur(4px);
+    transition: background .25s;
+  }
+  .comp-core[data-state="running"] .comp-core-glow { animation: corePulse 2.4s ease-in-out infinite; }
+  .comp-core[data-state="validating"] .comp-core-glow { background: radial-gradient(circle, rgba(156,134,242,0.44), transparent 72%); animation: corePulse 2.2s ease-in-out infinite; }
+  .comp-core[data-state="failed"] .comp-core-glow { background: radial-gradient(circle, rgba(235,102,116,0.42), transparent 72%); }
+  .comp-core[data-state="warn"] .comp-core-glow { background: radial-gradient(circle, rgba(233,180,86,0.42), transparent 72%); }
+  @keyframes corePulse { 0%,100% { transform: scale(0.9); opacity: 0.6; } 50% { transform: scale(1.14); opacity: 1; } }
+  .comp-core-ring { transform-origin: 20px 20px; }
+  .comp-core[data-state="running"] .comp-core-ring { animation: spinSlow 7s linear infinite; }
+  .comp-core[data-state="validating"] .comp-core-ring { animation: spinSlow 5s linear infinite; }
+  @keyframes spinSlow { to { transform: rotate(360deg); } }
+
+  .exec-title-block h2 { margin: 0; font-size: 25px; font-weight: 700; letter-spacing: -0.025em; line-height: 1.25; }
+  .exec-meta-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13.5px; color: var(--muted); margin-top: 4px; }
+  .exec-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+  /* Borderless 6-Column Visual Research Metric Strip (30px Primary Metrics!) */
+  .metrics-strip {
+    display: grid; grid-template-columns: repeat(6, minmax(0, 1fr));
+    border-bottom: 1px solid var(--hairline); padding-bottom: 18px;
+  }
+  .metric-col {
+    padding: 4px 16px; border-right: 1px solid var(--hairline);
+    display: flex; flex-direction: column; justify-content: space-between; gap: 10px; min-width: 0;
+  }
+  .metric-col:first-child { padding-left: 0; }
+  .metric-col:last-child { border-right: 0; padding-right: 0; }
+  .metric-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+  .metric-label { font-size: 13px; color: var(--muted); font-weight: 550; }
+  .kpi-val { font-size: 30px; font-weight: 700; letter-spacing: -0.03em; line-height: 1.12; color: var(--ink); margin-top: 4px; display: block; white-space: nowrap; }
+  .kpi-val.is-mint { color: var(--brand-ink); }
+  .kpi-val.is-warn { color: var(--warn-ink); }
+  .metric-foot { display: flex; flex-direction: column; gap: 5px; font-size: 12.5px; color: var(--ink-3); }
+  .mini-track { height: 4px; border-radius: 999px; background: var(--bg-2); overflow: hidden; }
+  .mini-track > i { display: block; height: 100%; border-radius: 999px; transition: width .3s var(--ease); }
+  .mini-track > i.is-indeterminate {
+    width: 38% !important; background: linear-gradient(90deg, transparent, var(--brand), var(--sky), transparent);
+    animation: rxIndeterminate 1.6s linear infinite;
+  }
+  @keyframes rxIndeterminate { 0% { transform: translateX(-110%); } 100% { transform: translateX(300%); } }
+  .worker-dots { display: flex; align-items: center; gap: 6px; height: 18px; }
+  .worker-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--bg-3); border: 1px solid var(--hairline-strong); }
+  .worker-dot.is-live { background: var(--brand); border-color: var(--brand); box-shadow: 0 0 8px rgba(28,216,152,0.55); }
+
+  /* Signature SVG-Connected 6-Node Strategy Search Pipeline */
+  .pipeline-wrap { position: relative; padding: 6px 0 18px; border-bottom: 1px solid var(--hairline); }
+  .pipeline-area { position: relative; margin-bottom: 12px; }
+  .pipeline-svg-track { position: absolute; top: 21px; left: 8%; width: 84%; height: 6px; pointer-events: none; z-index: 0; }
+  .track-flow { stroke-dasharray: 8 6; animation: flowMove 1.8s linear infinite; }
+  @keyframes flowMove { to { stroke-dashoffset: -28; } }
+  .pipeline-nodes { position: relative; z-index: 1; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
+  .pipe-btn {
+    border: 0; background: transparent; padding: 0 4px; text-align: center;
+    display: flex; flex-direction: column; align-items: center; gap: 7px;
+  }
+  .pipe-squircle {
+    width: 42px; height: 42px; border-radius: 12px;
+    display: flex; align-items: center; justify-content: center;
+    background: var(--bg-1); border: 1px solid var(--hairline-strong); color: var(--muted);
+    transition: all .2s var(--ease);
+  }
+  .pipe-btn:hover .pipe-squircle { border-color: rgba(255,255,255,0.3); color: var(--ink); }
+  .pipe-btn.is-done .pipe-squircle { background: var(--bg-2); border-color: rgba(28,216,152,0.48); color: var(--brand-ink); }
+  .pipe-btn.is-active .pipe-squircle {
+    background: var(--brand); border-color: var(--brand); color: #041d15;
+    box-shadow: 0 0 0 5px rgba(28,216,152,0.14);
+  }
+  .pipe-btn.is-failed .pipe-squircle { background: var(--danger-soft); border-color: var(--danger); color: var(--danger-ink); }
+  .pipe-btn strong { font-size: 13.5px; font-weight: 630; color: var(--ink-2); }
+  .pipe-btn.is-active strong { color: var(--ink); font-weight: 700; }
+  .pipe-btn span.psub { font-size: 12px; color: var(--muted); }
+  .pipe-detail-strip {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    font-size: 13.5px; color: var(--ink-2); padding: 8px 12px; border-radius: 8px; background: var(--bg-1);
+  }
+
+  /* Underline Tabs */
+  .term-tabs { display: flex; align-items: center; gap: 18px; border-bottom: 1px solid var(--hairline); overflow-x: auto; }
+  .term-tab {
+    position: relative; border: 0; background: transparent; padding: 10px 2px;
+    font-size: 14.5px; font-weight: 550; color: var(--muted); white-space: nowrap; transition: color .15s;
+  }
+  .term-tab:hover { color: var(--ink); }
+  .term-tab.is-active { color: var(--ink); font-weight: 660; }
+  .term-tab.is-active::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: var(--brand); border-radius: 2px; }
+
+  /* Quant Charts Split (Borderless Panels Separated by Hairline) */
+  .charts-split { display: grid; grid-template-columns: 1fr 1.2fr; gap: 28px; padding-top: 6px; }
+  .chart-col { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+  .chart-col + .chart-col { padding-left: 28px; border-left: 1px solid var(--hairline); }
+  .chart-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .chart-head h3 { margin: 0; font-size: 17px; font-weight: 660; }
+  .funnel-row { display: grid; gap: 6px; }
+  .funnel-top { display: flex; justify-content: space-between; font-size: 13.5px; color: var(--ink-2); }
+  .scatter-wrap { position: relative; width: 100%; }
+  .scatter-svg { width: 100%; height: 256px; display: block; background: var(--bg-1); border-radius: 10px; border: 1px solid var(--hairline); }
+  .scatter-dot { cursor: pointer; transition: opacity .15s; }
+  .scatter-tooltip {
+    position: absolute; pointer-events: none; z-index: 12; padding: 8px 11px; border-radius: 8px;
+    background: var(--bg-overlay); border: 1px solid var(--hairline-strong); font-size: 12.5px;
+    box-shadow: 0 14px 32px rgba(0,0,0,0.6); display: none; min-width: 175px;
+  }
+
+  /* Cohesive Validation Matrix (Zero Identical Boxed Cards!) */
+  .val-matrix { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-top: 1px solid var(--hairline); }
+  .val-cell {
+    padding: 18px 20px; border-right: 1px solid var(--hairline); border-bottom: 1px solid var(--hairline);
+    display: flex; flex-direction: column; justify-content: space-between; gap: 10px; min-width: 0;
+  }
+  .val-cell:nth-child(3n) { border-right: 0; }
+  .val-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .val-head strong { font-size: 14.5px; font-weight: 650; color: var(--ink); }
+  .wf-folds { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; }
+  .wf-fold { height: 7px; border-radius: 4px; background: var(--bg-3); }
+  .wf-fold.is-pass { background: var(--brand); }
+  .wf-fold.is-run { background: var(--sky); }
+
+  /* Connected Activity Stream */
+  .stream-list { position: relative; padding-left: 18px; display: flex; flex-direction: column; }
+  .stream-list::before { content: ""; position: absolute; left: 7px; top: 10px; bottom: 10px; width: 1px; background: var(--hairline-strong); }
+  .stream-item { position: relative; padding: 12px 0 12px 18px; border-bottom: 1px dotted var(--hairline-subtle); display: grid; grid-template-columns: 74px 1fr auto; gap: 12px; align-items: start; }
+  .stream-item:last-child { border-bottom: 0; }
+  .stream-dot {
+    position: absolute; left: -15px; top: 17px; width: 9px; height: 9px; border-radius: 50%;
+    background: var(--bg-0); border: 2px solid var(--brand);
+  }
+  .stream-dot.is-warn { border-color: var(--warn); }
+  .stream-dot.is-danger { border-color: var(--danger); }
+
+  /* Export & Modals */
+  .export-wrap { position: relative; }
+  .export-menu {
+    position: absolute; top: calc(100% + 6px); right: 0; min-width: 205px; padding: 6px;
+    border-radius: 10px; background: var(--bg-overlay); border: 1px solid var(--hairline-strong);
+    box-shadow: 0 18px 42px rgba(0,0,0,0.65); display: none; flex-direction: column; gap: 2px; z-index: 50;
+  }
+  .export-menu.is-open { display: flex; }
+  .export-menu button { border: 0; background: transparent; text-align: left; padding: 8px 10px; border-radius: 7px; font-size: 13.5px; color: var(--ink-2); }
+  .export-menu button:hover:not(:disabled) { background: rgba(255,255,255,0.06); color: var(--ink); }
+  .export-menu button:disabled { opacity: 0.42; cursor: not-allowed; }
+
+  .modal-backdrop {
+    position: fixed; inset: 0; z-index: 80; background: rgba(4, 6, 10, 0.74); backdrop-filter: blur(8px);
+    display: none; align-items: center; justify-content: center; padding: 20px;
+  }
+  .modal-backdrop.is-open { display: flex; }
+  .modal-card {
+    width: 100%; max-width: 720px; max-height: calc(100vh - 48px); overflow-y: auto;
+    background: var(--bg-1); border: 1px solid var(--hairline-strong); border-radius: 14px;
+    padding: 22px 24px; box-shadow: 0 28px 68px rgba(0,0,0,0.72); display: flex; flex-direction: column; gap: 16px;
+    animation: popReveal .18s var(--ease);
+  }
+  .modal-head { display: flex; align-items: center; justify-content: space-between; padding-bottom: 12px; border-bottom: 1px solid var(--hairline); }
+  .modal-head h3 { margin: 0; font-size: 18px; font-weight: 700; }
+
+  /* Responsive Rules */
+  @media (max-width: 1640px) {
+    .drawer-left.is-open, .drawer-right.is-open {
+      position: fixed; top: 50px; bottom: 0; z-index: 60;
+      box-shadow: 0 0 40px rgba(0,0,0,0.72);
+    }
+    .drawer-left.is-open { left: var(--sidebar-w); border-right-color: var(--hairline-strong); }
+    .drawer-right.is-open { right: 0; border-left-color: var(--hairline-strong); }
+  }
+
+  @media (max-width: 1180px) {
+    .metrics-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .metric-col { border-bottom: 1px solid var(--hairline-subtle); padding: 12px; }
+    .pipeline-nodes { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+    .pipeline-svg-track { display: none; }
+    .charts-split { grid-template-columns: 1fr; }
+    .chart-col + .chart-col { padding-left: 0; border-left: 0; padding-top: 20px; border-top: 1px solid var(--hairline); }
+    .val-matrix { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .val-cell:nth-child(3n) { border-right: 1px solid var(--hairline); }
+    .val-cell:nth-child(2n) { border-right: 0; }
+    .inst-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .family-row-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  }
+
+  @media (max-width: 980px) {
+    .sidebar, .topbar { display: none; }
+    .mobile-topbar { display: flex; }
+    .mobile-bottom-nav { display: grid; }
+    .workspace-canvas { padding: 16px 14px 86px; }
+    .preset-rail { grid-template-columns: 1fr; }
+    .preset-item { border-right: 0; border-bottom: 1px solid var(--hairline-subtle); }
+    .step-rail { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 2px; }
+    .step-rail-line { display: none; }
+    .step-node span.sval { display: none; }
+    .step-node strong { font-size: 12px; }
+    .mode-split { grid-template-columns: 1fr; }
+    .mode-pane:first-child { border-right: 0; border-bottom: 1px solid var(--hairline); }
+    .drawer-left.is-open { left: 0; top: 50px; bottom: 58px; width: min(320px, 88vw); }
+    .drawer-right.is-open { right: 0; top: 50px; bottom: 58px; width: min(360px, 92vw); }
+    .review-panel { left: 12px; bottom: 68px; }
+  }
+
+  @media (max-width: 680px) {
+    .ss-head-title h1 { font-size: 24px; }
+    .exec-title-block h2 { font-size: 21px; }
+    .kpi-val { font-size: 26px; }
+    .form-split, .form-split-3, .val-matrix { grid-template-columns: 1fr; }
+    .val-cell { border-right: 0 !important; }
+    .inst-grid, .family-row-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .metrics-strip, .pipeline-nodes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .stream-item { grid-template-columns: 1fr; gap: 4px; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.001ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.001ms !important;
+    }
+    .mini-track > i.is-indeterminate, .track-flow, .comp-core-glow, .comp-core-ring { animation: none !important; transform: none !important; }
+  }
+</style>
+</head>
+<body>
+<div class="atmosphere" aria-hidden="true"></div>
+
+<div class="app-shell">
+  <!-- Approved Desktop Left Navigation Rail -->
+  <aside class="sidebar" aria-label="주 메뉴">
+    <div class="sidebar-brand">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 397 64" role="img" aria-label="REXTORA">
+        <defs><linearGradient id="rxLogoMint" gradientUnits="userSpaceOnUse" x1="105.5" y1="42" x2="273.5" y2="256"><stop stop-color="#a0f6d7"/><stop offset=".574" stop-color="#5ce7b5"/><stop offset="1" stop-color="#318d87"/></linearGradient></defs>
+        <path transform="scale(.37) translate(-105.5 -42)" fill="url(#rxLogoMint)" d="M105.5 42H244L318.5 108.4 255.2 162.6 326.5 214.8H259.9L177.7 143H211.4L190.3 124.3H233.7L260 103.1 222.6 79.1H105.5ZM105.5 97.8H148.3V214.8H105.5Z"/>
+        <g transform="translate(33.8 -290.35)" fill="#edf4f7" fill-rule="evenodd">
+          <path id="rx-letter-r" d="M63.46 346V298.66H81.4C92.3 298.66 98.7 304.2 98.7 313.6Q98.7 323.2 89.9 326.9L100 346H90.4L81.2 328.3H72V346ZM72 305.6V321.6H80.4Q89.9 321.6 89.9 313.6Q89.9 305.6 80.4 305.6Z"/>
+          <path d="M106.46 298.66H137.15V305.88H115.04V318.53H135.93V325.42H115.04V338.78H137.15V346H106.46Z"/>
+          <path d="M142.5 298.66H152.75L163.6 316.1 174.85 298.66H184.5L169 322 184 346H174.1L163.2 328.5 151.8 346H142.6L157.8 322Z"/>
+          <path d="M188.35 298.66H225.3V305.88H211.1V346H202.55V305.88H188.35Z"/>
+          <path d="M250 297.87C264 297.87 272.43 307.1 272.43 322.3S264 346.85 250 346.85 227.57 337.5 227.57 322.3 236 297.87 250 297.87ZM250 305.32C241.5 305.32 236.35 311.8 236.35 322.3S241.5 339.6 250 339.6 263.65 332.8 263.65 322.3 258.5 305.32 250 305.32Z"/>
+          <use href="#rx-letter-r" x="216.5"/>
+          <path d="M319.4 346L336.4 298.66H346.3L363 346H354L350 333.84H332.8L328.8 346ZM334.8 327.2H347.9L341.35 306.6Z"/>
+        </g>
+      </svg>
+    </div>
+    <button type="button" class="sidebar-search" onclick="openToast('명령 팔레트(Cmd+K)는 프로덕션 셸과 연결됩니다.')">
+      <span>화면과 기능 검색</span><span class="kbd">⌘ K</span>
+    </button>
+    <nav class="sidebar-nav">
+      <div class="nav-group">시작</div>
+      <a class="nav-item" href="http://127.0.0.1:4173/REXTORA_WORKSPACE_V3.html" target="_blank"><span>워크스페이스</span></a>
+      <a class="nav-item" href="http://127.0.0.1:4174/REXTORA_AI_DESK_V2.html" target="_blank"><span>AI Desk</span></a>
+      <div class="nav-group">연구</div>
+      <button type="button" class="nav-item is-active" aria-current="page">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <span>전략 탐색</span>
+      </button>
+      <a class="nav-item" href="#results" onclick="event.preventDefault();openToast('탐색 결과(/results) 메뉴로 이동합니다.')"><span>탐색 결과</span></a>
+      <a class="nav-item" href="#backtest" onclick="event.preventDefault();openToast('백테스트(/backtest) 메뉴로 이동합니다.')"><span>백테스트</span></a>
+      <a class="nav-item" href="#strategies" onclick="event.preventDefault();openToast('전략 빌더(/strategies) 메뉴로 이동합니다.')"><span>전략 빌더</span></a>
+      <a class="nav-item" href="#library" onclick="event.preventDefault();openToast('전략 관리(/results?tab=library) 메뉴로 이동합니다.')"><span>전략 관리</span></a>
+      <div class="nav-group">운영</div>
+      <a class="nav-item" href="#paper" onclick="event.preventDefault();openToast('모의매매(/paper-trading) — 탐색에서 직접 진입하지 않습니다.')"><span>모의매매</span></a>
+      <a class="nav-item" href="#live" onclick="event.preventDefault();openToast('실전 진입(/live-trading) — 탐색에서 차단됨.')"><span>실전 진입</span></a>
+      <a class="nav-item" href="#arena" onclick="event.preventDefault();openToast('REXTORA ARENA(/scalp-arena)')"><span>REXTORA ARENA</span></a>
+      <a class="nav-item" href="#settings" onclick="event.preventDefault();openToast('시스템 설정(/settings)')"><span>시스템 설정</span></a>
+    </nav>
+    <div class="sidebar-footer">
+      <div class="user-row"><span class="user-name">대표 계정</span><span class="user-role">research:run</span></div>
+      <button type="button" class="footer-link" id="btnPermToggle" onclick="togglePermissionMode()">권한 시뮬레이션: 실행 가능</button>
+      <div class="review-sidebar-slot" data-review-chrome="true">
+        <button type="button" class="review-trigger" id="reviewDockToggle" onclick="toggleReviewPanel()">
+          <span>시나리오 검수</span><span id="reviewDockLabel" class="tnum">configured</span>
+        </button>
+      </div>
+    </div>
+  </aside>
+
+  <div class="main-col">
+    <!-- Mobile Topbar -->
+    <div class="mobile-topbar">
+      <div class="mobile-brand-left">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="39.5 0 221 172.8" aria-label="REXTORA">
+          <defs><linearGradient id="rxMobMint" gradientUnits="userSpaceOnUse" x1="105.5" y1="42" x2="273.5" y2="256"><stop stop-color="#a0f6d7"/><stop offset=".574" stop-color="#5ce7b5"/><stop offset="1" stop-color="#318d87"/></linearGradient></defs>
+          <path transform="translate(-66 -42)" fill="url(#rxMobMint)" d="M105.5 42H244L318.5 108.4 255.2 162.6 326.5 214.8H259.9L177.7 143H211.4L190.3 124.3H233.7L260 103.1 222.6 79.1H105.5ZM105.5 97.8H148.3V214.8H105.5Z"/>
+        </svg>
+        <strong style="font-size:15px;">전략 탐색</strong>
+      </div>
+      <div style="display:flex;align-items:center;gap:6px;">
+        <button type="button" class="mobile-review-btn" data-review-chrome="true" onclick="toggleReviewPanel()">검수</button>
+        <button type="button" class="top-btn" onclick="toggleDrawer('left')">이력</button>
+        <button type="button" class="top-btn" onclick="toggleDrawer('right')">상세</button>
+      </div>
+    </div>
+
+    <!-- Desktop Topbar -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="breadcrumb"><span>Rextora</span><span>/</span><strong>전략 탐색</strong></div>
+        <span class="status-inline"><span class="status-dot" id="topbarDot"></span><span id="topbarStatusText">구성 준비</span></span>
+        <span class="pill is-danger">실주문 차단</span>
+      </div>
+      <div class="topbar-right">
+        <button type="button" class="top-btn" id="btnToggleHistory" aria-expanded="false" onclick="toggleDrawer('left')">탐색 이력</button>
+        <button type="button" class="top-btn" id="btnToggleInspector" aria-expanded="false" onclick="toggleDrawer('right')">근거 · 저장소</button>
+        <button type="button" class="top-btn" onclick="openModal('modalConfigs')">프리셋</button>
+        <button type="button" class="top-btn" onclick="openModal('modalCompare')">비교</button>
+        <button type="button" class="btn btn-primary btn-sm" id="btnNewSearchTop" onclick="startNewSearchFlow()">+ 새 탐색</button>
+      </div>
+    </header>
+
+    <div class="stage-shell">
+      <!-- Left Collapsible History Drawer -->
+      <aside class="drawer-left" id="drawerLeft" aria-label="탐색 이력" aria-hidden="true">
+        <div class="drawer-inner">
+          <div class="drawer-head">
+            <h2>탐색 이력</h2>
+            <button type="button" class="btn btn-ghost btn-sm" onclick="toggleDrawer('left')">닫기</button>
+          </div>
+          <input type="search" class="input" id="historyFilterInput" placeholder="심볼 또는 탐색 이름…" oninput="renderHistoryList()" aria-label="탐색 기록 검색" />
+          <div class="choice-row" id="historyFilterTabs">
+            <button type="button" class="choice-pill is-selected" data-hf="all" onclick="setHistoryFilter('all')">전체</button>
+            <button type="button" class="choice-pill" data-hf="active" onclick="setHistoryFilter('active')">진행·중단</button>
+            <button type="button" class="choice-pill" data-hf="done" onclick="setHistoryFilter('done')">완료·NO_REC</button>
+            <button type="button" class="choice-pill" data-hf="archived" onclick="setHistoryFilter('archived')">보관</button>
+          </div>
+          <div id="historyListContainer" style="display:flex;flex-direction:column;"></div>
+          <button type="button" class="btn btn-sm" id="btnHistoryLoadMore" onclick="loadMoreHistory()">이전 10건 더 보기</button>
+        </div>
+      </aside>
+
+      <!-- Main Borderless Workspace -->
+      <main class="workspace-canvas">
+        <div class="canvas-inner">
+
+          <header class="ss-head">
+            <div class="ss-head-title">
+              <h1 id="pageMainHeading">전략 탐색</h1>
+              <span class="pill is-mint">연구·검증 전용</span>
+              <span class="pill tnum" id="activeScopeBadge">BTCUSDT · 15m</span>
+            </div>
+            <div class="ss-head-right">
+              <select class="campaign-select" id="campaignSwitcher" aria-label="캠페인 전환" onchange="switchCampaignById(this.value)"></select>
+              <div class="segmented" role="tablist" aria-label="작업 모드 전환">
+                <button type="button" role="tab" class="seg-btn is-active" id="modeTabBuilder" aria-selected="true" onclick="setWorkspaceView('builder')">탐색 빌더</button>
+                <button type="button" role="tab" class="seg-btn" id="modeTabTerminal" aria-selected="false" onclick="setWorkspaceView('terminal')">실행 · 평가 터미널</button>
+              </div>
+            </div>
+          </header>
+
+          <div class="context-bar">
+            <div class="context-left">
+              <span>AI Desk 연구 맥락 연계됨</span>
+              <button type="button" class="inline-link" onclick="openToast('AI Desk(/ai-desk)로 현재 탐색 맥락을 이어갑니다.')">이어서 대화 →</button>
+            </div>
+            <div class="storage-inline tnum" id="storageStatusChip">
+              <span>저장소:</span>
+              <strong id="storageStatusLabel">요약 완료 · 14개 작업 · 312MB</strong>
+            </div>
+          </div>
+
+          <div id="globalNoticeArea" style="display:grid;gap:10px;"></div>
+
+          <!-- VIEW A: PROGRESSIVE BORDERLESS BUILDER -->
+          <section id="viewBuilder" style="display:flex;flex-direction:column;gap:20px;" aria-label="탐색 조건 구성">
+            <div class="preset-rail" aria-label="빠른 탐색 프리셋">
+              <button type="button" class="preset-item is-active" data-preset="scalp_safe" onclick="applyQuickPreset('scalp_safe')">
+                <svg class="preset-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>
+                <div class="preset-meta"><strong>단기 스캘핑 · 안전형</strong><span class="tnum">5m · 빠른 탐색 · MDD 15% 제한</span></div>
+              </button>
+              <button type="button" class="preset-item" data-preset="trend_balanced" onclick="applyQuickPreset('trend_balanced')">
+                <svg class="preset-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 17 9 11l4 4 8-8"/><path d="M15 7h6v6"/></svg>
+                <div class="preset-meta"><strong>추세 · FVG 균형형</strong><span class="tnum">15m · EMA+FVG · 6시간 예산</span></div>
+              </button>
+              <button type="button" class="preset-item" data-preset="pattern_deep" onclick="applyQuickPreset('pattern_deep')">
+                <svg class="preset-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polygon points="12 2 2 7 12 12 22 7 12 2"/><path d="m2 17 10 5 10-5M2 12l10 5 10-5"/></svg>
+                <div class="preset-meta"><strong>복합 패턴 · 심층형</strong><span class="tnum">1h · 구조 패턴 · 심층 검증</span></div>
+              </button>
+            </div>
+
+            <!-- Connected 5-Step SVG Stepper -->
+            <nav class="step-rail" aria-label="탐색 설정 5단계">
+              <div class="step-rail-line" aria-hidden="true"></div>
+              <button type="button" class="step-node is-active" data-step="market" onclick="goStep('market')">
+                <span class="step-circle"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/></svg></span>
+                <strong>분석 대상</strong><span class="sval tnum" id="stepSubMarket">BTCUSDT · 15m</span>
+              </button>
+              <button type="button" class="step-node" data-step="approach" onclick="goStep('approach')">
+                <span class="step-circle"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg></span>
+                <strong>탐색 방식</strong><span class="sval tnum" id="stepSubApproach">직접 · 6시간</span>
+              </button>
+              <button type="button" class="step-node" data-step="strategy" onclick="goStep('strategy')">
+                <span class="step-circle"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/></svg></span>
+                <strong>전략 · 파라미터</strong><span class="sval tnum" id="stepSubStrategy">4개 선택</span>
+              </button>
+              <button type="button" class="step-node" data-step="validation" onclick="goStep('validation')">
+                <span class="step-circle"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></span>
+                <strong>검증 · 위험</strong><span class="sval tnum" id="stepSubValidation">MDD ≤ 20%</span>
+              </button>
+              <button type="button" class="step-node" data-step="review" onclick="goStep('review')">
+                <span class="step-circle"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"/></svg></span>
+                <strong>최종 확인</strong><span class="sval">실행 검토</span>
+              </button>
+            </nav>
+
+            <div class="builder-plane" id="builderStepSurface"></div>
+          </section>
+
+          <!-- VIEW B: BORDERLESS EXECUTION & EVALUATION TERMINAL -->
+          <section id="viewTerminal" style="display:none;flex-direction:column;gap:22px;" aria-label="탐색 실행 및 후보 평가">
+            <div class="exec-top">
+              <div class="exec-identity">
+                <div class="comp-core" id="execCompCore" data-state="running" aria-hidden="true">
+                  <div class="comp-core-glow"></div>
+                  <svg width="40" height="40" viewBox="0 0 40 40" fill="none">
+                    <circle class="comp-core-ring" cx="20" cy="20" r="17" stroke="rgba(28,216,152,0.45)" stroke-width="1.3" stroke-dasharray="18 8 6 8" />
+                    <polygon points="20,9 28,20 20,31 12,20" stroke="#8ff4cf" stroke-width="1.4" fill="rgba(28,216,152,0.16)" />
+                    <circle cx="20" cy="20" r="2.6" fill="#1cd898" />
+                  </svg>
+                </div>
+                <div class="exec-title-block">
+                  <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                    <h2 id="execJobTitle">BTCUSDT 15분봉 추세·FVG 탐색</h2>
+                    <span class="pill is-mint" id="execStatusPill">실행 중</span>
+                    <span class="pill" id="execLineagePill" style="display:none;"></span>
+                  </div>
+                  <div class="exec-meta-row" id="execHeroMeta"></div>
+                </div>
+              </div>
+              <div class="exec-actions" id="execControls"></div>
+            </div>
+
+            <!-- 6-Column Visual Research Metric Strip (Zero Repetitive Cards!) -->
+            <div class="metrics-strip" id="execKpiStrip"></div>
+
+            <!-- Signature Connected 6-Node Research Pipeline -->
+            <div class="pipeline-wrap" aria-label="연구 진행 파이프라인">
+              <div class="pipeline-area">
+                <svg class="pipeline-svg-track" viewBox="0 0 1000 6" preserveAspectRatio="none" aria-hidden="true">
+                  <line x1="0" y1="3" x2="1000" y2="3" stroke="rgba(255,255,255,0.1)" stroke-width="2" />
+                  <line id="pipelineActiveTrack" class="track-flow" x1="0" y1="3" x2="500" y2="3" stroke="#1cd898" stroke-width="2" />
+                </svg>
+                <div class="pipeline-nodes" id="execPipeline"></div>
+              </div>
+              <div class="pipe-detail-strip" id="pipeDetailStrip"></div>
+            </div>
+
+            <div class="term-tabs" role="tablist" aria-label="탐색 분석 탭">
+              <button type="button" role="tab" class="term-tab is-active" data-ttab="candidates" onclick="setTerminalTab('candidates')">후보 평가</button>
+              <button type="button" role="tab" class="term-tab" data-ttab="charts" onclick="setTerminalTab('charts')">정량 차트</button>
+              <button type="button" role="tab" class="term-tab" data-ttab="validation" onclick="setTerminalTab('validation')">재무 · 강건성 검증</button>
+              <button type="button" role="tab" class="term-tab" data-ttab="activity" onclick="setTerminalTab('activity')">활동 타임라인</button>
+            </div>
+
+            <div id="terminalTabBody"></div>
+          </section>
+        </div>
+      </main>
+
+      <!-- Right Collapsible Evidence / Storage Inspector -->
+      <aside class="drawer-right" id="drawerRight" aria-label="실행 근거 및 저장소" aria-hidden="true">
+        <div class="drawer-inner">
+          <div class="drawer-head">
+            <h2>근거 · 저장소 검사기</h2>
+            <button type="button" class="btn btn-ghost btn-sm" onclick="toggleDrawer('right')">닫기</button>
+          </div>
+          <div id="inspectorBody" style="display:grid;gap:14px;"></div>
+        </div>
+      </aside>
+    </div>
+  </div>
+</div>
+
+<!-- Mobile Bottom Bar -->
+<nav class="mobile-bottom-nav" aria-label="모바일 하단 메뉴">
+  <button type="button" class="mobile-bottom-btn" onclick="openToast('워크스페이스 메뉴')"><span>홈</span></button>
+  <button type="button" class="mobile-bottom-btn" onclick="openToast('AI Desk 메뉴')"><span>AI Desk</span></button>
+  <button type="button" class="mobile-bottom-btn is-active"><span>탐색</span></button>
+  <button type="button" class="mobile-bottom-btn" onclick="setWorkspaceView('terminal')"><span>평가</span></button>
+  <button type="button" class="mobile-bottom-btn" onclick="toggleDrawer('left')"><span>이력</span></button>
+</nav>
+
+<!-- Modals -->
+<div class="modal-backdrop" id="modalConfigs" role="dialog" aria-modal="true" aria-labelledby="modalConfigsTitle">
+  <div class="modal-card">
+    <div class="modal-head"><h3 id="modalConfigsTitle">탐색 설정 프리셋 관리</h3><button type="button" class="btn btn-ghost btn-sm" onclick="closeAllModals()">닫기 (ESC)</button></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <input type="text" class="input" id="cfgNewNameInput" placeholder="예: btc-15m-conservative" style="flex:1 1 220px;" />
+      <button type="button" class="btn btn-primary" onclick="saveCurrentConfigPreset()">현재 설정 저장</button>
+    </div>
+    <div id="cfgFeedback" style="font-size:13.5px;color:var(--brand-ink);"></div>
+    <div id="cfgPresetList" style="display:flex;flex-direction:column;"></div>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="modalCandidate" role="dialog" aria-modal="true" aria-labelledby="modalCandidateTitle">
+  <div class="modal-card">
+    <div class="modal-head"><h3 id="modalCandidateTitle">후보 전략 상세</h3><button type="button" class="btn btn-ghost btn-sm" onclick="closeAllModals()">닫기 (ESC)</button></div>
+    <div id="modalCandidateBody" style="display:grid;gap:16px;"></div>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="modalCompare" role="dialog" aria-modal="true" aria-labelledby="modalCompareTitle">
+  <div class="modal-card" style="max-width:860px;">
+    <div class="modal-head"><h3 id="modalCompareTitle">탐색 결과 비교</h3><button type="button" class="btn btn-ghost btn-sm" onclick="closeAllModals()">닫기 (ESC)</button></div>
+    <div id="modalCompareBody" style="display:grid;gap:14px;"></div>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="modalPrint" role="dialog" aria-modal="true" aria-labelledby="modalPrintTitle">
+  <div class="modal-card" style="max-width:760px;">
+    <div class="modal-head"><h3 id="modalPrintTitle">인쇄용 탐색 보고서 미리보기</h3><button type="button" class="btn btn-ghost btn-sm" onclick="closeAllModals()">닫기 (ESC)</button></div>
+    <div id="modalPrintBody" style="display:grid;gap:14px;"></div>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="modalConfirm" role="dialog" aria-modal="true" aria-labelledby="modalConfirmTitle">
+  <div class="modal-card" style="max-width:500px;">
+    <div class="modal-head"><h3 id="modalConfirmTitle">작업 확인</h3><button type="button" class="btn btn-ghost btn-sm" onclick="closeAllModals()">취소</button></div>
+    <div id="modalConfirmBody" style="font-size:14.5px;color:var(--ink-2);"></div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;">
+      <button type="button" class="btn" onclick="closeAllModals()">취소</button>
+      <button type="button" class="btn btn-primary" id="modalConfirmActionBtn">확인</button>
+    </div>
+  </div>
+</div>
+
+<!-- Separated Review Panel -->
+<div class="review-panel" id="reviewPanel" data-review-chrome="true" aria-label="프로토타입 시나리오 검수">
+  <div style="display:flex;justify-content:space-between;align-items:center;">
+    <strong style="font-size:13.5px;color:var(--violet-ink);">프로토타입 검수 (14개 상태)</strong>
+    <button type="button" class="btn btn-ghost btn-sm" onclick="toggleReviewPanel()">닫기</button>
+  </div>
+  <div class="review-grid" id="reviewScenarioGrid"></div>
+  <div style="border-top:1px solid var(--hairline);padding-top:8px;display:grid;gap:6px;">
+    <label style="font-size:12.5px;color:var(--muted);">저장소 / 미집계(null) 상태</label>
+    <select class="select" id="storageSimSelect" style="min-height:34px;font-size:13px;" onchange="setStorageState(this.value)">
+      <option value="complete">요약 완료 (14개 · 312MB)</option>
+      <option value="pending_unknown">총 실험 파일 미집계 (집계 중 · null)</option>
+      <option value="partial_stale">캐시 스냅샷 (부분 인벤토리)</option>
+      <option value="unavailable">저장소 진단 권한 없음 / 불가</option>
+    </select>
+  </div>
+</div>
+
+<div id="toastBanner" role="status" style="position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:95;padding:9px 15px;border-radius:9px;background:var(--bg-3);border:1px solid var(--hairline-strong);color:var(--ink);font-size:13.5px;display:none;box-shadow:0 14px 36px rgba(0,0,0,0.6);"></div>
+
+<script>
+const INSTRUMENTS = [
+  { symbol: "BTCUSDT", base: "BTC", nameKo: "비트코인", market: "USDⓈ-M", icon: "./assets/crypto-icons/btc.svg" },
+  { symbol: "ETHUSDT", base: "ETH", nameKo: "이더리움", market: "USDⓈ-M", icon: "./assets/crypto-icons/eth.svg" },
+  { symbol: "SOLUSDT", base: "SOL", nameKo: "솔라나", market: "USDⓈ-M", icon: "./assets/crypto-icons/sol.svg" },
+  { symbol: "BNBUSDT", base: "BNB", nameKo: "바이낸스코인", market: "USDⓈ-M", icon: "./assets/crypto-icons/bnb.svg" },
+  { symbol: "XRPUSDT", base: "XRP", nameKo: "리플", market: "USDⓈ-M", icon: "./assets/crypto-icons/xrp.svg" },
+  { symbol: "DOGEUSDT", base: "DOGE", nameKo: "도지코인", market: "USDⓈ-M", icon: "./assets/crypto-icons/doge.svg" }
+];
+
+const SCENARIOS = {
+  empty: {
+    id: "scn_empty", name: "새 전략 탐색 초안", view: "builder", step: "market",
+    status: "draft", statusKo: "초안 · 미시작", dotTone: "", coreState: "idle",
+    symbol: "BTCUSDT", multiSymbols: ["BTCUSDT"], timeframe: "15m", period: "standard",
+    mode: "automatic", budgetMin: 180, tradingStyle: "balanced", depth: "standard",
+    evaluated: null, totalBudgetTrials: null, gatePassed: null, rejected: null, workers: 0, elapsed: "00:00", budgetLeft: "3시간", budgetPct: 100,
+    progressMode: "none", progressPct: 0, activeStage: 0, failedStage: -1,
+    candidates: [], rejections: [], events: [], lineage: null, recoveryCount: 0
+  },
+  configured: {
+    id: "scn_cfg", name: "BTCUSDT 15분봉 추세·FVG 탐색 준비", view: "builder", step: "review",
+    status: "ready", statusKo: "구성 완료 · 실행 대기", dotTone: "mint", coreState: "idle",
+    symbol: "BTCUSDT", multiSymbols: ["BTCUSDT"], timeframe: "15m", period: "long",
+    mode: "direct", budgetMin: 360, tradingStyle: "balanced", depth: "standard",
+    evaluated: null, totalBudgetTrials: null, gatePassed: null, rejected: null, workers: 0, elapsed: "00:00", budgetLeft: "6시간", budgetPct: 100,
+    progressMode: "none", progressPct: 0, activeStage: 0, failedStage: -1,
+    candidates: [], rejections: [], events: [], lineage: null, recoveryCount: 1
+  },
+  invalid: {
+    id: "scn_inv", name: "범위 및 전략군 설정 오류", view: "builder", step: "strategy",
+    status: "invalid", statusKo: "설정 오류 · 확인 필요", dotTone: "danger", coreState: "failed",
+    symbol: "SOLUSDT", multiSymbols: ["SOLUSDT"], timeframe: "5m", period: "standard",
+    mode: "direct", budgetMin: 180, tradingStyle: "scalping", depth: "fast",
+    evaluated: null, totalBudgetTrials: null, gatePassed: null, rejected: null, workers: 0, elapsed: "00:00", budgetLeft: "3시간", budgetPct: 100,
+    progressMode: "none", progressPct: 0, activeStage: 0, failedStage: -1,
+    candidates: [], rejections: [], events: [], lineage: null, recoveryCount: 0
+  },
+  approval: {
+    id: "scn_app", name: "AI Desk 연계 탐색 계획 승인 대기", view: "terminal", step: "review",
+    status: "awaiting_approval", statusKo: "소유자 승인 대기", dotTone: "warn", coreState: "warn",
+    symbol: "ETHUSDT", multiSymbols: ["ETHUSDT"], timeframe: "15m", period: "standard",
+    mode: "direct", budgetMin: 180, tradingStyle: "balanced", depth: "standard",
+    evaluated: 0, totalBudgetTrials: null, gatePassed: 0, rejected: 0, workers: 0, elapsed: "00:00", budgetLeft: "3시간", budgetPct: 100,
+    progressMode: "none", progressPct: 0, activeStage: 0, failedStage: -1,
+    candidates: [], rejections: [],
+    events: [{ t: "09:12:04", kind: "승인 게이트", tone: "warn", title: "AI Desk에서 15분봉 탐색 계획 제안됨", desc: "소유자 승인 전까지 탐색 워커는 시작되지 않습니다.", raw: "agent.plan.awaiting_approval" }],
+    lineage: "AI Desk 연계"
+  },
+  queued: {
+    id: "scn_que", name: "BTCUSDT 15분봉 탐색 대기열", view: "terminal", step: "review",
+    status: "queued", statusKo: "대기열 · 워커 할당 대기", dotTone: "sky", coreState: "running",
+    symbol: "BTCUSDT", multiSymbols: ["BTCUSDT"], timeframe: "15m", period: "standard",
+    mode: "automatic", budgetMin: 180, tradingStyle: "balanced", depth: "standard",
+    evaluated: 0, totalBudgetTrials: null, gatePassed: 0, rejected: 0, workers: 0, elapsed: "00:02", budgetLeft: "3시간", budgetPct: 100,
+    progressMode: "indeterminate", progressPct: 18, activeStage: 1, failedStage: -1,
+    candidates: [], rejections: [],
+    events: [{ t: "09:14:11", kind: "대기열", tone: "", title: "작업 큐 등록 · 캔들 무결성 점검 중", desc: "거래소 과거 캔들 확인 후 탐색을 개시합니다.", raw: "search.queued · pos=1" }],
+    lineage: null
+  },
+  running: {
+    id: "scn_run", name: "BTCUSDT 15분봉 추세·FVG 탐색", view: "terminal", step: "review",
+    status: "running", statusKo: "후보 탐색 실행 중", dotTone: "mint", coreState: "running",
+    symbol: "BTCUSDT", multiSymbols: ["BTCUSDT"], timeframe: "15m", period: "long",
+    mode: "direct", budgetMin: 360, tradingStyle: "balanced", depth: "standard",
+    evaluated: 42, totalBudgetTrials: null, gatePassed: 5, rejected: 37, workers: 2, elapsed: "14:28", budgetLeft: "5시간 45분", budgetPct: 92,
+    progressMode: "indeterminate", progressPct: 38, activeStage: 2, failedStage: -1,
+    weaknessNote: "2세대 진단: 횡보 구간 연속 손실 편중 감지 → ATR 손절 하한 1.2 → 1.5 보정",
+    candidates: [
+      { id: "c1", name: "EMA(9/26)-Pullback", familyGroup: "safe", familyKo: "통합 기술 (SAFE)", netReturn: 0.142, mdd: -0.078, trades: 94, pf: 1.54, gate: "내부 게이트 통과", valStatus: "검증 대기", costAdjusted: "+12.8%", color: "#1cd898", params: "fast=9, slow=26, rsi=38, atr=1.6" },
+      { id: "c2", name: "FVG + Trendline Retest", familyGroup: "pattern_canonical", familyKo: "패턴 정합 (PATTERN)", netReturn: 0.119, mdd: -0.089, trades: 68, pf: 1.43, gate: "내부 게이트 통과", valStatus: "검증 대기", costAdjusted: "+10.4%", color: "#78a9ff", params: "ob=20, fvg=0.35%" },
+      { id: "c3", name: "Breakout Vol Filter", familyGroup: "safe", familyKo: "통합 기술 (SAFE)", netReturn: 0.064, mdd: -0.112, trades: 51, pf: 1.19, gate: "예비 평가", valStatus: "미검증", costAdjusted: "+5.1%", color: "#9c86f2", params: "len=20, vol=1.5" }
+    ],
+    rejections: [{ reason: "최대 낙폭 한도 초과", count: 19 }, { reason: "1.5x 비용 스트레스 미달", count: 11 }, { reason: "최소 거래 수 부족", count: 7 }],
+    events: [
+      { t: "09:28:39", kind: "약점 변이", tone: "", title: "2세대 탐색 공간 보정 적용", desc: "횡보 구간 손실 완화를 위해 ATR 하한을 1.5로 상향했습니다.", raw: "generation.mutation · gen=2" },
+      { t: "09:24:10", kind: "게이트 통과", tone: "", title: "EMA(9/26)-Pullback 내부 게이트 통과", desc: "거래 94회 · 1.5x 비용 기준 충족 (독립 OOS 검증 전).", raw: "trial.gate_passed · iter=38" },
+      { t: "09:14:15", kind: "실행 시작", tone: "", title: "탐색 워커 2기 할당", desc: "유효 파라미터 조합부터 병렬 백테스트 평가를 시작했습니다.", raw: "search.started · workers=2" }
+    ],
+    lineage: null
+  },
+  backtesting: {
+    id: "scn_bt", name: "BTCUSDT 15분봉 정규 백테스트 정밀 재검산", view: "terminal", step: "review",
+    status: "running", statusKo: "정규 백테스트 평가 중", dotTone: "sky", coreState: "running",
+    symbol: "BTCUSDT", multiSymbols: ["BTCUSDT"], timeframe: "15m", period: "long",
+    mode: "direct", budgetMin: 360, tradingStyle: "balanced", depth: "standard",
+    evaluated: 88, totalBudgetTrials: 120, gatePassed: 11, rejected: 77, workers: 1, elapsed: "29:10", budgetLeft: "5시간 30분", budgetPct: 86,
+    progressMode: "determinate", progressPct: 73, activeStage: 3, failedStage: -1,
+    candidates: [
+      { id: "c1", name: "EMA(9/26)-Pullback", familyGroup: "safe", familyKo: "통합 기술 (SAFE)", netReturn: 0.168, mdd: -0.081, trades: 118, pf: 1.61, gate: "정규 BT 재현 통과", valStatus: "강건성 대기", costAdjusted: "+15.2%", color: "#1cd898", params: "fast=9, slow=26, rsi=38, atr=1.6" },
+      { id: "c2", name: "OB + FVG Confluence", familyGroup: "pattern_canonical", familyKo: "패턴 정합 (PATTERN)", netReturn: 0.135, mdd: -0.094, trades: 79, pf: 1.48, gate: "정규 BT 재현 통과", valStatus: "강건성 대기", costAdjusted: "+11.9%", color: "#78a9ff", params: "ob=24, fvg=0.4%, seq=true" }
+    ],
+    rejections: [{ reason: "정규 슬리피지 모델 이탈", count: 44 }, { reason: "이웃 파라미터 급락", count: 33 }],
+    events: [{ t: "09:43:20", kind: "정규 BT", tone: "", title: "상위 11건 후보 정규 백테스트 엔진 이관", desc: "동일 수수료·슬리피지 모델로 재현 검증을 수행합니다.", raw: "canonical.backtest.batch · count=11" }],
+    lineage: null
+  },
+  validating: {
+    id: "scn_val", name: "BTCUSDT 15분봉 재무·강건성 검증 중", view: "terminal", step: "review",
+    status: "running", statusKo: "재무 · 강건성 검증 중", dotTone: "violet", coreState: "validating",
+    symbol: "BTCUSDT", multiSymbols: ["BTCUSDT"], timeframe: "15m", period: "long",
+    mode: "direct", budgetMin: 360, tradingStyle: "stable", depth: "deep",
+    evaluated: 120, totalBudgetTrials: 120, gatePassed: 14, rejected: 106, workers: 1, elapsed: "41:05", budgetLeft: "5시간 18분", budgetPct: 80,
+    progressMode: "determinate", progressPct: 88, activeStage: 4, failedStage: -1,
+    candidates: [
+      { id: "c1", name: "EMA(9/26)-Pullback", familyGroup: "safe", familyKo: "통합 기술 (SAFE)", netReturn: 0.184, mdd: -0.091, trades: 146, pf: 1.64, gate: "탐색 게이트 통과", valStatus: "PBO 산출 중", costAdjusted: "+16.1%", color: "#1cd898", params: "fast=9, slow=26, rsi=38, atr=1.6" },
+      { id: "c2", name: "OB + FVG Confluence", familyGroup: "pattern_canonical", familyKo: "패턴 정합 (PATTERN)", netReturn: 0.141, mdd: -0.096, trades: 88, pf: 1.49, gate: "탐색 게이트 통과", valStatus: "비용 통과", costAdjusted: "+12.5%", color: "#78a9ff", params: "ob=24, fvg=0.4%" }
+    ],
+    rejections: [{ reason: "파라미터 민감도 > 35% 하락", count: 62 }, { reason: "1.5x 비용 스트레스 미달", count: 44 }],
+    events: [{ t: "09:55:02", kind: "CSCV/PBO", tone: "", title: "CSCV 16구간 과적합 검정 진행", desc: "표본 외 성능 유지율과 펀딩/수수료 스트레스를 검증 중입니다.", raw: "validation.cscv.running · splits=16" }],
+    lineage: null
+  },
+  completed: {
+    id: "scn_done", name: "BTCUSDT 15분봉 추세 필터 FVG 탐색", view: "terminal", step: "review",
+    status: "completed", statusKo: "정상 완료 · 후보 검토 가능", dotTone: "mint", coreState: "idle",
+    symbol: "BTCUSDT", multiSymbols: ["BTCUSDT"], timeframe: "15m", period: "long",
+    mode: "direct", budgetMin: 360, tradingStyle: "stable", depth: "deep",
+    evaluated: 120, totalBudgetTrials: 120, gatePassed: 14, rejected: 106, workers: 0, elapsed: "46:18", budgetLeft: "완료", budgetPct: 100,
+    progressMode: "determinate", progressPct: 100, activeStage: 5, failedStage: -1,
+    candidates: [
+      { id: "c1", name: "EMA(9/26)-Pullback V2", familyGroup: "safe", familyKo: "통합 기술 (SAFE)", netReturn: 0.184, mdd: -0.091, trades: 146, pf: 1.64, gate: "최종 검토 가능 (추천 아님)", valStatus: "OOS/PBO/비용 통과", costAdjusted: "+16.1%", color: "#1cd898", params: "fast=9, slow=26, rsi=38, atr=1.6" },
+      { id: "c2", name: "RSI-Divergence ATR", familyGroup: "safe", familyKo: "통합 기술 (SAFE)", netReturn: 0.132, mdd: -0.084, trades: 112, pf: 1.46, gate: "탐색 게이트 통과", valStatus: "Holdout 대기", costAdjusted: "+11.4%", color: "#e9b456", params: "rsi=14, trig=32, atr=1.8" },
+      { id: "c3", name: "OB + FVG Sequence", familyGroup: "pattern_canonical", familyKo: "패턴 정합 (PATTERN)", netReturn: 0.141, mdd: -0.096, trades: 88, pf: 1.49, gate: "최종 검토 가능 (추천 아님)", valStatus: "비용·국면 통과", costAdjusted: "+12.5%", color: "#78a9ff", params: "ob=24, fvg=0.4%, seq=true" },
+      { id: "c4", name: "Trendline Retest V1", familyGroup: "pattern_canonical", familyKo: "패턴 정합 (PATTERN)", netReturn: 0.088, mdd: -0.134, trades: 59, pf: 1.24, gate: "탐색 게이트 통과", valStatus: "강건성 보류", costAdjusted: "+7.1%", color: "#9c86f2", params: "swing=12, tol=0.18%" }
+    ],
+    rejections: [{ reason: "파라미터 민감도 기준 미달", count: 62 }, { reason: "1.5x 비용 스트레스 미통과", count: 44 }],
+    events: [{ t: "10:00:22", kind: "완료", tone: "", title: "탐색 및 1차 검증 완료 — 검토 후보 4건 보존", desc: "탐색 순위는 독립 Paper 승인이나 자동 실전 실행을 의미하지 않습니다.", raw: "search.completed · qualified=4" }],
+    lineage: null,
+    validation: { holdout: "예약됨 · 독립 30일 구간 대기", walkForwardFolds: [true, true, false, false], wfText: "2 / 4 폴드 통과", pboPct: 14.2, pboText: "14.2% (낮은 과적합 위험)", costBase: "+18.4%", costStress: "+16.1% (1.5x 통과)", jitterPct: 88, regimes: [9.8, 2.1, -1.4] }
+  },
+  no_recommendation: {
+    id: "scn_norec", name: "SOLUSDT 5분봉 단기 역추세 탐색", view: "terminal", step: "review",
+    status: "completed", statusKo: "NO_RECOMMENDATION · 기준 충족 없음", dotTone: "warn", coreState: "warn",
+    symbol: "SOLUSDT", multiSymbols: ["SOLUSDT"], timeframe: "5m", period: "standard",
+    mode: "automatic", budgetMin: 180, tradingStyle: "scalping", depth: "fast",
+    evaluated: 84, totalBudgetTrials: 84, gatePassed: 0, rejected: 84, workers: 0, elapsed: "19:40", budgetLeft: "완료", budgetPct: 100,
+    progressMode: "determinate", progressPct: 100, activeStage: 5, failedStage: -1,
+    candidates: [],
+    rejections: [
+      { reason: "최대 낙폭 한도(18%) 초과", count: 42 },
+      { reason: "수수료 1.5x 스트레스 손익분기 미달", count: 27 },
+      { reason: "최소 거래 수(40회) 표본 미달", count: 15 }
+    ],
+    events: [{ t: "08:40:12", kind: "NO_REC", tone: "warn", title: "검증 게이트 통과 후보 0건 — 추천 없음으로 종료", desc: "84건 실험 기록은 강제 긍정 왜곡 없이 보존됩니다.", raw: "search.completed · NO_RECOMMENDATION" }],
+    lineage: null,
+    validation: { holdout: "미실행 (적격 후보 0건)", walkForwardFolds: [false, false, false, false], wfText: "미실행", pboPct: null, pboText: "산출 불가 (후보 0건)", costBase: "—", costStress: "84건 중 27건 손익분기 미달", jitterPct: null, regimes: null }
+  },
+  cancelled: {
+    id: "scn_can", name: "XRPUSDT 15분봉 탐색 (사용자 중지)", view: "terminal", step: "review",
+    status: "cancelled", statusKo: "사용자 중지됨 · 부분 보존", dotTone: "warn", coreState: "warn",
+    symbol: "XRPUSDT", multiSymbols: ["XRPUSDT"], timeframe: "15m", period: "short",
+    mode: "direct", budgetMin: 120, tradingStyle: "balanced", depth: "fast",
+    evaluated: 29, totalBudgetTrials: 100, gatePassed: 2, rejected: 27, workers: 0, elapsed: "08:12", budgetLeft: "중지됨", budgetPct: 29,
+    progressMode: "determinate", progressPct: 29, activeStage: 2, failedStage: -1,
+    candidates: [{ id: "c_p1", name: "Breakout ATR Guard (부분)", familyGroup: "safe", familyKo: "통합 기술 (SAFE)", netReturn: 0.091, mdd: -0.098, trades: 48, pf: 1.32, gate: "중지 전 게이트 통과", valStatus: "미검증", costAdjusted: "+7.8%", color: "#e9b456", params: "len=16, atr=1.7" }],
+    rejections: [{ reason: "수익률 < 5%", count: 18 }, { reason: "거래 빈도 부족", count: 9 }],
+    events: [{ t: "07:58:02", kind: "사용자 중지", tone: "warn", title: "소유자 중지 요청으로 워커 안전 종료", desc: "29건 실험 및 2건 후보가 보존되었습니다.", raw: "search.cancelled · USER_CANCELLED" }],
+    lineage: null
+  },
+  failed: {
+    id: "scn_fail", name: "DOGEUSDT 5분봉 탐색 (데이터 오류)", view: "terminal", step: "review",
+    status: "failed", statusKo: "실패 · 캔들 정합 오류", dotTone: "danger", coreState: "failed",
+    symbol: "DOGEUSDT", multiSymbols: ["DOGEUSDT"], timeframe: "5m", period: "extended",
+    mode: "automatic", budgetMin: 360, tradingStyle: "scalping", depth: "standard",
+    evaluated: 12, totalBudgetTrials: 80, gatePassed: 0, rejected: 12, workers: 0, elapsed: "03:44", budgetLeft: "실패", budgetPct: 15,
+    progressMode: "determinate", progressPct: 15, activeStage: 2, failedStage: 2, retryable: true,
+    failureCause: "2026-04-12 ~ 2026-04-14 구간 5분봉 캔들 누락으로 무결성 검사 실패 (임의 보간 차단).",
+    candidates: [], rejections: [],
+    events: [{ t: "06:15:44", kind: "실패", tone: "danger", title: "과거 캔들 누락 감지 — 안전 중단", desc: "누락 가격을 임의 생성하지 않고 종료했습니다.", raw: "search.failed · MISSING_HISTORICAL_CANDLES" }],
+    lineage: null
+  },
+  recovery: {
+    id: "scn_rec", name: "ETHUSDT 1시간봉 돌파 탐색 (중단 복구)", view: "terminal", step: "review",
+    status: "interrupted", statusKo: "복구 필요 · 프로세스 중단", dotTone: "warn", coreState: "warn",
+    symbol: "ETHUSDT", multiSymbols: ["ETHUSDT"], timeframe: "1h", period: "long",
+    mode: "direct", budgetMin: 360, tradingStyle: "stable", depth: "deep",
+    evaluated: 34, totalBudgetTrials: null, gatePassed: 2, rejected: 32, workers: 0, elapsed: "21:10", budgetLeft: "약 5시간 38분", budgetPct: 90,
+    progressMode: "indeterminate", progressPct: 30, activeStage: 2, failedStage: -1, recoveryCount: 3,
+    candidates: [{ id: "c_r1", name: "ETH Trend Breakout V1", familyGroup: "safe", familyKo: "통합 기술 (SAFE)", netReturn: 0.114, mdd: -0.074, trades: 52, pf: 1.44, gate: "중단 전 통과", valStatus: "재개 후 검증", costAdjusted: "+10.1%", color: "#78a9ff", params: "fast=14, slow=42" }],
+    rejections: [{ reason: "MDD 한도 초과", count: 21 }, { reason: "거래 수 < 30회", count: 11 }],
+    events: [{ t: "05:09:11", kind: "중단 감지", tone: "warn", title: "체크포인트 34건 보존 — 선택 작업만 재개 가능", desc: "이전 탐색 이력은 자동으로 재개되지 않습니다.", raw: "search.interrupted · checkpoint=34" }],
+    lineage: null
+  },
+  historical: {
+    id: "scn_hist", name: "[과거 기록] BTCUSDT 15분봉 1차 탐색", view: "terminal", step: "review",
+    status: "completed", statusKo: "과거 기록 · 읽기 전용", dotTone: "sky", coreState: "idle",
+    symbol: "BTCUSDT", multiSymbols: ["BTCUSDT"], timeframe: "15m", period: "standard",
+    mode: "direct", budgetMin: 180, tradingStyle: "balanced", depth: "standard",
+    evaluated: 60, totalBudgetTrials: 60, gatePassed: 6, rejected: 54, workers: 0, elapsed: "24:05", budgetLeft: "보관 완료", budgetPct: 100,
+    progressMode: "determinate", progressPct: 100, activeStage: 5, failedStage: -1, isHistorical: true, archived: true,
+    candidates: [{ id: "c_h1", name: "Legacy EMA Pullback", familyGroup: "safe", familyKo: "통합 기술 (SAFE)", netReturn: 0.109, mdd: -0.095, trades: 81, pf: 1.37, gate: "과거 통과 기록", valStatus: "보존됨 (재실행 안 함)", costAdjusted: "+9.4%", color: "#1cd898", params: "fast=12, slow=26" }],
+    rejections: [{ reason: "수익계수 < 1.2", count: 36 }, { reason: "MDD > 15%", count: 18 }],
+    events: [{ t: "2026-12-10", kind: "과거 이력", tone: "", title: "아카이브 캠페인 조회 (복원 ≠ 자동재개)", desc: "원본 설정으로 파생 후속 탐색을 새로 시작할 수 있습니다.", raw: "search.archived · readonly=true" }],
+    lineage: "파생 탐색 1건 보유"
+  }
+};
+
+const STORE = {
+  scenarioKey: "configured",
+  view: "builder",
+  step: "review",
+  terminalTab: "candidates",
+  historyOpen: false,
+  inspectorOpen: false,
+  historyFilter: "all",
+  historyVisibleLimit: 6,
+  storageState: "complete",
+  canRun: true,
+  quickPreset: "scalp_safe",
+  familyFilter: "all",
+  sortBy: "return",
+  advancedOpen: false,
+  inspectedStageIdx: 2,
+  instQuery: "",
+  form: {
+    symbol: "BTCUSDT", multiMarket: false, symbols: ["BTCUSDT"],
+    timeframe: "15m", period: "long", fromDate: "2026-06-20", toDate: "2026-12-16",
+    searchName: "BTCUSDT 15분봉 추세 필터 FVG 탐색",
+    mode: "direct", budgetMin: 360, tradingStyle: "balanced", depth: "standard",
+    spaces: ["ema_core", "rsi_pullback", "fvg", "order_block"],
+    direction: "both", comboTemplate: "confluence", comboOperator: "and", failurePolicy: "any",
+    leverageMode: "automatic", leverageMin: 1, leverageMax: 3,
+    rankingObjective: "balanced_composite", qualificationProfile: "balanced",
+    maxMdd: 20, minTrades: 30, minReturn: 5, feePct: 0.04, slipPct: 0.02, costStress: true, jitterEnabled: true,
+    maxExperiments: 50000, errorWarnRate: 0.2, errorPauseRate: 0.5, minWinRate: "", minScore: "", seed: "42",
+    params: [
+      { key: "emaFast", label: "EMA Fast 기간", mode: "range", minBound: 2, maxBound: 50, min: 8, max: 20, step: 2, fixed: 12 },
+      { key: "emaSlow", label: "EMA Slow 기간", mode: "range", minBound: 10, maxBound: 120, min: 26, max: 60, step: 4, fixed: 34 },
+      { key: "rsiTrig", label: "RSI 진입 기준", mode: "range", minBound: 15, maxBound: 70, min: 30, max: 45, step: 5, fixed: 35 },
+      { key: "atrStop", label: "ATR 손절 배수", mode: "fixed", minBound: 0.5, maxBound: 4.0, min: 1.2, max: 2.5, step: 0.2, fixed: 1.6 }
+    ]
+  },
+  savedPresets: [
+    { name: "btc-15m-balanced", preset: "균형형", overrides: 2, isDefault: true, usedAt: "2026-12-16 21:40" },
+    { name: "eth-1h-conservative", preset: "안정형", overrides: 4, isDefault: false, usedAt: "2026-12-15 18:12" }
+  ],
+  historyItems: [
+    { key: "running", title: "BTCUSDT 15분봉 추세·FVG", sym: "BTCUSDT", tf: "15m", statusKo: "실행 중 (42건)", dot: "#1cd898", group: "active", archived: false },
+    { key: "completed", title: "BTCUSDT 15분봉 추세 필터 FVG", sym: "BTCUSDT", tf: "15m", statusKo: "완료 · 후보 4건", dot: "#1cd898", group: "done", archived: false },
+    { key: "no_recommendation", title: "SOLUSDT 5분봉 단기 역추세", sym: "SOLUSDT", tf: "5m", statusKo: "NO_RECOMMENDATION", dot: "#e9b456", group: "done", archived: false },
+    { key: "recovery", title: "ETHUSDT 1시간봉 돌파", sym: "ETHUSDT", tf: "1h", statusKo: "중단 · 복구 필요", dot: "#e9b456", group: "active", archived: false },
+    { key: "approval", title: "ETHUSDT 15분봉 AI 계획", sym: "ETHUSDT", tf: "15m", statusKo: "승인 대기", dot: "#e9b456", group: "active", archived: false },
+    { key: "cancelled", title: "XRPUSDT 15분봉 중지", sym: "XRPUSDT", tf: "15m", statusKo: "중지 · 부분 29건", dot: "#a0a9b8", group: "done", archived: false },
+    { key: "failed", title: "DOGEUSDT 5분봉 오류", sym: "DOGEUSDT", tf: "5m", statusKo: "실패 · 재시도", dot: "#eb6674", group: "active", archived: false },
+    { key: "historical", title: "[과거] BTCUSDT 15분봉 1차", sym: "BTCUSDT", tf: "15m", statusKo: "보관 · 읽기 전용", dot: "#78a9ff", group: "archived", archived: true }
+  ]
+};
+
+function currentScn() { return SCENARIOS[STORE.scenarioKey]; }
+function openToast(msg) {
+  const el = document.getElementById("toastBanner");
+  el.textContent = msg; el.style.display = "block";
+  clearTimeout(window.__toastTimer);
+  window.__toastTimer = setTimeout(() => { el.style.display = "none"; }, 2800);
+}
+function assertConsistency() {
+  const s = currentScn();
+  if ((s.status === "queued" || s.status === "awaiting_approval") && s.candidates.length > 0) {
+    throw new Error("State consistency error");
+  }
+}
+
+function selectScenario(key) {
+  if (!SCENARIOS[key]) return;
+  STORE.scenarioKey = key;
+  const s = currentScn();
+  STORE.view = s.view; STORE.step = s.step;
+  STORE.form.symbol = s.symbol; STORE.form.symbols = [...s.multiSymbols];
+  STORE.form.timeframe = s.timeframe; STORE.form.period = s.period;
+  STORE.form.mode = s.mode; STORE.form.budgetMin = s.budgetMin; STORE.form.searchName = s.name;
+  STORE.inspectedStageIdx = s.activeStage;
+  if (key === "invalid") {
+    STORE.form.spaces = [];
+    STORE.form.params[0].mode = "range"; STORE.form.params[0].min = 24; STORE.form.params[0].max = 12;
+  } else {
+    if (STORE.form.spaces.length === 0) STORE.form.spaces = ["ema_core", "rsi_pullback", "fvg", "order_block"];
+    STORE.form.params[0].min = 8; STORE.form.params[0].max = 20;
+  }
+  assertConsistency();
+  renderAll();
+}
+
+function setWorkspaceView(v) { STORE.view = v; renderAll(); }
+function goStep(step) { STORE.view = "builder"; STORE.step = step; renderAll(); }
+function startNewSearchFlow() { selectScenario("empty"); openToast("새 전략 탐색 초안을 열었습니다."); }
+function switchCampaignById(k) { selectScenario(k); }
+function setTerminalTab(t) { STORE.terminalTab = t; renderTerminal(); }
+function toggleReviewPanel() { document.getElementById("reviewPanel").classList.toggle("is-open"); }
+function togglePermissionMode() {
+  STORE.canRun = !STORE.canRun;
+  document.getElementById("btnPermToggle").textContent = STORE.canRun ? "권한 시뮬레이션: 실행 가능" : "권한 시뮬레이션: 읽기 전용";
+  renderAll();
+}
+function setStorageState(v) { STORE.storageState = v; renderStorageAndInspector(); }
+
+function toggleDrawer(side) {
+  if (side === "left") {
+    STORE.historyOpen = !STORE.historyOpen;
+    if (STORE.historyOpen && window.innerWidth <= 1180) STORE.inspectorOpen = false;
+  } else {
+    STORE.inspectorOpen = !STORE.inspectorOpen;
+    if (STORE.inspectorOpen && window.innerWidth <= 1180) STORE.historyOpen = false;
+  }
+  renderDrawers();
+}
+function renderDrawers() {
+  const dl = document.getElementById("drawerLeft"), dr = document.getElementById("drawerRight");
+  dl.classList.toggle("is-open", STORE.historyOpen); dl.setAttribute("aria-hidden", String(!STORE.historyOpen));
+  dr.classList.toggle("is-open", STORE.inspectorOpen); dr.setAttribute("aria-hidden", String(!STORE.inspectorOpen));
+  document.getElementById("btnToggleHistory").setAttribute("aria-expanded", String(STORE.historyOpen));
+  document.getElementById("btnToggleInspector").setAttribute("aria-expanded", String(STORE.inspectorOpen));
+  document.getElementById("btnToggleHistory").classList.toggle("is-active", STORE.historyOpen);
+  document.getElementById("btnToggleInspector").classList.toggle("is-active", STORE.inspectorOpen);
+}
+
+function openModal(id) {
+  closeAllModals();
+  const el = document.getElementById(id);
+  if (!el) return;
+  if (id === "modalConfigs") renderConfigModal();
+  if (id === "modalCompare") renderCompareModal();
+  if (id === "modalPrint") renderPrintModal();
+  el.classList.add("is-open");
+}
+function closeAllModals() { document.querySelectorAll(".modal-backdrop").forEach((m) => m.classList.remove("is-open")); }
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeAllModals(); });
+document.querySelectorAll(".modal-backdrop").forEach((b) => b.addEventListener("click", (e) => { if (e.target === b) closeAllModals(); }));
+
+function getFormErrors() {
+  const errs = [];
+  if (STORE.form.mode === "direct" && STORE.form.spaces.length === 0) {
+    errs.push({ field: "selectedSpaceIds", step: "strategy", msg: "직접 범위 선택 모드에서는 전략군 또는 패턴을 1개 이상 선택해야 합니다." });
+  }
+  STORE.form.params.forEach((p) => {
+    if (p.mode === "range" && (p.min > p.max || p.step <= 0)) {
+      errs.push({ field: p.key, step: "strategy", msg: `${p.label}: 최소(${p.min}) ≤ 최대(${p.max}), 단계(>0) 조건 위반` });
+    }
+  });
+  if (STORE.form.maxMdd <= 0 || STORE.form.maxMdd > 80) errs.push({ field: "maxMdd", step: "validation", msg: "최대 낙폭은 1~80% 범위여야 합니다." });
+  return errs;
+}
+
+function estimatedGridSummary() {
+  const f = STORE.form;
+  if (f.mode === "automatic") return "적응형 탐색 (총 조합 수 미고정)";
+  let prod = 1;
+  for (const p of f.params) {
+    if (p.mode === "range") {
+      if (p.min > p.max || p.step <= 0) return "범위 오류";
+      prod *= Math.floor((p.max - p.min) / p.step) + 1;
+    }
+  }
+  return `이산 격자 약 ${(prod * Math.max(1, f.spaces.length)).toLocaleString()}개 (상한 ${f.maxExperiments.toLocaleString()}회)`;
+}
+
+function applyQuickPreset(preset) {
+  STORE.quickPreset = preset;
+  document.querySelectorAll(".preset-item").forEach((el) => el.classList.toggle("is-active", el.dataset.preset === preset));
+  if (preset === "scalp_safe") {
+    STORE.form.symbol = "BTCUSDT"; STORE.form.timeframe = "5m"; STORE.form.mode = "automatic";
+    STORE.form.budgetMin = 180; STORE.form.tradingStyle = "scalping"; STORE.form.qualificationProfile = "conservative"; STORE.form.maxMdd = 15;
+  } else if (preset === "trend_balanced") {
+    STORE.form.symbol = "BTCUSDT"; STORE.form.timeframe = "15m"; STORE.form.mode = "direct";
+    STORE.form.budgetMin = 360; STORE.form.tradingStyle = "balanced"; STORE.form.qualificationProfile = "balanced"; STORE.form.maxMdd = 20;
+    STORE.form.spaces = ["ema_core", "fvg", "order_block"];
+  } else {
+    STORE.form.symbol = "ETHUSDT"; STORE.form.timeframe = "1h"; STORE.form.mode = "direct";
+    STORE.form.budgetMin = 720; STORE.form.tradingStyle = "stable"; STORE.form.qualificationProfile = "conservative"; STORE.form.maxMdd = 15;
+    STORE.form.spaces = ["order_block", "fvg", "trendline", "support_resistance"];
+  }
+  if (STORE.scenarioKey === "invalid") STORE.scenarioKey = "configured";
+  STORE.view = "builder"; renderAll();
+  openToast("탐색 프리셋이 적용되었습니다.");
+}
+
+function toggleSpace(id) {
+  const idx = STORE.form.spaces.indexOf(id);
+  if (idx >= 0) STORE.form.spaces.splice(idx, 1); else STORE.form.spaces.push(id);
+  if (STORE.scenarioKey === "invalid" && STORE.form.spaces.length > 0) STORE.scenarioKey = "configured";
+  renderBuilder();
+}
+function selectAllSpaces(all) {
+  STORE.form.spaces = all ? ["ema_core","rsi_pullback","breakout","risk_exits","full_safe","order_block","fvg","trendline","support_resistance","supply_demand"] : [];
+  renderBuilder();
+}
+function updateParam(idx, field, val) {
+  const p = STORE.form.params[idx];
+  if (!p) return;
+  if (field === "mode") p.mode = val;
+  else p[field] = Number(val);
+  renderBuilder();
+}
+
+function estimatedCandles(tf, period) {
+  const days = period === "short" ? 30 : period === "standard" ? 60 : period === "long" ? 180 : period === "extended" ? 365 : 90;
+  const perDay = tf === "1m" ? 1440 : tf === "5m" ? 288 : tf === "15m" ? 96 : tf === "1h" ? 24 : tf === "4h" ? 6 : 1;
+  return (days * perDay).toLocaleString();
+}
+
+function rangeSpanStyle(period) {
+  if (period === "short") return "left:91%;width:9%;";
+  if (period === "standard") return "left:83%;width:17%;";
+  if (period === "long") return "left:50%;width:50%;";
+  if (period === "extended") return "left:0%;width:100%;";
+  return "left:42%;width:48%;";
+}
+
+function renderBuilder() {
+  const f = STORE.form;
+  const errs = getFormErrors();
+  document.getElementById("stepSubMarket").textContent = `${f.multiMarket ? f.symbols.join(",") : f.symbol} · ${f.timeframe}`;
+  document.getElementById("stepSubApproach").textContent = `${f.mode==="automatic"?"자동":"직접"} · ${Math.round(f.budgetMin/60)}h`;
+  document.getElementById("stepSubStrategy").textContent = f.mode==="automatic"?"자동 조합":`${f.spaces.length}개 선택`;
+  document.getElementById("stepSubValidation").textContent = `MDD ≤ ${f.maxMdd}%`;
+
+  const stepOrder = ["market","approach","strategy","validation","review"];
+  const curIdx = stepOrder.indexOf(STORE.step);
+  document.querySelectorAll(".step-node").forEach((el) => {
+    const st = el.dataset.step;
+    const idx = stepOrder.indexOf(st);
+    const hasErr = errs.some((e) => e.step === st);
+    el.classList.toggle("is-active", st === STORE.step);
+    el.classList.toggle("is-done", idx < curIdx && !hasErr);
+    el.classList.toggle("is-error", hasErr);
+  });
+
+  const footer = (prev, next, isRev = false) => `
+    <div class="builder-footer">
+      <div style="font-size:13.5px;color:${errs.length?"var(--danger-ink)":"var(--ink-2)"};">
+        ${errs.length ? `오류 ${errs.length}건 확인 필요` : estimatedGridSummary()}
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        ${prev ? `<button type="button" class="btn" onclick="goStep('${prev}')">← 이전</button>` : ""}
+        <button type="button" class="btn" onclick="openModal('modalConfigs')">설정 저장·불러오기</button>
+        ${!isRev
+          ? `<button type="button" class="btn btn-primary" onclick="goStep('${next}')">다음 단계 →</button>`
+          : `<button type="button" class="btn btn-primary" id="btnLaunchSearch" ${!STORE.canRun || errs.length>0?"disabled":""} onclick="selectScenario('running');openToast('프로토타입: 실행 상태로 전환했습니다.');">탐색 시작 (프로토타입)</button>`}
+      </div>
+    </div>`;
+
+  let html = "";
+  if (STORE.step === "market") {
+    const q = f.instQuery ? f.instQuery.toLowerCase() : "";
+    const filteredInst = INSTRUMENTS.filter((i) => !STORE.instQuery || i.symbol.toLowerCase().includes(STORE.instQuery.toLowerCase()) || i.nameKo.includes(STORE.instQuery));
+    html = `
+      <div class="plane-head"><h2>1. 분석 대상 및 과거 범위</h2><span class="plane-head-right tnum">예상 표본 약 ${estimatedCandles(f.timeframe, f.period)}봉 (추정)</span></div>
+      <div>
+        <div class="inst-toolbar">
+          <div class="field-label"><span>거래소 종목 (USDⓈ-M)</span><button type="button" class="tip-btn" aria-label="종목 범위 설명">?<span class="tip-pop">거래소 카탈로그에 등록된 검증 가능 종목만 표시합니다. 임의 가격 데이터를 생성하지 않습니다.</span></button></div>
+          <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+            <input type="search" class="inst-search" id="inpInstSearch" value="${STORE.instQuery}" placeholder="심볼/자산 검색…" oninput="STORE.instQuery=this.value;renderBuilder();" />
+            <label style="display:inline-flex;align-items:center;gap:6px;font-size:13.5px;color:var(--ink-2);cursor:pointer;">
+              <input type="checkbox" ${f.multiMarket?"checked":""} onchange="STORE.form.multiMarket=this.checked;renderBuilder();" /><span>복수 마켓 동시 검증</span>
+            </label>
+          </div>
+        </div>
+        <div class="inst-grid">
+          ${filteredInst.map((inst) => `
+            <button type="button" class="inst-btn ${f.symbol===inst.symbol?"is-selected":""}" data-sym="${inst.symbol}" onclick="STORE.form.symbol='${inst.symbol}';if(!STORE.form.symbols.includes('${inst.symbol}'))STORE.form.symbols=['${inst.symbol}'];renderAll();">
+              <img class="inst-icon" src="${inst.icon}" alt="${inst.base}" />
+              <div class="inst-info"><strong>${inst.base}</strong><span>${inst.nameKo}</span></div>
+            </button>`).join("")}
+        </div>
+      </div>
+
+      <div class="form-split">
+        <div class="field">
+          <div class="field-label"><span>캔들 타임프레임</span></div>
+          <div class="tf-strip" role="group" aria-label="타임프레임 선택">
+            ${["1m","5m","15m","1h","4h","1d"].map((tf) => `<button type="button" class="tf-btn ${f.timeframe===tf?"is-selected":""}" onclick="STORE.form.timeframe='${tf}';renderAll();">${tf}</button>`).join("")}
+          </div>
+        </div>
+        <div class="field">
+          <div class="field-label"><span>탐색 이름 (선택)</span><button type="button" class="tip-btn" aria-label="탐색 이름 설명">?<span class="tip-pop">한글 IME 조합 보호가 적용되어 입력 중 의도치 않게 제출되지 않습니다.</span></button></div>
+          <input type="text" class="input" id="inpSearchName" value="${f.searchName}" placeholder="예: 비트코인 15분봉 추세 탐색" oninput="STORE.form.searchName=this.value;" />
+        </div>
+      </div>
+
+      <div class="range-visual-block">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+          <div class="field-label"><span>과거 데이터 분석 구간</span><span style="font-size:12.5px;color:var(--muted);">거래소 보유 범위 2025-12-01 ~ 2026-12-16 (실측 캐시 기준)</span></div>
+          <div class="choice-row">
+            ${[["short","30일"],["standard","60일"],["long","180일"],["extended","365일"],["custom","직접"]].map(([id,l]) => `<button type="button" class="choice-pill ${f.period===id?"is-selected":""}" onclick="STORE.form.period='${id}';renderBuilder();">${l}</button>`).join("")}
+          </div>
+        </div>
+        <div class="range-timeline-track" title="선택된 분석 기간과 보유 데이터 비율"><div class="range-timeline-coverage"></div><div class="range-timeline-selected" style="${rangeSpanStyle(f.period)}"></div></div>
+        <div class="range-axis tnum"><span>2025-12-01</span><span>선택 구간 (${f.period}) · 추정 ${estimatedCandles(f.timeframe, f.period)}봉</span><span>2026-12-16</span></div>
+        ${f.period === "custom" ? `<div class="form-split"><input type="date" class="input" value="${f.fromDate}" onchange="STORE.form.fromDate=this.value;" /><input type="date" class="input" value="${f.toDate}" onchange="STORE.form.toDate=this.value;" /></div>` : ""}
+      </div>
+      ${footer(null, "approach")}
+    `;
+  } else if (STORE.step === "approach") {
+    html = `
+      <div class="plane-head"><h2>2. 탐색 방식 및 실행 예산</h2><span class="plane-head-right">정상 종료는 시간 예산 도달 기준</span></div>
+      <div class="mode-split">
+        <button type="button" class="mode-pane ${f.mode==="automatic"?"is-selected":""}" onclick="STORE.form.mode='automatic';renderBuilder();">
+          <div style="display:flex;align-items:center;justify-content:space-between;"><strong>자동 탐색</strong><span class="pill is-mint">권장</span></div>
+          <p>정해진 시간 예산 내에서 Rextora가 전략군과 파라미터를 적응형으로 탐색합니다.</p>
+        </button>
+        <button type="button" class="mode-pane ${f.mode==="direct"?"is-selected":""}" onclick="STORE.form.mode='direct';renderBuilder();">
+          <div style="display:flex;align-items:center;justify-content:space-between;"><strong>탐색 범위 직접 선택</strong><span class="pill">정밀 제어</span></div>
+          <p>전략군·패턴 조합과 파라미터 Min/Max/Step을 직접 지정합니다.</p>
+        </button>
+      </div>
+      <div class="form-split">
+        <div class="field"><div class="field-label"><span>최대 탐색 시간</span></div>
+          <div class="choice-row">${[[60,"1시간"],[180,"3시간"],[360,"6시간"],[720,"12시간"],[1440,"24시간"]].map(([m,l]) => `<button type="button" class="choice-pill ${f.budgetMin===m?"is-selected":""}" onclick="STORE.form.budgetMin=${m};renderBuilder();">${l}</button>`).join("")}</div>
+        </div>
+        <div class="field"><div class="field-label"><span>목표 성향 · 탐색 깊이</span></div>
+          <div class="choice-row">${[["scalping","단기·빠름"],["balanced","균형·표준"],["stable","안정형·심층"]].map(([id,l]) => `<button type="button" class="choice-pill ${f.tradingStyle===id?"is-selected":""}" onclick="STORE.form.tradingStyle='${id}';renderBuilder();">${l}</button>`).join("")}</div>
+        </div>
+      </div>
+      ${footer("market", "strategy")}
+    `;
+  } else if (STORE.step === "strategy") {
+    const core = [["ema_core","EMA/추세"],["rsi_pullback","RSI/되돌림"],["breakout","변동성 돌파"],["risk_exits","ATR 위험"],["full_safe","통합 기술"]];
+    const pat = [["order_block","오더블럭"],["fvg","FVG"],["trendline","추세선"],["support_resistance","지지·저항"],["supply_demand","공급·수요"]];
+    const spaceErr = errs.find((e) => e.field === "selectedSpaceIds");
+    html = `
+      <div class="plane-head">
+        <h2>3. 전략군 · 패턴 · 파라미터 탐색</h2>
+        <div style="display:flex;gap:8px;"><button type="button" class="btn btn-sm" onclick="selectAllSpaces(true)">전체 선택</button><button type="button" class="btn btn-sm" onclick="selectAllSpaces(false)">전체 해제</button></div>
+      </div>
+      ${spaceErr ? `<div class="notice-strip is-danger"><div class="notice-strip-text"><strong>필수 선택</strong><span>${spaceErr.msg}</span></div></div>` : ""}
+      <div style="display:grid;gap:12px;">
+        <div class="field-label"><span>기술 전략군 (SAFE)</span><button type="button" class="tip-btn">?<span class="tip-pop">SAFE와 PATTERN 계열은 독립 평가 그룹으로 분리되며 서로 점수를 직접 비교하지 않습니다.</span></button></div>
+        <div class="family-row-grid">
+          ${core.map(([id,l]) => `<button type="button" class="family-chip ${f.spaces.includes(id)?"is-selected":""}" onclick="toggleSpace('${id}')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 17 9 11l4 4 8-8"/></svg><span>${l}</span></button>`).join("")}
+        </div>
+        <div class="field-label" style="margin-top:4px;"><span>가격 패턴 영역 (PATTERN)</span></div>
+        <div class="family-row-grid">
+          ${pat.map(([id,l]) => `<button type="button" class="family-chip ${f.spaces.includes(id)?"is-selected":""}" onclick="toggleSpace('${id}')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 12h18"/></svg><span>${l}</span></button>`).join("")}
+        </div>
+      </div>
+
+      <div class="form-split-3" style="padding:12px 0;border-top:1px solid var(--hairline-subtle);border-bottom:1px solid var(--hairline-subtle);">
+        <div class="field"><div class="field-label"><span>결합 연산자</span></div><select class="select" onchange="STORE.form.comboOperator=this.value;"><option value="and" ${f.comboOperator==="and"?"selected":""}>AND (모두 충족)</option><option value="or" ${f.comboOperator==="or"?"selected":""}>OR (하나라도 충족)</option><option value="sequence" ${f.comboOperator==="sequence"?"selected":""}>순차 시퀀스</option><option value="weighted_score" ${f.comboOperator==="weighted_score"?"selected":""}>가중 점수</option></select></div>
+        <div class="field"><div class="field-label"><span>조합 템플릿</span></div><select class="select" onchange="STORE.form.comboTemplate=this.value;"><option value="confluence" ${f.comboTemplate==="confluence"?"selected":""}>패턴 중첩</option><option value="breakout_retest" ${f.comboTemplate==="breakout_retest"?"selected":""}>돌파 후 재진입</option><option value="single" ${f.comboTemplate==="single"?"selected":""}>단일 패턴</option></select></div>
+        <div class="field"><div class="field-label"><span>진입 방향성</span></div><select class="select" onchange="STORE.form.direction=this.value;"><option value="both" ${f.direction==="both"?"selected":""}>양방향 (Long+Short)</option><option value="long" ${f.direction==="long"?"selected":""}>롱 전용</option><option value="short" ${f.direction==="short"?"selected":""}>숏 전용</option></select></div>
+      </div>
+
+      <div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+          <div class="field-label"><span>파라미터 탐색 범위</span><button type="button" class="tip-btn">?<span class="tip-pop">듀얼 핸들 슬라이더와 수치 입력창은 실시간 동기화됩니다. 자동 모드에서는 총 조합 수를 단정하지 않습니다.</span></button></div>
+          <span class="tnum" style="font-size:13px;color:var(--muted);">${estimatedGridSummary()}</span>
+        </div>
+        <div style="overflow-x:auto;">
+          <table class="data-table">
+            <thead><tr><th>파라미터</th><th>방식</th><th>범위 트랙 (Min ~ Max)</th><th class="num">최소</th><th class="num">최대</th><th class="num">Step</th><th class="num">고정</th><th>상태</th></tr></thead>
+            <tbody>
+              ${f.params.map((p, idx) => {
+                const bad = p.mode === "range" && (p.min > p.max || p.step <= 0);
+                const span = p.maxBound - p.minBound || 1;
+                const leftPct = Math.max(0, Math.min(100, ((Math.min(p.min, p.max) - p.minBound) / span) * 100));
+                const rightPct = Math.max(0, Math.min(100, ((Math.max(p.min, p.max) - p.minBound) / span) * 100));
+                return `<tr>
+                  <td><strong>${p.label}</strong><div class="code-id" style="color:var(--muted);">${p.key}</div></td>
+                  <td><select class="select" style="min-height:32px;padding:3px 8px;width:96px;" onchange="updateParam(${idx},'mode',this.value)"><option value="range" ${p.mode==="range"?"selected":""}>가변</option><option value="fixed" ${p.mode==="fixed"?"selected":""}>고정</option></select></td>
+                  <td class="dual-range-cell">
+                    <div class="dual-track-wrap">
+                      <div class="dual-track-bg"></div>
+                      <div class="dual-track-fill" style="left:${leftPct}%;width:${Math.max(2, rightPct - leftPct)}%;${p.mode==="fixed"?"opacity:0.25;":""}${bad?"background:var(--danger);":""}"></div>
+                      <input type="range" class="dual-range-input" aria-label="${p.label} 최소 슬라이더" min="${p.minBound}" max="${p.maxBound}" step="${p.step||1}" value="${p.min}" ${p.mode==="fixed"?"disabled":""} oninput="updateParam(${idx},'min',this.value)" />
+                      <input type="range" class="dual-range-input" aria-label="${p.label} 최대 슬라이더" min="${p.minBound}" max="${p.maxBound}" step="${p.step||1}" value="${p.max}" ${p.mode==="fixed"?"disabled":""} oninput="updateParam(${idx},'max',this.value)" />
+                    </div>
+                  </td>
+                  <td class="num"><input type="number" class="param-num ${bad?"is-invalid":""} tnum" value="${p.min}" ${p.mode==="fixed"?"disabled":""} onchange="updateParam(${idx},'min',this.value)" /></td>
+                  <td class="num"><input type="number" class="param-num ${bad?"is-invalid":""} tnum" value="${p.max}" ${p.mode==="fixed"?"disabled":""} onchange="updateParam(${idx},'max',this.value)" /></td>
+                  <td class="num"><input type="number" step="0.1" class="param-num ${bad?"is-invalid":""} tnum" value="${p.step}" ${p.mode==="fixed"?"disabled":""} onchange="updateParam(${idx},'step',this.value)" /></td>
+                  <td class="num"><input type="number" step="0.1" class="param-num tnum" value="${p.fixed}" ${p.mode==="range"?"disabled":""} onchange="updateParam(${idx},'fixed',this.value)" /></td>
+                  <td>${bad ? `<span class="pill is-danger">범위 오류</span>` : `<span class="pill">${p.mode==="fixed"?"고정":`${Math.floor((p.max-p.min)/p.step)+1}구간`}</span>`}</td>
+                </tr>`;
+              }).join("")}
+            </tbody>
+          </table>
+        </div>
+      </div>
+      ${footer("approach", "validation")}
+    `;
+  } else if (STORE.step === "validation") {
+    html = `
+      <div class="plane-head"><h2>4. 검증 · 위험 및 거래 비용</h2><span class="plane-head-right">고정 위험 한도 유지 · 약화 불가</span></div>
+      <div class="form-split-3">
+        <div class="field"><div class="field-label"><span>후보 순위 기준 (군 내)</span></div><select class="select" onchange="STORE.form.rankingObjective=this.value;"><option value="balanced_composite">균형 종합 평가</option><option value="maximize_total_return">총수익률 우선</option><option value="minimize_max_drawdown">최대 낙폭 최소화</option><option value="maximize_win_rate">승률 우선</option></select></div>
+        <div class="field"><div class="field-label"><span>합격 프로필</span></div><select class="select" onchange="STORE.form.qualificationProfile=this.value;renderBuilder();"><option value="conservative" ${f.qualificationProfile==="conservative"?"selected":""}>보수적</option><option value="balanced" ${f.qualificationProfile==="balanced"?"selected":""}>균형형</option><option value="aggressive" ${f.qualificationProfile==="aggressive"?"selected":""}>공격형</option></select></div>
+        <div class="field"><div class="field-label"><span>최대 낙폭 한도 (%)</span></div><input type="number" class="input tnum" value="${f.maxMdd}" onchange="STORE.form.maxMdd=Number(this.value);renderBuilder();" /></div>
+        <div class="field"><div class="field-label"><span>최소 거래 수</span></div><input type="number" class="input tnum" value="${f.minTrades}" onchange="STORE.form.minTrades=Number(this.value);" /></div>
+        <div class="field"><div class="field-label"><span>왕복 수수료 (%)</span></div><input type="number" step="0.01" class="input tnum" value="${f.feePct}" onchange="STORE.form.feePct=Number(this.value);" /></div>
+        <div class="field"><div class="field-label"><span>예상 슬리피지 (%)</span></div><input type="number" step="0.01" class="input tnum" value="${f.slipPct}" onchange="STORE.form.slipPct=Number(this.value);" /></div>
+      </div>
+      <div class="choice-row">
+        <label class="choice-pill ${f.costStress?"is-selected":""}" style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;"><input type="checkbox" ${f.costStress?"checked":""} onchange="STORE.form.costStress=this.checked;renderBuilder();" /><span>비용 1.5x 스트레스 필수</span></label>
+        <label class="choice-pill ${f.jitterEnabled?"is-selected":""}" style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;"><input type="checkbox" ${f.jitterEnabled?"checked":""} onchange="STORE.form.jitterEnabled=this.checked;renderBuilder();" /><span>파라미터 민감도 재확인</span></label>
+      </div>
+      <div class="disclosure-row">
+        <button type="button" class="disclosure-toggle" id="btnToggleAdvanced" aria-expanded="${STORE.advancedOpen}" onclick="STORE.advancedOpen=!STORE.advancedOpen;renderBuilder();">
+          <span>고급 실행 한도 · 오류 자동 일시정지 · 엔진 시드</span>
+          <span>${STORE.advancedOpen ? "접기 ▴" : "펼치기 ▾"}</span>
+        </button>
+        ${STORE.advancedOpen ? `
+          <div class="form-split-3" style="padding-top:12px;">
+            <div class="field"><div class="field-label"><span>최대 실험 상한 (≤ 50,000)</span></div><input type="number" max="50000" class="input tnum" value="${f.maxExperiments}" onchange="STORE.form.maxExperiments=Number(this.value);" /></div>
+            <div class="field"><div class="field-label"><span>오류 경고 비율</span></div><input type="number" step="0.05" class="input tnum" value="${f.errorWarnRate}" onchange="STORE.form.errorWarnRate=Number(this.value);" /></div>
+            <div class="field"><div class="field-label"><span>오류 자동 일시정지 비율</span></div><input type="number" step="0.05" class="input tnum" value="${f.errorPauseRate}" onchange="STORE.form.errorPauseRate=Number(this.value);" /></div>
+            <div class="field"><div class="field-label"><span>최소 승률 (%)</span></div><input type="number" class="input tnum" placeholder="제한 없음" value="${f.minWinRate}" onchange="STORE.form.minWinRate=this.value;" /></div>
+            <div class="field"><div class="field-label"><span>최소 연구 점수</span></div><input type="number" class="input tnum" placeholder="제한 없음" value="${f.minScore}" onchange="STORE.form.minScore=this.value;" /></div>
+            <div class="field"><div class="field-label"><span>시드</span></div><input type="number" class="input tnum" value="${f.seed}" onchange="STORE.form.seed=this.value;" /></div>
+          </div>` : ""}
+      </div>
+      ${footer("strategy", "review")}
+    `;
+  } else {
+    html = `
+      <div class="plane-head"><h2>5. 최종 확인</h2><span class="pill ${errs.length===0?"is-mint":"is-danger"}">${errs.length===0?"실행 준비 완료":"검증 오류"}</span></div>
+      <div class="val-matrix" style="border-bottom:1px solid var(--hairline);">
+        <div class="val-cell"><div class="val-head"><strong>1. 대상 · 기간</strong><button type="button" class="inline-link" onclick="goStep('market')">수정</button></div><div class="tnum" style="color:var(--ink-2);">${f.multiMarket?f.symbols.join(", "):f.symbol} · ${f.timeframe} · ${f.period}</div></div>
+        <div class="val-cell"><div class="val-head"><strong>2. 방식 · 예산</strong><button type="button" class="inline-link" onclick="goStep('approach')">수정</button></div><div class="tnum" style="color:var(--ink-2);">${f.mode==="automatic"?"자동 탐색":"직접 범위 선택"} · ${Math.round(f.budgetMin/60)}시간</div></div>
+        <div class="val-cell" style="border-right:0;"><div class="val-head"><strong>3. 전략 · 검증</strong><button type="button" class="inline-link" onclick="goStep('validation')">수정</button></div><div class="tnum" style="color:var(--ink-2);">${f.spaces.length}개 계열 · MDD ≤ ${f.maxMdd}% · 1.5x ${f.costStress?"ON":"OFF"}</div></div>
+      </div>
+      <details style="border-bottom:1px solid var(--hairline);padding-bottom:12px;">
+        <summary style="cursor:pointer;font-size:13.5px;font-weight:600;color:var(--ink-2);">적용 파라미터 JSON 요약 (읽기 전용)</summary>
+        <pre class="code-id" style="margin:8px 0 0;color:var(--ink-3);white-space:pre-wrap;">${JSON.stringify({ symbol: f.symbol, timeframe: f.timeframe, mode: f.mode, spaces: f.spaces, maxMddPct: f.maxMdd, feePct: f.feePct, slippagePct: f.slipPct, liveOrderBlocked: true }, null, 2)}</pre>
+      </details>
+      ${footer("validation", null, true)}
+    `;
+  }
+  document.getElementById("builderStepSurface").innerHTML = html;
+}
+
+function renderVisualMetrics(s) {
+  const isIndet = s.progressMode === "indeterminate";
+  const evalVal = s.evaluated == null ? "확인 불가" : s.evaluated.toLocaleString();
+  const evalPct = s.evaluated != null && s.totalBudgetTrials ? Math.min(100, Math.round((s.evaluated / s.totalBudgetTrials) * 100)) : null;
+  const passVal = s.gatePassed == null ? "확인 불가" : s.gatePassed.toLocaleString();
+  const rejVal = s.rejected == null ? "확인 불가" : s.rejected.toLocaleString();
+  const passPct = s.evaluated > 0 && s.gatePassed != null ? Math.round((s.gatePassed / s.evaluated) * 100) : 0;
+  const rejPct = s.evaluated > 0 && s.rejected != null ? Math.round((s.rejected / s.evaluated) * 100) : 0;
+  const circ = 2 * Math.PI * 14;
+  const evalDash = evalPct != null ? (circ * (evalPct / 100)).toFixed(1) : (isIndet ? (circ * 0.32).toFixed(1) : "0");
+
+  document.getElementById("execKpiStrip").innerHTML = `
+    <div class="metric-col">
+      <div class="metric-top">
+        <div><span class="metric-label">평가 실험</span><strong class="kpi-val tnum">${evalVal}</strong></div>
+        <svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true">
+          <circle cx="18" cy="18" r="14" stroke="rgba(255,255,255,0.1)" stroke-width="3" fill="none" />
+          <circle cx="18" cy="18" r="14" stroke="#1cd898" stroke-width="3" fill="none" stroke-linecap="round" stroke-dasharray="${evalDash} ${circ.toFixed(1)}" transform="rotate(-90 18 18)" />
+        </svg>
+      </div>
+      <div class="metric-foot"><span>${evalPct != null ? `상한 대비 ${evalPct}%` : isIndet ? "총 조합 수 미확정 (집계 중)" : "시작 전"}</span></div>
+    </div>
+
+    <div class="metric-col">
+      <div class="metric-top"><div><span class="metric-label">게이트 통과</span><strong class="kpi-val ${s.gatePassed>0?"is-mint":""} tnum">${passVal}</strong></div></div>
+      <div class="metric-foot"><div class="mini-track"><i style="width:${passPct}%;background:var(--brand);"></i></div><span>${s.evaluated>0 ? `평가 대비 ${passPct}%` : "—"}</span></div>
+    </div>
+
+    <div class="metric-col">
+      <div class="metric-top"><div><span class="metric-label">탈락 기록</span><strong class="kpi-val ${s.gatePassed===0&&s.rejected>0?"is-warn":""} tnum">${rejVal}</strong></div></div>
+      <div class="metric-foot"><div class="mini-track"><i style="width:${rejPct}%;background:var(--warn);"></i></div><span>${s.evaluated>0 ? `평가 대비 ${rejPct}%` : "—"}</span></div>
+    </div>
+
+    <div class="metric-col">
+      <div class="metric-top"><div><span class="metric-label">활성 워커</span><strong class="kpi-val tnum">${s.workers}</strong></div></div>
+      <div class="metric-foot">
+        <div class="worker-dots" aria-label="활성 워커 상태">
+          ${[0,1,2].map((i) => `<span class="worker-dot ${i < s.workers ? "is-live" : ""}"></span>`).join("")}
+        </div>
+        <span>${s.workers > 0 ? "실시간 평가 중" : "유휴 / 종료"}</span>
+      </div>
+    </div>
+
+    <div class="metric-col">
+      <div class="metric-top">
+        <div><span class="metric-label">경과 시간</span><strong class="kpi-val tnum">${s.elapsed}</strong></div>
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#a0a9b8" stroke-width="1.7" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+      </div>
+      <div class="metric-foot"><span>실측 활성 소요 시간</span></div>
+    </div>
+
+    <div class="metric-col">
+      <div class="metric-top"><div><span class="metric-label">남은 예산</span><strong class="kpi-val tnum" style="font-size:24px;">${s.budgetLeft}</strong></div></div>
+      <div class="metric-foot"><div class="mini-track"><i class="${isIndet?"is-indeterminate":""}" style="width:${s.budgetPct}%;background:var(--sky);"></i></div><span>시간 상한 기준</span></div>
+    </div>
+  `;
+}
+
+function renderPipeline(s) {
+  const stages = [
+    ["승인·준비", "계획 검토", "M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"],
+    ["대기열", "큐·데이터 확인", "M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"],
+    ["후보 탐색", "파라미터 공간", "M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"],
+    ["정규 백테스트", "체결 재현", "M3 17l6-6 4 4 8-8"],
+    ["재무·강건성", "OOS·PBO·비용", "M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10"],
+    ["최종 정리", "그룹 순위 보존", "M5 13l4 4L19 7"]
+  ];
+  const pct = Math.min(1000, Math.round((s.activeStage / 5) * 1000));
+  const track = document.getElementById("pipelineActiveTrack");
+  const isFlowing = s.status === "running" || s.status === "queued";
+  track.classList.toggle("track-flow", isFlowing);
+  track.setAttribute("stroke", s.failedStage >= 0 ? "#eb6674" : (s.status === "interrupted" ? "#e9b456" : "#1cd898"));
+  track.setAttribute("x2", String(pct));
+  track.style.display = s.activeStage > 0 ? "block" : "none";
+
+  document.getElementById("execPipeline").innerHTML = stages.map(([title, sub, d], idx) => {
+    let cls = "is-pending";
+    if (s.failedStage === idx) cls = "is-failed";
+    else if (idx < s.activeStage || (s.status === "completed" && idx <= 5)) cls = "is-done";
+    else if (idx === s.activeStage && s.status !== "draft" && s.status !== "ready") cls = "is-active";
+    return `
+      <button type="button" class="pipe-btn ${cls}" onclick="STORE.inspectedStageIdx=${idx};renderPipeline(currentScn());">
+        <span class="pipe-squircle"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg></span>
+        <strong>${title}</strong><span class="psub">${sub}</span>
+      </button>`;
+  }).join("");
+
+  const activeDesc = stages[STORE.inspectedStageIdx] || stages[s.activeStage] || stages[0];
+  document.getElementById("pipeDetailStrip").innerHTML = `
+    <span><strong>${activeDesc[0]}</strong> · ${activeDesc[1]}</span>
+    <span class="tnum" style="color:var(--muted);">단계 ${STORE.inspectedStageIdx + 1} / 6 · ${s.statusKo}</span>
+  `;
+}
+
+function renderControls(s) {
+  const dis = !STORE.canRun ? "disabled" : "";
+  const btns = [];
+  if (s.status === "awaiting_approval") {
+    btns.push(`<button type="button" class="btn btn-primary btn-sm" ${dis} onclick="selectScenario('queued')">승인하고 시작</button>`);
+    btns.push(`<button type="button" class="btn btn-danger btn-sm" ${dis} onclick="selectScenario('cancelled')">계획 거절</button>`);
+  } else if (s.status === "queued") {
+    btns.push(`<button type="button" class="btn btn-primary btn-sm" ${dis} onclick="selectScenario('running')">즉시 시작</button>`);
+    btns.push(`<button type="button" class="btn btn-danger btn-sm" ${dis} onclick="selectScenario('cancelled')">중지</button>`);
+  } else if (s.status === "running") {
+    btns.push(`<button type="button" class="btn btn-warn btn-sm" ${dis} onclick="openToast('일시정지 요청됨')">일시정지</button>`);
+    btns.push(`<button type="button" class="btn btn-danger btn-sm" ${dis} onclick="selectScenario('cancelled')">중지</button>`);
+  } else if (s.status === "interrupted") {
+    btns.push(`<button type="button" class="btn btn-primary btn-sm" ${dis} onclick="selectScenario('running')">복구 후 재개</button>`);
+  } else if (s.status === "failed" && s.retryable) {
+    btns.push(`<button type="button" class="btn btn-primary btn-sm" ${dis} onclick="selectScenario('running')">재시도</button>`);
+  } else if (s.status === "completed") {
+    if (s.isHistorical) btns.push(`<button type="button" class="btn btn-sm" onclick="openToast('아카이브 복원 (자동 실행되지 않음)')">보관 복원</button>`);
+    btns.push(`<button type="button" class="btn btn-primary btn-sm" onclick="openToast('탐색 결과(/results) 화면으로 이동합니다.')">탐색 결과 열기 ↗</button>`);
+    btns.push(`<button type="button" class="btn btn-sm" onclick="goStep('market')">후속 탐색</button>`);
+  } else {
+    btns.push(`<button type="button" class="btn btn-sm" onclick="setWorkspaceView('builder')">빌더 열기</button>`);
+  }
+  btns.push(`
+    <div class="export-wrap">
+      <button type="button" class="btn btn-sm" id="btnExportTrigger" aria-expanded="false" onclick="toggleExportMenu()">내보내기 ▾</button>
+      <div class="export-menu" id="exportMenu" role="menu">
+        <button type="button" role="menuitem" ${s.status!=="completed"?"disabled":""} onclick="closeExportMenu();openModal('modalPrint')">인쇄 / PDF 보고서</button>
+        <button type="button" role="menuitem" ${s.status!=="completed"?"disabled":""} onclick="closeExportMenu();openToast('CSV 요약 다운로드 준비됨')">CSV 요약</button>
+        <button type="button" role="menuitem" ${s.status!=="completed"?"disabled":""} onclick="closeExportMenu();openToast('JSON 데이터 다운로드 준비됨')">JSON 데이터</button>
+      </div>
+    </div>`);
+  document.getElementById("execControls").innerHTML = btns.join("");
+}
+
+function toggleExportMenu() {
+  const m = document.getElementById("exportMenu");
+  if (!m) return;
+  const open = m.classList.toggle("is-open");
+  document.getElementById("btnExportTrigger").setAttribute("aria-expanded", String(open));
+}
+function closeExportMenu() { const m = document.getElementById("exportMenu"); if (m) m.classList.remove("is-open"); }
+
+function renderTerminal() {
+  const s = currentScn();
+  document.getElementById("execJobTitle").textContent = s.name;
+  document.getElementById("execCompCore").dataset.state = s.coreState;
+  const pill = document.getElementById("execStatusPill");
+  pill.textContent = s.statusKo; pill.className = `pill ${s.dotTone ? "is-" + s.dotTone : ""}`;
+  const lin = document.getElementById("execLineagePill");
+  if (s.lineage) { lin.style.display = "inline-flex"; lin.textContent = s.lineage; } else lin.style.display = "none";
+
+  document.getElementById("execHeroMeta").innerHTML = `
+    <span class="tnum">${s.symbol} · ${s.timeframe}</span><span>·</span>
+    <span>${s.mode === "automatic" ? "자동 탐색" : "직접 범위 선택"}</span><span>·</span>
+    <span>${s.isHistorical ? "보관 이력 (읽기 전용)" : "활성/최근 작업"}</span>`;
+
+  renderControls(s);
+  renderVisualMetrics(s);
+  renderPipeline(s);
+  document.querySelectorAll(".term-tab").forEach((b) => b.classList.toggle("is-active", b.dataset.ttab === STORE.terminalTab));
+
+  const bodyEl = document.getElementById("terminalTabBody");
+  if (STORE.terminalTab === "candidates") {
+    if (s.candidates.length === 0) {
+      const rejHtml = s.rejections.length > 0
+        ? s.rejections.map((r) => {
+            const pct = s.evaluated ? Math.round((r.count / s.evaluated) * 100) : 0;
+            return `<div class="funnel-row"><div class="funnel-top"><span>${r.reason}</span><strong class="tnum">${r.count}건 (${pct}%)</strong></div><div class="mini-track" style="height:6px;"><i style="width:${pct}%;background:var(--warn);"></i></div></div>`;
+          }).join("")
+        : `<p style="margin:0;font-size:14px;color:var(--muted);">표시할 후보 또는 탈락 사유 기록이 없습니다.</p>`;
+      bodyEl.innerHTML = `
+        <div style="display:grid;gap:14px;padding:10px 0;">
+          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+            <div><h3 style="margin:0;font-size:18px;">${s.status==="completed"?"NO_RECOMMENDATION · 기준 충족 후보 없음":"후보 평가 대기 중"}</h3><p style="margin:4px 0 0;font-size:13.5px;color:var(--ink-2);">${s.status==="completed"?"필수 검증 게이트를 통과한 후보가 없어 추천을 생성하지 않았습니다.":"후보 평가 결과가 도착하면 전략군별로 분리 표시합니다."}</p></div>
+            ${s.status==="completed" ? `<span class="pill">NO_RECOMMENDATION</span>` : ""}
+          </div>
+          ${rejHtml}
+        </div>`;
+    } else {
+      let list = s.candidates.filter((c) => STORE.familyFilter === "all" || c.familyGroup === STORE.familyFilter);
+      list = [...list].sort((a, b) => STORE.sortBy === "mdd" ? b.mdd - a.mdd : STORE.sortBy === "trades" ? b.trades - a.trades : b.netReturn - a.netReturn);
+      bodyEl.innerHTML = `
+        <div style="display:grid;gap:12px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+            <span style="font-size:13px;color:var(--muted);">전략군 독립 순위 (SAFE vs PATTERN 교차 비교 금지 · 탐색 게이트 통과 ≠ Paper/Live 승인)</span>
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+              ${[["all","전체"],["safe","SAFE 계열"],["pattern_canonical","PATTERN 계열"]].map(([g,l]) => `<button type="button" class="choice-pill ${STORE.familyFilter===g?"is-selected":""}" style="min-height:32px;padding:4px 11px;" onclick="STORE.familyFilter='${g}';renderTerminal();">${l}</button>`).join("")}
+              <select class="select" style="width:136px;min-height:32px;padding:4px 8px;font-size:13px;" onchange="STORE.sortBy=this.value;renderTerminal();">
+                <option value="return" ${STORE.sortBy==="return"?"selected":""}>순수익률순</option>
+                <option value="mdd" ${STORE.sortBy==="mdd"?"selected":""}>최대낙폭순</option>
+                <option value="trades" ${STORE.sortBy==="trades"?"selected":""}>거래 수순</option>
+              </select>
+            </div>
+          </div>
+          <div style="overflow-x:auto;">
+            <table class="data-table">
+              <thead><tr><th>전략 후보</th><th>군</th><th class="num">순수익률</th><th class="num">MDD</th><th class="num">거래 수</th><th class="num">수익계수</th><th>상태</th><th class="num">상세</th></tr></thead>
+              <tbody>
+                ${list.map((c) => `
+                  <tr>
+                    <td>
+                      <div style="display:flex;align-items:center;gap:9px;">
+                        <span style="width:8px;height:8px;border-radius:50%;background:${c.color};flex:none;"></span>
+                        <div><strong style="color:var(--ink);">${c.name}</strong><div class="code-id" style="color:var(--muted);">${c.params}</div></div>
+                      </div>
+                    </td>
+                    <td>${c.familyKo}</td>
+                    <td class="num tnum" style="color:var(--brand-ink);font-weight:660;">+${(c.netReturn*100).toFixed(1)}%</td>
+                    <td class="num tnum">${(c.mdd*100).toFixed(1)}%</td>
+                    <td class="num tnum">${c.trades}회</td>
+                    <td class="num tnum">${c.pf.toFixed(2)}</td>
+                    <td><div>${c.gate}</div><div style="font-size:12px;color:var(--muted);">${c.valStatus}</div></td>
+                    <td class="num"><button type="button" class="btn btn-sm" onclick="openCandidateModal('${c.id}')">근거</button></td>
+                  </tr>`).join("")}
+              </tbody>
+            </table>
+          </div>
+        </div>`;
+    }
+  } else if (STORE.terminalTab === "charts") {
+    const total = s.evaluated || 0;
+    const fRows = total === 0
+      ? `<p style="font-size:14px;color:var(--muted);">완료된 평가 퍼널 집계가 아직 없습니다.</p>`
+      : [["전체 평가 시도", total, "var(--sky)"],["내부 게이트 통과", s.gatePassed||0, "var(--brand)"],["탈락 (기준 미달)", s.rejected||0, "var(--warn)"]].map(([l,v,c]) => {
+          const pct = Math.round((v / total) * 100);
+          return `<div class="funnel-row"><div class="funnel-top"><span>${l}</span><strong class="tnum">${v}건 (${pct}%)</strong></div><div class="mini-track" style="height:7px;"><i style="width:${pct}%;background:${c};"></i></div></div>`;
+        }).join("");
+    const dots = s.candidates.map((c) => {
+      const cx = Math.min(370, Math.max(38, 30 + Math.abs(c.mdd) * 1900));
+      const cy = Math.min(210, Math.max(24, 218 - c.netReturn * 900));
+      return `<circle class="scatter-dot" cx="${cx}" cy="${cy}" r="7.5" fill="${c.color}" fill-opacity="0.9" stroke="#080a0f" stroke-width="1.5" onmouseenter="showScatterTip(event,'${c.name}','+${(c.netReturn*100).toFixed(1)}%','${(c.mdd*100).toFixed(1)}%','${c.trades}회')" onmouseleave="hideScatterTip()" onclick="openCandidateModal('${c.id}')" />`;
+    }).join("");
+    bodyEl.innerHTML = `
+      <div class="charts-split">
+        <div class="chart-col"><div class="chart-head"><h3>후보 평가 퍼널</h3><span class="pill">프로토타입 예시</span></div>${fRows}</div>
+        <div class="chart-col">
+          <div class="chart-head"><h3>리스크(MDD) 대비 수익률 산점도</h3><span class="pill">프로토타입 예시 · 점 호버</span></div>
+          <div class="scatter-wrap">
+            <svg class="scatter-svg" viewBox="0 0 400 240" role="img" aria-label="리스크 대비 수익률 산점도">
+              <line x1="36" y1="215" x2="386" y2="215" stroke="rgba(255,255,255,0.14)" />
+              <line x1="36" y1="18" x2="36" y2="215" stroke="rgba(255,255,255,0.14)" />
+              <text x="210" y="233" fill="#a0a9b8" font-size="11" text-anchor="middle">최대 낙폭 |MDD| (%)</text>
+              <text x="14" y="116" fill="#a0a9b8" font-size="11" text-anchor="middle" transform="rotate(-90 14 116)">수익률 (%)</text>
+              ${dots || `<text x="210" y="120" fill="#a0a9b8" font-size="13" text-anchor="middle">표시할 후보 데이터가 없습니다</text>`}
+            </svg>
+            <div class="scatter-tooltip" id="scatterTooltip"></div>
+          </div>
+        </div>
+      </div>`;
+  } else if (STORE.terminalTab === "validation") {
+    const v = s.validation || { holdout: "대기 · 미실행", walkForwardFolds: [false,false,false,false], wfText: "대기 중", pboPct: null, pboText: "산출 전 (확인 불가)", costBase: "—", costStress: "대기 중", jitterPct: null, regimes: null };
+    bodyEl.innerHTML = `
+      <div class="val-matrix">
+        <div class="val-cell"><div class="val-head"><strong>독립 구간 검증 (Holdout)</strong><span class="pill is-sky">OOS</span></div><div style="font-size:14px;color:var(--ink-2);">${v.holdout}</div></div>
+        <div class="val-cell">
+          <div class="val-head"><strong>순차 검증 (Walk-Forward)</strong><span class="tnum" style="font-size:13px;color:var(--ink-2);">${v.wfText}</span></div>
+          <div class="wf-folds">${v.walkForwardFolds.map((ok) => `<span class="wf-fold ${ok?"is-pass":""}"></span>`).join("")}</div>
+          <span style="font-size:12.5px;color:var(--muted);">4개 롤링/확장 구간 기준</span>
+        </div>
+        <div class="val-cell">
+          <div class="val-head"><strong>CSCV / PBO 과적합 진단</strong><span class="tnum" style="font-size:13px;color:var(--violet-ink);">${v.pboText}</span></div>
+          <div class="mini-track"><i style="width:${v.pboPct ?? 0}%;background:var(--violet);"></i></div>
+          <span style="font-size:12.5px;color:var(--muted);">과적합 확률 (낮을수록 유리)</span>
+        </div>
+        <div class="val-cell"><div class="val-head"><strong>비용 1.5x 스트레스</strong><span class="pill is-mint">비용</span></div><div class="tnum" style="font-size:14px;color:var(--ink-2);">기본 ${v.costBase} → 스트레스 ${v.costStress}</div></div>
+        <div class="val-cell">
+          <div class="val-head"><strong>파라미터 민감도 (Jitter)</strong><span class="tnum" style="font-size:13px;color:var(--brand-ink);">${v.jitterPct!=null?`유지율 ${v.jitterPct}%`:"대기 / 미실행"}</span></div>
+          <div class="mini-track"><i style="width:${v.jitterPct ?? 0}%;background:var(--brand);"></i></div>
+        </div>
+        <div class="val-cell">
+          <div class="val-head"><strong>시장 국면 민감도</strong><span class="pill">Regime</span></div>
+          <div class="tnum" style="font-size:13.5px;color:var(--ink-2);">${v.regimes ? `상승 +${v.regimes[0]}% · 횡보 +${v.regimes[1]}% · 하락 ${v.regimes[2]}%` : "분리 국면 검증 대기"}</div>
+        </div>
+      </div>`;
+  } else {
+    bodyEl.innerHTML = `
+      <div class="stream-list">
+        ${s.events.length === 0 ? `<p style="font-size:14px;color:var(--muted);">기록된 이벤트가 없습니다.</p>` : s.events.map((ev) => `
+          <div class="stream-item">
+            <span class="stream-dot ${ev.tone ? "is-"+ev.tone : ""}"></span>
+            <span class="tnum" style="font-size:12.5px;color:var(--muted);">${ev.t}</span>
+            <div><strong style="font-size:14px;color:var(--ink);">${ev.title}</strong><p style="margin:2px 0 0;font-size:13.5px;color:var(--ink-2);">${ev.desc}</p><details style="margin-top:5px;"><summary style="cursor:pointer;font-size:12.5px;color:var(--muted);">기술 코드</summary><div class="code-id" style="color:var(--ink-3);margin-top:2px;">${ev.raw}</div></details></div>
+            <span class="pill">${ev.kind}</span>
+          </div>`).join("")}
+      </div>`;
+  }
+}
+
+function showScatterTip(evt, name, ret, mdd, trades) {
+  const tip = document.getElementById("scatterTooltip");
+  if (!tip) return;
+  tip.innerHTML = `<strong>${name}</strong><div class="tnum" style="color:var(--brand-ink);">수익 ${ret} · MDD ${mdd} · ${trades}</div>`;
+  tip.style.left = `${Math.min(220, evt.offsetX + 12)}px`;
+  tip.style.top = `${Math.max(8, evt.offsetY - 32)}px`;
+  tip.style.display = "block";
+}
+function hideScatterTip() { const t = document.getElementById("scatterTooltip"); if (t) t.style.display = "none"; }
+
+function openCandidateModal(cid) {
+  const s = currentScn();
+  const c = s.candidates.find((x) => x.id === cid) || s.candidates[0];
+  if (!c) return;
+  document.getElementById("modalCandidateTitle").textContent = `${c.name} · 근거 및 규칙 상세`;
+  document.getElementById("modalCandidateBody").innerHTML = `
+    <div style="display:flex;gap:8px;flex-wrap:wrap;"><span class="pill is-mint">${c.familyKo}</span><span class="pill">${c.gate}</span><span class="pill is-sky">${c.valStatus}</span></div>
+    <div class="metrics-strip" style="grid-template-columns:repeat(4,minmax(0,1fr));padding-bottom:12px;">
+      <div class="metric-col"><span class="metric-label">순수익률</span><strong class="kpi-val is-mint tnum">+${(c.netReturn*100).toFixed(1)}%</strong></div>
+      <div class="metric-col"><span class="metric-label">최대 낙폭</span><strong class="kpi-val tnum">${(c.mdd*100).toFixed(1)}%</strong></div>
+      <div class="metric-col"><span class="metric-label">거래 수</span><strong class="kpi-val tnum">${c.trades}회</strong></div>
+      <div class="metric-col"><span class="metric-label">수익계수</span><strong class="kpi-val tnum">${c.pf.toFixed(2)}</strong></div>
+    </div>
+    <div style="padding:12px;border-radius:9px;background:var(--bg-2);border:1px solid var(--hairline);"><div style="font-size:12.5px;color:var(--muted);">탐색 파라미터 (비용 반영 ${c.costAdjusted})</div><div class="code-id" style="margin-top:4px;">${c.params}</div></div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;">
+      <button type="button" class="btn" onclick="openToast('정규 백테스트(/backtest) 화면으로 후보 설정을 전달합니다.')">백테스트 실행 ↗</button>
+      <button type="button" class="btn btn-primary" ${!STORE.canRun?"disabled":""} onclick="closeAllModals();openConfirmRegister('${c.name}')">전략 라이브러리에 등록</button>
+    </div>`;
+  openModal("modalCandidate");
+}
+
+function openConfirmRegister(name) {
+  document.getElementById("modalConfirmTitle").textContent = "전략 라이브러리 등록 확인";
+  document.getElementById("modalConfirmBody").innerHTML = `<p style="margin:0;"><strong>${name}</strong> 후보를 전략 관리에 등록하시겠습니까? 등록 시 모의·실전 매매는 별도 승인이 필요합니다.</p>`;
+  document.getElementById("modalConfirmActionBtn").onclick = () => { closeAllModals(); openToast(`"${name}" 등록 확인됨`); };
+  openModal("modalConfirm");
+}
+
+function renderHistoryList() {
+  const q = (document.getElementById("historyFilterInput").value || "").trim().toLowerCase();
+  const rows = STORE.historyItems.filter((item) => {
+    if (STORE.historyFilter !== "all" && item.group !== STORE.historyFilter) return false;
+    if (q && !item.title.toLowerCase().includes(q) && !item.sym.toLowerCase().includes(q)) return false;
+    return true;
+  }).slice(0, STORE.historyVisibleLimit);
+  document.getElementById("historyListContainer").innerHTML = rows.length === 0
+    ? `<p style="font-size:13.5px;color:var(--muted);">조건에 일치하는 기록이 없습니다.</p>`
+    : rows.map((r) => `
+      <button type="button" class="hist-row ${STORE.scenarioKey===r.key?"is-active":""}" onclick="selectScenario('${r.key}')">
+        <div class="hist-row-top">
+          <span class="hist-row-title"><span style="width:7px;height:7px;border-radius:50%;background:${r.dot};flex:none;"></span><span class="txt">${r.title}</span></span>
+          <span class="tnum" style="font-size:12px;color:var(--muted);flex:none;">${r.archived?"보관":r.tf}</span>
+        </div>
+        <div class="hist-row-sub">${r.sym} · ${r.statusKo}</div>
+      </button>`).join("");
+}
+function setHistoryFilter(hf) {
+  STORE.historyFilter = hf;
+  document.querySelectorAll("#historyFilterTabs button").forEach((b) => b.classList.toggle("is-selected", b.dataset.hf === hf));
+  renderHistoryList();
+}
+function loadMoreHistory() { STORE.historyVisibleLimit += 10; openToast("이전 탐색 기록을 추가로 불러왔습니다."); renderHistoryList(); }
+
+function renderStorageAndInspector() {
+  const st = STORE.storageState;
+  const label = document.getElementById("storageStatusLabel");
+  if (st === "complete") label.textContent = "요약 완료 · 14개 작업 · 312MB";
+  else if (st === "pending_unknown") label.textContent = "총 실험 파일 집계 중 (확인 불가 · null)";
+  else if (st === "partial_stale") label.textContent = "부분 캐시됨 · 백그라운드 확인 중";
+  else label.textContent = "저장소 진단 권한 없음 / 불가";
+
+  const s = currentScn();
+  const invText = st === "complete" ? "18,420 파일 (312 MB)" : st === "pending_unknown" ? "집계 중 (임의 0 변환 금지 · null)" : st === "partial_stale" ? "부분 캐시 스냅샷" : "확인 불가 (권한 제한)";
+  document.getElementById("inspectorBody").innerHTML = `
+    <div style="display:grid;gap:8px;padding-bottom:12px;border-bottom:1px solid var(--hairline);">
+      <div style="font-size:12.5px;color:var(--muted);font-weight:620;">캠페인 범위 및 경계</div>
+      <div style="display:flex;justify-content:space-between;font-size:13.5px;"><span>종목 · 주기</span><strong class="tnum">${s.symbol} · ${s.timeframe}</strong></div>
+      <div style="display:flex;justify-content:space-between;font-size:13.5px;"><span>상태</span><strong>${s.statusKo}</strong></div>
+      <div style="display:flex;justify-content:space-between;font-size:13.5px;"><span>실주문 차단</span><strong style="color:var(--danger-ink);">차단됨</strong></div>
+    </div>
+    <div style="display:grid;gap:6px;padding-bottom:12px;border-bottom:1px solid var(--hairline);">
+      <div style="font-size:12.5px;color:var(--muted);font-weight:620;">대용량 저장소 상태 (250ms 예산)</div>
+      <div style="font-size:13.5px;color:var(--ink);">${invText}</div>
+    </div>
+    ${s.weaknessNote ? `<div style="display:grid;gap:4px;padding-bottom:12px;border-bottom:1px solid var(--hairline);"><strong style="font-size:13.5px;color:var(--violet-ink);">세대 약점 · 변이</strong><p style="margin:0;font-size:13px;color:var(--ink-2);">${s.weaknessNote}</p></div>` : ""}
+    <details><summary style="cursor:pointer;font-size:13.5px;font-weight:600;color:var(--ink-2);">기술 ID 복사</summary><div class="code-id" style="margin-top:8px;color:var(--ink-3);">jobId: ${s.id}<br/>status: ${s.status}<div style="margin-top:6px;"><button type="button" class="btn btn-sm" onclick="openToast('ID(${s.id}) 복사 완료')">복사</button></div></div></details>`;
+}
+
+function renderGlobalNotices() {
+  const s = currentScn();
+  const list = [];
+  if (!STORE.canRun) list.push(`<div class="notice-strip is-warn"><div class="notice-strip-text"><strong>읽기 전용 권한</strong><span>research:run 권한이 없어 실행/중지/등록이 잠겼습니다.</span></div></div>`);
+  if (s.status === "failed") list.push(`<div class="notice-strip is-danger"><div class="notice-strip-text"><strong>탐색 실패</strong><span>${s.failureCause}</span></div><div style="display:flex;gap:8px;"><button type="button" class="btn btn-primary btn-sm" onclick="selectScenario('running')">재시도</button><button type="button" class="btn btn-sm" onclick="goStep('market')">기간 수정</button></div></div>`);
+  if (s.status === "interrupted" || (s.recoveryCount && s.recoveryCount > 0)) list.push(`<div class="notice-strip is-warn"><div class="notice-strip-text"><strong>복구 필요 탐색 3건</strong><span>재개는 선택한 작업에만 적용됩니다.</span></div><div style="display:flex;gap:8px;"><button type="button" class="btn btn-sm" onclick="selectScenario('recovery')">중단 목록</button><button type="button" class="btn btn-primary btn-sm" ${!STORE.canRun?"disabled":""} onclick="selectScenario('running')">재개</button></div></div>`);
+  document.getElementById("globalNoticeArea").innerHTML = list.join("");
+}
+
+function renderConfigModal() {
+  document.getElementById("cfgPresetList").innerHTML = STORE.savedPresets.map((c, i) => `
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:11px 4px;border-bottom:1px dotted var(--hairline);flex-wrap:wrap;">
+      <div><strong>${c.name}</strong> ${c.isDefault?`<span class="pill is-mint">기본</span>`:""}<div style="font-size:12.5px;color:var(--muted);">${c.preset} · 재정의 ${c.overrides}개 · ${c.usedAt}</div></div>
+      <div style="display:flex;gap:6px;"><button type="button" class="btn btn-sm" onclick="document.getElementById('cfgFeedback').textContent='${c.name} 불러옴 (자동 실행 안 됨).';closeAllModals();">불러오기</button><button type="button" class="btn btn-sm" ${c.isDefault?"disabled":""} onclick="STORE.savedPresets.forEach((x,idx)=>x.isDefault=idx===${i});renderConfigModal();">기본</button><button type="button" class="btn btn-danger btn-sm" onclick="STORE.savedPresets.splice(${i},1);renderConfigModal();">삭제</button></div>
+    </div>`).join("");
+}
+function saveCurrentConfigPreset() {
+  const inp = document.getElementById("cfgNewNameInput"); const name = inp.value.trim();
+  if (!name) { document.getElementById("cfgFeedback").textContent = "설정 이름을 입력하세요."; return; }
+  STORE.savedPresets.unshift({ name, preset: STORE.form.qualificationProfile, overrides: 1, isDefault: false, usedAt: "방금" });
+  inp.value = ""; document.getElementById("cfgFeedback").textContent = `"${name}" 저장 완료.`; renderConfigModal();
+}
+
+function renderCompareModal() {
+  document.getElementById("modalCompareBody").innerHTML = `
+    <table class="data-table"><thead><tr><th>항목</th><th>기준 (BTC 15m 완료)</th><th>비교 (SOL 5m NO_REC)</th><th>상태</th></tr></thead>
+    <tbody><tr><td>상태</td><td>정상 완료 (후보 4건)</td><td>NO_RECOMMENDATION (0건)</td><td><span class="pill is-warn">다름</span></td></tr>
+    <tr><td>평가 / 통과</td><td class="tnum">120 / 14</td><td class="tnum">84 / 0</td><td><span class="pill is-warn">다름</span></td></tr>
+    <tr><td>비용 모델</td><td class="tnum">0.04% + 0.02%</td><td class="tnum">0.04% + 0.02%</td><td><span class="pill">같음</span></td></tr></tbody></table>`;
+}
+
+function renderPrintModal() {
+  const s = currentScn();
+  document.getElementById("modalPrintBody").innerHTML = `
+    <div style="display:grid;gap:8px;padding:12px 0;border-bottom:1px solid var(--hairline);"><strong>REXTORA 전략 탐색 보고서 · ${s.name}</strong><div class="tnum" style="font-size:13.5px;color:var(--ink-2);">${s.symbol} · ${s.timeframe} · 평가 ${s.evaluated??"확인 불가"}건 · 통과 ${s.gatePassed??"확인 불가"}건</div></div>
+    <div style="display:flex;justify-content:flex-end;"><button type="button" class="btn btn-primary" onclick="window.print()">인쇄 대화상자 열기</button></div>`;
+}
+
+function renderScenarioDock() {
+  const labels = { empty:"빈 탐색", configured:"구성 완료", invalid:"유효성 오류", approval:"승인 대기", queued:"대기열", running:"탐색 실행", backtesting:"정규 백테스트", validating:"재무 검증", completed:"완료 (후보)", no_recommendation:"NO_REC", cancelled:"중지됨", failed:"실패/오류", recovery:"중단 복구", historical:"과거 기록" };
+  document.getElementById("reviewScenarioGrid").innerHTML = Object.keys(SCENARIOS).map((k) => `<button type="button" class="review-scn-btn ${STORE.scenarioKey===k?"is-active":""}" onclick="selectScenario('${k}')">${labels[k]}</button>`).join("");
+  document.getElementById("reviewDockLabel").textContent = STORE.scenarioKey;
+  document.getElementById("campaignSwitcher").innerHTML = Object.entries(SCENARIOS).map(([k,v]) => `<option value="${k}" ${STORE.scenarioKey===k?"selected":""}>${v.symbol} ${v.timeframe} · ${v.statusKo}</option>`).join("");
+}
+
+function renderAll() {
+  const s = currentScn();
+  document.getElementById("topbarStatusText").textContent = s.statusKo;
+  document.getElementById("topbarDot").className = `status-dot ${s.dotTone ? "is-" + s.dotTone : ""}`;
+  document.getElementById("activeScopeBadge").textContent = `${STORE.form.symbol} · ${STORE.form.timeframe}`;
+  const isB = STORE.view === "builder";
+  document.getElementById("viewBuilder").style.display = isB ? "flex" : "none";
+  document.getElementById("viewTerminal").style.display = isB ? "none" : "flex";
+  document.getElementById("modeTabBuilder").classList.toggle("is-active", isB);
+  document.getElementById("modeTabTerminal").classList.toggle("is-active", !isB);
+  document.getElementById("modeTabBuilder").setAttribute("aria-selected", String(isB));
+  document.getElementById("modeTabTerminal").setAttribute("aria-selected", String(!isB));
+  renderGlobalNotices(); renderBuilder(); renderTerminal(); renderHistoryList(); renderStorageAndInspector(); renderDrawers(); renderScenarioDock();
+}
+
+selectScenario("configured");
+</script>
+</body>
+</html>

@@ -513,7 +513,7 @@ describe("Strategy Search export / report", () => {
       "components/rextora/strategySearch/ResearchCompletionPanel.tsx",
     );
     const results = read(
-      "components/rextora/results/CurrentResearchResultsPanel.tsx",
+      "components/rextora/results/ResultsWorkbench.tsx",
     );
     expect(completion).toContain("ss-completion-actions--secondary");
     expect(completion).toContain("<SearchJobExportMenu");

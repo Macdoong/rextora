@@ -1,0 +1,255 @@
+.root {
+  --builder-accent: var(--v3-brand, #5ce7b5);
+  --builder-border: var(--v3-border, #223041);
+  --builder-surface: var(--v3-surface, #101923);
+  min-width: 0;
+  color: var(--v3-text-primary, #edf4f7);
+}
+
+.root :global(.rextora-card) {
+  min-width: 0;
+  border-color: var(--builder-border);
+  border-radius: 12px;
+  background: var(--builder-surface);
+  box-shadow: none;
+  transition: border-color 180ms ease, box-shadow 180ms ease;
+}
+
+.root :global(.rextora-card-title) {
+  color: var(--v3-text-primary, #edf4f7);
+  font-size: 18px;
+  letter-spacing: -0.015em;
+}
+
+.root :global(input:not([type="checkbox"]):not([type="radio"])),
+.root :global(select),
+.root :global(textarea) {
+  color: var(--v3-text-primary, #edf4f7);
+  background-color: #0b121a;
+  border-color: var(--builder-border);
+  border-radius: 10px;
+  font-variant-numeric: tabular-nums;
+  transition: border-color 160ms ease, box-shadow 160ms ease, background-color 160ms ease;
+}
+
+.root :global(input:not([type="checkbox"]):not([type="radio"]):focus-visible),
+.root :global(select:focus-visible),
+.root :global(textarea:focus-visible) {
+  outline: 2px solid color-mix(in srgb, var(--builder-accent) 72%, transparent);
+  outline-offset: 1px;
+  border-color: var(--builder-accent);
+  background-color: #0c151d;
+}
+
+.identity { margin-inline-end:auto; overflow-wrap:anywhere; font-size:15px; }
+.panelTitle { font-weight:650; font-size:19px; }
+.drawBar { display:flex; flex-wrap:wrap; gap:6px; margin-block:8px; }
+.drawBar button[aria-pressed=true] { background:#15352f;color:var(--builder-accent); }
+.canvas :global(.rextora-card) { background:transparent; border:none; padding:0; }
+.inspector .stepRail { display:flex; flex-wrap:wrap; gap:5px; margin-top:0; }
+.inspector .stepChip { padding-inline:9px; min-height:36px; }
+
+.stepRail {
+  row-gap: 6px;
+}
+
+.stepChip {
+  min-height: 40px;
+  border-radius: 8px;
+  padding-inline: 11px;
+  font-size: 14px;
+  line-height: 1.25;
+  transition: color 160ms ease, background-color 160ms ease, border-color 160ms ease, transform 160ms ease;
+}
+
+.stepChip:hover:not(:disabled) {
+  transform: translateY(-1px);
+  border-color: color-mix(in srgb, var(--builder-accent) 55%, var(--builder-border));
+}
+
+.stepChip:not([data-state="current"]):not([data-state="completed"]):not([data-state="unsaved"]) {
+  color: var(--v3-text-secondary, #b8c6d2);
+}
+
+.root :global([data-testid="strategy-list"] button[aria-pressed="true"]) {
+  box-shadow: inset 3px 0 var(--builder-accent);
+  overflow-wrap: anywhere;
+}
+
+.stepChip[data-state="current"] {
+  border-color: color-mix(in srgb, var(--builder-accent) 54%, var(--builder-border));
+  background: color-mix(in srgb, var(--builder-accent) 12%, #101923);
+  color: var(--builder-accent);
+}
+
+.stepChip[data-state="completed"] {
+  border-color: color-mix(in srgb, var(--builder-accent) 32%, var(--builder-border));
+}
+
+.toolbar {
+  align-items: center;
+  padding: 2px 0;
+}
+
+.toolbar :global(button),
+.toolbar :global(a) {
+  min-height: 40px;
+  border-radius: 10px;
+  transition: transform 160ms ease, border-color 160ms ease, background-color 160ms ease;
+}
+
+.toolbar :global(button:hover:not(:disabled)),
+.toolbar :global(a:hover:not([aria-disabled="true"])) {
+  transform: translateY(-1px);
+}
+
+.editorGrid {
+  min-width: 0;
+  align-items: start;
+}
+
+.root {
+  container-type: inline-size;
+}
+
+.canvas,
+.inspector {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.emptyChart {
+  display: grid;
+  min-height: clamp(160px, 30cqw, 360px);
+  padding: 22px;
+  place-content: center;
+  text-align: center;
+  gap: 6px;
+  color: var(--v3-text-secondary, #b8c6d2);
+  background: var(--v3-background, #080d13);
+  border: 1px solid var(--builder-border);
+  border-radius: 12px;
+  font-size: 14px;
+}
+
+.inspector {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+
+.canvas :is(button, select, input),
+.inspector :is(button, select, input) {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 36px;
+  font-size: 14px;
+}
+
+.canvas :global(.text-xs),
+.inspector :global(.text-xs) {
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.canvas :global([data-testid="candle-sequence-drawing"]) label {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+
+.side {
+  flex: 1;
+  border: 1px solid var(--builder-border);
+  border-radius: 9px;
+  background: var(--v3-background, #080d13);
+}
+
+.side[aria-pressed="true"] {
+  color: var(--builder-accent);
+  border-color: var(--builder-accent);
+}
+
+@container (min-width: 960px) {
+  .editorGrid[data-authoring="true"] {
+    grid-template-columns: minmax(0, 1.65fr) minmax(385px, 1fr);
+  }
+  .editorGrid[data-authoring="true"] .inspector {
+    max-height: max(560px, 79dvh);
+    overflow-y: auto;
+    scrollbar-width: thin;
+    padding-inline-end: 4px;
+  }
+  .editorGrid[data-authoring="true"] .inspector :global(.grid) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.inspector :global([data-condition-depth]) :is(input, select) {
+  width: 100%;
+}
+
+.root :global([data-testid="strategy-list"]) {
+  position: static;
+  align-self: start;
+}
+
+.root :global([data-testid="strategy-list"] > div:last-child) {
+  max-height: min(520px, 45dvh);
+  scrollbar-width: thin;
+  scrollbar-color: #344657 transparent;
+}
+
+.root :global([data-testid="strategy-list"] button[data-testid^="strategy-row-"]) {
+  min-height: 54px;
+  border-color: var(--builder-border);
+  background: #0d1620;
+  transition: border-color 160ms ease, background-color 160ms ease;
+}
+
+.root :global([data-testid="strategy-list"] button[data-testid^="strategy-row-"]:hover) {
+  border-color: color-mix(in srgb, var(--builder-accent) 35%, var(--builder-border));
+  background: #111e29;
+}
+
+@media (max-width: 767px) {
+  .root {
+    gap: 12px;
+  }
+
+
+  .stepRail {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding: 2px 0 5px;
+    scrollbar-width: thin;
+  }
+
+  .stepChip {
+    flex: 0 0 auto;
+  }
+
+  .toolbar {
+    gap: 7px;
+  }
+
+  .toolbar :global(button),
+  .toolbar :global(a) {
+    min-height: 44px;
+  }
+
+  .root :global([data-testid="strategy-list"]) {
+    position: static;
+    max-height: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .root *,
+  .root *::before,
+  .root *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+  }
+}

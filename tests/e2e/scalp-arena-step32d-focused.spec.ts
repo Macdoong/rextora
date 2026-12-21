@@ -22,10 +22,12 @@ function installIsolatedGapStream() {
     readyState = IsolatedGapEventSource.OPEN;
     onerror: ((event: Event) => void) | null = null;
     private closed = false;
+    static latest: IsolatedGapEventSource | null = null;
 
     constructor(url: string | URL) {
       super();
       this.url = String(url);
+      IsolatedGapEventSource.latest = this;
       if (!this.url.includes("/api/rextora/scalp-arena/stream")) throw new Error("Unexpected EventSource in the isolated visual test.");
       const params = new URL(this.url, window.location.href).searchParams;
       const symbol = params.get("symbol") ?? "BTCUSDT";
@@ -56,12 +58,16 @@ function installIsolatedGapStream() {
     }
 
     close() { this.closed = true; this.readyState = IsolatedGapEventSource.CLOSED; }
-    private emit(type: string, data: unknown) {
+    emit(type: string, data: unknown) {
       if (this.closed) return;
       this.dispatchEvent(new MessageEvent(type, { data: JSON.stringify(data) }));
     }
   }
   Object.defineProperty(window, "EventSource", { configurable: true, writable: true, value: IsolatedGapEventSource });
+  Object.defineProperty(window, "__step32EmitTrade", {
+    configurable: true,
+    value: (trade: unknown) => IsolatedGapEventSource.latest?.emit("trade", trade),
+  });
 }
 
 function buildMixedCandles(now: number, base: number) {
@@ -127,6 +133,7 @@ async function captureViewport(page: Page, label: string, mode: "standard" | "fo
       chartFooter: rect(".v2-chart-footnote"),
       gauge: rect(".v2-instrument-panel"),
       position: rect(".v2-mobile-position-summary"),
+      sessionControl: rect("[data-testid='arena-v2-session-control']"),
       accountUnrealized: rect("[data-testid='arena-v2-unrealized']"),
       immediateClose: rect(".v2-primary-actions [data-action='close']"),
       dock,
@@ -315,6 +322,9 @@ test("STEP 32-D focused presentation: isolated visual states, safe viewport reco
           ".v2-mobile-position-summary": true,
           ".v2-primary-actions [data-action='close']": true,
         });
+        expect(standard.sessionControl?.display).not.toBe("none");
+        expect(standard.sessionControl?.visibility).toBe("visible");
+        expect(standard.sessionControl?.height ?? 0).toBeGreaterThanOrEqual(44);
         expect(standard.candlePricePane?.height ?? 0).toBeGreaterThan(0);
         screenshots.push({ ...standard, fixtureLabel: "isolated mixed-direction candle and display-only position fixture" });
 
@@ -335,6 +345,8 @@ test("STEP 32-D focused presentation: isolated visual states, safe viewport reco
           ".v2-mobile-position-summary": true,
           ".v2-primary-actions [data-action='close']": true,
         });
+        expect(focused.sessionControl?.display).not.toBe("none");
+        expect(focused.sessionControl?.visibility).toBe("visible");
         expect(focused.horizontalOverflow).toBe(false);
         expect(focused.verticalOverflow).toBe(false);
         expect(focused.openPosition).toBe(state.side ? "true" : "false");
@@ -472,7 +484,11 @@ test("STEP 32-D focused presentation: isolated visual states, safe viewport reco
     fixtureState.blocked = false;
     fixtureState.score = 0;
     fixtureState.direction = "wait";
+    const isolatedUrl = (url: URL) => url.pathname === "/scalp-arena" &&
+      url.searchParams.get("market") === "virtual" && url.searchParams.get("isolation") === isolation;
+    await expect(page).toHaveURL(isolatedUrl);
     await page.reload();
+    await expect(page).toHaveURL(isolatedUrl);
     await expect(page.getByTestId("arena-v2-ready")).toBeVisible();
     await expect(page.locator(".arena-v2-root")).toHaveAttribute("data-presentation-preference", "focus");
     await expect(page.locator(".arena-v2-root")).toHaveAttribute("data-open-position", "false");
@@ -481,13 +497,28 @@ test("STEP 32-D focused presentation: isolated visual states, safe viewport reco
     // A deterministic EventSource fixture creates a sequence discontinuity in
     // this isolated browser only; production marketHub and its feed are untouched.
     await page.getByTestId("arena-chart-interval").selectOption("5000");
-    await expect(page.getByTestId("arena-candle-continuity")).toContainText("aggTrade ID 공백 8건", { timeout: 15_000 });
+    await expect(page.getByTestId("arena-candle-continuity")).toContainText("aggTrade ID 50017–50024 (8 ID) 불연속 관측 · 실제 체결 누락 여부 미확정", { timeout: 15_000 });
+    const eventCount = page.getByTestId("arena-chart-stream-status");
+    const visibleEventCount = Number(await eventCount.getAttribute("data-total-events"));
+    await page.evaluate(() => Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" }));
+    await page.evaluate(() => {
+      const emit = (window as Window & { __step32EmitTrade?: (trade: unknown) => void }).__step32EmitTrade;
+      const symbol = document.querySelector<HTMLElement>("[data-testid='arena-v2-current-price']")?.dataset.symbol ?? "BTCUSDT";
+      const time = Date.now();
+      emit?.({ id: "step32d-hidden-tab-50050", sequence: 50_050, symbol, eventTime: time, receivedAt: time, price: 67_500, quantity: 0.025, aggressor: "buy", source: "virtual", generation: "step32d-isolated-gap-fixture" });
+    });
+    expect(Number(await eventCount.getAttribute("data-total-events"))).toBe(visibleEventCount);
+    await page.evaluate(() => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await expect.poll(async () => Number(await eventCount.getAttribute("data-total-events"))).toBe(visibleEventCount + 1);
     fixtureState.blocked = true;
     fixtureState.score = 0.79;
     fixtureState.direction = "long";
     await expect(page.getByTestId("arena-v2-mobile-block-reason")).toContainText("스프레드 조건 차단");
     const warningScreenshot = await captureViewport(page, "390x616", "focus", "long-threshold-active-gap-and-block");
-    expect(warningScreenshot.gapWarning).toContain("공백 8건");
+    expect(warningScreenshot.gapWarning).toContain("aggTrade ID 50017–50024 (8 ID) 불연속 관측 · 실제 체결 누락 여부 미확정");
     expect(warningScreenshot.blockingReason).toContain("스프레드 조건 차단");
     screenshots.push({ ...warningScreenshot, fixtureLabel: "isolated test-only EventSource continuity fixture; not production market data" });
 
@@ -496,15 +527,15 @@ test("STEP 32-D focused presentation: isolated visual states, safe viewport reco
     await page.getByRole("button", { name: "집중 매매 메뉴 열기" }).click();
     await page.getByRole("dialog", { name: "Arena 메뉴" }).getByRole("button", { name: "표준 모드" }).click();
     await expect(page.getByTestId("arena-candle-continuity")).toBeVisible();
-    await expect(page.getByTestId("arena-candle-continuity")).toContainText("공백 8건");
+    await expect(page.getByTestId("arena-candle-continuity")).toContainText("aggTrade ID 50017–50024 (8 ID) 불연속 관측 · 실제 체결 누락 여부 미확정");
     const standardWarningScreenshot = await captureViewport(page, "390x616", "standard", "long-threshold-active-gap-and-block");
-    expect(standardWarningScreenshot.gapWarning).toContain("공백 8건");
+    expect(standardWarningScreenshot.gapWarning).toContain("aggTrade ID 50017–50024 (8 ID) 불연속 관측 · 실제 체결 누락 여부 미확정");
     expect(standardWarningScreenshot.blockingReason).toContain("스프레드 조건 차단");
     screenshots.push({ ...standardWarningScreenshot, fixtureLabel: "isolated test-only EventSource continuity fixture; not production market data" });
     await page.getByTestId("arena-v2-bottom-nav").getByRole("button", { name: "더보기" }).click();
     await page.getByRole("dialog", { name: "Arena 메뉴" }).getByRole("button", { name: "집중 매매 모드" }).click();
     await expect(page.getByTestId("arena-candle-continuity")).toBeVisible();
-    await expect(page.getByTestId("arena-candle-continuity")).toContainText("공백 8건");
+    await expect(page.getByTestId("arena-candle-continuity")).toContainText("aggTrade ID 50017–50024 (8 ID) 불연속 관측 · 실제 체결 누락 여부 미확정");
     await page.getByRole("button", { name: "집중 매매 메뉴 열기" }).click();
     await page.screenshot({ path: path.join(evidenceRoot, "390x616-focus-menu-open-isolated-fixture.png"), fullPage: false });
     await page.keyboard.press("Escape");
@@ -536,6 +567,30 @@ test("STEP 32-D focused presentation: isolated visual states, safe viewport reco
     expect(actionRequests.filter((entry) => entry.action === "enter" || entry.action === "close")).toEqual([]);
     expect(externalRequests).toEqual([]);
     expect(pageErrors).toEqual([]);
+
+    // Complete session-end -> verify ended state -> return to trade -> restart
+    // a fresh isolated session -> verify journal & session history views.
+    const sessionEnd = page.getByTestId("arena-v2-session-control");
+    await expect(sessionEnd).toBeVisible();
+    await expect(sessionEnd).toHaveText("세션 종료");
+    await sessionEnd.click();
+    const endDialog = page.getByRole("dialog", { name: "현재 모의 세션을 종료할까요?" });
+    await expect(endDialog).toBeVisible();
+    await expect(endDialog).toContainText("포지션을 자동 청산하지 않습니다");
+    await endDialog.getByRole("button", { name: "세션 종료 확인" }).click();
+    await expect(page.locator(".arena-v2-root")).toHaveAttribute("data-page", "sessions");
+    await expect(page.getByTestId("arena-v2-session-control")).toHaveText("세션 시작");
+    await expect(page.getByTestId("arena-v2-current-session")).toContainText("상태 종료");
+    await page.getByTestId("arena-v2-bottom-nav").getByRole("button", { name: "매매" }).click();
+    await expect(page.locator(".arena-v2-root")).toHaveAttribute("data-page", "trade");
+    await page.getByTestId("arena-v2-session-control").click();
+    await expect(page.getByTestId("arena-v2-session-control")).toHaveText("세션 종료", { timeout: 15_000 });
+    await page.getByRole("button", { name: "집중 매매 메뉴 열기" }).click();
+    await page.getByRole("dialog", { name: "Arena 메뉴" }).getByRole("button", { name: /^기록 ›$/ }).click();
+    await expect(page.locator(".arena-v2-root")).toHaveAttribute("data-page", "journal");
+    await page.getByTestId("arena-v2-bottom-nav").getByRole("button", { name: "매매" }).click();
+    await expect(page.locator(".arena-v2-root")).toHaveAttribute("data-page", "trade");
+
     fs.writeFileSync(path.join(evidenceRoot, "step32d-focused-acceptance.json"), JSON.stringify({
       test: "isolated focused presentation; no simulated entry/close requests",
       screenshots,

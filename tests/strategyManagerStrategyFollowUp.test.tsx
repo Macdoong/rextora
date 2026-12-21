@@ -83,6 +83,13 @@ describe("Strategy Manager AI follow-up research", () => {
     expect(requests.some((request) => request.url.includes("/api/rextora/strategy-search") && request.url !== "/api/rextora/strategy-search/follow-up")).toBe(false);
   });
 
+  it("hands the selected strategy to the Backtest workspace without starting a run", async () => {
+    const requests = renderPanel();
+    await waitFor(() => expect(screen.getByRole("link", { name: "백테스트 실행" }).getAttribute("href"))
+      .toBe(`/backtest?strategyId=${encodeURIComponent(strategy.id)}`));
+    expect(requests.every((request) => request.method === "GET")).toBe(true);
+  });
+
   it("fails closed on a stale strategy hash and does not open AI Desk", async () => {
     const requests = renderPanel({
       researchBasis: {

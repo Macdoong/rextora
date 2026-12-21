@@ -331,6 +331,7 @@ export const HISTORICAL_PERIOD_PRESETS: Record<
 };
 
 export interface StrategySearchOperatorFormState {
+  parentSearchJobId?: string;
   searchName: string;
   /** Candidate-ordering basis; independent of the hard qualification gates. */
   rankingObjective: NonNullable<StrategySearchCreateJobBody["rankingObjective"]>;
@@ -1226,6 +1227,7 @@ export function operatorFormToCreateBody(
     ...(form.rankingObjective !== "balanced_composite"
       ? { rankingObjective: form.rankingObjective }
       : {}),
+    ...(form.parentSearchJobId ? { parentSearchJobId: form.parentSearchJobId } : {}),
     searchVersion: "1",
     strategyTemplateId: searchName.slice(0, 80),
     symbols: resolveSymbols(form),

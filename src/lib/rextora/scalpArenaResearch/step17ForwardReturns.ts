@@ -579,6 +579,232 @@ function rowFromValues(spec: ComparisonSpec, values: number[], degenerate: boole
   };
 }
 
+export interface Step17ExternalSignalSet {
+  id: string;
+  version: string;
+  family: "legacy" | "baseline" | "existing-candidate" | "new-hypothesis";
+  /** NaN means the causal input was unavailable; zero is an explicit abstention. */
+  scores: ArrayLike<number>;
+}
+
+export interface Step17ExternalCostResult {
+  roundTripCostBps: number;
+  n: number;
+  meanReturn: number | null;
+  ciLow: number | null;
+  ciHigh: number | null;
+  pValue: number | null;
+  holmPValue: number | null;
+  nBlocks: number;
+  blockLength: number;
+  method: string;
+}
+
+export interface Step17ExternalSideResult {
+  signalCount: number;
+  directionalAccuracy: number | null;
+  falseSignalRate: number | null;
+  grossMeanReturn: number | null;
+  costSensitivity: Step17ExternalCostResult[];
+  topOfBookMark: null | {
+    resolvedQuoteSignals: number;
+    unresolvedQuoteSignals: number;
+    signalCoverage: number | null;
+    grossMeanReturn: number | null;
+    costSensitivity: Step17ExternalCostResult[];
+    resultType: "top-of-book-reference-not-guaranteed-executable-fill";
+  };
+}
+
+export interface Step17ExternalHorizonResult {
+  candidateId: string;
+  version: string;
+  family: Step17ExternalSignalSet["family"];
+  horizonSeconds: number;
+  scheduledNonOverlappingWindows: number;
+  resolvedPriceOutcomes: number;
+  unresolvedPriceOutcomes: number;
+  scoreUnavailableWindows: number;
+  explicitAbstentions: number;
+  longSignals: number;
+  shortSignals: number;
+  signalCoverage: number | null;
+  eligibleSignalCoverage: number | null;
+  abstentionRate: number | null;
+  overall: Step17ExternalSideResult;
+  long: Step17ExternalSideResult;
+  short: Step17ExternalSideResult;
+  volatilityRegimes: Array<{
+    regime: "low" | "normal" | "high" | "unknown";
+    signals: number;
+    accuracy: number | null;
+    meanAfterAssumed14Bps: number | null;
+  }>;
+  resultType: "directional-last-trade-price-research-not-executable-pnl";
+}
+
+/**
+ * Step 17's existing dependent-mean/bootstrap implementation for a fixed,
+ * pre-scored external candidate. Scores are prepared separately from future
+ * outcomes so the evaluator cannot accidentally use its labels as features.
+ */
+export function evaluateStep17ExternalCandidates(input: {
+  candidates: Step17ExternalSignalSet[];
+  decisionTimesMs: ArrayLike<number>;
+  outcomesByHorizon: Partial<Record<(typeof STEP17_HORIZONS)[number], ArrayLike<number>>>;
+  /** Optional quote-crossing returns; bid/ask spread is already embedded in these returns. */
+  topOfBookReturnsByHorizon?: Partial<Record<(typeof STEP17_HORIZONS)[number], {
+    long: ArrayLike<number>;
+    short: ArrayLike<number>;
+  }>>;
+  volatilityRegimeBySlot?: ArrayLike<number>;
+}): Step17ExternalHorizonResult[] {
+  if (input.candidates.length > 100) throw new Error("STEP 17 외부 후보는 한 실험에서 100개를 초과할 수 없습니다.");
+  const count = input.decisionTimesMs.length;
+  for (const candidate of input.candidates) {
+    if (candidate.scores.length !== count) throw new Error(`후보 ${candidate.id} 점수 길이가 decision 시각과 다릅니다.`);
+  }
+  for (const [horizon, quoteReturns] of Object.entries(input.topOfBookReturnsByHorizon ?? {})) {
+    if (quoteReturns.long.length !== count || quoteReturns.short.length !== count) throw new Error(`후보 호가 결과 ${horizon}초 배열 길이가 decision 시각과 다릅니다.`);
+  }
+  const regimeNames = new Map<number, Step17ExternalHorizonResult["volatilityRegimes"][number]["regime"]>([
+    [0, "normal"], [1, "high"], [2, "low"], [3, "unknown"],
+  ]);
+  const result: Step17ExternalHorizonResult[] = [];
+
+  for (const candidate of input.candidates) {
+    for (const horizon of [5, 15, 30, 60, 120] as const) {
+      const outcomes = input.outcomesByHorizon[horizon];
+      if (!outcomes || outcomes.length !== count) throw new Error(`후보 ${candidate.id}의 ${horizon}초 결과 배열이 없습니다.`);
+      const rows: Array<{ signedReturn: number; quoteReturn: number | null; side: "long" | "short"; regime: "low" | "normal" | "high" | "unknown" }> = [];
+      let scheduledNonOverlappingWindows = 0;
+      let resolvedPriceOutcomes = 0;
+      let unresolvedPriceOutcomes = 0;
+      let scoreUnavailableWindows = 0;
+      let explicitAbstentions = 0;
+      let lastWindowStart = Number.NEGATIVE_INFINITY;
+
+      for (let slot = 0; slot < count; slot += 1) {
+        const timestamp = input.decisionTimesMs[slot] ?? Number.NaN;
+        if (!Number.isFinite(timestamp) || timestamp - lastWindowStart < horizon * 1_000) continue;
+        scheduledNonOverlappingWindows += 1;
+        lastWindowStart = timestamp;
+        const raw = outcomes[slot] ?? Number.NaN;
+        if (!Number.isFinite(raw)) {
+          unresolvedPriceOutcomes += 1;
+          continue;
+        }
+        resolvedPriceOutcomes += 1;
+        const score = candidate.scores[slot] ?? Number.NaN;
+        if (!Number.isFinite(score)) {
+          scoreUnavailableWindows += 1;
+          continue;
+        }
+        if (score === 0) {
+          explicitAbstentions += 1;
+          continue;
+        }
+        const side = score > 0 ? "long" : "short";
+        const regime = regimeNames.get(input.volatilityRegimeBySlot?.[slot] ?? 3) ?? "unknown";
+        const quoteReturns = input.topOfBookReturnsByHorizon?.[horizon];
+        const quoteReturn = quoteReturns?.[side][slot] ?? Number.NaN;
+        rows.push({ signedReturn: Math.sign(score) * raw, quoteReturn: Number.isFinite(quoteReturn) ? quoteReturn : null, side, regime });
+      }
+
+      const costResults = (values: number[], candidateId: string, suffix: string): Step17ExternalCostResult[] => STEP17_COST_BPS.map((roundTripCostBps) => {
+          const adjusted = values.map((value) => value - bpsToFraction(roundTripCostBps));
+          const spec: ComparisonSpec = {
+            id: `STEP17-EXT:${candidateId}:h${horizon}:cost${roundTripCostBps}:${suffix}`,
+            family: "exploratory",
+            hypothesis: null,
+            direction: "none",
+            horizonSec: horizon,
+            slice: `external-candidate:${candidateId}`,
+            endpoint: "mean-signed-return",
+          };
+          const inferred = rowFromValues(
+            spec,
+            adjusted,
+            false,
+            "고정 방향 후보의 비중첩 최종 체결가격 수익률입니다. 비용은 왕복 민감도 가정이며 실제 체결 손익이 아닙니다.",
+            400,
+          );
+          return {
+            roundTripCostBps,
+            n: inferred.n,
+            meanReturn: inferred.mean,
+            ciLow: inferred.ciLow,
+            ciHigh: inferred.ciHigh,
+            pValue: inferred.pValue,
+            holmPValue: null,
+            nBlocks: inferred.nBlocks,
+            blockLength: inferred.blockLength,
+            method: inferred.method,
+          };
+      });
+
+      const sideResult = (selected: typeof rows, suffix: string): Step17ExternalSideResult => {
+        const signed = selected.map((row) => row.signedReturn);
+        const correct = signed.filter((value) => value > 0).length;
+        const quoteValues = selected.flatMap((row) => row.quoteReturn == null ? [] : [row.quoteReturn]);
+        return {
+          signalCount: signed.length,
+          directionalAccuracy: signed.length ? correct / signed.length : null,
+          falseSignalRate: signed.length ? (signed.length - correct) / signed.length : null,
+          grossMeanReturn: meanOf(signed),
+          costSensitivity: costResults(signed, candidate.id, suffix),
+          topOfBookMark: input.topOfBookReturnsByHorizon?.[horizon] ? {
+            resolvedQuoteSignals: quoteValues.length,
+            unresolvedQuoteSignals: selected.length - quoteValues.length,
+            signalCoverage: selected.length ? quoteValues.length / selected.length : null,
+            grossMeanReturn: meanOf(quoteValues),
+            costSensitivity: costResults(quoteValues, `${candidate.id}:top-of-book`, suffix),
+            resultType: "top-of-book-reference-not-guaranteed-executable-fill",
+          } : null,
+        };
+      };
+
+      const at14 = (selected: typeof rows): number | null => {
+        const values = selected.map((row) => row.signedReturn);
+        const mean = meanOf(values);
+        return mean == null ? null : mean - bpsToFraction(14);
+      };
+      const signals = rows.length;
+      const available = resolvedPriceOutcomes - scoreUnavailableWindows;
+      result.push({
+        candidateId: candidate.id,
+        version: candidate.version,
+        family: candidate.family,
+        horizonSeconds: horizon,
+        scheduledNonOverlappingWindows,
+        resolvedPriceOutcomes,
+        unresolvedPriceOutcomes,
+        scoreUnavailableWindows,
+        explicitAbstentions,
+        longSignals: rows.filter((row) => row.side === "long").length,
+        shortSignals: rows.filter((row) => row.side === "short").length,
+        signalCoverage: resolvedPriceOutcomes ? signals / resolvedPriceOutcomes : null,
+        eligibleSignalCoverage: available ? signals / available : null,
+        abstentionRate: available ? explicitAbstentions / available : null,
+        overall: sideResult(rows, "all"),
+        long: sideResult(rows.filter((row) => row.side === "long"), "long"),
+        short: sideResult(rows.filter((row) => row.side === "short"), "short"),
+        volatilityRegimes: (["low", "normal", "high", "unknown"] as const).map((regime) => {
+          const selected = rows.filter((row) => row.regime === regime);
+          return {
+            regime,
+            signals: selected.length,
+            accuracy: selected.length ? selected.filter((row) => row.signedReturn > 0).length / selected.length : null,
+            meanAfterAssumed14Bps: at14(selected),
+          };
+        }),
+        resultType: "directional-last-trade-price-research-not-executable-pnl",
+      });
+    }
+  }
+  return result;
+}
+
 export function evaluateResearch(
   frame: ResearchFrame,
   thresholds: FrozenThresholds,

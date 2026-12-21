@@ -1,5 +1,1 @@
-import { redirect } from "next/navigation";
-
-export default function HomePage() {
-  redirect("/ai-desk");
-}
+export { default } from "@/components/rextora/firstRun/EntryExperience";

@@ -21,10 +21,10 @@
   --bg-elevated: var(--v3-surface);
   --panel: var(--v3-surface);
   --panel-strong: var(--v3-surface-subtle);
-  --panel-hover: #f8fafc;
+  --panel-hover: #182633;
   --border: var(--v3-border);
   --border-subtle: var(--v3-border-soft);
-  --border-strong: #cdd6df;
+  --border-strong: #35485a;
   --text: var(--v3-text-primary);
   --text-primary: var(--v3-text-primary);
   --text-secondary: var(--v3-text-secondary);
@@ -148,7 +148,7 @@
   display: grid;
   grid-template-columns: minmax(280px, 1.5fr) repeat(3, minmax(110px, 0.6fr));
   border: 1px solid var(--v3-border);
-  background: #fff;
+  background: var(--v3-surface);
   border-radius: 14px;
   overflow: hidden;
   margin: 0;
@@ -322,7 +322,7 @@
 }
 
 .v3-results [data-testid="results-demo-banner"] {
-  border-color: #f3d7a3 !important;
+  border-color: color-mix(in srgb, var(--v3-warning) 40%, var(--v3-border)) !important;
   background: var(--v3-warning-soft) !important;
   color: var(--v3-warning);
   border-radius: 12px;
@@ -345,7 +345,7 @@
 .v3-results .rextora-input,
 .v3-results textarea {
   border: 1px solid var(--v3-border) !important;
-  background: #fff !important;
+  background: #0a121c !important;
   color: var(--v3-text-primary) !important;
   border-radius: 10px;
   min-height: 40px;
@@ -359,7 +359,7 @@
 .v3-results th,
 .v3-results .rextora-data-table thead th,
 .v3-results .results-top10-table thead th {
-  background: #f7f8fa !important;
+  background: var(--v3-surface-muted) !important;
   color: var(--v3-text-secondary) !important;
   backdrop-filter: none;
   font-size: 11px;
@@ -385,7 +385,7 @@
 
 .v3-results .rextora-data-table tbody tr:hover,
 .v3-results tbody tr:hover {
-  background: #fafbfc;
+  background: #14212d;
 }
 
 .v3-results tbody tr {
@@ -393,7 +393,7 @@
 }
 
 .v3-results tbody tr:hover {
-  background: #fafbfc;
+  background: #14212d;
 }
 
 .v3-results .rextora-table-wrap,
@@ -423,7 +423,7 @@
   border: 0 !important;
   border-radius: 10px;
   background: linear-gradient(180deg, var(--v3-brand), var(--v3-brand-hover)) !important;
-  color: #fff !important;
+  color: var(--v3-text-on-brand) !important;
   padding: 0 15px;
   font-size: 12px;
   font-weight: 800;
@@ -441,7 +441,7 @@
 .v3-results [data-testid="bulk-delete"],
 .v3-results [data-testid="raw-trial-cleanup"] {
   color: var(--v3-danger) !important;
-  border-color: #f3c4c4 !important;
+  border-color: color-mix(in srgb, var(--v3-danger) 42%, var(--v3-border)) !important;
   background: var(--v3-danger-soft) !important;
 }
 
@@ -456,7 +456,7 @@
 }
 
 .v3-results [role="menu"] {
-  background: #fff !important;
+  background: var(--v3-surface) !important;
   border: 1px solid var(--v3-border) !important;
   border-radius: 11px !important;
   box-shadow: var(--v3-shadow);
@@ -871,7 +871,7 @@
 .v3-results .v3-res-badge-qualified {
   background: var(--v3-success-soft) !important;
   color: var(--v3-success) !important;
-  border-color: #cde8d8 !important;
+  border-color: color-mix(in srgb, var(--v3-success) 40%, var(--v3-border)) !important;
 }
 
 @media (prefers-reduced-motion: reduce) {

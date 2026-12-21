@@ -1,8 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { candidateScatterModel } from "@/components/rextora/results/resultsVisualModel";
 import { formatMddAbsPct, formatPct } from "@/components/rextora/strategySearch/formatters";
+import { V6_SERIES_COLORS } from "./ResultsV6Presentation";
 
 type PlotRow = {
   id: string;
@@ -18,7 +19,7 @@ type PlotRow = {
 };
 
 const WIDTH = 640;
-const HEIGHT = 280;
+const HEIGHT = 260;
 const PAD = { l: 52, r: 16, t: 16, b: 36 };
 
 function clamp(value: number, min: number, max: number): number {
@@ -31,8 +32,9 @@ export function placeRankLabel(input: {
   cy: number;
   isFinal: boolean;
   isSelected: boolean;
+  width?: number;
 }): { x: number; y: number; textAnchor: "start" | "end" } {
-  const plotRight = WIDTH - PAD.r;
+  const plotRight = (input.width ?? WIDTH) - PAD.r;
   const plotLeft = PAD.l;
   const plotTop = PAD.t;
   const plotBottom = HEIGHT - PAD.b;
@@ -63,6 +65,8 @@ export function placeRankLabel(input: {
 export function CandidateReturnDrawdownPlot(props: {
   rows: PlotRow[];
   onSelect?: (id: string) => void;
+  highlight?: string | null;
+  onHighlight?: (id: string | null) => void;
 }) {
   const { rows, onSelect } = props;
   const model = candidateScatterModel(
@@ -74,6 +78,16 @@ export function CandidateReturnDrawdownPlot(props: {
     })),
   );
   const [hoverId, setHoverId] = useState<string | null>(null);
+  const figure = useRef<HTMLElement>(null);
+  const [width, setWidth] = useState(400);
+  const hasPoints = model.points.length > 0;
+  useEffect(() => {
+    const el = figure.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(([entry]) => setWidth(Math.max(200, entry.contentRect.width)));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [hasPoints]); // Reattach when an empty plot becomes available.
   if (model.points.length === 0) {
     return (
       <p className="v3-res-plot-note" data-testid="candidate-scatter-empty">
@@ -88,27 +102,28 @@ export function CandidateReturnDrawdownPlot(props: {
   const yMin = Math.min(...ys, 0);
   const yMax = Math.max(...ys, 0);
   const ySpan = yMax - yMin || 1;
-  const innerW = WIDTH - PAD.l - PAD.r;
+  const innerW = width - PAD.l - PAD.r;
   const innerH = HEIGHT - PAD.t - PAD.b;
   const xOf = (value: number) => PAD.l + (value / xMax) * innerW;
   const yOf = (value: number) => PAD.t + ((yMax - value) / ySpan) * innerH;
   const selectedIds = new Set(rows.filter((row) => row.selected).map((row) => row.id));
   const hover = rows.find((row) => row.id === hoverId) ?? null;
-  const xTicks = [0, xMax / 2, xMax];
-  const yTicks = [yMin, (yMin + yMax) / 2, yMax];
+  const tickCount = width >= 360 ? 4 : 2;
+  const xTicks = Array.from({ length: tickCount + 1 }, (_, i) => xMax * i / tickCount);
+  const yTicks = yMin === yMax ? [yMin] : Array.from({ length: tickCount + 1 }, (_, i) => yMin + (yMax - yMin) * i / tickCount);
   const selectedPoint = model.points.find((point) => selectedIds.has(point.id));
   const guideCx = selectedPoint ? xOf(selectedPoint.x) : null;
   const guideCy = selectedPoint ? yOf(selectedPoint.y) : null;
 
   return (
-    <figure className="v3-res-plot" data-testid="candidate-return-drawdown-plot">
-      <figcaption>
-        현재 표시 후보 · 가로 최대 낙폭 · 세로 순수익
+    <figure ref={figure} className="v3-res-plot" data-testid="candidate-return-drawdown-plot">
+      <figcaption className="sr-only">
+        현재 표시 후보 · 위로 갈수록 수익률 증가 · 오른쪽으로 갈수록 최대 낙폭 증가
         {model.excluded > 0
           ? ` · 수익 또는 낙폭이 없는 ${model.excluded}개는 제외`
           : ""}
       </figcaption>
-      <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} role="img" aria-label="현재 표시 후보의 순수익과 최대 낙폭">
+      <svg viewBox={`0 0 ${width} ${HEIGHT}`} role="img" aria-label="현재 표시 후보의 순수익과 최대 낙폭">
         <line
           x1={PAD.l}
           y1={PAD.t}
@@ -119,26 +134,11 @@ export function CandidateReturnDrawdownPlot(props: {
         <line
           x1={PAD.l}
           y1={HEIGHT - PAD.b}
-          x2={WIDTH - PAD.r}
+          x2={width - PAD.r}
           y2={HEIGHT - PAD.b}
           className="v3-res-plot-axis"
         />
-        <text
-          x={PAD.l - 6}
-          y={PAD.t + 10}
-          textAnchor="end"
-          className="v3-res-plot-axis-hint"
-        >
-          위로 갈수록 수익률 증가
-        </text>
-        <text
-          x={WIDTH - PAD.r}
-          y={HEIGHT - 2}
-          textAnchor="end"
-          className="v3-res-plot-axis-hint"
-        >
-          오른쪽으로 갈수록 최대 낙폭 증가
-        </text>
+        {yTicks.map(tick => <line key={tick} x1={PAD.l} x2={width-PAD.r} y1={yOf(tick)} y2={yOf(tick)} className="rx-grid"/>)}
         {guideCx != null && guideCy != null ? (
           <g className="v3-res-plot-guides" data-testid="scatter-selected-guides">
             <line
@@ -162,7 +162,7 @@ export function CandidateReturnDrawdownPlot(props: {
             key={`x-${tick}`}
             x={xOf(tick)}
             y={HEIGHT - 10}
-            textAnchor="middle"
+            textAnchor={tick === 0 ? "start" : tick === xMax ? "end" : "middle"}
             className="v3-res-plot-label"
           >
             {formatMddAbsPct(tick) ?? ""}
@@ -196,13 +196,14 @@ export function CandidateReturnDrawdownPlot(props: {
             .join(" · ");
           const cx = xOf(point.x);
           const cy = yOf(point.y);
-          const rankPos = placeRankLabel({ cx, cy, isFinal, isSelected });
+          const rankPos = placeRankLabel({ cx, cy, isFinal, isSelected, width });
           return (
             <g
               key={point.id}
               className={isSelected ? "v3-res-plot-hit is-selected" : "v3-res-plot-hit"}
-              onMouseEnter={() => setHoverId(point.id)}
-              onMouseLeave={() => setHoverId((current) => (current === point.id ? null : current))}
+              data-linked={props.highlight === point.id}
+              onMouseEnter={() => { setHoverId(point.id); props.onHighlight?.(point.id); }}
+              onMouseLeave={() => { setHoverId(null); props.onHighlight?.(null); }}
               onClick={() => onSelect?.(point.id)}
               onKeyDown={(event) => {
                 if (event.key === "Enter" || event.key === " ") {
@@ -231,6 +232,7 @@ export function CandidateReturnDrawdownPlot(props: {
                 cy={cy}
                 r={isSelected ? 4.6 : 3}
                 className={isSelected ? "v3-res-plot-point is-selected" : "v3-res-plot-point"}
+                style={{ fill: V6_SERIES_COLORS[((row?.rank ?? 1)-1) % V6_SERIES_COLORS.length] }}
               />
               {isFinal ? (
                 <path
@@ -238,7 +240,7 @@ export function CandidateReturnDrawdownPlot(props: {
                   className="v3-res-plot-star"
                 />
               ) : null}
-              {rankLabel ? (
+              {rankLabel && (isSelected || hoverId === point.id || props.highlight === point.id) ? (
                 <text
                   x={rankPos.x}
                   y={rankPos.y}

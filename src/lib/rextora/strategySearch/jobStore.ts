@@ -590,6 +590,11 @@ function readIndex(root: string): StrategySearchJobIndex {
   return parsed;
 }
 
+/** Follow-up provenance is mirrored in the index; never scan trial payloads. */
+export function hasSearchJobFollowUp(jobId: string, options?: StrategySearchStoreOptions): boolean {
+  return readIndex(resolveRoot(options)).jobs.some((row) => row.parentSearchJobId === jobId);
+}
+
 function syncIndexWithJob(root: string, job: StrategySearchJob): void {
   withIndexWriteLock(root, () => {
     const index = readIndex(root);
@@ -1231,6 +1236,7 @@ export function updateSearchCheckpoint(
     ...current,
     checkpoint: {
       ...checkpoint,
+      ...(current.checkpoint.researchOperations ? { researchOperations: current.checkpoint.researchOperations } : {}),
       updatedAt: checkpoint.updatedAt || at,
     },
     updatedAt: at,

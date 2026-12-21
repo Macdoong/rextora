@@ -12,6 +12,7 @@ import { listSearchJobs, type StrategySearchStoreOptions } from "./jobStore";
 import { getRawTrialRetentionPolicy } from "./rawTrialRetention";
 import { listArchivedResearchJobs } from "./jobArchive";
 import { strategySearchRoot } from "../storage/runtimePaths";
+import type { StorageSummarySnapshot } from "./storageSummaryCache";
 
 export interface StorageSummary {
   totalJobs: number;
@@ -36,6 +37,7 @@ type TrialDirCache = {
 type StorageSummaryCacheFile = {
   version: 1;
   trials: Record<string, TrialDirCache>;
+  snapshot?: StorageSummarySnapshot;
 };
 
 const STAT_CONCURRENCY = 24;
@@ -288,7 +290,7 @@ async function trialTotals(
     (complete && Object.keys(cache.trials).length !== Object.keys(nextTrials).length)
   ) {
     const merged = complete ? nextTrials : { ...cache.trials, ...nextTrials };
-    writeCache(root, { version: 1, trials: merged });
+    writeCache(root, { ...cache, trials: merged });
   }
   return { files, bytes, dirsVisited, cacheHits, cacheMisses, complete };
 }
@@ -401,7 +403,7 @@ async function computeStorageSummary(
       });
     }
   }
-  return {
+  const summary: StorageSummary = {
     totalJobs: jobs.length,
     activeJobs: jobs.filter((job) => !archivedIds.has(job.id)).length,
     archivedJobs: archived.length,
@@ -414,6 +416,13 @@ async function computeStorageSummary(
     inventoryComplete: trials.complete,
     rawTrialRetentionPolicy: getRawTrialRetentionPolicy(options),
   };
+  // Only an explicitly requested maintenance build may refresh this snapshot.
+  // The ordinary read path never calls this function.
+  if (trials.complete && fs.existsSync(cachePath(root))) {
+    const cache = readCache(root);
+    writeCache(root, { ...cache, snapshot: { capturedAt: new Date().toISOString(), summary } });
+  }
+  return summary;
 }
 
 export function buildStorageSummary(

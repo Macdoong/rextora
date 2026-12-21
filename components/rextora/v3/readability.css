@@ -42,7 +42,7 @@
 
 .v3 button.rextora-btn-text.bg-transparent,
 .v3-oc-page button.rextora-btn-text.bg-transparent {
-  background: #fff;
+  background: var(--v3-surface);
   color: var(--v3-text-primary);
   border-color: var(--v3-border);
 }
@@ -92,7 +92,7 @@
 .v3 [data-testid="agent-context-strip"] button,
 .v3-oc-page [data-testid="agent-context-strip"] button {
   color: var(--v3-ai) !important;
-  background: #fff;
+  background: var(--v3-surface);
   border-color: var(--v3-border);
 }
 

@@ -12,6 +12,7 @@ export function projectSearchJobIndexEntry(
 ): StrategySearchJobIndexEntry {
   return {
     id: job.id,
+    ...(job.config.parentSearchJobId ? { parentSearchJobId: job.config.parentSearchJobId } : {}),
     ownerUserId: job.ownerUserId?.trim() || null,
     status: job.status,
     strategyTemplateId: job.config.strategyTemplateId,

@@ -132,6 +132,16 @@ test("a disabled Builder condition stays disabled and cannot create a canonical 
   expect(runId).toBeTruthy();
   if (!runId) throw new Error("canonical Backtest result was not persisted");
 
+  if(process.env.REXTORA_BENCHMARK_FOLDER==="v5-integration-02"){
+    await page.goto(`/backtest?strategyId=${strategyId}&runId=${runId}&symbol=BTCUSDT&timeframe=15m`);
+    await expect(page.getByTestId("backtest-review-workbench")).toBeVisible();
+    await page.waitForTimeout(1200);
+    for(const [width,height] of [[1440,900],[1920,1080],[390,844],[768,1024]]){
+      await page.setViewportSize({width,height});
+      await page.waitForTimeout(300);
+      await page.screenshot({path:`test-results/v5-integration-02/saved-backtest-${width}x${height}.png`});
+    }
+  }
   const persistedResponse = await page.request.get(
     `${origin}/api/rextora/backtest/run?runId=${encodeURIComponent(runId)}`,
   );
@@ -153,5 +163,24 @@ test("a disabled Builder condition stays disabled and cannot create a canonical 
   });
   expect(persistedBody.data?.report?.executionLimitations).toContain(
     "거래대금 순위 조건에 필요한 동일 시점의 종목별 거래대금 순위 데이터가 없습니다.",
+  );
+
+  // A direct Builder link must not inherit another strategy's open run or market.
+  await page.goto("/strategies?expert=1");
+  const handoffBuilder = page.getByTestId("strategy-builder");
+  await handoffBuilder.getByTestId("strategy-step-chip-0").click();
+  await handoffBuilder.getByTestId(`strategy-row-${strategyId}`).click();
+  await page.evaluate(() => {
+    sessionStorage.setItem("rextora.backtest.viewState", JSON.stringify({
+      strategyId: "another_strategy", symbol: "ETHUSDT", runId: "another_run",
+    }));
+  });
+  await handoffBuilder.getByTestId("strategy-backtest-link").click();
+  await expect(page.getByTestId("backtest-strategy-select")).toHaveValue(strategyId);
+  await expect(page).toHaveURL((url) =>
+    url.pathname === "/backtest" &&
+    url.searchParams.get("strategyId") === strategyId &&
+    url.searchParams.get("symbol") === "BTCUSDT" &&
+    !url.searchParams.has("runId"),
   );
 });

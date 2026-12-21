@@ -65,7 +65,7 @@
 
 .v3-st-asof {
   margin: 0;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 650;
   color: var(--v3-text-muted);
   text-align: right;
@@ -98,7 +98,7 @@
 }
 
 .v3-st-menu button:hover {
-  background: #f7f9fb;
+  background: var(--v3-surface-subtle);
   color: var(--v3-text-primary);
 }
 
@@ -136,7 +136,7 @@
 
 .v3-st-group-label {
   margin: 0;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 750;
   color: var(--v3-text-secondary);
 }
@@ -151,7 +151,7 @@
 
 .v3-st-metric span {
   display: block;
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 650;
   color: var(--v3-text-muted);
 }
@@ -172,7 +172,7 @@
 .v3-st-metric b .v3-st-unit {
   display: inline;
   margin-left: 4px;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 650;
   color: var(--v3-text-secondary);
 }
@@ -188,7 +188,7 @@
   margin: 12px 0 0;
   padding: 12px 14px;
   border-radius: 12px;
-  border: 1px solid #f0dfb0;
+  border: 1px solid color-mix(in srgb, var(--v3-warning) 40%, var(--v3-border));
   background: var(--v3-warning-soft);
   color: var(--v3-text-primary);
   font-size: 13px;
@@ -223,7 +223,7 @@
 }
 
 .v3-st-unit {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 750;
   color: var(--v3-text-secondary);
   min-width: 2.25em;
@@ -250,7 +250,7 @@
   padding: 0 12px;
   border: 1px solid var(--v3-border);
   border-radius: 10px;
-  background: #fff;
+  background: var(--v3-surface-subtle);
   color: var(--v3-brand);
   font-size: 13px;
   font-weight: 700;
@@ -267,14 +267,14 @@
 .v3-st-tech-keys li {
   display: grid;
   gap: 2px;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 500;
   color: var(--v3-text-secondary);
 }
 
 .v3-st-tech-keys span {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 650;
   color: var(--v3-text-muted);
 }
@@ -295,7 +295,7 @@
 .v3-st-help,
 .v3-settings .v3-st-field .rextora-helper {
   margin: 0;
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.5;
   color: var(--v3-text-secondary);
 }
@@ -305,7 +305,7 @@
   height: 18px;
   margin: 0;
   accent-color: var(--v3-brand);
-  background: #fff;
+  background: var(--v3-surface-subtle);
   border: 1px solid var(--v3-border);
   border-radius: 4px;
 }
@@ -322,7 +322,7 @@
   padding: 10px 12px;
   border: 1px solid var(--v3-border);
   border-radius: 10px;
-  background: #fff;
+  background: var(--v3-surface-subtle);
   color: var(--v3-text-primary);
   font: inherit;
 }
@@ -330,12 +330,12 @@
 .v3-st-sensitive {
   padding: 10px 12px;
   border-radius: 12px;
-  border: 1px solid #f0dfb0;
+  border: 1px solid color-mix(in srgb, var(--v3-warning) 40%, var(--v3-border));
   background: var(--v3-warning-soft);
 }
 
 .v3-st-sensitive.is-danger {
-  border-color: #f0c7c7;
+  border-color: color-mix(in srgb, var(--v3-danger) 40%, var(--v3-border));
   background: var(--v3-danger-soft);
 }
 
@@ -385,7 +385,7 @@
   border-radius: 999px;
   border: 1px solid var(--v3-border);
   background: var(--v3-surface-subtle);
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 700;
   color: var(--v3-text-secondary);
 }
@@ -426,7 +426,7 @@
 .v3-st-row small {
   display: block;
   margin-top: 4px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--v3-text-secondary);
 }
 
@@ -443,7 +443,7 @@
 .v3-settings textarea.rextora-body,
 .v3-settings input.rextora-body,
 .v3-settings select.rextora-body {
-  background: #fff !important;
+  background: var(--v3-surface-subtle) !important;
   color: var(--v3-text-primary) !important;
   border: 1px solid var(--v3-border) !important;
   min-height: 44px;
@@ -532,7 +532,7 @@
 .v3.v3-settings [data-testid="settings-tabs"] button[class*="bg-emerald"],
 .v3.v3-settings button.rextora-btn-text[data-testid="risk-settings-save"] {
   background: linear-gradient(180deg, var(--v3-brand), var(--v3-brand-hover)) !important;
-  color: #fff !important;
+  color: #06221c !important;
   border: 0;
   border-radius: 10px;
   box-shadow: 0 7px 15px rgba(50, 87, 215, 0.16);
@@ -541,7 +541,7 @@
 .v3.v3-settings [data-testid="settings-tabs"] button[class*="bg-slate"],
 .v3.v3-settings button.rextora-btn-text[data-testid="risk-settings-reset"],
 .v3.v3-settings button.rextora-btn-text.bg-slate-800\/90[data-testid="risk-settings-reset"] {
-  background: #fff !important;
+  background: var(--v3-surface-subtle) !important;
   color: var(--v3-text-primary) !important;
   border: 1px solid var(--v3-border) !important;
   border-radius: 10px;

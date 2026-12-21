@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>REXTORA — 워크스페이스 V1 Before / After 시각 비교</title>
+<style>
+  body { margin: 0; padding: 28px 32px 60px; background: #090d12; color: #eef3f8; font-family: "Pretendard Variable", "Pretendard", -apple-system, sans-serif; line-height: 1.5; }
+  header { max-width: 1440px; margin: 0 auto 28px; padding-bottom: 16px; border-bottom: 1px solid #1e2937; display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap; }
+  h1 { margin: 0; font-size: 26px; }
+  p { margin: 6px 0 0; color: #9fb0c4; font-size: 14px; }
+  a.btn { display: inline-block; padding: 9px 15px; border-radius: 8px; background: #14d89f; color: #041d16; font-weight: 700; text-decoration: none; font-size: 13.5px; }
+  section { max-width: 1440px; margin: 0 auto 36px; }
+  h2 { font-size: 18px; margin: 0 0 12px; color: #e2ecf5; }
+  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+  .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
+  .card { background: #101720; border: 1px solid #1e2937; border-radius: 12px; padding: 12px; }
+  .tag { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 650; margin-bottom: 8px; }
+  .tag.before { background: rgba(240, 101, 101, 0.14); color: #f58e8e; border: 1px solid rgba(240, 101, 101, 0.35); }
+  .tag.after { background: rgba(20, 216, 159, 0.14); color: #14d89f; border: 1px solid rgba(20, 216, 159, 0.35); }
+  img { width: 100%; height: auto; display: block; border-radius: 8px; border: 1px solid #1e2937; }
+  .cap { margin-top: 8px; font-size: 13px; color: #9fb0c4; }
+  @media (max-width: 960px) { .grid, .grid-3 { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>REXTORA — 메뉴 01: 워크스페이스 (V1 디자인 Before / After 비교)</h1>
+    <p>기존 3,556px 세로 적층 및 중첩 보더 구조를 2열 시장 터미널 + 통합 요약 + 3탭 관제 허브로 재구성한 디자인 검수 자료입니다.</p>
+  </div>
+  <a class="btn" href="./REXTORA_WORKSPACE_V1.html">인터랙티브 HTML 시안 열기 →</a>
+</header>
+
+<section>
+  <h2>1. 데스크톱 1440×900 메인 화면 (Above-the-Fold)</h2>
+  <div class="grid">
+    <div class="card">
+      <span class="tag before">BEFORE — 기존 /dashboard (BUILD EJroNVBDa5DAo7kxJM8wt)</span>
+      <img src="./screenshots/before-1440.png" alt="기존 데스크톱 1440x900" />
+      <div class="cap">우측 하단 플로팅 AI 버튼이 ‘AI DESK · 비용 분석 →’ 영역과 겹치며, 아래로 8개 운영 카드가 3,556px까지 적층됨.</div>
+    </div>
+    <div class="card">
+      <span class="tag after">AFTER — V1 개선 시안 (REXTORA_WORKSPACE_V1.html)</span>
+      <img src="./screenshots/after-1440.png" alt="V1 데스크톱 1440x900" />
+      <div class="cap">52px 상단 바 + AI 빠른 질문 칩 + OHLCV HUD 차트(410px) + 겹침 없는 우측 관심 시장/AI 브리프가 첫 화면에 깔끔히 수납됨.</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>2. 모바일 390×844 반응형 구성</h2>
+  <div class="grid">
+    <div class="card">
+      <span class="tag before">BEFORE — 기존 390×844</span>
+      <img src="./screenshots/before-390.png" alt="기존 모바일 390x844" style="max-width:390px" />
+      <div class="cap">차트 툴바 2줄 + 플로팅 AI 버튼이 캔들을 가리며 전체 세로 높이가 5,607px에 달함.</div>
+    </div>
+    <div class="card">
+      <span class="tag after">AFTER — V1 모바일 390×844</span>
+      <img src="./screenshots/after-390.png" alt="V1 모바일 390x844" style="max-width:390px" />
+      <div class="cap">중복 헤더 숨김으로 상단 공간 확보, 1줄 차트 툴바, 플로팅 FAB 충돌 제거로 캔들이 첫 화면 안에 노출됨.</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>3. 온보딩 및 주요 관제 상태</h2>
+  <div class="grid-3">
+    <div class="card">
+      <span class="tag before">BEFORE — 온보딩 경로 선택</span>
+      <img src="./screenshots/before-onboarding-1440.png" alt="기존 온보딩" />
+      <div class="cap">기존 3경로 선택 모달.</div>
+    </div>
+    <div class="card">
+      <span class="tag after">AFTER — V1 온보딩 (3경로 + 10단계 가이드 연동)</span>
+      <img src="./screenshots/after-onboarding-1440.png" alt="V1 온보딩" />
+      <div class="cap">3가지 시작 경로·제품 안내 보기·건너뛰기 및 10단계 위자드 완전 연결.</div>
+    </div>
+    <div class="card">
+      <span class="tag after">AFTER — 위험·실전 게이트 & AI 드로어</span>
+      <img src="./screenshots/after-risk-tab-1440.png" alt="V1 위험 시스템 탭" />
+      <div class="cap">중첩 박스를 제거한 Koyfin형 리스크 한도 게이지 매트릭스 및 4노드 시스템 상태.</div>
+    </div>
+  </div>
+</section>
+</body>
+</html>

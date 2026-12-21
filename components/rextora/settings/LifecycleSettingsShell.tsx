@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
+import Link from "next/link";
 import { SettingsTabs } from "@/components/rextora/settings/SettingsTabs";
 import { SystemStatusSection } from "@/components/rextora/settings/SystemStatusSection";
 import { ExpertModeCard } from "@/components/rextora/settings/ExpertModeCard";
@@ -440,7 +441,8 @@ export function LifecycleSettingsShell(props: {
       data-testid="lifecycle-settings-shell"
       data-settings-shell-ready="true"
     >
-      <V3Card title="설정 구역" meta="섹션">
+      <div className="v5-settings-body">{panels[tab]}</div>
+      <V3Card title="설정 구역">
         <nav
           className="v3-st-menu"
           aria-label="시스템 설정 탭"
@@ -451,6 +453,7 @@ export function LifecycleSettingsShell(props: {
               key={item.id}
               type="button"
               data-testid={`settings-tab-btn-${item.id}`}
+              aria-pressed={tab===item.id}
               className={tab === item.id ? "is-active v3-hover" : "v3-hover"}
               onClick={() => selectTab(item.id)}
             >
@@ -458,8 +461,10 @@ export function LifecycleSettingsShell(props: {
             </button>
           ))}
         </nav>
+        <Link href="/dashboard?firstRun=1" className="mt-3 inline-flex min-h-11 items-center text-sm font-medium text-emerald-300 underline-offset-4 hover:underline">
+          도움말 · 시작 안내 다시 보기
+        </Link>
       </V3Card>
-      {panels[tab]}
     </div>
   );
 }

@@ -21,10 +21,10 @@
   --bg-elevated: var(--v3-surface);
   --panel: var(--v3-surface);
   --panel-strong: var(--v3-surface-subtle);
-  --panel-hover: #f8fafc;
+  --panel-hover: #182633;
   --border: var(--v3-border);
   --border-subtle: var(--v3-border-soft);
-  --border-strong: #cdd6df;
+  --border-strong: #35485a;
   --text: var(--v3-text-primary);
   --text-primary: var(--v3-text-primary);
   --text-secondary: var(--v3-text-secondary);
@@ -65,7 +65,7 @@
 .v3-backtest.rextora-page .v3-bt-pagehead h1,
 .v3-backtest.rextora-page .v3-bt-pagehead .rextora-page-title {
   margin: 0;
-  font-size: 31px !important;
+  font-size: 32px !important;
   line-height: 1.1;
   letter-spacing: -0.04em;
   font-weight: 700;
@@ -416,7 +416,7 @@
   display: grid;
   grid-template-columns: minmax(240px, 1.6fr) repeat(4, minmax(96px, 0.55fr));
   border: 1px solid var(--v3-border);
-  background: #fff;
+  background: var(--v3-surface-subtle);
   border-radius: 14px;
   overflow: hidden;
   margin: 0;
@@ -427,7 +427,7 @@
 
 .v3-bt-statusbar[data-result-context="saved_historical"] {
   background: var(--v3-warning-soft);
-  border-color: #f3d7a3;
+  border-color: color-mix(in srgb, var(--v3-warning) 40%, var(--v3-border));
 }
 
 .v3-bt-status-main,
@@ -528,7 +528,7 @@
 .v3-backtest [data-testid="analysis-section-nav"] button[aria-current="true"],
 .v3-bt-tabs .v3-tab[aria-selected="true"] {
   background: var(--v3-brand-soft);
-  border-color: #c9d4ff;
+  border-color: color-mix(in srgb, var(--v3-brand) 40%, var(--v3-border));
   color: var(--v3-brand);
   font-weight: 780;
 }
@@ -615,7 +615,7 @@
 }
 
 .v3-backtest .bt-op-header[data-result-context="saved_historical"] {
-  border-color: #f3d7a3;
+  border-color: color-mix(in srgb, var(--v3-warning) 40%, var(--v3-border));
   background: var(--v3-warning-soft);
 }
 
@@ -642,22 +642,22 @@
 
 .v3-backtest .bt-op-check-pass {
   background: var(--v3-success-soft);
-  border-color: #cde8d8;
+  border-color: color-mix(in srgb, var(--v3-success) 40%, var(--v3-border));
 }
 
 .v3-backtest .bt-op-check-warn {
   background: var(--v3-warning-soft);
-  border-color: #f3d7a3;
+  border-color: color-mix(in srgb, var(--v3-warning) 40%, var(--v3-border));
 }
 
 .v3-backtest .bt-op-check-fail {
   background: var(--v3-danger-soft);
-  border-color: #f3c4c4;
+  border-color: color-mix(in srgb, var(--v3-danger) 40%, var(--v3-border));
 }
 
 .v3-backtest .bt-op-check-info {
   background: var(--v3-brand-soft);
-  border-color: #c9d4ff;
+  border-color: color-mix(in srgb, var(--v3-brand) 40%, var(--v3-border));
 }
 
 .v3-backtest .bt-op-check-pass .bt-op-check-status {
@@ -678,7 +678,7 @@
 
 .v3-backtest .bt-op-failure {
   background: var(--v3-danger-soft);
-  border-color: #f3c4c4;
+  border-color: color-mix(in srgb, var(--v3-danger) 40%, var(--v3-border));
 }
 
 .v3-backtest .bt-op-failure-kicker,
@@ -699,19 +699,19 @@
 
 .v3-backtest .bt-op-tab.is-active {
   background: var(--v3-brand-soft);
-  border-color: #c9d4ff;
+  border-color: color-mix(in srgb, var(--v3-brand) 40%, var(--v3-border));
   color: var(--v3-brand);
 }
 
 .v3-backtest .bt-op-analysis-select {
-  background: #fff;
+  background: var(--v3-surface-subtle);
   border-color: var(--v3-border);
   color: var(--v3-text-primary);
 }
 
 .v3-backtest .bt-op-table th {
   color: var(--v3-text-secondary);
-  background: #f7f8fa;
+  background: var(--v3-surface-subtle);
 }
 
 .v3-backtest .bt-op-table td {
@@ -787,7 +787,7 @@
 }
 
 .v3-backtest [data-testid="backtest-demo-banner"] {
-  border-color: #f3d7a3 !important;
+  border-color: color-mix(in srgb, var(--v3-warning) 40%, var(--v3-border)) !important;
   background: var(--v3-warning-soft) !important;
   color: var(--v3-warning);
   border-radius: 12px;
@@ -798,7 +798,7 @@
 .v3-backtest [data-testid="backtest-live-block-reason"],
 .v3-backtest [data-testid="backtest-mdd-fail-reason"],
 .v3-backtest [data-testid="summary-mdd-warning"] {
-  border-color: #f3c4c4 !important;
+  border-color: color-mix(in srgb, var(--v3-danger) 40%, var(--v3-border)) !important;
   background: var(--v3-danger-soft) !important;
   color: var(--v3-text-primary) !important;
 }
@@ -806,7 +806,7 @@
 .v3-backtest [data-testid="decision-cost-warning"],
 .v3-backtest [data-testid="summary-cost-warning"],
 .v3-backtest [data-testid="backtest-safe-fallback-note"] {
-  border-color: #f3d7a3 !important;
+  border-color: color-mix(in srgb, var(--v3-warning) 40%, var(--v3-border)) !important;
   background: var(--v3-warning-soft) !important;
   color: var(--v3-warning) !important;
 }
@@ -816,7 +816,7 @@
 .v3-backtest .rextora-input,
 .v3-backtest textarea {
   border: 1px solid var(--v3-border) !important;
-  background: #fff !important;
+  background: var(--v3-surface-subtle) !important;
   color: var(--v3-text-primary) !important;
   border-radius: 10px;
   min-height: 40px;
@@ -828,7 +828,7 @@
 }
 
 .v3-backtest th {
-  background: #f7f8fa !important;
+  background: var(--v3-surface-subtle) !important;
   color: var(--v3-text-secondary) !important;
   font-size: 11px;
   font-weight: 720;
@@ -849,7 +849,7 @@
 }
 
 .v3-backtest tbody tr:hover {
-  background: #fafbfc;
+  background: var(--v3-surface-subtle);
 }
 
 .v3-backtest .rextora-table-wrap {
@@ -901,28 +901,28 @@
 .v3-backtest .rextora-badge.bg-emerald-500\/10 {
   background: var(--v3-success-soft);
   color: var(--v3-success);
-  border-color: #cde8d8;
+  border-color: color-mix(in srgb, var(--v3-success) 40%, var(--v3-border));
 }
 
 .v3-backtest .rextora-badge.text-red-300,
 .v3-backtest .rextora-badge.bg-red-500\/10 {
   background: var(--v3-danger-soft);
   color: var(--v3-danger);
-  border-color: #f3c4c4;
+  border-color: color-mix(in srgb, var(--v3-danger) 40%, var(--v3-border));
 }
 
 .v3-backtest .rextora-badge.text-amber-200,
 .v3-backtest .rextora-badge.bg-amber-500\/10 {
   background: var(--v3-warning-soft);
   color: var(--v3-warning);
-  border-color: #f3d7a3;
+  border-color: color-mix(in srgb, var(--v3-warning) 40%, var(--v3-border));
 }
 
 .v3-backtest .rextora-badge.text-sky-200,
 .v3-backtest .rextora-badge.bg-sky-500\/10 {
   background: var(--v3-brand-soft);
   color: var(--v3-brand);
-  border-color: #c9d4ff;
+  border-color: color-mix(in srgb, var(--v3-brand) 40%, var(--v3-border));
 }
 
 .v3-backtest a.border-emerald-500\/40,
@@ -937,13 +937,13 @@
 .v3-backtest [data-testid="backtest-paper-action"].inline-flex {
   color: var(--v3-success);
   background: var(--v3-success-soft);
-  border-color: #cde8d8;
+  border-color: color-mix(in srgb, var(--v3-success) 40%, var(--v3-border));
 }
 
 .v3-backtest [data-testid="backtest-live-action"].inline-flex {
   color: var(--v3-warning);
   background: var(--v3-warning-soft);
-  border-color: #f3d7a3;
+  border-color: color-mix(in srgb, var(--v3-warning) 40%, var(--v3-border));
 }
 
 /* Existing dark chart geometry stays inside a dark canvas so labels remain readable. */
@@ -997,7 +997,7 @@
 }
 
 .v3-backtest [data-testid="expert-guard-blocked"] {
-  border-color: #f3d7a3;
+  border-color: color-mix(in srgb, var(--v3-warning) 40%, var(--v3-border));
   background: var(--v3-warning-soft);
   color: var(--v3-text-primary);
 }

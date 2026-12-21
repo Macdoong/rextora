@@ -123,6 +123,7 @@ export function CandlestickChart({
   selectedTradeId,
   onSelectTrade,
   showMarkerLabels = false,
+  marketOnly = false,
   symbolLabel,
   timeframeLabel,
   strategyName,
@@ -144,6 +145,7 @@ export function CandlestickChart({
   selectedTradeId?: string | null;
   onSelectTrade?: (tradeId: string | null) => void;
   showMarkerLabels?: boolean;
+  marketOnly?: boolean;
   symbolLabel?: string;
   timeframeLabel?: string;
   strategyName?: string;
@@ -191,6 +193,7 @@ export function CandlestickChart({
 
   return (
     <div data-testid="candlestick-chart-root">
+      {!marketOnly && <>
       <div className="mb-2 flex flex-wrap gap-2" data-testid="marker-group-toggles">
         {GROUP_LABELS.map((g) => (
           <label
@@ -211,6 +214,7 @@ export function CandlestickChart({
       <p className="mb-2 text-xs rx-text-muted" data-testid="marker-legend">
         ▲진입 · ▼청산 · ■손절 · ●익절 · 선택/호버 시 진입–청산 연결
       </p>
+      </>}
       <ChartShell
         key={seriesKey}
         title={title}
@@ -226,7 +230,7 @@ export function CandlestickChart({
         focusRange={focusRange}
         pad={CANDLE_PAD}
         readout={readout || undefined}
-        legend={[
+        legend={marketOnly ? [] : [
           { label: "상승 봉", color: CHART_THEME.up },
           { label: "하락 봉", color: CHART_THEME.down },
           { label: "롱 진입", color: CHART_THEME.entryLong },

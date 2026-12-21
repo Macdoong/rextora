@@ -13,7 +13,7 @@ describe("results summary visual layout", () => {
     const panel = read("components/rextora/results/CurrentResearchResultsPanel.tsx");
     const workbench = read("components/rextora/results/ResultsWorkbench.tsx");
     expect(panel).toContain('data-testid="results-refresh-summary"');
-    expect(panel).toContain("v3-res-context-head");
+    expect(panel).toContain('className="rx-line"');
     expect(panel).toContain("summaryRefresh");
     expect(workbench).not.toContain('data-testid="results-job-statusbar"');
     expect(workbench).not.toContain("요약 다시 불러오기");
@@ -21,33 +21,25 @@ describe("results summary visual layout", () => {
 
   it("avoids duplicate market identity in the selected-search card", () => {
     const panel = read("components/rextora/results/CurrentResearchResultsPanel.tsx");
-    expect(panel).toContain("v3-res-context-identity");
+    expect(panel).toContain("{marketIdentity}");
     expect(panel).toContain("dedupeCustomerParts");
     expect(panel).not.toContain("customerSearchTitle");
-    expect(panel).toContain("v3-res-context-status");
+    expect(panel).toContain("{statusLine}");
     expect(panel).not.toContain("v3-res-context-sub");
   });
 
-  it("uses the real three-stage flow and decision card structure", () => {
+  it("uses the V6 qualification flow with authoritative stage counts", () => {
     const panel = read("components/rextora/results/CurrentResearchResultsPanel.tsx");
-    const css = read("components/rextora/v3/results.css");
-    expect(panel).toContain('data-testid="results-context-counts"');
-    expect(panel).toContain("v3-res-flow-track");
-    expect(panel).toContain("v3-res-flow-connector");
-    expect(panel).toContain("summaryPipelineNodes");
+    const presentation = read("components/rextora/results/ResultsV6Presentation.tsx");
+    const css = read("components/rextora/results/results-v6.css");
+    expect(presentation).toContain('data-testid="results-context-counts"');
+    expect(panel).toContain("V6QualificationFlow");
+    expect(panel).toContain('["비용 통과",c.stageCostPassed]');
+    expect(panel).toContain('["민감도 통과",c.stageOverfitOk]');
     expect(panel).not.toContain("progress");
-    expect(panel).not.toContain("v3-res-flow-arrow");
-    expect(panel).toContain("v3-res-decision-card");
-    expect(panel).toContain("v3-res-decision-grid");
-    expect(panel).toContain("v3-res-metric-tile");
-    expect(panel).toContain('ResultsIcon name="chart"');
-    expect(panel).toContain('ResultsIcon name="shield"');
-    expect(panel).toContain("추천 이유");
-    expect(panel).toContain("주의할 점");
-    expect(css).toContain(".v3-res-summary-stack");
-    expect(css).toContain(".v3-res-flow-stage[data-stage=\"qualified\"]");
-    expect(css).toContain(".v3-res-flow-stage[data-stage=\"review\"]");
-    expect(css).not.toContain("max-width: 56rem");
+    expect(presentation).toContain('className="rx-stages"');
+    expect(css).toContain(".rx-stages");
+    expect(panel).toContain("대표 후보 판단 및 검증 근거");
   });
 
   it("labels the Results funnel with the authoritative passed-sensitivity stage", () => {

@@ -1,0 +1,107 @@
+/* Authenticated terminal. Public entry and Arena have independent geometry. */
+.dashboard-shell.v3-shell {
+  --v3-background: #090e13;
+  --v3-rail: #0b1118;
+  --v3-surface: #101920;
+  --v3-surface-muted: #152128;
+  --v3-border: #243039;
+  --v3-brand: #76efca;
+  --v3-danger: #ff8894;
+  --v3-radius-card: 10px;
+  --v3-radius-control: 7px;
+  --bg: var(--v3-background);
+  --panel: var(--v3-surface);
+  --border: var(--v3-border);
+  font: 15px/1.5 "Pretendard Variable",sans-serif;
+  font-variant-numeric: tabular-nums;
+  background: var(--bg);
+  color: var(--v3-text-primary);
+}
+@media(min-width:1400px){
+  .dashboard-shell.v3-shell {grid-template-columns:210px minmax(0,1fr)!important}
+  .v3-shell .v3-shell-sidebar.rextora-desktop-sidebar {width:210px;padding:16px 10px}
+  .v3-shell .v3-shell-topbar-row {min-height:63px}
+  .v3-shell .v3-shell-sidebar .rextora-brand-full-logo {max-width:155px}
+}
+.v3-shell .v5-find {margin-block:8px;justify-content:space-between;flex-shrink:0}
+@media(max-width:1399px){.v3-shell .v5-find{display:none}}
+.v3-shell .v3-shell-nav-link {gap:12px;border-radius:7px;min-height:40px}
+.v3-shell .v3-shell-nav-link[data-active=true] {background:#142925;color:var(--v3-brand);box-shadow:inset 2px 0 var(--v3-brand)}
+.v3-shell .v3-shell-nav-label {font-size:15px!important;font-weight:500}
+.v3-shell .rextora-sidebar-section-label,.v3-shell .v5-mode {font-size:13px!important;letter-spacing:.02em}
+.v3-shell .v5-mode {color:var(--v3-brand);font-weight:650}
+.v3-shell .v3-shell-sidebar .rextora-sidebar-nav {flex:1 1 0;min-height:0;gap:2px}
+.v3-shell .v3-shell-sidebar .rextora-sidebar-section-label {margin:8px 0 3px;padding:0 10px;color:#97a9b3}
+.v3-shell .v3-shell-sidebar .rextora-sidebar-nav a {display:flex;align-items:center;gap:12px;padding:0 11px;min-height:34px;border-radius:6px;border:0}
+.v3-shell .v3-shell-sidebar .rextora-sidebar-nav .v3-shell-nav-ico {width:18px;height:18px;display:grid;place-items:center}
+.v3-shell .v3-shell-nav-ico svg {width:17px;height:17px}
+.v3-shell .v3-shell-sidebar .rextora-sidebar-nav a[aria-current=page] {background:#152a28;color:#76efca;box-shadow:inset 2px 0 #76efca}
+.v3-shell .v3-shell-sidebar :is(.rextora-sidebar-lifecycle,.rextora-sidebar-supporting) {border:0}
+.v3-shell .v3-shell-topbar-row {gap:10px}
+.v3-shell .v3-shell-topbar .studio-tools {margin:0}
+.v3-shell .studio-tools :is(button,a),.v5-context summary {border:1px solid #243039;border-radius:6px;cursor:pointer;padding:7px;font-size:13px}
+.v5-context {position:relative}
+.v5-context .v3-shell-top-actions.rextora-context-primary {display:grid;position:absolute;top:calc(100% + 8px);right:0;z-index:80;justify-content:stretch;padding:14px;width:min(340px,85vw);background:#101920;border:1px solid #243039;border-radius:10px;box-shadow:0 20px 50px #0007}
+.v5-context .rextora-context-primary-item.v3-shell-chip {display:flex;justify-content:space-between;border:0;border-radius:0;border-bottom:1px solid #243039}
+.v5-account-mode {margin-left:auto}
+.v5-brief {padding:18px;border:1px solid var(--border);background:var(--panel);border-radius:10px;display:grid;gap:12px}
+.v5-brief a {color:var(--v3-brand);font-size:14px}
+.v5-inspection,.v3-shell .v3-st-workspace {display:grid;grid-template-columns:minmax(0,1fr) minmax(255px,29%);gap:24px;align-items:start}
+.v5-inspection>*,.v5-settings-body {min-width:0}
+.v3-shell .v3-st-workspace .v3-st-menu {display:grid;grid-template-columns:1fr;gap:3px}
+.v3-shell .v3-st-workspace .v3-st-menu button {text-align:left;border-bottom:1px solid var(--border);min-height:40px}
+@media(max-width:970px){
+  .v5-inspection,.v3-shell .v3-st-workspace {grid-template-columns:minmax(0,1fr)}
+  .v3-shell .v3-st-workspace>.v3-card {grid-row:1}
+  .v3-shell .v3-st-workspace .v3-st-menu {grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+@media(min-width:1180px) and (max-width:1399px){
+  .v3-shell .v3-shell-sidebar .rextora-sidebar-nav a {justify-content:center}
+  .v3-shell .v3-shell-sidebar .v3-shell-nav-label {position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+}
+@media(max-width:1179px){
+  .v3-shell .v5-account-mode {display:none}
+  .v3-shell .v3-shell-topbar.rextora-context-bar {min-height:40px;padding:4px 12px}
+  .v3-shell .v3-shell-topbar-row {flex:1}
+  .v5-context .v3-shell-top-actions.rextora-context-primary {position:fixed;top:108px;right:12px;max-height:65dvh;overflow:auto}
+}
+.v3-shell .rextora-main-content :is(.rextora-page-title,h1,.studio-heading h1) {font-size:32px!important;letter-spacing:-.035em;line-height:1.22;font-weight:720;word-break:keep-all}
+.v3-shell .rextora-main-content :is(.v3-card__title,.studio-panel h2,.rextora-section-title) {font-size:19px!important;line-height:1.35;font-weight:650}
+.v3-shell .rextora-main-content :is(td,th,label,input,select,.studio-actions>*) {font-size:14px!important}
+.v3-shell .rextora-main-content :is(small,.text-xs,.v3-card__meta,.rextora-helper,.rextora-page-desc,.rx-text-muted) {font-size:13px!important;line-height:1.5}
+.v3-shell .rextora-main-content :is(td,th) {padding-block:12px;border-color:var(--v3-border)}
+.v3-shell .rextora-main-content th {font-weight:550;color:var(--v3-text-muted)}
+.v3-shell .rextora-main-content :is(.v3-card,.studio-panel,.v3-pp-statusbar) {border:1px solid var(--v3-border);border-radius:10px;background:var(--v3-surface);box-shadow:none}
+.v3-shell .rextora-main-content :is(.studio-actions>*,select,input:not([type=checkbox],[type=radio],[type=range])) {border-radius:7px}
+.v3-shell .rextora-main-content :is(.v3-pp-pagehead,.v3-lv-pagehead,.v3-st-pagehead){display:flex;flex-wrap:wrap;align-items:end;justify-content:space-between;gap:12px;padding-bottom:16px;border-bottom:1px solid var(--v3-border)}
+.v3-shell .rextora-main-content :is(.v3-paper,.v3-live,.v3-settings,.v3-risk) .v3-card {background:transparent;border-inline:0;border-bottom:0;border-radius:0;padding-inline:0}
+.v3-shell .v3-oc .studio-grid {grid-template-columns:minmax(0,1fr) minmax(305px,29%);gap:24px}
+.v3-shell .v3-oc .studio-grid>div+div {padding-left:20px;border-left:1px solid var(--v3-border)}
+.v3-shell .v3-oc .studio-grid .studio-panel {background:none;border:none;padding:0;border-radius:0}
+.v3-shell .v3-oc .studio-grid h2 strong {font-size:clamp(23px,2vw,32px)}
+.v3-shell .v3-oc .studio-grid .studio-quote {padding:18px 0;grid-template-columns:46px minmax(44px,1fr) auto;text-align:left;column-gap:10px}
+.studio-quote :is(span,strong) {grid-column:3;text-align:right}
+.studio-quote svg {grid-row:span 2;width:100%;height:36px}
+.studio-quote strong {grid-row:2}
+.v3-shell .studio-grid button[aria-pressed=true] {color:var(--v3-brand);background:#122b26}
+.v3-shell .v3-oc .studio-desk {display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:10px;background:linear-gradient(100deg,#102724,#101920);border-color:#38534e;padding:0 12px;color:var(--v3-brand)}
+.studio-desk>div>div {background:none;border:0}
+.studio-desk textarea {min-height:44px}
+.studio-desk button:not(:disabled) {background:var(--v3-brand);color:#06221c}
+@media(max-width:970px){
+  .v3-shell .v3-oc .studio-grid {grid-template-columns:minmax(0,1fr)}
+  .v3-shell .v3-oc .studio-grid>div+div {padding:0;border:0}
+}
+.arena-v2-root {font-family:"Pretendard Variable",sans-serif;font-variant-numeric:tabular-nums}
+.arena-v2-root .arena-v2-main .v2-watch-item.is-selected {background:linear-gradient(110deg,#14332f,#102726);border-color:#397362;color:#8bf5d5}
+.arena-v2-root .arena-v2-main .v2-watch-item:not(.is-selected) {background:#111c27;border-color:#243039}
+@media(min-width:1100px){
+  .arena-v2-root .arena-v2-main .v2-watch-strip {display:grid;grid-auto-flow:column;grid-auto-columns:minmax(144px,1fr)}
+  .arena-v2-root .arena-v2-main .v2-watch-item {width:auto;min-width:0;border-radius:8px}
+  .arena-v2-root .arena-v2-main .v2-watch-price {font-size:16px}
+  .arena-v2-root .arena-v2-main :is(.v2-chart-panel,.v2-instrument-panel,.v2-position-card) {border-radius:10px;border-color:#273545;background-color:#0d151e}
+}
+@media(prefers-reduced-motion:no-preference){
+  .v3-shell :is(dialog[open],.v3-shell-mobile-drawer[open]) {animation:studio-enter .2s ease-out}
+  .v3-shell :is(button,.v3-shell-nav-link) {transition:background-color .16s,color .16s,border-color .16s}
+}

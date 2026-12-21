@@ -209,6 +209,31 @@ export function buildSessionPatch(input: {
   };
 }
 
+type AgentSessionRawResponse = {
+  status: number;
+  ok: boolean;
+  data: Record<string, unknown> | null;
+};
+
+const inFlightAgentSessionGets = new Map<string, Promise<AgentSessionRawResponse>>();
+
+export function fetchAgentSessionRaw(url: string): Promise<AgentSessionRawResponse> {
+  const existing = inFlightAgentSessionGets.get(url);
+  if (existing) return existing;
+  const req = fetch(url, { method: "GET", cache: "no-store", credentials: "same-origin" })
+    .then(async (res) => {
+      const data = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+      return { status: res.status, ok: res.ok, data };
+    })
+    .finally(() => {
+      if (inFlightAgentSessionGets.get(url) === req) {
+        inFlightAgentSessionGets.delete(url);
+      }
+    });
+  inFlightAgentSessionGets.set(url, req);
+  return req;
+}
+
 export async function fetchAgentSession(
   sessionId: string,
   beforeTurnId?: string | null,
@@ -220,26 +245,25 @@ export async function fetchAgentSession(
   try {
     const query = new URLSearchParams({ sessionId });
     if (beforeTurnId) query.set("beforeTurnId", beforeTurnId);
-    const res = await fetch(
+    const res = await fetchAgentSessionRaw(
       `/api/rextora/agent/session?${query.toString()}`,
-      { method: "GET", cache: "no-store" },
     );
     if (res.status === 404) return { ok: false, status: 404 };
     if (!res.ok) {
       if (res.status === 409) {
-        const failure = await res.json().catch(() => null) as { error?: string } | null;
+        const failure = res.data as { error?: string } | null;
         if (failure?.error === "SESSION_RECOVERY_REQUIRED") {
           return { ok: false, status: 409, recoveryRequired: true };
         }
       }
       return { ok: false, status: res.status };
     }
-    const data = (await res.json()) as {
-      ok: boolean;
-      session: AgentSessionRecord;
+    const data = res.data as {
+      ok?: boolean;
+      session?: AgentSessionRecord;
       conversationHistory?: ConversationHistoryPage;
-    };
-    if (!data.ok || !data.session) return { ok: false, status: 500 };
+    } | null;
+    if (!data?.ok || !data.session) return { ok: false, status: 500 };
     return {
       ok: true,
       session: data.session,

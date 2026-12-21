@@ -70,6 +70,7 @@ export class StrategySearchCompleteEvaluationError extends Error {
 }
 
 export interface EvaluateCompleteCandidateInput {
+  onResearchOperation?: (operation: import("./researchOperations").ResearchOperation) => void;
   candidate: StrategySearchCandidate;
   symbols: string[];
   timeframe: string;
@@ -136,6 +137,7 @@ export async function evaluateCompleteCandidate(
     );
 
     // 2. Base evaluation
+    input.onResearchOperation?.("backtesting");
     const baseEvaluation = await evaluateCandidateAcrossWindows({
       candidate: input.candidate,
       symbols: input.symbols,
@@ -157,6 +159,7 @@ export async function evaluateCompleteCandidate(
     assertHasRequiredEvaluationWindows(baseEvaluation);
 
     // 4. Base PASS
+    input.onResearchOperation?.("checking_financial_conditions");
     const basePass = evaluateCandidatePass({
       evaluation: baseEvaluation,
       policy: input.passPolicy,
@@ -174,6 +177,7 @@ export async function evaluateCompleteCandidate(
     );
 
     // 6. Cost stress
+    if (input.costStressScenarios.length > 0) input.onResearchOperation?.("checking_costs");
     const costStressResults = await evaluateCostStress({
       candidate: input.candidate,
       symbols: input.symbols,
@@ -201,6 +205,7 @@ export async function evaluateCompleteCandidate(
     );
 
     // 7. Jitter (optional)
+    if (input.jitterConfig.enabled) input.onResearchOperation?.("checking_robustness");
     const jitterResult = await evaluateCandidateJitter({
       parentCandidate: input.candidate,
       baseEvaluation,

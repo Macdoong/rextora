@@ -213,9 +213,11 @@ function researchReportFactValue(
 function AgentBacktestResultCard({
   facts,
   runId,
+  variant = "default",
 }: {
   facts: AgentResponse["facts"];
   runId?: string | null;
+  variant?: "drawer" | "embedded" | "workspace" | "default";
 }) {
   const factValue = (labelKo: string) => facts.find(
     (item) => item.source === "backtest_store" && item.labelKo === labelKo,
@@ -236,18 +238,23 @@ function AgentBacktestResultCard({
 
   const symbol = factValue("심볼");
   const timeframe = factValue("타임프레임");
+  const isWorkspace = variant === "workspace";
 
   return (
     <section
-      className="space-y-3 rounded-xl border border-sky-500/25 bg-sky-950/20 p-3"
+      className={isWorkspace
+        ? "rx-report-surface space-y-3"
+        : "space-y-3 rounded-xl border border-sky-500/25 bg-sky-950/20 p-3"}
       aria-label="저장된 백테스트 결과"
       data-testid="agent-backtest-result-card"
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
-          <h3 className="text-sm font-semibold text-sky-100">저장된 백테스트 결과</h3>
+          <h3 className={isWorkspace ? "text-[16px] font-semibold text-[#f1f3f7]" : "text-sm font-semibold text-sky-100"}>
+            저장된 백테스트 결과
+          </h3>
           {symbol || timeframe ? (
-            <p className="mt-1 text-xs text-slate-300">
+            <p className={isWorkspace ? "mt-1 text-[13.5px] text-[#c8ced8]" : "mt-1 text-xs text-slate-300"}>
               {[symbol, timeframe].filter(Boolean).join(" · ")}
             </p>
           ) : null}
@@ -255,24 +262,46 @@ function AgentBacktestResultCard({
         {runId ? (
           <Link
             href={`/backtest?runId=${encodeURIComponent(runId)}`}
-            className="inline-flex min-h-8 items-center rounded-md px-2 text-xs font-medium text-sky-200 hover:bg-sky-900/40 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-400"
+            className="inline-flex min-h-9 items-center rounded-md px-2.5 text-[13.5px] font-medium text-[#8cb8ff] hover:bg-sky-900/40 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-400"
             data-testid="agent-backtest-result-open"
           >
             실행 결과 열기
           </Link>
         ) : null}
       </div>
-      <dl className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-        {metrics.map(([label, value]) => (
-          <div key={label} className="min-w-0 rounded-lg bg-slate-950/50 p-2">
-            <dt className="text-[11px] text-slate-400">{label}</dt>
-            <dd className="mt-1 break-words text-sm font-semibold tabular-nums text-slate-100">
-              {sanitizePrimaryUserText(value)}
-            </dd>
-          </div>
-        ))}
+      <dl className={isWorkspace ? "rx-metric-strip" : "grid grid-cols-2 gap-2 sm:grid-cols-3"}>
+        {(isWorkspace ? metrics.slice(0, 4) : metrics).map(([label, value], idx) => {
+          const numericColor = isWorkspace && label === "총 수익률"
+            ? value.trim().startsWith("-")
+              ? "is-rose"
+              : "is-mint"
+            : "";
+          return (
+            <div
+              key={label}
+              className={isWorkspace ? "rx-metric-col" : "min-w-0 rounded-lg bg-slate-950/50 p-2"}
+            >
+              <dt className={isWorkspace ? "rx-metric-lbl" : "text-[11px] text-slate-400"}>{label}</dt>
+              <dd className={isWorkspace
+                ? `rx-metric-val ${idx >= 2 ? "is-sm" : ""} ${numericColor}`.trim()
+                : "mt-1 break-words text-sm font-semibold tabular-nums text-slate-100"}>
+                {sanitizePrimaryUserText(value)}
+              </dd>
+            </div>
+          );
+        })}
       </dl>
-      <p className="text-[11px] leading-relaxed text-slate-400">
+      {isWorkspace && metrics.length > 4 ? (
+        <div className="flex flex-wrap gap-x-5 gap-y-1 text-[13.5px] text-[#c8ced8]">
+          {metrics.slice(4).map(([label, value]) => (
+            <span key={label}>
+              <strong className="font-medium text-[#a0a9b8]">{label}:</strong>{" "}
+              <span className="tabular-nums text-[#f1f3f7]">{sanitizePrimaryUserText(value)}</span>
+            </span>
+          ))}
+        </div>
+      ) : null}
+      <p className={isWorkspace ? "text-[13px] leading-relaxed text-[#a0a9b8]" : "text-[11px] leading-relaxed text-slate-400"}>
         저장된 시뮬레이션 기록입니다. 과거 결과는 미래 성과, 추천 또는 Paper·Live 승인 근거가 아닙니다.
       </p>
     </section>
@@ -439,13 +468,30 @@ function ResearchReportSummary({
   jobId,
   report,
   onFollowUp,
+  variant = "default",
 }: {
   facts: AgentResponse["facts"];
   href: string | null;
   jobId: string;
   report: AgentResponse["researchReport"];
   onFollowUp?: (text: string, context?: AgentFollowUpContext) => void;
+  variant?: "drawer" | "embedded" | "workspace" | "default";
 }) {
+  const isWorkspace = variant === "workspace";
+  const [activeTab, setActiveTab] = useState<"summary" | "candidates" | "validation" | "provenance" | "all">("summary");
+  const [modalCandidateRank, setModalCandidateRank] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (modalCandidateRank === null) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setModalCandidateRank(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [modalCandidateRank]);
+
   const funnel = researchReportFactValue(facts, "실험 퍼널");
   const validation = researchReportFactValue(facts, "검증 수준");
   const recommendation = researchReportFactValue(facts, "추천 상태");
@@ -470,24 +516,65 @@ function ResearchReportSummary({
     ...(nextReview ? [["다음 검토", nextReview]] : []),
   ];
 
+  const isNoRec =
+    recommendation.includes("NO_RECOMMENDATION") ||
+    (report != null && report.candidates.length === 0);
+  const topCandidate = report?.candidates[0] ?? null;
+  const modalCandidate =
+    modalCandidateRank !== null
+      ? (report?.candidates.find((c) => c.rank === modalCandidateRank) ?? null)
+      : null;
+
+  const persistedCount = report?.experiments.persistedTrialCount ?? 0;
+  const evaluatedCount = report?.experiments.evaluatedCount ?? 0;
+  const gatePassedCount = report?.experiments.gatePassedCount ?? 0;
+  const candidateCount = report?.candidates.length ?? candidateFacts.length;
+  const funnelMax = Math.max(1, persistedCount, evaluatedCount, gatePassedCount, candidateCount);
+
   return (
     <ResearchCandidateReviewProvider jobId={jobId}>
     <section
-      className="@container/agent-report space-y-2 rounded-xl border border-sky-500/20 bg-sky-950/15 px-3 py-3"
+      className={isWorkspace
+        ? "@container/agent-report rx-report-surface"
+        : "@container/agent-report space-y-2 rounded-xl border border-sky-500/20 bg-sky-950/15 px-3 py-3"}
       aria-label="저장된 탐색 보고서 요약"
       data-testid="agent-research-report-summary"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-xs font-semibold text-sky-100">저장된 탐색 보고서</p>
-        {reportHref ? (
-          <Link
-            href={reportHref}
-            className="rextora-agent-report-link inline-flex min-h-8 items-center gap-1 rounded-md px-2 text-xs font-medium text-sky-200 hover:bg-sky-900/30 hover:text-white"
-            data-testid="agent-research-report-open-results"
-          >
-            결과 열기 <FileSearch className="size-3.5" aria-hidden="true" />
-          </Link>
-        ) : null}
+      <div className={isWorkspace ? "rx-report-header" : "flex flex-wrap items-center justify-between gap-2"}>
+        <div>
+          <h3 className={isWorkspace ? "text-[20px] font-bold text-[#f1f3f7]" : "text-xs font-semibold text-sky-100"}>
+            {isWorkspace && report?.scope
+              ? `${report.scope.symbols.map(sanitizePrimaryUserText).join(", ")} · ${sanitizePrimaryUserText(report.scope.timeframe)} 탐색 보고서`
+              : "저장된 탐색 보고서"}
+          </h3>
+          {isWorkspace && report?.scope ? (
+            <p className="mt-1 text-[13px] text-[#a0a9b8]">
+              {report.scope.analysisStartUtc && report.scope.analysisEndUtc
+                ? `${report.scope.analysisStartUtc.slice(0, 10)} ~ ${report.scope.analysisEndUtc.slice(0, 10)} UTC`
+                : "저장된 탐색 기록"}
+              {" · "}
+              {sanitizePrimaryUserText(report.recommendationPolicyVersion ?? "추천 정책 기준")}
+            </p>
+          ) : null}
+        </div>
+        <div className="flex flex-wrap items-center gap-2.5">
+          {isWorkspace ? (
+            <span className={`rx-outcome-badge ${isNoRec ? "is-norec" : "is-review"}`}>
+              {isNoRec
+                ? "NO_RECOMMENDATION"
+                : sanitizePrimaryUserText(recommendation)}
+            </span>
+          ) : null}
+          {reportHref ? (
+            <Link
+              href={reportHref}
+              className="rextora-agent-report-link inline-flex min-h-8 items-center gap-1 rounded-md px-2 text-xs font-medium text-sky-200 hover:bg-sky-900/30 hover:text-white"
+              data-testid="agent-research-report-open-results"
+            >
+              결과 열기 <FileSearch className="size-3.5" aria-hidden="true" />
+            </Link>
+          ) : null}
+        </div>
       </div>
       {report?.isDemoFixture ? (
         <p
@@ -498,60 +585,205 @@ function ResearchReportSummary({
           데모 예시 데이터입니다. 실제 시장 데이터로 수행한 연구가 아니며, 아래 내용은 검증·추천 또는 Paper/Live 승인 근거가 아닙니다.
         </p>
       ) : null}
-      <dl className="grid gap-2 text-xs @md/agent-report:grid-cols-2">
-        {rows.map(([label, value]) => (
-          <div key={label} className="min-w-0 rounded-lg bg-slate-950/40 p-2">
-            <dt className="text-[11px] text-slate-400">{label}</dt>
-            <dd className="mt-1 break-words leading-relaxed text-slate-200">
-              {sanitizePrimaryUserText(value)}
-            </dd>
-          </div>
-        ))}
-      </dl>
-      {candidateFacts.length ? (
-        <div className="space-y-1 border-t border-slate-700/60 pt-2" data-testid="agent-research-report-candidates">
-          <p className="text-[11px] text-slate-400">저장된 후보 요약</p>
-          {candidateFacts.slice(0, 3).map((item) => (
-            <div key={item.labelKo} className="break-words text-xs leading-relaxed text-slate-300">
-              <p>
-                <span className="text-slate-400">{sanitizePrimaryUserText(item.labelKo.replace(/^탐색 후보 #(\d+) · /, "후보 $1 · ").replace(/^탐색 후보 · /, ""))} · </span>
-                {sanitizePrimaryUserText(item.value)}
-              </p>
-              {!report?.isDemoFixture && /^탐색 후보 #(\d+) · /.test(item.labelKo) ? (
-                <CandidateBacktestFollowUp
-                  rank={Number(item.labelKo.match(/^탐색 후보 #(\d+) · /)?.[1])}
-                  statusKo={item.value}
-                  validationAvailable={canRequestHeldOutValidation(report, Number(item.labelKo.match(/^탐색 후보 #(\d+) · /)?.[1]))}
-                  validationResume={isHeldOutValidationResumable(report)}
-                  onFollowUp={onFollowUp}
-                />
-              ) : null}
-            </div>
+      {isWorkspace && report ? (
+        <div className="rx-report-tabs" role="tablist" aria-label="탐색 보고서 섹션">
+          {([
+            ["summary", "요약·평가 퍼널"],
+            ["candidates", "후보 비교"],
+            ["validation", "검증·과적합 진단"],
+            ["provenance", "데이터·비용·한계"],
+          ] as const).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === key}
+              onClick={() => setActiveTab(key)}
+              className={`rx-report-tab ${activeTab === key ? "is-active" : ""}`}
+            >
+              {label}
+            </button>
           ))}
-          {candidateFacts.length > 3 ? (
-            <p className="text-[11px] text-slate-400">
-              후보 {candidateFacts.length}개 전체는 근거 상세에서 확인할 수 있습니다.
-            </p>
-          ) : null}
         </div>
       ) : null}
-      {!report?.isDemoFixture && report?.walkForwardReservation?.statusKo === "예약됨 · 시작 전" && jobId && onFollowUp ? (
-        <button
-          type="button"
-          onClick={() => onFollowUp("저장된 워크포워드 검증 실행해줘")}
-          aria-label="예약된 워크포워드 실행 계획 보기"
-          data-testid="agent-walkforward-followup"
-          className="min-h-9 rounded-md border border-violet-500/30 px-3 py-1.5 text-xs font-medium text-violet-200 transition-colors hover:border-violet-400/60 hover:bg-violet-950/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-400"
-        >
-          예약된 워크포워드 계획 보기
-        </button>
+      {!isWorkspace || !report || activeTab === "summary" || activeTab === "all" ? (
+        <>
+          {isWorkspace && report ? (
+            <div className="rx-funnel-row" aria-label="탐색 평가 퍼널 지표">
+              <div className="rx-funnel-step">
+                <span>저장 실험 기록</span>
+                <strong>{persistedCount.toLocaleString("ko-KR")}개</strong>
+                <div className="rx-mini-bar">
+                  <i style={{ width: `${Math.round((persistedCount / funnelMax) * 100)}%`, background: "var(--rx-ink-3)" }} />
+                </div>
+              </div>
+              <div className="rx-funnel-step">
+                <span>정상 평가 완료</span>
+                <strong>{report.experiments.evaluatedCount == null ? "확인 불가" : `${evaluatedCount.toLocaleString("ko-KR")}개`}</strong>
+                <div className="rx-mini-bar">
+                  <i style={{ width: `${Math.round((evaluatedCount / funnelMax) * 100)}%`, background: "var(--rx-sky)" }} />
+                </div>
+              </div>
+              <div className="rx-funnel-step">
+                <span>내부 게이트 통과</span>
+                <strong style={{ color: gatePassedCount > 0 ? "var(--rx-brand-ink)" : "var(--rx-ink)" }}>{gatePassedCount.toLocaleString("ko-KR")}개</strong>
+                <div className="rx-mini-bar">
+                  <i style={{ width: `${Math.round((gatePassedCount / funnelMax) * 100)}%` }} />
+                </div>
+              </div>
+              <div className="rx-funnel-step">
+                <span>최종 검토 후보</span>
+                <strong style={{ color: candidateCount === 0 ? "var(--rx-warn-ink)" : "var(--rx-ink)" }}>{candidateCount.toLocaleString("ko-KR")}개</strong>
+                <div className="rx-mini-bar">
+                  <i style={{ width: `${Math.round((candidateCount / funnelMax) * 100)}%`, background: "var(--rx-violet)" }} />
+                </div>
+              </div>
+            </div>
+          ) : null}
+          {isWorkspace && report && topCandidate ? (
+            <div className="rx-chart-card">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <strong className="text-[14.5px] text-[#f1f3f7]">
+                  대표 후보 #{topCandidate.rank} · {sanitizePrimaryUserText(topCandidate.name)}
+                </strong>
+                <button
+                  type="button"
+                  onClick={() => setModalCandidateRank(topCandidate.rank)}
+                  className="min-h-8 rounded-md border border-white/15 bg-white/[0.04] px-2.5 text-[13px] font-medium text-[#f1f3f7] hover:bg-white/[0.08]"
+                >
+                  근거·규칙 상세
+                </button>
+              </div>
+              <dl className="rx-metric-strip">
+                <div className="rx-metric-col">
+                  <dt className="rx-metric-lbl">수익률</dt>
+                  <dd className={`rx-metric-val ${topCandidate.metrics.totalReturn != null && topCandidate.metrics.totalReturn < 0 ? "is-rose" : "is-mint"}`}>
+                    {reportPercent(topCandidate.metrics.totalReturn)}
+                  </dd>
+                </div>
+                <div className="rx-metric-col">
+                  <dt className="rx-metric-lbl">최대 낙폭 (MDD)</dt>
+                  <dd className="rx-metric-val">
+                    {reportPercent(topCandidate.metrics.mdd)}
+                  </dd>
+                </div>
+                <div className="rx-metric-col">
+                  <dt className="rx-metric-lbl">거래 / 승률</dt>
+                  <dd className="rx-metric-val is-sm">
+                    {topCandidate.metrics.tradeCount ?? "확인 불가"}회 · {reportPercent(topCandidate.metrics.winRate)}
+                  </dd>
+                </div>
+                <div className="rx-metric-col">
+                  <dt className="rx-metric-lbl">수익계수</dt>
+                  <dd className="rx-metric-val is-sm">
+                    {reportFixed(topCandidate.metrics.profitFactor)}
+                  </dd>
+                </div>
+              </dl>
+            </div>
+          ) : isWorkspace && report && report.candidates.length === 0 ? (
+            <div className="rx-chart-card">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <strong className="text-[14.5px] text-[#f4c978]">
+                  NO_RECOMMENDATION · 탈락 사유 분포 ({persistedCount}건 기록 기준)
+                </strong>
+                <span className="text-[12.5px] text-[#a0a9b8]">기준 미달 후보 자동 제외</span>
+              </div>
+              {report.experiments.rejectionReasons.length > 0 ? (
+                <div className="grid gap-2.5 text-[13.5px] text-[#c8ced8]">
+                  {report.experiments.rejectionReasons.slice(0, 4).map((reason) => {
+                    const pct = persistedCount > 0 ? Math.min(100, Math.round((reason.count / persistedCount) * 100)) : 0;
+                    return (
+                      <div key={reason.labelKo}>
+                        <div className="flex justify-between gap-2">
+                          <span>{sanitizePrimaryUserText(reason.labelKo)}</span>
+                          <strong className="tabular-nums text-[#f1f3f7]">{reason.count}건</strong>
+                        </div>
+                        <div className="rx-mini-bar mt-1">
+                          <i style={{ width: `${pct}%`, background: "var(--rx-warn)" }} />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className="text-[13.5px] text-[#c8ced8]">
+                  저장된 실험 기록 중 필수 기준을 충족한 검토 가능 후보가 없습니다.
+                </p>
+              )}
+            </div>
+          ) : null}
+          <dl className={isWorkspace ? "grid gap-2.5 text-[13.5px] @md/agent-report:grid-cols-2" : "grid gap-2 text-xs @md/agent-report:grid-cols-2"}>
+            {rows.map(([label, value]) => (
+              <div key={label} className={isWorkspace ? "min-w-0 rounded-lg border border-white/[0.08] bg-[#121722] p-2.5" : "min-w-0 rounded-lg bg-slate-950/40 p-2"}>
+                <dt className={isWorkspace ? "text-[12.5px] text-[#a0a9b8]" : "text-[11px] text-slate-400"}>{label}</dt>
+                <dd className={isWorkspace ? "mt-1 break-words leading-relaxed text-[#f1f3f7]" : "mt-1 break-words leading-relaxed text-slate-200"}>
+                  {sanitizePrimaryUserText(value)}
+                </dd>
+              </div>
+            ))}
+          </dl>
+          {candidateFacts.length ? (
+            <div className="space-y-1.5 border-t border-slate-700/60 pt-2.5" data-testid="agent-research-report-candidates">
+              <p className={isWorkspace ? "text-[12.5px] text-[#a0a9b8]" : "text-[11px] text-slate-400"}>저장된 후보 요약</p>
+              {candidateFacts.slice(0, 3).map((item) => (
+                <div key={item.labelKo} className={isWorkspace ? "break-words text-[13.5px] leading-relaxed text-[#c8ced8]" : "break-words text-xs leading-relaxed text-slate-300"}>
+                  <p>
+                    <span className={isWorkspace ? "text-[#a0a9b8]" : "text-slate-400"}>{sanitizePrimaryUserText(item.labelKo.replace(/^탐색 후보 #(\d+) · /, "후보 $1 · ").replace(/^탐색 후보 · /, ""))} · </span>
+                    {sanitizePrimaryUserText(item.value)}
+                  </p>
+                  {!report?.isDemoFixture && /^탐색 후보 #(\d+) · /.test(item.labelKo) ? (
+                    <CandidateBacktestFollowUp
+                      rank={Number(item.labelKo.match(/^탐색 후보 #(\d+) · /)?.[1])}
+                      statusKo={item.value}
+                      validationAvailable={canRequestHeldOutValidation(report, Number(item.labelKo.match(/^탐색 후보 #(\d+) · /)?.[1]))}
+                      validationResume={isHeldOutValidationResumable(report)}
+                      onFollowUp={onFollowUp}
+                    />
+                  ) : null}
+                </div>
+              ))}
+              {candidateFacts.length > 3 ? (
+                <p className={isWorkspace ? "text-[12.5px] text-[#a0a9b8]" : "text-[11px] text-slate-400"}>
+                  후보 {candidateFacts.length}개 전체는 근거 상세에서 확인할 수 있습니다.
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+          {!report?.isDemoFixture && report?.walkForwardReservation?.statusKo === "예약됨 · 시작 전" && jobId && onFollowUp ? (
+            <button
+              type="button"
+              onClick={() => onFollowUp("저장된 워크포워드 검증 실행해줘")}
+              aria-label="예약된 워크포워드 실행 계획 보기"
+              data-testid="agent-walkforward-followup"
+              className="min-h-9 rounded-md border border-violet-500/30 px-3 py-1.5 text-xs font-medium text-violet-200 transition-colors hover:border-violet-400/60 hover:bg-violet-950/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-400"
+            >
+              예약된 워크포워드 계획 보기
+            </button>
+          ) : null}
+        </>
       ) : null}
       {report ? (
-        <details className="group border-t border-slate-700/60 pt-2" data-testid="agent-research-report-details">
-          <summary className="min-h-10 cursor-pointer list-none rounded-md py-2 text-xs font-medium text-sky-200 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-400">
-            상세 연구 보고서 보기
+        <details
+          className="group border-t border-slate-700/60 pt-2"
+          data-testid="agent-research-report-details"
+          open={isWorkspace ? true : undefined}
+        >
+          <summary
+            onClick={isWorkspace
+              ? (event) => {
+                  event.preventDefault();
+                  setActiveTab((prev) => (prev === "all" ? "summary" : "all"));
+                }
+              : undefined}
+            className={isWorkspace
+              ? "min-h-10 cursor-pointer list-none rounded-md py-2 text-[13.5px] font-medium text-[#8cb8ff] hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-400"
+              : "min-h-10 cursor-pointer list-none rounded-md py-2 text-xs font-medium text-sky-200 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-400"}
+          >
+            상세 연구 보고서 보기{isWorkspace ? (activeTab === "all" ? " (요약·탭 보기 전환)" : " (전체 섹션 펼치기)") : ""}
           </summary>
           <div className="agent-research-report-body space-y-4 pb-1 pt-2 text-xs" data-testid="agent-research-report-body">
+            <div className={isWorkspace && activeTab !== "provenance" && activeTab !== "all" ? "rx-report-tab-hidden" : "space-y-4"}>
             <section className="space-y-1" aria-label="연구 범위">
               <h4 className="font-semibold text-slate-200">연구 범위</h4>
               {report.searchName ? <p className="text-slate-300">{sanitizePrimaryUserText(report.searchName)}</p> : null}
@@ -995,6 +1227,22 @@ function ResearchReportSummary({
               </section>
             ) : null}
 
+            </div>
+            <div className={isWorkspace && activeTab !== "candidates" && activeTab !== "all" ? "rx-report-tab-hidden" : "space-y-4"}>
+              {isWorkspace && report.candidates.length > 0 ? (
+                <div className="flex flex-wrap gap-2">
+                  {report.candidates.map((candidate) => (
+                    <button
+                      key={`modal-btn-${candidate.rank}`}
+                      type="button"
+                      onClick={() => setModalCandidateRank(candidate.rank)}
+                      className="min-h-9 rounded-lg border border-white/15 bg-[#121722] px-3 py-1.5 text-[13px] font-medium text-[#f1f3f7] hover:bg-white/[0.08]"
+                    >
+                      후보 #{candidate.rank} 근거·규칙 상세
+                    </button>
+                  ))}
+                </div>
+              ) : null}
             <section className="space-y-2" aria-label="실험 결과">
               <h4 className="font-semibold text-slate-200">실험 결과</h4>
               <p className="text-slate-300">
@@ -1398,7 +1646,8 @@ function ResearchReportSummary({
                 </section>
               ) : null}
             </section>
-
+            </div>
+            <div className={isWorkspace && activeTab !== "validation" && activeTab !== "all" ? "rx-report-tab-hidden" : "space-y-4"}>
             {report.searchGateCriteria?.length ? (
               <section className="space-y-2" aria-label="탐색 통과 기준" data-testid="agent-research-search-gate-criteria">
                 <div>
@@ -1474,6 +1723,16 @@ function ResearchReportSummary({
                           </span>
                         ) : null}
                       </p>
+                      {isWorkspace && typeof report.validation.overfittingDiagnostic.pbo === "number" ? (
+                        <div className="rx-mini-bar my-1.5">
+                          <i
+                            style={{
+                              width: `${Math.min(100, Math.max(0, Math.round(report.validation.overfittingDiagnostic.pbo * 100)))}%`,
+                              background: report.validation.overfittingDiagnostic.pbo > 0.5 ? "var(--rx-warn)" : "var(--rx-brand)",
+                            }}
+                          />
+                        </div>
+                      ) : null}
                       <p className="text-xs text-slate-400">
                         고유 후보 {report.validation.overfittingDiagnostic.candidateCount}개 · 동일 길이 시계열 구간 {report.validation.overfittingDiagnostic.partitionCount}개 · 평가 분할 {report.validation.overfittingDiagnostic.splitCount}개
                       </p>
@@ -1681,6 +1940,8 @@ function ResearchReportSummary({
               </section>
             ) : null}
 
+            </div>
+            <div className={isWorkspace && activeTab !== "provenance" && activeTab !== "all" ? "rx-report-tab-hidden" : "space-y-4"}>
             {report.providerModelUsage ? (
               <section className="space-y-1" aria-label="AI 모델 사용량" data-testid="agent-research-report-provider-usage">
                 <h4 className="font-semibold text-slate-200">AI 모델 사용량</h4>
@@ -1751,15 +2012,96 @@ function ResearchReportSummary({
             ) : null}
 
             <p className="border-t border-slate-700/60 pt-2 text-sky-100">다음 단계: {sanitizePrimaryUserText(report.nextActionKo)}</p>
+            </div>
           </div>
         </details>
+      ) : null}
+      {isWorkspace && modalCandidate ? (
+        <div
+          className="rx-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="rx-candidate-modal-title"
+          data-testid="agent-candidate-detail-modal"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) {
+              setModalCandidateRank(null);
+            }
+          }}
+        >
+          <div className="rx-modal-surface">
+            <div className="rx-modal-head">
+              <h2 id="rx-candidate-modal-title">
+                후보 #{modalCandidate.rank} · {sanitizePrimaryUserText(modalCandidate.name)}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setModalCandidateRank(null)}
+                className="min-h-9 rounded-md px-2.5 text-[13.5px] font-medium text-[#8cb8ff] hover:text-white"
+              >
+                닫기 (ESC)
+              </button>
+            </div>
+            <p className="text-[13.5px] text-[#c8ced8]">
+              {sanitizePrimaryUserText(modalCandidate.symbols?.join(", ") || modalCandidate.symbol)} · {sanitizePrimaryUserText(modalCandidate.timeframe)} · {sanitizePrimaryUserText(modalCandidate.searchSpaceLabelKo ?? "탐색 영역 미기록")} · {sanitizePrimaryUserText(modalCandidate.executionModelLabelKo ?? "실행·비용 평가 방식 확인 불가")}
+            </p>
+            <dl className="rx-metric-strip">
+              <div className="rx-metric-col">
+                <dt className="rx-metric-lbl">수익률</dt>
+                <dd className={`rx-metric-val is-sm ${modalCandidate.metrics.totalReturn != null && modalCandidate.metrics.totalReturn < 0 ? "is-rose" : "is-mint"}`}>
+                  {reportPercent(modalCandidate.metrics.totalReturn)}
+                </dd>
+              </div>
+              <div className="rx-metric-col">
+                <dt className="rx-metric-lbl">MDD</dt>
+                <dd className="rx-metric-val is-sm">{reportPercent(modalCandidate.metrics.mdd)}</dd>
+              </div>
+              <div className="rx-metric-col">
+                <dt className="rx-metric-lbl">거래 / 승률</dt>
+                <dd className="rx-metric-val is-sm">
+                  {modalCandidate.metrics.tradeCount ?? "확인 불가"}회 · {reportPercent(modalCandidate.metrics.winRate)}
+                </dd>
+              </div>
+              <div className="rx-metric-col">
+                <dt className="rx-metric-lbl">수익계수</dt>
+                <dd className="rx-metric-val is-sm">{reportFixed(modalCandidate.metrics.profitFactor)}</dd>
+              </div>
+            </dl>
+            <div className="space-y-2 text-[14px] leading-relaxed text-[#c8ced8]">
+              <p><strong className="text-[#f1f3f7]">탐색 상태:</strong> {sanitizePrimaryUserText(modalCandidate.statusKo)}</p>
+              <p><strong className="text-[#f1f3f7]">사용자 검토:</strong> {sanitizePrimaryUserText(modalCandidate.reviewEligibilityKo ?? "정책 증거 확인 불가")}</p>
+              <p><strong className="text-[#f1f3f7]">비용 스트레스:</strong> {searchCheckLabel(modalCandidate.searchChecks?.costStress)} · {costStressEvidenceLabel(modalCandidate.costStressEvidence)}</p>
+              <p><strong className="text-[#f1f3f7]">파라미터 민감도:</strong> {searchCheckLabel(modalCandidate.searchChecks?.parameterJitter)} · {parameterSensitivityEvidenceLabel(modalCandidate.parameterSensitivityEvidence)}</p>
+              <p><strong className="text-[#f1f3f7]">Paper 준비 상태:</strong> {sanitizePrimaryUserText(modalCandidate.paperPreparationStatusKo ?? "확인 불가")}{modalCandidate.paperPreparationReasonKo ? ` · ${sanitizePrimaryUserText(modalCandidate.paperPreparationReasonKo)}` : ""}</p>
+              {modalCandidate.reviewBlockersKo?.length ? (
+                <p className="text-[#f4c978]"><strong className="text-[#f4c978]">보류 사유:</strong> {modalCandidate.reviewBlockersKo.map(sanitizePrimaryUserText).join(" · ")}</p>
+              ) : null}
+            </div>
+            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-white/10 pt-3">
+              <button
+                type="button"
+                onClick={() => setModalCandidateRank(null)}
+                className="min-h-9 rounded-lg border border-white/15 bg-white/[0.04] px-3 text-[13.5px] font-medium text-[#f1f3f7] hover:bg-white/[0.08]"
+              >
+                확인
+              </button>
+            </div>
+          </div>
+        </div>
       ) : null}
     </section>
     </ResearchCandidateReviewProvider>
   );
 }
 
-function ResearchHypotheses({ response }: { response: AgentResponse }) {
+function ResearchHypotheses({
+  response,
+  variant = "default",
+}: {
+  response: AgentResponse;
+  variant?: "drawer" | "embedded" | "workspace" | "default";
+}) {
+  const isWorkspace = variant === "workspace";
   const hypotheses = response.researchHypotheses ?? [];
   const hypothesisIntent = [
     "prepare_search_plan",
@@ -1799,17 +2141,21 @@ function ResearchHypotheses({ response }: { response: AgentResponse }) {
   }
   return (
     <section
-      className="space-y-3 rounded-xl border border-violet-500/25 bg-violet-950/15 px-3 py-3"
+      className={isWorkspace
+        ? "rx-hypo-section"
+        : "space-y-3 rounded-xl border border-violet-500/25 bg-violet-950/15 px-3 py-3"}
       aria-label="검증 전 전략 가설"
       data-testid="agent-research-hypotheses"
     >
-      <div>
-        <h3 className="text-sm font-semibold text-violet-100">검증 전 전략 가설</h3>
-        <p className="mt-1 text-xs text-violet-200/80">
-          가설은 아직 테스트되지 않았으며 저장 성과나 추천을 뜻하지 않습니다.
-        </p>
+      <div className={isWorkspace ? "rx-hypo-head" : undefined}>
+        <div>
+          <h3 className={isWorkspace ? "" : "text-sm font-semibold text-violet-100"}>검증 전 전략 가설</h3>
+          <p className={isWorkspace ? "mt-1 text-[13.5px] text-[#c8ced8]" : "mt-1 text-xs text-violet-200/80"}>
+            가설은 아직 테스트되지 않았으며 저장 성과나 추천을 뜻하지 않습니다.
+          </p>
+        </div>
         <p
-          className="mt-1 text-xs text-violet-200/70"
+          className={isWorkspace ? "rx-origin-badge" : "mt-1 text-xs text-violet-200/70"}
           data-testid="agent-research-hypothesis-origin"
           data-origin={hypothesisOrigin}
         >
@@ -1820,11 +2166,11 @@ function ResearchHypotheses({ response }: { response: AgentResponse }) {
               : "생성 출처: 확인 불가 · 이 기록에는 생성 경로가 저장되어 있지 않습니다."}
         </p>
       </div>
-      <ol className="space-y-2">
+      <ol className="space-y-2.5">
         {hypotheses.slice(0, 3).map((hypothesis, index) => (
-          <li key={`${index}:${hypothesis.titleKo}`} className="rounded-lg border border-violet-400/10 bg-slate-950/35 p-3">
-            <h4 className="font-medium text-slate-100">{sanitizePrimaryUserText(hypothesis.titleKo)}</h4>
-            <dl className="mt-2 space-y-2 text-xs leading-relaxed">
+          <li key={`${index}:${hypothesis.titleKo}`} className={isWorkspace ? "rounded-lg border border-violet-400/15 bg-[#0e121b]/80 p-3.5" : "rounded-lg border border-violet-400/10 bg-slate-950/35 p-3"}>
+            <h4 className={isWorkspace ? "text-[15px] font-semibold text-[#f1f3f7]" : "font-medium text-slate-100"}>{sanitizePrimaryUserText(hypothesis.titleKo)}</h4>
+            <dl className={isWorkspace ? "rx-hypo-dl mt-2.5" : "mt-2 space-y-2 text-xs leading-relaxed"}>
               {[
                 ["가설", hypothesis.hypothesisKo],
                 ["근거가 되는 가정", hypothesis.rationaleKo],
@@ -1839,8 +2185,8 @@ function ResearchHypotheses({ response }: { response: AgentResponse }) {
                 ...(hypothesis.assumptionsKo.length ? [["전제", hypothesis.assumptionsKo.join(" · ")]] : []),
               ].map(([label, value]) => (
                 <div key={label}>
-                  <dt className="font-medium text-slate-400">{label}</dt>
-                  <dd className="text-slate-200">{sanitizePrimaryUserText(value)}</dd>
+                  <dt className={isWorkspace ? "" : "font-medium text-slate-400"}>{label}</dt>
+                  <dd className={isWorkspace ? "" : "text-slate-200"}>{sanitizePrimaryUserText(value)}</dd>
                 </div>
               ))}
             </dl>
@@ -1864,6 +2210,7 @@ interface AgentMessageProps {
   hideApprovalActions?: boolean;
   /** Hide only an exact duplicate saved report; preserve the conversation turn. */
   hideResearchReportSummary?: boolean;
+  variant?: "drawer" | "embedded" | "workspace";
 }
 
 export function AgentMessage({
@@ -1877,7 +2224,9 @@ export function AgentMessage({
   onCancelPlan,
   hideApprovalActions = false,
   hideResearchReportSummary = false,
+  variant = "drawer",
 }: AgentMessageProps) {
+  const isWorkspace = variant === "workspace";
   const [evidenceOpen, setEvidenceOpen] = useState(false);
   const [devOpen, setDevOpen] = useState(false);
 
@@ -1906,12 +2255,12 @@ export function AgentMessage({
     (response?.facts.length ?? 0) > 0 || Boolean(response?.scope);
 
   return (
-    <div className="space-y-4" data-testid="agent-message-turn">
-      <div className="flex justify-end">
-        <div className="flex max-w-[min(42rem,85%)] flex-col items-end gap-1">
+    <div className={isWorkspace ? "rx-turn-block" : "space-y-4"} data-testid="agent-message-turn">
+      <div className={isWorkspace ? "rx-user-row-turn" : "flex justify-end"}>
+        <div className={isWorkspace ? "flex items-end gap-2.5 max-w-[min(46rem,88%)]" : "flex max-w-[min(42rem,85%)] flex-col items-end gap-1"}>
           {timestamp ? (
             <time
-              className="rextora-agent-timestamp text-[11px] text-slate-500"
+              className={isWorkspace ? "rextora-agent-timestamp rx-turn-time pb-1" : "rextora-agent-timestamp text-[11px] text-slate-500"}
               dateTime={timestamp}
               data-testid="agent-user-timestamp"
             >
@@ -1919,7 +2268,9 @@ export function AgentMessage({
             </time>
           ) : null}
           <div
-            className="rounded-2xl rounded-tr-md bg-sky-600/25 px-4 py-2.5 text-[15px] leading-relaxed text-slate-50 ring-1 ring-inset ring-sky-400/25"
+            className={isWorkspace
+              ? "rx-user-bubble"
+              : "rounded-2xl rounded-tr-md bg-sky-600/25 px-4 py-2.5 text-[15px] leading-relaxed text-slate-50 ring-1 ring-inset ring-sky-400/25"}
             data-testid="agent-user-bubble"
           >
             {query}
@@ -1971,25 +2322,35 @@ export function AgentMessage({
       )}
 
       {response && !isLoading && (
-        <div className="flex items-start gap-3">
-          <div
-            className="rextora-agent-response-avatar mt-1 flex size-8 shrink-0 items-center justify-center rounded-full bg-emerald-600/15 ring-1 ring-emerald-500/25"
-            aria-hidden="true"
-          >
-            <BrainCircuit className="size-4 text-emerald-400" />
-          </div>
-
-          <div className="rextora-agent-response-content min-w-0 max-w-[min(42rem,92%)] flex-1 space-y-3">
-            <time
-              className="rextora-agent-timestamp block text-[11px] text-slate-500"
-              dateTime={response.respondedAt}
-              data-testid="agent-response-timestamp"
+        <div className={isWorkspace ? "rx-ai-turn" : "flex items-start gap-3"}>
+          {!isWorkspace ? (
+            <div
+              className="rextora-agent-response-avatar mt-1 flex size-8 shrink-0 items-center justify-center rounded-full bg-emerald-600/15 ring-1 ring-emerald-500/25"
+              aria-hidden="true"
             >
-              {formatTime(response.respondedAt)}
-              {response.lifecycleStage
-                ? ` · ${LIFECYCLE_LABEL_KO[response.lifecycleStage]}`
-                : ""}
-            </time>
+              <BrainCircuit className="size-4 text-emerald-400" />
+            </div>
+          ) : null}
+
+          <div className={isWorkspace ? "rextora-agent-response-content min-w-0 flex-1 space-y-3.5" : "rextora-agent-response-content min-w-0 max-w-[min(42rem,92%)] flex-1 space-y-3"}>
+            <div className={isWorkspace ? "rx-ai-meta-line" : undefined}>
+              <time
+                className={isWorkspace ? "rextora-agent-timestamp" : "rextora-agent-timestamp block text-[11px] text-slate-500"}
+                dateTime={response.respondedAt}
+                data-testid="agent-response-timestamp"
+              >
+                {formatTime(response.respondedAt)}
+                {!isWorkspace && response.lifecycleStage
+                  ? ` · ${LIFECYCLE_LABEL_KO[response.lifecycleStage]}`
+                  : ""}
+              </time>
+              {isWorkspace && response.lifecycleStage ? (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="rx-stage-tag">{LIFECYCLE_LABEL_KO[response.lifecycleStage]}</span>
+                </>
+              ) : null}
+            </div>
 
             {response.safetyBlocked && response.safetyReasonKo && (
               <div
@@ -2123,6 +2484,7 @@ export function AgentMessage({
               <AgentBacktestResultCard
                 facts={response.facts}
                 runId={response.scope?.runId}
+                variant={variant}
               />
             ) : null}
 
@@ -2135,9 +2497,10 @@ export function AgentMessage({
                 jobId={response.scope?.jobId ?? ""}
                 report={response.researchReport}
                 onFollowUp={onFollowUp}
+                variant={variant}
               />
             ) : null}
-            <ResearchHypotheses response={response} />
+            <ResearchHypotheses response={response} variant={variant} />
 
             {response.actions.length > 0 &&
               !(
@@ -2192,13 +2555,15 @@ export function AgentMessage({
 
             {hasEvidence && (
               <div
-                className="rounded-xl border border-slate-800/80 bg-slate-950/40"
+                className={isWorkspace ? "rx-accordion-box" : "rounded-xl border border-slate-800/80 bg-slate-950/40"}
                 data-testid="agent-evidence-section"
               >
                 <button
                   type="button"
                   onClick={() => setEvidenceOpen((o) => !o)}
-                  className="flex min-h-11 w-full items-center justify-between gap-2 px-3 py-2.5 text-left text-sm text-slate-400 hover:text-slate-200"
+                  className={isWorkspace
+                    ? "rx-accordion-trigger"
+                    : "flex min-h-11 w-full items-center justify-between gap-2 px-3 py-2.5 text-left text-sm text-slate-400 hover:text-slate-200"}
                   aria-expanded={evidenceOpen}
                   data-testid="agent-evidence-toggle"
                 >
@@ -2211,7 +2576,9 @@ export function AgentMessage({
                   />
                 </button>
                 {evidenceOpen && (
-                  <div className="space-y-3 border-t border-slate-800/80 px-3 py-3 text-xs text-slate-400">
+                  <div className={isWorkspace
+                    ? "rx-accordion-body text-[13.5px] text-[#c8ced8]"
+                    : "space-y-3 border-t border-slate-800/80 px-3 py-3 text-xs text-slate-400"}>
                     {evidenceLink ? (
                       <Link
                         href={evidenceLink}
@@ -2283,13 +2650,15 @@ export function AgentMessage({
 
             {response.providerMeta && (
               <div
-                className="rounded-xl border border-slate-800/60 bg-slate-950/30"
+                className={isWorkspace ? "rx-accordion-box" : "rounded-xl border border-slate-800/60 bg-slate-950/30"}
                 data-testid="agent-dev-details"
               >
                 <button
                   type="button"
                   onClick={() => setDevOpen((o) => !o)}
-                  className="flex min-h-10 w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs text-slate-500 hover:text-slate-300"
+                  className={isWorkspace
+                    ? "rx-accordion-trigger text-[13px] text-[#a0a9b8]"
+                    : "flex min-h-10 w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs text-slate-500 hover:text-slate-300"}
                   aria-expanded={devOpen}
                   data-testid="agent-dev-toggle"
                 >
@@ -2302,7 +2671,9 @@ export function AgentMessage({
                   />
                 </button>
                 {devOpen && (
-                  <p className="border-t border-slate-800/60 px-3 py-2 text-xs text-slate-600">
+                  <p className={isWorkspace
+                    ? "rx-accordion-body text-[13px] text-[#a0a9b8]"
+                    : "border-t border-slate-800/60 px-3 py-2 text-xs text-slate-600"}>
                     제공자 {response.providerMeta.provider} ·{" "}
                     {response.providerMeta.model} ·{" "}
                     {response.providerMeta.latencyMs}ms
@@ -2327,7 +2698,9 @@ export function AgentMessage({
                       key={chip}
                       type="button"
                       onClick={() => onFollowUp(chip)}
-                      className="min-h-10 rounded-full border border-slate-700/80 px-3 py-1.5 text-sm text-slate-300 transition hover:border-emerald-500/40 hover:bg-emerald-500/10 hover:text-emerald-100"
+                      className={isWorkspace
+                        ? "min-h-9 rounded-full border border-white/15 bg-[#121722] px-3.5 py-1.5 text-[13.5px] font-medium text-[#c8ced8] transition hover:border-emerald-500/50 hover:bg-emerald-500/10 hover:text-[#6ef0c2]"
+                        : "min-h-10 rounded-full border border-slate-700/80 px-3 py-1.5 text-sm text-slate-300 transition hover:border-emerald-500/40 hover:bg-emerald-500/10 hover:text-emerald-100"}
                     >
                       {chip}
                     </button>

@@ -63,8 +63,9 @@ describe("Strategy Search visual feedback", () => {
     expect(form).not.toContain("설정을 확인한 뒤 자동 탐색을 시작합니다.");
     const css = fs.readFileSync(CSS, "utf8");
     expect(css).toContain(".ss-launch-panel");
-    expect(css).toContain("background: #fff !important");
-    expect(css).toContain("color: var(--v3-text-primary)");
+    expect(css).toMatch(/\.ss-launch-panel\s*\{[^}]*color: var\(--v3-text-primary\)/);
+    const production = fs.readFileSync(path.join(process.cwd(), "components/rextora/strategySearch/v5/strategy-search-v5.css"), "utf8");
+    expect(production).toMatch(/\.rx-ss-v5 \.btn-primary\s*\{[^}]*background:\s*var\(--ss-brand\)[^}]*color:\s*#041d15/);
     expect(css).toContain(".ss-launch-ready");
     expect(css).toContain("color: var(--v3-success)");
   });

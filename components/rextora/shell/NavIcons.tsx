@@ -1,15 +1,15 @@
 import type { SVGProps } from "react";
 import {
-  BarChart3,
+
   Gauge,
   LineChart,
   Menu,
-  MessagesSquare,
-  Search,
+
+
   Settings,
   Shield,
   Target,
-  Users,
+  Users, Home, Sparkles, Compass, Gamepad2, FlaskConical, Layers,
 } from "lucide-react";
 
 const SIZE = 18;
@@ -42,20 +42,22 @@ export function NavIcon({
   const props = { className, size };
   switch (id) {
     case "dashboard":
-      return wrap(Gauge, props);
+      return wrap(Home, props);
     case "ai-desk":
-      return wrap(MessagesSquare, props);
-    case "strategy-search":
+      return wrap(Sparkles, props);
+    case "strategy-search": // Search workspace
     case "research":
-      return wrap(Search, props);
+      return wrap(Compass, props);
     case "results":
     case "strategy":
-      return wrap(BarChart3, props);
+      return wrap(Layers, props);
     case "backtest":
       return wrap(LineChart, props);
     case "paper-trading":
     case "paper":
-      return wrap(BarChart3, props);
+      return wrap(FlaskConical, props);
+    case "scalp-arena":
+      return wrap(Gamepad2, props);
     case "live-trading":
     case "live-gate":
     case "approval":

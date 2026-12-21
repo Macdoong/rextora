@@ -258,6 +258,12 @@ export function SearchJobPrintReport() {
           인쇄 / PDF 저장
         </button>
       </div>
+      {!model ? (
+        <header className="ss-print-header ss-print-hide">
+          <p className="ss-print-brand">Rextora</p>
+          <h1 className="rextora-page-title">{EXPORT_DOCUMENT_TITLE}</h1>
+        </header>
+      ) : null}
       {loading ? <p className="ss-print-hide">보고서를 준비하는 중입니다.</p> : null}
       {error ? (
         <p className="ss-export-error" role="alert" data-testid="ss-print-error">

@@ -223,6 +223,18 @@ let lastError: string | null = null;
 let socketFactory: (url: string) => SocketLike = (url) => new WebSocket(url) as unknown as SocketLike;
 const rawListeners = new Set<(raw: string, receivedAt: number) => void>();
 const tradeListeners = new Set<(event: ArenaTradeEvent) => void>();
+export interface ArenaKlineEvent {
+  symbol: string;
+  openTime: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+  eventTime: number | null;
+  receivedAt: number;
+}
+const klineListeners = new Set<(event: ArenaKlineEvent) => void>();
 const feedStatusListeners = new Set<(event: { kind: "open" | "close"; socket: "public" | "market"; at: number }) => void>();
 let marketConnectionGeneration = 0;
 const MAX_RECOVERABLE_AGG_TRADE_GAP = 64;
@@ -375,6 +387,12 @@ export function subscribeArenaRawMarket(listener: (raw: string, receivedAt: numb
 export function subscribeArenaTradeEvents(listener: (event: ArenaTradeEvent) => void): () => void {
   tradeListeners.add(listener);
   return () => { tradeListeners.delete(listener); };
+}
+
+/** Real public 1m kline updates from the existing shared Binance market socket. */
+export function subscribeArenaKlineEvents(listener: (event: ArenaKlineEvent) => void): () => void {
+  klineListeners.add(listener);
+  return () => { klineListeners.delete(listener); };
 }
 
 function hardCloseSharedSockets(): void {
@@ -1048,6 +1066,26 @@ function applyKline(payload: KlinePayload): void {
   else state.candles.push(candle);
   state.candles = state.candles.slice(-180);
   recordPriceSample(symbol, "candle_close", candle.close, state.currentKlineEventAt, state.currentKlineReceivedAt);
+  if (klineListeners.size > 0) {
+    const klineEvent: ArenaKlineEvent = {
+      symbol,
+      openTime: candle.time,
+      open: candle.open,
+      high: candle.high,
+      low: candle.low,
+      close: candle.close,
+      volume: candle.volume,
+      eventTime: state.currentKlineEventAt,
+      receivedAt: state.currentKlineReceivedAt,
+    };
+    for (const listener of klineListeners) {
+      try {
+        listener(klineEvent);
+      } catch {
+        // A listener error must not stop the shared Binance market socket.
+      }
+    }
+  }
 }
 
 function applyMark(payload: MarkPayload): void {
@@ -1678,6 +1716,7 @@ export function __resetArenaMarketHubForTests(): void {
   researchClaims = 0;
   rawListeners.clear();
   tradeListeners.clear();
+  klineListeners.clear();
   feedStatusListeners.clear();
   publicAttempts = 0;
   marketAttempts = 0;

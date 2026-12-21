@@ -14,6 +14,7 @@ describe("/healthz Render health check", () => {
 
   it("treats exactly /healthz as public and does not broaden other paths", () => {
     expect(isPublicPath("/healthz")).toBe(true);
+    expect(isPublicPath("/")).toBe(true);
     expect(isPublicPath("/healthz/")).toBe(false);
     expect(isPublicPath("/healthz/ready")).toBe(false);
     expect(isPublicPath("/api/rextora/agent/health")).toBe(false);

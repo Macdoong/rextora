@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { ARENA_STARTING_BALANCE } from "../src/lib/rextora/scalpArena/constants";
+import { defaultArenaTradeConfiguration } from "../src/lib/rextora/scalpArena/arenaSettings";
 import { buildStrategyRegistry, qualificationReasons } from "../src/lib/rextora/scalpArenaResearch/step16Candidates";
 import {
   PREVIOUSLY_TOUCHED_DATES,
@@ -347,8 +348,7 @@ describe("step 16 trade research", () => {
   it("keeps the production judgment hash and the referenced trail gap", () => {
     const judgment = fs.readFileSync(path.join(process.cwd(), "src/lib/rextora/scalpArena/judgment.ts"));
     expect(crypto.createHash("sha256").update(judgment).digest("hex")).toBe(PRODUCTION_JUDGMENT_SHA256);
-    const engine = fs.readFileSync(path.join(process.cwd(), "src/lib/rextora/scalpArena/sessionEngine.ts"), "utf8");
-    expect(engine).toContain("trailGapPct: 0.35");
+    expect(defaultArenaTradeConfiguration().trailGapPct).toBe(0.35);
     expect(REFERENCE_TRAIL_GAP_PCT).toBe(0.35);
     expect(STEP16_COST.verifiedTakerFeeRate).toBe(0.0005);
   });

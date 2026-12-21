@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>REXTORA WORKSPACE — V2 vs V3 디자인 완성도 비교</title>
+<style>
+  @font-face { font-family: "Pretendard Variable"; src: url("./fonts/PretendardVariable.woff2") format("woff2-variations"); font-weight: 100 900; font-display: swap; }
+  body { margin: 0; padding: 28px 32px 60px; background: #080a0f; color: #f3f5f8; font-family: "Pretendard Variable", -apple-system, sans-serif; line-height: 1.5; }
+  header { max-width: 1460px; margin: 0 auto 28px; padding-bottom: 16px; border-bottom: 1px solid rgba(255,255,255,0.07); display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap; }
+  h1 { margin: 0; font-size: 26px; letter-spacing: -0.03em; font-weight: 680; }
+  p { margin: 6px 0 0; color: #8b96a8; font-size: 14px; }
+  .links { display: flex; gap: 10px; flex-wrap: wrap; }
+  a.btn { display: inline-block; padding: 9px 15px; border-radius: 7px; background: #121722; border: 1px solid rgba(255,255,255,0.12); color: #f3f5f8; font-weight: 560; text-decoration: none; font-size: 13.5px; }
+  a.btn.primary { background: #1cd898; border-color: transparent; color: #041d15; font-weight: 660; }
+  section { max-width: 1460px; margin: 0 auto 38px; }
+  h2 { font-size: 18px; margin: 0 0 12px; font-weight: 620; letter-spacing: -0.02em; }
+  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+  .card { background: #0c1017; border: 1px solid rgba(255,255,255,0.07); border-radius: 10px; padding: 14px; }
+  .tag { display: inline-block; font-size: 12.5px; font-weight: 600; margin-bottom: 8px; }
+  .tag.v2 { color: #e9b456; } .tag.v3 { color: #1cd898; }
+  img, video { width: 100%; height: auto; display: block; border-radius: 7px; border: 1px solid rgba(255,255,255,0.06); }
+  .cap { margin-top: 9px; font-size: 13px; color: #9aa5b5; }
+  @media (max-width: 960px) { .grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>REXTORA — 워크스페이스 V2 vs V3 프로덕트 완성도 비교</h1>
+    <p>Pretendard Variable 타이포그래피·Apple Stocks형 워치리스트·4단계 명도 보더리스 표면·인라인 데이터 출처 적용 결과</p>
+  </div>
+  <div class="links">
+    <a class="btn" href="./REXTORA_WORKSPACE_V2.html">V2 시안 보기</a>
+    <a class="btn primary" href="./REXTORA_WORKSPACE_V3.html">V3 인터랙티브 시안 열기 →</a>
+  </div>
+</header>
+
+<section>
+  <h2>1. 데스크톱 1440×900 — 전체 구성, 타이포그래피, 워치리스트 및 출처 통합</h2>
+  <div class="grid">
+    <div class="card">
+      <span class="tag v2">V2 — 모따기 박스·세로 색줄·배너·칩 노출</span>
+      <img src="./screenshots/v2-1440.png" alt="Workspace V2 1440x900" />
+      <div class="cap">상단 프로토타입 배너, AI 7상태 테스트 칩 나열, 워치리스트 좌측 세로 색줄·알파벳 박스·등락 배지, 반복 테두리 카드.</div>
+    </div>
+    <div class="card">
+      <span class="tag v3">V3 — Linear / Raycast / Apple Stocks 완성도 재설계</span>
+      <img src="./screenshots/v3-1440.png" alt="Workspace V3 1440x900" />
+      <div class="cap">Pretendard Variable 34px 가격 위계, 세로 막대 없는 독립 SVG 코인 워치리스트, 보더리스 5열 요약 스트립, 인라인 출처 팝오버 및 분리된 검수 도구.</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>2. 전략 파이프라인, 타임라인 & 리스크 계측</h2>
+  <div class="grid">
+    <div class="card">
+      <span class="tag v3">V3 — 정밀 스퀘어클 파이프라인 & 헤어라인 타임라인</span>
+      <img src="./screenshots/v3-pipeline-1440.png" alt="Workspace V3 Pipeline" />
+      <div class="cap">육각형·파선 대신 스퀘어클 6노드+1.6px SVG 아이콘·부드러운 광류 선로·무테두리 아코디언 타임라인.</div>
+    </div>
+    <div class="card">
+      <span class="tag v3">V3 — 개방형 방사형 리스크 6게이지 & 시스템 스트립</span>
+      <img src="./screenshots/v3-risk-1440.png" alt="Workspace V3 Risk" />
+      <div class="cap">중첩 박스를 전면 제거한 개방형 방사형 아크 그리드(`안전`/`주의` 텍스트 병기) 및 수평 시스템 상태 바.</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>3. 모바일 390×844 & 모션 프리뷰</h2>
+  <div class="grid">
+    <div class="card">
+      <span class="tag v3">V3 — 모바일 390×844 (첫 화면 캔들스틱 차트 노출)</span>
+      <img src="./screenshots/v3-390.png" alt="Workspace V3 Mobile 390x844" style="max-width:390px" />
+      <div class="cap">헤더·AI 커맨드 바·차트 툴바·실시간 캔들 차트 전체가 첫 뷰포트 안에 수납되며 가로 넘침 0건.</div>
+    </div>
+    <div class="card">
+      <span class="tag v3">V3 — 모션 프리뷰 녹화 (차트 모프·파이프라인·AI 드로어)</span>
+      <video controls autoplay loop muted playsinline src="./motion/workspace-v3-motion-preview.webm"></video>
+      <div class="cap">절제된 V2 모션 언어(240ms 캔들 모프, 파이프라인 트랙 흐름, 드로어 전환)를 유지한 V3 녹화(`motion/workspace-v3-motion-preview.webm`).</div>
+    </div>
+  </div>
+</section>
+</body>
+</html>

@@ -274,7 +274,9 @@ describe("Strategy Search visual builder", () => {
       path.join(process.cwd(), "app", "strategy-search", "page.tsx"),
       "utf8",
     );
-    expect(page).toContain("StrategySearchWorkbench");
+    expect(page).toContain("<StrategySearchV5Workbench");
+    const production = readUi("v5/StrategySearchV5Workbench.tsx");
+    expect(production).toMatch(/<main className="workspace-canvas">[\s\S]*<StrategySearchV5Builder/);
     expect(workbench).toContain("ss-visual-builder-host");
     expect(workbench).toContain("<JobCreateForm");
     expect(workbench).not.toContain("V3Drawer");

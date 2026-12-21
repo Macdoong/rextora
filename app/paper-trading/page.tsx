@@ -1,5 +1,7 @@
 "use client";
 
+import "./paper-terminal.css";
+
 import { Fragment, useCallback, useEffect, useRef, useState, Suspense } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -979,17 +981,17 @@ function PaperTradingPageInner() {
     >
       <div className="v3-pp-pagehead">
         <header>
-          <h1 className="rextora-page-title">모의매매</h1>
+          <small className="v5-mode">모의매매</small>
+          <h1 className="rextora-page-title">Paper 운영 워크스페이스</h1>
           <p>
             포지션과 손절·익절·보유 상태를 중심으로 봅니다. 가상 자금으로
             전략을 시험하며 실제 주문은 전송되지 않습니다.
           </p>
         </header>
-        <p className="v3-pp-asof" data-testid="paper-live-inactive">
+        <div><p className="v3-pp-asof" data-testid="paper-live-inactive">
           {livePresentation.label}
-        </p>
+        </p><nav className="studio-actions" aria-label="모의매매 도구"><Link href="/settings">설정</Link><Link href="/trades">거래 기록</Link></nav></div>
       </div>
-      <AgentContextStrip pageLabelKo="모의매매" />
 
       {paperScanBlock ? (
         <section
@@ -1035,185 +1037,6 @@ function PaperTradingPageInner() {
             {identityError}
           </div>
         ) : null}
-
-        <section
-          className="v3-pp-exec"
-          data-testid="paper-control-bar"
-        >
-          <div className="v3-pp-exec-identity" data-testid="paper-active-strategy">
-            <span>전략</span>
-            <b data-testid="paper-strategy-name">{strategyLabel}</b>
-            <p className="v3-pp-next" data-testid="paper-execution-kind">
-              실행 유형 {executionKind.label}
-            </p>
-            <p className="v3-pp-next" data-testid="paper-session-symbols">
-              거래 심볼{" "}
-              {(strategy?.symbols && strategy.symbols.length > 0
-                ? strategy.symbols.join(", ")
-                : session?.symbol) ?? "확인 필요"}
-            </p>
-          </div>
-          {sessions.length > 0 ? (
-            <select
-              data-testid="paper-session-select"
-              aria-label="모의매매 세션"
-              value={selectedSessionMissing ? "" : session?.id ?? ""}
-              onChange={(event) => {
-                const next = event.target.value;
-                setSelectedSessionId(next || null);
-              }}
-            >
-              {selectedSessionMissing ? (
-                <option value="" disabled>선택한 모의매매 기록을 찾을 수 없습니다</option>
-              ) : null}
-              {sessions.map((item) => {
-                const label = paperOperatorStatusLabel(
-                  item.status === "failed" ? "error" : item.status,
-                );
-                const kind =
-                  item.status === "active"
-                    ? "실행 중"
-                    : item.status === "paused" || item.status === "risk_halted"
-                      ? "일시정지"
-                      : "기록";
-                return (
-                  <option key={item.id} value={item.id}>
-                    {item.displayAliasSnapshot ?? item.strategyName} · {kind} ·{" "}
-                    {label}
-                  </option>
-                );
-              })}
-            </select>
-          ) : null}
-          {!session || session.status === "stopped" ? (
-            <label className="v3-pp-risk-setting" data-testid="paper-drawdown-alert-setting">
-              <span>Backtest 대비 낙폭 검토 기준</span>
-              <span className="v3-pp-risk-setting-control">
-                <input
-                  type="number"
-                  min={1}
-                  max={25}
-                  step={0.5}
-                  value={drawdownDeviationAlertThresholdPct}
-                  disabled={sessionBusy || identityLoading || !strategy?.id}
-                  aria-label="Backtest 대비 낙폭 검토 기준 (%p)"
-                  data-testid="paper-drawdown-alert-threshold-input"
-                  onChange={(event) => setDrawdownDeviationAlertThresholdPct(event.target.value)}
-                />
-                <span>%p</span>
-              </span>
-              <small>Paper 실현 MDD가 연결 Backtest보다 설정값 이상 커지면 검토 알림을 표시합니다. 자동 중지 기준은 아닙니다.</small>
-            </label>
-          ) : (
-            <p className="v3-pp-risk-setting-readonly" data-testid="paper-drawdown-alert-setting">
-              이 세션의 낙폭 검토 기준: {(session.drawdownDeviationAlertThresholdPct ?? DEFAULT_PAPER_DRAWDOWN_DEVIATION_ALERT_THRESHOLD_PCT).toFixed(1)}%p · 자동 중지 기준 아님
-            </p>
-          )}
-          <div className="v3-pp-sticky-actions">
-            {canonicalStatus === "idle" ||
-            canonicalStatus === "ready" ||
-            canonicalStatus === "pending_approval" ||
-            canonicalStatus === "stopped" ? (
-              <>
-                <Button
-                  tone="success"
-                  loading={sessionBusy}
-                  data-testid="paper-start"
-                  disabled={!activityRetryHydrated || identityLoading || !strategy?.id || Boolean(pendingActivityRetry)}
-                  onClick={() => void startPaper()}
-                >
-                  {canonicalStatus === "stopped" ? "새 세션 시작" : "모의매매 시작"}
-                </Button>
-                {!identityLoading && !strategy?.id ? (
-                  <p
-                    className="w-full text-sm"
-                    data-testid="paper-start-disabled-reason"
-                  >
-                    시작 불가: 모의매매에 연결된 등록 전략이 없습니다. 탐색 결과에서
-                    전략을 등록한 뒤 「모의매매 등록」을 실행하세요.
-                  </p>
-                ) : null}
-              </>
-            ) : null}
-            {canonicalStatus === "starting" ? (
-              <Button tone="muted" disabled data-testid="paper-starting">
-                시작 중…
-              </Button>
-            ) : null}
-            {canonicalStatus === "active" ? (
-              <>
-                <Button
-                  tone="warning"
-                  loading={sessionBusy}
-                  disabled={!activityRetryHydrated || Boolean(pendingActivityRetry)}
-                  data-testid="paper-session-pause"
-                  onClick={() => void sessionAction("pause")}
-                >
-                  일시정지
-                </Button>
-                <Button
-                  tone="danger"
-                  loading={sessionBusy}
-                  disabled={!activityRetryHydrated || Boolean(pendingActivityRetry)}
-                  data-testid="paper-session-stop"
-                  onClick={() => void sessionAction("stop")}
-                >
-                  종료
-                </Button>
-              </>
-            ) : null}
-            {canonicalStatus === "paused" ||
-            canonicalStatus === "risk_halted" ? (
-              <>
-                {canonicalStatus === "risk_halted" ? (
-                  <p
-                    className="mb-2 w-full text-sm"
-                    data-testid="paper-risk-halt-control-reason"
-                  >
-                    {session?.lastError ?? "리스크 한도 위반"} · 자동 재개 없음
-                  </p>
-                ) : null}
-                <Button
-                  tone="success"
-                  loading={sessionBusy}
-                  disabled={!activityRetryHydrated || Boolean(pendingActivityRetry)}
-                  data-testid="paper-session-resume"
-                  onClick={() => void sessionAction("resume")}
-                >
-                  재개
-                </Button>
-                <Button
-                  tone="danger"
-                  loading={sessionBusy}
-                  disabled={!activityRetryHydrated || Boolean(pendingActivityRetry)}
-                  data-testid="paper-session-stop"
-                  onClick={() => void sessionAction("stop")}
-                >
-                  종료
-                </Button>
-              </>
-            ) : null}
-            {canonicalStatus === "stopping" ? (
-              <Button tone="muted" disabled data-testid="paper-stopping">
-                종료 중…
-              </Button>
-            ) : null}
-            {canonicalStatus === "stopped" ? (
-              <Link href="/results" data-testid="paper-view-results">
-                결과 보기
-              </Link>
-            ) : null}
-            {canonicalStatus === "error" ? (
-              <Button
-                tone="warning"
-                data-testid="paper-retry"
-                onClick={() => void refresh()}
-              >
-                안전 재시도
-              </Button>
-            ) : null}
-          </div>
-        </section>
 
         <section
           className="v3-pp-statusbar"
@@ -1265,104 +1088,6 @@ function PaperTradingPageInner() {
           </div>
         </section>
 
-        {session ? (
-          <section
-            className="rounded-xl border border-slate-700/70 bg-slate-900/55 p-4"
-            aria-label="기준 백테스트"
-            data-testid="paper-backtest-baseline"
-          >
-            <div className="flex flex-wrap items-start justify-between gap-2">
-              <div>
-                <h2 className="text-sm font-semibold text-slate-100">기준 백테스트</h2>
-                <p className="mt-1 text-xs text-slate-400">
-                  Paper 성과와 비교하기 위한 저장 결과이며 미래 성과를 보장하지 않습니다.
-                </p>
-              </div>
-              <span className="text-xs text-slate-400">
-                {session.backtestBaseline?.status === "verified"
-                  ? `${session.backtestBaseline.symbol} · ${session.backtestBaseline.timeframe} · Binance 과거 데이터`
-                  : session.backtestBaseline?.status === "not_linked"
-                    ? "연결된 결과 없음"
-                    : "근거 확인 불가"}
-              </span>
-            </div>
-            {session.backtestBaseline?.status === "verified" ? (
-              <>
-                <p className="mt-2 text-xs text-slate-400">
-                  저장 분석 기간 {session.backtestBaseline.fromDate ?? "확인 불가"} ~ {session.backtestBaseline.toDate ?? "확인 불가"}
-                </p>
-                <p className="mt-1 break-words text-xs text-slate-500">
-                  실제 캔들 (UTC) {session.backtestBaseline.actualFirstCandleTime ?? "확인 불가"} ~ {session.backtestBaseline.actualLastCandleTime ?? "확인 불가"}
-                  {session.backtestBaseline.candleCount != null
-                    ? ` · 캔들 ${session.backtestBaseline.candleCount.toLocaleString()}개`
-                    : " · 캔들 수 확인 불가"}
-                </p>
-                <dl className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
-                  {([
-                    ["백테스트 수익률", session.backtestBaseline.metrics.totalReturn, "percent"],
-                    ["백테스트 MDD", session.backtestBaseline.metrics.mdd, "percent"],
-                    ["거래", session.backtestBaseline.metrics.tradeCount, "count"],
-                    ["수익계수", session.backtestBaseline.metrics.profitFactor, "number"],
-                  ] as const).map(([label, value, format]) => (
-                    <div key={label} className="rounded-lg bg-slate-950/45 px-3 py-2">
-                      <dt className="text-[11px] text-slate-500">{label}</dt>
-                      <dd className="mt-1 text-sm font-semibold tabular-nums text-slate-100">
-                        {typeof value !== "number" || !Number.isFinite(value)
-                          ? "확인 불가"
-                          : format === "percent"
-                            ? `${(value * 100).toFixed(2)}%`
-                            : format === "count"
-                              ? `${value.toLocaleString()}회`
-                              : value.toFixed(2)}
-                      </dd>
-                    </div>
-                  ))}
-                </dl>
-              </>
-            ) : (
-              <p className="mt-3 text-xs text-slate-400" data-testid="paper-backtest-baseline-unavailable">
-                {session.backtestBaseline?.status === "not_linked"
-                  ? "이 Paper 세션에 연결된 백테스트가 없어 기준 성과를 표시할 수 없습니다."
-                  : "연결된 백테스트를 계정과 전략 식별 기준으로 검증할 수 없어 수치를 표시하지 않습니다."}
-              </p>
-            )}
-          </section>
-        ) : null}
-
-        {session ? (
-          <section
-            className="rounded-xl border border-slate-700/70 bg-slate-900/55 p-4"
-            aria-label="저장된 Paper 검토 신호"
-            data-testid="paper-session-monitoring-alert-history"
-          >
-            <h2 className="text-sm font-semibold text-slate-100">저장된 검토 신호</h2>
-            {!monitoringAlertHistory || monitoringAlertHistory.sessionId !== session.id ||
-              monitoringAlertHistory.status === "loading" ? (
-              <p className="mt-2 text-xs text-slate-400" role="status">선택한 세션의 저장 신호를 확인하고 있습니다.</p>
-            ) : monitoringAlertHistory.status === "unavailable" ? (
-              <p className="mt-2 text-xs text-amber-200" role="status">
-                저장된 검토 신호 이력을 불러오지 못했습니다. 이 상태를 이력 없음으로 해석하지 마세요.
-              </p>
-            ) : monitoringAlertHistory.events.length === 0 ? (
-              <p className="mt-2 text-xs text-slate-400" role="status">저장된 낙폭 편차 신호가 없습니다.</p>
-            ) : (
-              <ol className="mt-3 space-y-2">
-                {monitoringAlertHistory.events.slice(0, 5).map((event) => (
-                  <li key={event.id} className="border-l-2 border-amber-500/50 pl-3 text-xs text-slate-300">
-                    <p className="font-medium text-slate-100">
-                      {event.transition === "triggered" ? "검토 신호 발생" : "검토 신호 해소"}
-                      {` · ${event.differencePercentagePoints > 0 ? "+" : ""}${event.differencePercentagePoints.toFixed(2)}%p`}
-                    </p>
-                    <p className="mt-1 text-slate-400">
-                      {paperOperatorFormatTime(event.occurredAt)} · 기준 {event.thresholdPercentagePoints.toFixed(2)}%p · Paper MDD {event.paperMddPercentage.toFixed(2)}% / Backtest MDD {event.backtestMddPercentage.toFixed(2)}%
-                    </p>
-                  </li>
-                ))}
-              </ol>
-            )}
-          </section>
-        ) : null}
-
         {canonicalStatus === "pending_approval" ? (
           <p className="v3-pp-soft" data-testid="paper-approval-pending-copy">
             승인 후 모의매매를 시작할 수 있습니다.
@@ -1373,26 +1098,6 @@ function PaperTradingPageInner() {
             {paperOperatorStatusNextStep("risk_halted")}{" "}
             {session?.lastError ?? session?.stopReason ?? "리스크 한도 위반"}
           </p>
-        ) : null}
-
-        {canonicalStatus === "idle" ||
-        canonicalStatus === "ready" ||
-        canonicalStatus === "pending_approval" ? (
-          <ul className="v3-pp-conditions" data-testid="paper-start-conditions">
-            <li>전략 선택: {strategy?.id ? "완료" : "필요"}</li>
-            <li>
-              비용 모델:{" "}
-              {costPresentation.unresolved ? "확인 필요" : costPresentation.label}
-            </li>
-            <li>
-              운영자 승인:{" "}
-              {canonicalStatus === "pending_approval"
-                ? "승인 후 모의매매를 시작할 수 있습니다."
-                : "시작 버튼으로 승인합니다."}
-            </li>
-            <li>세션 자본: {strategy?.id ? "10,000 USDT 기본" : "확인 필요"}</li>
-            <li>실전 매매: {livePresentation.label}</li>
-          </ul>
         ) : null}
         {message ? <p className="v3-pp-next">{message}</p> : null}
         {pendingActivityRetry ? (
@@ -1415,14 +1120,8 @@ function PaperTradingPageInner() {
             </Button>
           </section>
         ) : null}
-
-        <div
-          className={
-            openPaperPositions.length > 0
-              ? "v3-pp-grid has-open-position"
-              : "v3-pp-grid is-empty-position"
-          }
-        >
+        <div className="v5-paper-terminal">
+          <div className="v5-paper-ledger">
           <V3Card
             className={
               openPaperPositions.length > 0 ? "v3-pp-s8" : "v3-pp-s8 is-empty"
@@ -1636,131 +1335,6 @@ function PaperTradingPageInner() {
               </div>
             )}
           </V3Card>
-
-          <V3Card
-            className={
-              openPaperPositions.length > 0
-                ? "v3-pp-s4"
-                : "v3-pp-s4 is-session-summary"
-            }
-            title="세션"
-            meta={viewingHistorical ? "기록" : "현재 선택"}
-          >
-            {hasPaperSession && session ? (
-              <div
-                className={
-                  openPaperPositions.length > 0
-                    ? "v3-pp-stack"
-                    : "v3-pp-session-summary"
-                }
-                data-testid="paper-session-metrics"
-              >
-                <div className="v3-pp-metric is-secondary">
-                  <span>전략</span>
-                  <b>{strategyLabel}</b>
-                </div>
-                <div className="v3-pp-metric is-state">
-                  <span>상태</span>
-                  <b>
-                    <span
-                      className={`v3-pp-chip is-${statusTone}`}
-                      data-testid="paper-session-state"
-                    >
-                      {PAPER_STATUS_LABEL[canonicalStatus]}
-                    </span>
-                  </b>
-                </div>
-                {canonicalStatus === "stopped" ? (
-                  <div className="v3-pp-metric is-secondary">
-                    <span>종료 이유</span>
-                    <b data-testid="paper-stop-reason">
-                      {stopReasonPresentation.label}
-                      {stopReasonPresentation.raw ? (
-                        <span className="v3-pp-mono">
-                          {" "}
-                          {stopReasonPresentation.raw}
-                        </span>
-                      ) : null}
-                    </b>
-                  </div>
-                ) : null}
-                <div className="v3-pp-metric is-capital">
-                  <span>시작 자본</span>
-                  <b>{`${session.virtualBalance.toFixed(2)} USDT`}</b>
-                </div>
-                <div className="v3-pp-metric is-capital">
-                  <span>현재 자본</span>
-                  <b>{`${(sessionCapital ?? 0).toFixed(2)} USDT`}</b>
-                </div>
-                <div className={`v3-pp-metric is-pnl is-${realizedTone}`}>
-                  <span>실현 손익</span>
-                  <b className={`is-${realizedTone}`}>
-                    {paperOperatorSignedFinancialText(
-                      session.realizedPnl,
-                      " USDT",
-                    )}
-                  </b>
-                </div>
-                <div className="v3-pp-metric is-count">
-                  <span>완료 거래</span>
-                  <b>{String(session.tradeCount)}</b>
-                </div>
-                <div
-                  className="v3-pp-metric is-count"
-                  data-testid="paper-realized-drawdown-metric"
-                  aria-label="완료 거래의 실현 자본 기준 최대 낙폭"
-                >
-                  <span>최대 실현 낙폭</span>
-                  <b data-testid="paper-realized-drawdown-value">
-                    {realizedDrawdownPresentation?.value ?? "기록 부족"}
-                  </b>
-                  <small data-testid="paper-realized-drawdown-scope">
-                    {realizedDrawdownPresentation?.scope ??
-                      "완료 거래 기준 · 미실현 손익 제외"}
-                  </small>
-                </div>
-                {!sessionMetricsAvailable ? (
-                  <p data-testid="paper-session-metrics-unavailable">
-                    승인 후 모의매매를 시작할 수 있습니다.
-                  </p>
-                ) : null}
-              </div>
-            ) : (
-              <div className="v3-pp-empty">
-                <p>선택된 세션이 없습니다.</p>
-              </div>
-            )}
-          </V3Card>
-
-          {hasPaperSession && session ? (
-            <PaperVisualAnalytics
-              scope={tradeScope}
-              scopeComplete={analyticsComplete}
-              startCapital={session.virtualBalance}
-              currentCapital={sessionCapital}
-              realizedPnl={session.realizedPnl}
-              focusedChronoIndex={focusedChronoIndex}
-              onFocusChronoIndex={(chrono) => {
-                if (chrono == null) {
-                  setHoveredTradeIndex(null);
-                  return;
-                }
-                setHoveredTradeIndex(displayedTrades.length - 1 - chrono);
-              }}
-              trades={displayedTrades.map((t) => ({
-                time: String(t.time ?? ""),
-                symbol: String(t.symbol ?? ""),
-                direction: String(t.direction ?? ""),
-                exitReason: String(t.exitReasonLabel ?? ""),
-                netPnl: paperOperatorTradeRealizedPnl(t),
-                pnlPct:
-                  t.pnlPct != null && Number.isFinite(Number(t.pnlPct))
-                    ? Number(t.pnlPct)
-                    : null,
-              }))}
-            />
-          ) : null}
-
           <V3Card
             className="v3-pp-full"
             title="거래"
@@ -2037,7 +1611,437 @@ function PaperTradingPageInner() {
               <EmptyState message="완료된 모의 거래가 0건입니다." />
             )}
           </V3Card>
+          </div>
+          <aside aria-label="세션 조건" className="v5-paper-conditions">
+            <h2>세션 조건</h2>
+        <section
+          className="v3-pp-exec"
+          data-testid="paper-control-bar"
+        >
+          <div className="v3-pp-exec-identity" data-testid="paper-active-strategy">
+            <span>전략</span>
+            <b data-testid="paper-strategy-name">{strategyLabel}</b>
+            <p className="v3-pp-next" data-testid="paper-execution-kind">
+              실행 유형 {executionKind.label}
+            </p>
+            <p className="v3-pp-next" data-testid="paper-session-symbols">
+              거래 심볼{" "}
+              {(strategy?.symbols && strategy.symbols.length > 0
+                ? strategy.symbols.join(", ")
+                : session?.symbol) ?? "확인 필요"}
+            </p>
+          </div>
+          {sessions.length > 0 ? (
+            <select
+              data-testid="paper-session-select"
+              aria-label="모의매매 세션"
+              value={selectedSessionMissing ? "" : session?.id ?? ""}
+              onChange={(event) => {
+                const next = event.target.value;
+                setSelectedSessionId(next || null);
+              }}
+            >
+              {selectedSessionMissing ? (
+                <option value="" disabled>선택한 모의매매 기록을 찾을 수 없습니다</option>
+              ) : null}
+              {sessions.map((item) => {
+                const label = paperOperatorStatusLabel(
+                  item.status === "failed" ? "error" : item.status,
+                );
+                const kind =
+                  item.status === "active"
+                    ? "실행 중"
+                    : item.status === "paused" || item.status === "risk_halted"
+                      ? "일시정지"
+                      : "기록";
+                return (
+                  <option key={item.id} value={item.id}>
+                    {item.displayAliasSnapshot ?? item.strategyName} · {kind} ·{" "}
+                    {label}
+                  </option>
+                );
+              })}
+            </select>
+          ) : null}
+          {!session || session.status === "stopped" ? (
+            <label className="v3-pp-risk-setting" data-testid="paper-drawdown-alert-setting">
+              <span>Backtest 대비 낙폭 검토 기준</span>
+              <span className="v3-pp-risk-setting-control">
+                <input
+                  type="number"
+                  min={1}
+                  max={25}
+                  step={0.5}
+                  value={drawdownDeviationAlertThresholdPct}
+                  disabled={sessionBusy || identityLoading || !strategy?.id}
+                  aria-label="Backtest 대비 낙폭 검토 기준 (%p)"
+                  data-testid="paper-drawdown-alert-threshold-input"
+                  onChange={(event) => setDrawdownDeviationAlertThresholdPct(event.target.value)}
+                />
+                <span>%p</span>
+              </span>
+              <small>Paper 실현 MDD가 연결 Backtest보다 설정값 이상 커지면 검토 알림을 표시합니다. 자동 중지 기준은 아닙니다.</small>
+            </label>
+          ) : (
+            <p className="v3-pp-risk-setting-readonly" data-testid="paper-drawdown-alert-setting">
+              이 세션의 낙폭 검토 기준: {(session.drawdownDeviationAlertThresholdPct ?? DEFAULT_PAPER_DRAWDOWN_DEVIATION_ALERT_THRESHOLD_PCT).toFixed(1)}%p · 자동 중지 기준 아님
+            </p>
+          )}
+          <div className="v3-pp-sticky-actions">
+            {canonicalStatus === "idle" ||
+            canonicalStatus === "ready" ||
+            canonicalStatus === "pending_approval" ||
+            canonicalStatus === "stopped" ? (
+              <>
+                <Button
+                  tone="success"
+                  loading={sessionBusy}
+                  data-testid="paper-start"
+                  disabled={!activityRetryHydrated || identityLoading || !strategy?.id || Boolean(pendingActivityRetry)}
+                  onClick={() => void startPaper()}
+                >
+                  {canonicalStatus === "stopped" ? "새 세션 시작" : "모의매매 시작"}
+                </Button>
+                {!identityLoading && !strategy?.id ? (
+                  <p
+                    className="w-full text-sm"
+                    data-testid="paper-start-disabled-reason"
+                  >
+                    시작 불가: 모의매매에 연결된 등록 전략이 없습니다. 탐색 결과에서
+                    전략을 등록한 뒤 「모의매매 등록」을 실행하세요.
+                  </p>
+                ) : null}
+              </>
+            ) : null}
+            {canonicalStatus === "starting" ? (
+              <Button tone="muted" disabled data-testid="paper-starting">
+                시작 중…
+              </Button>
+            ) : null}
+            {canonicalStatus === "active" ? (
+              <>
+                <Button
+                  tone="warning"
+                  loading={sessionBusy}
+                  disabled={!activityRetryHydrated || Boolean(pendingActivityRetry)}
+                  data-testid="paper-session-pause"
+                  onClick={() => void sessionAction("pause")}
+                >
+                  일시정지
+                </Button>
+                <Button
+                  tone="danger"
+                  loading={sessionBusy}
+                  disabled={!activityRetryHydrated || Boolean(pendingActivityRetry)}
+                  data-testid="paper-session-stop"
+                  onClick={() => void sessionAction("stop")}
+                >
+                  종료
+                </Button>
+              </>
+            ) : null}
+            {canonicalStatus === "paused" ||
+            canonicalStatus === "risk_halted" ? (
+              <>
+                {canonicalStatus === "risk_halted" ? (
+                  <p
+                    className="mb-2 w-full text-sm"
+                    data-testid="paper-risk-halt-control-reason"
+                  >
+                    {session?.lastError ?? "리스크 한도 위반"} · 자동 재개 없음
+                  </p>
+                ) : null}
+                <Button
+                  tone="success"
+                  loading={sessionBusy}
+                  disabled={!activityRetryHydrated || Boolean(pendingActivityRetry)}
+                  data-testid="paper-session-resume"
+                  onClick={() => void sessionAction("resume")}
+                >
+                  재개
+                </Button>
+                <Button
+                  tone="danger"
+                  loading={sessionBusy}
+                  disabled={!activityRetryHydrated || Boolean(pendingActivityRetry)}
+                  data-testid="paper-session-stop"
+                  onClick={() => void sessionAction("stop")}
+                >
+                  종료
+                </Button>
+              </>
+            ) : null}
+            {canonicalStatus === "stopping" ? (
+              <Button tone="muted" disabled data-testid="paper-stopping">
+                종료 중…
+              </Button>
+            ) : null}
+            {canonicalStatus === "stopped" ? (
+              <Link href="/results" data-testid="paper-view-results">
+                결과 보기
+              </Link>
+            ) : null}
+            {canonicalStatus === "error" ? (
+              <Button
+                tone="warning"
+                data-testid="paper-retry"
+                onClick={() => void refresh()}
+              >
+                안전 재시도
+              </Button>
+            ) : null}
+          </div>
+        </section>
 
+        {canonicalStatus === "idle" ||
+        canonicalStatus === "ready" ||
+        canonicalStatus === "pending_approval" ? (
+          <ul className="v3-pp-conditions" data-testid="paper-start-conditions">
+            <li>전략 선택: {strategy?.id ? "완료" : "필요"}</li>
+            <li>
+              비용 모델:{" "}
+              {costPresentation.unresolved ? "확인 필요" : costPresentation.label}
+            </li>
+            <li>
+              운영자 승인:{" "}
+              {canonicalStatus === "pending_approval"
+                ? "승인 후 모의매매를 시작할 수 있습니다."
+                : "시작 버튼으로 승인합니다."}
+            </li>
+            <li>세션 자본: {strategy?.id ? "10,000 USDT 기본" : "확인 필요"}</li>
+            <li>실전 매매: {livePresentation.label}</li>
+          </ul>
+        ) : null}
+          <V3Card
+            className={
+              openPaperPositions.length > 0
+                ? "v3-pp-s4"
+                : "v3-pp-s4 is-session-summary"
+            }
+            title="세션"
+            meta={viewingHistorical ? "기록" : "현재 선택"}
+          >
+            {hasPaperSession && session ? (
+              <div
+                className={
+                  openPaperPositions.length > 0
+                    ? "v3-pp-stack"
+                    : "v3-pp-session-summary"
+                }
+                data-testid="paper-session-metrics"
+              >
+                <div className="v3-pp-metric is-secondary">
+                  <span>전략</span>
+                  <b>{strategyLabel}</b>
+                </div>
+                <div className="v3-pp-metric is-state">
+                  <span>상태</span>
+                  <b>
+                    <span
+                      className={`v3-pp-chip is-${statusTone}`}
+                      data-testid="paper-session-state"
+                    >
+                      {PAPER_STATUS_LABEL[canonicalStatus]}
+                    </span>
+                  </b>
+                </div>
+                {canonicalStatus === "stopped" ? (
+                  <div className="v3-pp-metric is-secondary">
+                    <span>종료 이유</span>
+                    <b data-testid="paper-stop-reason">
+                      {stopReasonPresentation.label}
+                      {stopReasonPresentation.raw ? (
+                        <span className="v3-pp-mono">
+                          {" "}
+                          {stopReasonPresentation.raw}
+                        </span>
+                      ) : null}
+                    </b>
+                  </div>
+                ) : null}
+                <div className="v3-pp-metric is-capital">
+                  <span>시작 자본</span>
+                  <b>{`${session.virtualBalance.toFixed(2)} USDT`}</b>
+                </div>
+                <div className="v3-pp-metric is-capital">
+                  <span>현재 자본</span>
+                  <b>{`${(sessionCapital ?? 0).toFixed(2)} USDT`}</b>
+                </div>
+                <div className={`v3-pp-metric is-pnl is-${realizedTone}`}>
+                  <span>실현 손익</span>
+                  <b className={`is-${realizedTone}`}>
+                    {paperOperatorSignedFinancialText(
+                      session.realizedPnl,
+                      " USDT",
+                    )}
+                  </b>
+                </div>
+                <div className="v3-pp-metric is-count">
+                  <span>완료 거래</span>
+                  <b>{String(session.tradeCount)}</b>
+                </div>
+                <div
+                  className="v3-pp-metric is-count"
+                  data-testid="paper-realized-drawdown-metric"
+                  aria-label="완료 거래의 실현 자본 기준 최대 낙폭"
+                >
+                  <span>최대 실현 낙폭</span>
+                  <b data-testid="paper-realized-drawdown-value">
+                    {realizedDrawdownPresentation?.value ?? "기록 부족"}
+                  </b>
+                  <small data-testid="paper-realized-drawdown-scope">
+                    {realizedDrawdownPresentation?.scope ??
+                      "완료 거래 기준 · 미실현 손익 제외"}
+                  </small>
+                </div>
+                {!sessionMetricsAvailable ? (
+                  <p data-testid="paper-session-metrics-unavailable">
+                    승인 후 모의매매를 시작할 수 있습니다.
+                  </p>
+                ) : null}
+              </div>
+            ) : (
+              <div className="v3-pp-empty">
+                <p>선택된 세션이 없습니다.</p>
+              </div>
+            )}
+          </V3Card>
+          </aside>
+        </div>
+        {session ? (
+          <section
+            className="rounded-xl border border-slate-700/70 bg-slate-900/55 p-4"
+            aria-label="기준 백테스트"
+            data-testid="paper-backtest-baseline"
+          >
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-semibold text-slate-100">기준 백테스트</h2>
+                <p className="mt-1 text-xs text-slate-400">
+                  Paper 성과와 비교하기 위한 저장 결과이며 미래 성과를 보장하지 않습니다.
+                </p>
+              </div>
+              <span className="text-xs text-slate-400">
+                {session.backtestBaseline?.status === "verified"
+                  ? `${session.backtestBaseline.symbol} · ${session.backtestBaseline.timeframe} · Binance 과거 데이터`
+                  : session.backtestBaseline?.status === "not_linked"
+                    ? "연결된 결과 없음"
+                    : "근거 확인 불가"}
+              </span>
+            </div>
+            {session.backtestBaseline?.status === "verified" ? (
+              <>
+                <p className="mt-2 text-xs text-slate-400">
+                  저장 분석 기간 {session.backtestBaseline.fromDate ?? "확인 불가"} ~ {session.backtestBaseline.toDate ?? "확인 불가"}
+                </p>
+                <p className="mt-1 break-words text-xs text-slate-500">
+                  실제 캔들 (UTC) {session.backtestBaseline.actualFirstCandleTime ?? "확인 불가"} ~ {session.backtestBaseline.actualLastCandleTime ?? "확인 불가"}
+                  {session.backtestBaseline.candleCount != null
+                    ? ` · 캔들 ${session.backtestBaseline.candleCount.toLocaleString()}개`
+                    : " · 캔들 수 확인 불가"}
+                </p>
+                <dl className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  {([
+                    ["백테스트 수익률", session.backtestBaseline.metrics.totalReturn, "percent"],
+                    ["백테스트 MDD", session.backtestBaseline.metrics.mdd, "percent"],
+                    ["거래", session.backtestBaseline.metrics.tradeCount, "count"],
+                    ["수익계수", session.backtestBaseline.metrics.profitFactor, "number"],
+                  ] as const).map(([label, value, format]) => (
+                    <div key={label} className="rounded-lg bg-slate-950/45 px-3 py-2">
+                      <dt className="text-[11px] text-slate-500">{label}</dt>
+                      <dd className="mt-1 text-sm font-semibold tabular-nums text-slate-100">
+                        {typeof value !== "number" || !Number.isFinite(value)
+                          ? "확인 불가"
+                          : format === "percent"
+                            ? `${(value * 100).toFixed(2)}%`
+                            : format === "count"
+                              ? `${value.toLocaleString()}회`
+                              : value.toFixed(2)}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              </>
+            ) : (
+              <p className="mt-3 text-xs text-slate-400" data-testid="paper-backtest-baseline-unavailable">
+                {session.backtestBaseline?.status === "not_linked"
+                  ? "이 Paper 세션에 연결된 백테스트가 없어 기준 성과를 표시할 수 없습니다."
+                  : "연결된 백테스트를 계정과 전략 식별 기준으로 검증할 수 없어 수치를 표시하지 않습니다."}
+              </p>
+            )}
+          </section>
+        ) : null}
+
+        {session ? (
+          <section
+            className="rounded-xl border border-slate-700/70 bg-slate-900/55 p-4"
+            aria-label="저장된 Paper 검토 신호"
+            data-testid="paper-session-monitoring-alert-history"
+          >
+            <h2 className="text-sm font-semibold text-slate-100">저장된 검토 신호</h2>
+            {!monitoringAlertHistory || monitoringAlertHistory.sessionId !== session.id ||
+              monitoringAlertHistory.status === "loading" ? (
+              <p className="mt-2 text-xs text-slate-400" role="status">선택한 세션의 저장 신호를 확인하고 있습니다.</p>
+            ) : monitoringAlertHistory.status === "unavailable" ? (
+              <p className="mt-2 text-xs text-amber-200" role="status">
+                저장된 검토 신호 이력을 불러오지 못했습니다. 이 상태를 이력 없음으로 해석하지 마세요.
+              </p>
+            ) : monitoringAlertHistory.events.length === 0 ? (
+              <p className="mt-2 text-xs text-slate-400" role="status">저장된 낙폭 편차 신호가 없습니다.</p>
+            ) : (
+              <ol className="mt-3 space-y-2">
+                {monitoringAlertHistory.events.slice(0, 5).map((event) => (
+                  <li key={event.id} className="border-l-2 border-amber-500/50 pl-3 text-xs text-slate-300">
+                    <p className="font-medium text-slate-100">
+                      {event.transition === "triggered" ? "검토 신호 발생" : "검토 신호 해소"}
+                      {` · ${event.differencePercentagePoints > 0 ? "+" : ""}${event.differencePercentagePoints.toFixed(2)}%p`}
+                    </p>
+                    <p className="mt-1 text-slate-400">
+                      {paperOperatorFormatTime(event.occurredAt)} · 기준 {event.thresholdPercentagePoints.toFixed(2)}%p · Paper MDD {event.paperMddPercentage.toFixed(2)}% / Backtest MDD {event.backtestMddPercentage.toFixed(2)}%
+                    </p>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </section>
+        ) : null}
+
+      <AgentContextStrip pageLabelKo="모의매매" />
+        <div
+          className={
+            openPaperPositions.length > 0
+              ? "v3-pp-grid has-open-position"
+              : "v3-pp-grid is-empty-position"
+          }
+        >
+          {hasPaperSession && session ? (
+            <PaperVisualAnalytics
+              scope={tradeScope}
+              scopeComplete={analyticsComplete}
+              startCapital={session.virtualBalance}
+              currentCapital={sessionCapital}
+              realizedPnl={session.realizedPnl}
+              focusedChronoIndex={focusedChronoIndex}
+              onFocusChronoIndex={(chrono) => {
+                if (chrono == null) {
+                  setHoveredTradeIndex(null);
+                  return;
+                }
+                setHoveredTradeIndex(displayedTrades.length - 1 - chrono);
+              }}
+              trades={displayedTrades.map((t) => ({
+                time: String(t.time ?? ""),
+                symbol: String(t.symbol ?? ""),
+                direction: String(t.direction ?? ""),
+                exitReason: String(t.exitReasonLabel ?? ""),
+                netPnl: paperOperatorTradeRealizedPnl(t),
+                pnlPct:
+                  t.pnlPct != null && Number.isFinite(Number(t.pnlPct))
+                    ? Number(t.pnlPct)
+                    : null,
+              }))}
+            />
+          ) : null}
           {paperExecutorActive ? (
             <div className="v3-pp-full">
               <TradingChartsPanel

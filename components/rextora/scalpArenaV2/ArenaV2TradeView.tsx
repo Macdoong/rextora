@@ -1,5 +1,7 @@
 "use client";
 
+import "./arena-terminal.css";
+
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import type { ArenaGrade } from "@/src/lib/rextora/scalpArena/grade";
@@ -326,6 +328,8 @@ export function ArenaV2TradeView({
         <MobilePositionSummary position={position} protectionNote={session.protectionNote} multiplePositions={view.openPositions.length > 1} />
 
         <aside className="v2-panel v2-order-panel" aria-labelledby="v2-order-title">
+          <ArenaV2TradeControls view={view} busy={busy} pendingAction={pendingAction} statusMessage={executionStatus} onAct={onAct} />
+          <section className="arena-order-inspector">
           <header className="v2-panel-heading v2-order-heading">
             <div><span className="v2-eyebrow">모의 조작</span><h2 id="v2-order-title">매매 설정 및 실행</h2></div>
             <button className="v2-text-action" type="button" onClick={onOpenSettings}>설정 변경 <span aria-hidden="true">↗</span></button>
@@ -354,7 +358,7 @@ export function ArenaV2TradeView({
               <button type="button" disabled={busy} aria-label={`${order.symbol} 대기 Paper 주문 취소`} onClick={() => onAct({ action: "cancel-paper-order", orderId: order.id })}>취소</button>
             </li>)}</ul>
           </section> : null}
-          <ArenaV2TradeControls view={view} busy={busy} pendingAction={pendingAction} statusMessage={executionStatus} onAct={onAct} />
+          </section>
           <div className="v2-session-controls" aria-label="세션 관리">
             <button type="button" className="v2-end-session" disabled={busy || (session.status !== "running" && session.status !== "ended")} onClick={() => session.status === "ended" ? onAct({ action: "start" }) : onEnd()}>
               {session.status === "ended" ? "새 세션 시작" : "세션 종료"} <span aria-hidden="true">→</span>

@@ -37,6 +37,7 @@ export function InterruptedRecoverySection(props: {
   visibleCount: number;
   loading?: boolean;
   pendingJobId?: string | null;
+  allowResume?: boolean;
   collapsedPreviewCount?: number;
   expanded?: boolean;
   onToggleExpanded?: () => void;
@@ -127,7 +128,7 @@ export function InterruptedRecoverySection(props: {
                     >
                       상세 열기
                     </Button>
-                    {canResume ? (
+                    {canResume && props.allowResume !== false ? (
                       <Button
                         type="button"
                         size="sm"

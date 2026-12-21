@@ -24,7 +24,7 @@ describe("mobile shell branding and navigation", () => {
     expect(sidebar).toContain('data-testid="sidebar-supporting-nav"');
     expect(sidebar).toContain('data-testid="main-nav"');
     expect(sidebar).toContain("rextora-desktop-sidebar");
-    expect(sidebar).toContain("/brand/rextora-logo-main-transparent.png");
+    expect(sidebar).toContain("/brand/rextora-v2-horizontal.svg");
     expect(sidebar).not.toContain('results: "결"');
     expect(V3_STRATEGY_NAV_IDS).toEqual([
       "strategy-search",
@@ -63,7 +63,7 @@ describe("mobile shell branding and navigation", () => {
 
   it("mobile header uses the clean mark and does not render a top-right menu button", () => {
     const sidebar = read("components/rextora/Sidebar.tsx");
-    expect(sidebar).toContain("/brand/rextora-mark-v3.png");
+    expect(sidebar).toContain("/brand/rextora-v2-mark.svg");
     expect(sidebar).toContain("rextora-mobile-brand-mark");
     expect(sidebar).toContain("ModeBadge");
     expect(sidebar).not.toContain("v3-shell-menu-summary");

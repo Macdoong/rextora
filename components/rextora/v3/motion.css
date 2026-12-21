@@ -22,7 +22,7 @@
 .v3-card--interactive:hover {
   transform: translateY(-2px);
   box-shadow: var(--v3-shadow-hover);
-  border-color: #ccd5df;
+  border-color: #35485a;
 }
 
 @media (hover: hover) {
@@ -39,7 +39,7 @@
 }
 
 .v3-gate.v3-hover:hover {
-  background: #fafbfc;
+  background: var(--v3-surface-subtle);
 }
 
 .v3-tab,
@@ -173,7 +173,7 @@
   content: "";
   position: absolute;
   inset: -3px;
-  border: 1px solid rgba(109, 79, 214, 0.2);
+  border: 1px solid color-mix(in srgb, var(--v3-ai) 34%, transparent);
   border-radius: 16px;
   animation: v3-ai-pulse 2.2s ease-in-out infinite;
 }
@@ -288,7 +288,7 @@
 }
 
 .v3-table tbody tr:hover {
-  background: #fafbfc;
+  background: #14212d;
 }
 
 .v3-oc-page [data-testid="empty-state"],

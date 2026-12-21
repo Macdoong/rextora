@@ -202,7 +202,7 @@ export function AgentModelSelector(props: {
   if (loading) {
     return (
       <div
-        className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-slate-500"
+        className="flex min-w-0 flex-wrap items-center gap-2 text-[13.5px] text-[#a0a9b8]"
         data-testid="agent-model-selector"
       >
         모델 불러오는 중…
@@ -213,7 +213,7 @@ export function AgentModelSelector(props: {
   if (!settings?.reasoningActive || availableProviders.length === 0) {
     return (
       <div
-        className="min-w-0 text-xs text-amber-300"
+        className="inline-flex min-w-0 items-center rounded-lg border border-[#e9b456]/30 bg-[#e9b456]/10 px-2.5 py-1 text-[13px] font-medium text-[#fde3ad]"
         data-testid="agent-model-selector"
         title={
           settings?.emergencyDisabled
@@ -234,77 +234,81 @@ export function AgentModelSelector(props: {
 
   return (
     <div
-      className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5"
+      className="flex min-w-0 max-w-full flex-wrap items-center gap-2"
       data-testid="agent-model-selector"
     >
-      <label className="sr-only" htmlFor="agent-provider-select">
-        AI 공급자
-      </label>
-      <select
-        id="agent-provider-select"
-        disabled={props.disabled}
-        value={provider ?? ""}
-        aria-label="AI 공급자"
-        data-testid="agent-provider-select"
-        className="max-w-[9.5rem] truncate rounded-md border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-200 disabled:opacity-40"
-        onChange={(e) => {
-          const nextProvider = e.target.value as AgentProviderId;
-          const fallbackModel =
-            settings[nextProvider].selectedModel ??
-            (nextProvider === "openai" ? OPENAI_RECOMMENDED_MODEL : GEMINI_FALLBACK_STABLE);
-          const next = { provider: nextProvider, model: fallbackModel };
-          props.onChange(next);
-          saveSessionSelection(next);
-          void loadModels(nextProvider);
-        }}
-      >
-        {availableProviders.map((id) => (
-          <option key={id} value={id}>
-            {id === "openai" ? "OpenAI" : "Google Gemini"}
-          </option>
-        ))}
-      </select>
-
-      <label className="sr-only" htmlFor="agent-model-select">
-        모델
-      </label>
-      <select
-        id="agent-model-select"
-        disabled={props.disabled || !provider || modelsLoading}
-        value={selectedModel}
-        aria-label="모델"
-        data-testid="agent-model-select"
-        className="max-w-[12rem] truncate rounded-md border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-200 disabled:opacity-40"
-        onChange={(e) => {
-          if (!provider) return;
-          const next = { provider, model: e.target.value };
-          props.onChange(next);
-          saveSessionSelection(next);
-        }}
-      >
-        {models.length === 0 ? (
-          selectedModel ? (
-            <option value={selectedModel}>{selectedModel}</option>
-          ) : (
-            <option value="">모델 없음</option>
-          )
-        ) : (
-          models.map((m) => (
-            <option key={m.id} value={m.id}>
-              {m.labelKo}
+      <div className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#121722] px-1.5 py-0.5">
+        <label className="sr-only" htmlFor="agent-provider-select">
+          AI 공급자
+        </label>
+        <select
+          id="agent-provider-select"
+          disabled={props.disabled}
+          value={provider ?? ""}
+          aria-label="AI 공급자"
+          data-testid="agent-provider-select"
+          className="max-w-[9.5rem] truncate rounded-md border-0 bg-transparent px-2 py-1 text-[13.5px] font-medium text-[#f1f3f7] hover:bg-white/[0.05] disabled:opacity-40"
+          onChange={(e) => {
+            const nextProvider = e.target.value as AgentProviderId;
+            const fallbackModel =
+              settings[nextProvider].selectedModel ??
+              (nextProvider === "openai" ? OPENAI_RECOMMENDED_MODEL : GEMINI_FALLBACK_STABLE);
+            const next = { provider: nextProvider, model: fallbackModel };
+            props.onChange(next);
+            saveSessionSelection(next);
+            void loadModels(nextProvider);
+          }}
+        >
+          {availableProviders.map((id) => (
+            <option key={id} value={id} className="bg-[#121722] text-[#f1f3f7]">
+              {id === "openai" ? "OpenAI" : "Google Gemini"}
             </option>
-          ))
-        )}
-      </select>
+          ))}
+        </select>
+
+        <span className="h-4 w-px bg-white/10" aria-hidden="true" />
+
+        <label className="sr-only" htmlFor="agent-model-select">
+          모델
+        </label>
+        <select
+          id="agent-model-select"
+          disabled={props.disabled || !provider || modelsLoading}
+          value={selectedModel}
+          aria-label="모델"
+          data-testid="agent-model-select"
+          className="max-w-[12.5rem] truncate rounded-md border-0 bg-transparent px-2 py-1 text-[13.5px] font-medium text-[#f1f3f7] hover:bg-white/[0.05] disabled:opacity-40"
+          onChange={(e) => {
+            if (!provider) return;
+            const next = { provider, model: e.target.value };
+            props.onChange(next);
+            saveSessionSelection(next);
+          }}
+        >
+          {models.length === 0 ? (
+            selectedModel ? (
+              <option value={selectedModel} className="bg-[#121722] text-[#f1f3f7]">{selectedModel}</option>
+            ) : (
+              <option value="" className="bg-[#121722] text-[#f1f3f7]">모델 없음</option>
+            )
+          ) : (
+            models.map((m) => (
+              <option key={m.id} value={m.id} className="bg-[#121722] text-[#f1f3f7]">
+                {m.labelKo}
+              </option>
+            ))
+          )}
+        </select>
+      </div>
 
       {modelLifecycleNotice ? (
-        <span className="max-w-[16rem] text-[10px] text-amber-300" role="status" data-testid="agent-model-lifecycle-warning">
+        <span className="max-w-[18rem] rounded-md border border-[#e9b456]/30 bg-[#e9b456]/10 px-2 py-1 text-[12.5px] text-[#fde3ad]" role="status" data-testid="agent-model-lifecycle-warning">
           {modelLifecycleNotice}
         </span>
       ) : null}
 
       {warning ? (
-        <span className="text-[10px] text-amber-300" title={warning}>
+        <span className="text-[12.5px] text-[#fde3ad]" title={warning}>
           경고
         </span>
       ) : null}

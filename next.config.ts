@@ -110,6 +110,9 @@ const nextConfig: NextConfig = {
     ],
   },
   webpack: (config) => {
+    if (process.env.REXTORA_DISABLE_WEBPACK_CACHE === "1") {
+      config.cache = false;
+    }
     // Webpack compile snapshots the project context. A recursive AfterScanDir
     // of data/rextora (3052 job files + 254 trial trees + 4390 agent sessions)
     // OOMs the default ~4GB Node heap. watchOptions.ignored must be string
@@ -145,5 +148,16 @@ const nextConfig: NextConfig = {
     return config;
   },
 };
+
+const requestedDistDir = process.env.REXTORA_NEXT_DIST_DIR?.trim();
+if (
+  process.argv.includes("build") &&
+  requestedDistDir &&
+  requestedDistDir.startsWith(".next-")
+) {
+  console.warn(
+    `[rextora] REXTORA_NEXT_DIST_DIR="${requestedDistDir}" writes a repo-root temporary build directory that can accumulate storage; prefer ".next" or a /tmp path and audit with "node scripts/clean-temp-builds.mjs".`,
+  );
+}
 
 export default withBundleAnalyzer(nextConfig);

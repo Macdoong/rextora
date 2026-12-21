@@ -7,7 +7,8 @@ import { getTopCandidates } from "@/src/lib/rextora/aiRanker";
 import { Card } from "@/components/ui/primitives";
 
 export default function CostAnalysisPage() {
-  const top = getTopCandidates(1)[0];
+  const candidates = getTopCandidates(5);
+  const top = candidates[0];
   const primary = top
     ? calculateCostBreakdown({
         symbol: top.symbol,
@@ -17,11 +18,14 @@ export default function CostAnalysisPage() {
 
   return (
     <>
-      <PageHeader title="비용 분석" description="수수료, 슬리피지, 펀딩비, 안전마진을 반영한 진입 가치를 확인합니다." />
-      <CostAnalysisPanel breakdown={primary} />
-      <Card title="후보별 비용 검토" className="mt-3">
+      <PageHeader title="비용 분석" description="수수료, 슬리피지, 펀딩비, 안전마진을 반영한 모델 추정치입니다. 실체결 비용이나 검증된 수익이 아닙니다." />
+      <div className="v5-inspection">
+      <div>{!top && <p role="note">후보 없음 · 아래 비용은 설명용 예시입니다.</p>}
+      <CostAnalysisPanel breakdown={primary} /></div>
+      <Card title="후보별 예상 비용 검토">
         <div className="space-y-2 rextora-body text-slate-300">
-          {getTopCandidates(5).map((c) => {
+          {!candidates.length && <p>검토할 후보가 없습니다.</p>}
+          {candidates.map((c) => {
             const b = calculateCostBreakdown({ symbol: c.symbol, expectedProfitPct: c.expectedProfitPct });
             return (
               <div key={c.symbol} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 px-3 py-2">
@@ -36,6 +40,7 @@ export default function CostAnalysisPage() {
           })}
         </div>
       </Card>
+      </div>
     </>
   );
 }

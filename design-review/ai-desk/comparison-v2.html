@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>REXTORA — AI Desk V1 vs V2 비교 및 검수 갤러리</title>
+<style>
+  @font-face {
+    font-family: "Pretendard Variable";
+    src: url("./assets/PretendardVariable.woff2") format("woff2-variations");
+    font-weight: 100 900;
+    font-style: normal;
+    font-display: swap;
+  }
+  :root {
+    --bg-0: #080a0f;
+    --bg-1: #0c1017;
+    --bg-2: #121722;
+    --hairline: rgba(255,255,255,0.09);
+    --ink: #f1f3f7;
+    --ink-2: #c8ced8;
+    --muted: #a0a9b8;
+    --brand: #1cd898;
+    --brand-ink: #8ff4cf;
+    --warn-ink: #fde3ad;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 28px 24px 64px;
+    background: var(--bg-0); color: var(--ink);
+    font-family: "Pretendard Variable", "Pretendard", -apple-system, BlinkMacSystemFont, sans-serif;
+    line-height: 1.56;
+  }
+  .wrap { max-width: 1500px; margin: 0 auto; display: flex; flex-direction: column; gap: 36px; }
+  header {
+    display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+    padding-bottom: 18px; border-bottom: 1px solid var(--hairline);
+  }
+  h1 { margin: 0; font-size: 26px; font-weight: 700; letter-spacing: -0.025em; }
+  .sub { margin-top: 6px; font-size: 14.5px; color: var(--ink-2); }
+  .nav-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+  .btn {
+    display: inline-flex; align-items: center; gap: 6px; padding: 9px 15px; border-radius: 8px;
+    background: var(--bg-2); border: 1px solid var(--hairline); color: var(--ink);
+    text-decoration: none; font-size: 14px; font-weight: 600;
+  }
+  .btn-primary { background: var(--brand); color: #041d15; border-color: transparent; }
+  section { display: flex; flex-direction: column; gap: 14px; }
+  h2 { margin: 0; font-size: 19px; font-weight: 680; letter-spacing: -0.02em; }
+  p.desc { margin: 0; font-size: 14px; color: var(--muted); }
+  .compare-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+  .mobile-pair-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
+  .gallery-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+  figure {
+    margin: 0; background: var(--bg-1); border: 1px solid var(--hairline); border-radius: 12px; overflow: hidden;
+    display: flex; flex-direction: column;
+  }
+  figcaption {
+    padding: 11px 14px; font-size: 13.5px; font-weight: 620; color: var(--ink-2);
+    border-bottom: 1px solid var(--hairline); display: flex; justify-content: space-between; gap: 8px;
+  }
+  .tag-v1 { color: var(--warn-ink); }
+  .tag-v2 { color: var(--brand-ink); }
+  img, video { display: block; width: 100%; height: auto; background: #05070b; }
+  @media (max-width: 980px) {
+    .compare-grid, .mobile-pair-grid, .gallery-grid { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>REXTORA — Menu 02 AI Desk V1 vs V2 개선 비교</h1>
+      <div class="sub">가변 콘텐츠 폭(960~1240px), 124px AI 연구 코어, 보더리스 명령 행, 6단계 연결 파이프라인, 상태·식별자 정합성 일괄 개선 검증</div>
+    </div>
+    <div class="nav-actions">
+      <a class="btn btn-primary" href="./REXTORA_AI_DESK_V2.html" target="_blank">AI Desk V2 인터랙티브 열기 ↗</a>
+      <a class="btn" href="./REXTORA_AI_DESK_V1.html" target="_blank">AI Desk V1 (기준) ↗</a>
+      <a class="btn" href="./AI_DESK_V2_FUNCTION_COVERAGE.md">52기능 커버리지 매트릭스</a>
+    </div>
+  </header>
+
+  <section>
+    <h2>1. 데스크톱 빈 화면 비교 (1440×900 · 960px 적응 폭)</h2>
+    <p class="desc">64px 소형 코어와 6개 동일 사각 박스를 124px 다층 결정형 AI 코어 + 보더리스 2열 명령 행으로 전면 재설계했습니다.</p>
+    <div class="compare-grid">
+      <figure>
+        <figcaption><span>V1 · 빈 화면</span><span class="tag-v1">64px 코어 + 사각 카드 6개</span></figcaption>
+        <img src="./verification/01-empty-ai-desk.png" alt="AI Desk V1 Empty" loading="lazy" />
+      </figure>
+      <figure>
+        <figcaption><span>V2 · 빈 화면</span><span class="tag-v2">124px AI 연구 코어 + 보더리스 명령 행</span></figcaption>
+        <img src="./verification-v2/01-empty-session.png" alt="AI Desk V2 Empty" loading="lazy" />
+      </figure>
+    </div>
+  </section>
+
+  <section>
+    <h2>2. 활성 연구 실행 · 상태 일관성 비교 (1440×900 · 1120px 적응 폭)</h2>
+    <p class="desc">V1의 헤더·본문 상태 모순, 노출된 `#job_` 식별자, 원시 `search.progress` 이벤트, `+25% 진행 시뮬레이션` 본문 버튼을 모두 제거하고 Workspace V3 수준의 6단계 파이프라인을 적용했습니다.</p>
+    <div class="compare-grid">
+      <figure>
+        <figcaption><span>V1 · 탐색 진행</span><span class="tag-v1">일반 카드 · #job_ 노출 · 상태 불일치</span></figcaption>
+        <img src="./verification/05-research-progress.png" alt="AI Desk V1 Progress" loading="lazy" />
+      </figure>
+      <figure>
+        <figcaption><span>V2 · 탐색 진행</span><span class="tag-v2">6단계 연결 파이프라인 · 한글 이벤트 · 100% 상태 동기화</span></figcaption>
+        <img src="./verification-v2/05-research-execution.png" alt="AI Desk V2 Progress" loading="lazy" />
+      </figure>
+    </div>
+  </section>
+
+  <section>
+    <h2>3. 통합 승인 센터 &amp; 완료 보고서 비교 (1120px / 1240px 적응 폭)</h2>
+    <div class="compare-grid">
+      <figure>
+        <figcaption><span>V1 · 승인 대기</span><span class="tag-v1">840px 고정 폭 · 2열</span></figcaption>
+        <img src="./verification/04-approval-state.png" alt="AI Desk V1 Approval" loading="lazy" />
+      </figure>
+      <figure>
+        <figcaption><span>V2 · 승인 대기</span><span class="tag-v2">1120px 적응 폭 · 3열 정돈 + 레이어드 컴포저</span></figcaption>
+        <img src="./verification-v2/04-approval.png" alt="AI Desk V2 Approval" loading="lazy" />
+      </figure>
+      <figure>
+        <figcaption><span>V1 · 완료 보고서</span><span class="tag-v1">840px 제한 폭</span></figcaption>
+        <img src="./verification/07-completed-research-report.png" alt="AI Desk V1 Report" loading="lazy" />
+      </figure>
+      <figure>
+        <figcaption><span>V2 · 완료 보고서</span><span class="tag-v2">1240px 보고서 폭 · 비례 퍼널 바 · SVG 곡선</span></figcaption>
+        <img src="./verification-v2/08-completed-report.png" alt="AI Desk V2 Report" loading="lazy" />
+      </figure>
+    </div>
+  </section>
+
+  <section>
+    <h2>4. 모바일 비교 (390×844) &amp; V2 모션 프리뷰</h2>
+    <div class="mobile-pair-grid">
+      <figure>
+        <figcaption><span>V1 · 모바일 대화</span><span class="tag-v1">기존 배경 투과</span></figcaption>
+        <img src="./verification/12-mobile-conversation.png" alt="V1 Mobile Conversation" loading="lazy" />
+      </figure>
+      <figure>
+        <figcaption><span>V2 · 모바일 대화</span><span class="tag-v2">깔끔한 심볼 필 · 솔리드 컴포저</span></figcaption>
+        <img src="./verification-v2/13-mobile-conversation.png" alt="V2 Mobile Conversation" loading="lazy" />
+      </figure>
+      <figure>
+        <figcaption><span>V2 · 모바일 승인 대기</span><span class="tag-v2">가로 오버플로우 0px</span></figcaption>
+        <img src="./verification-v2/14-mobile-approval.png" alt="V2 Mobile Approval" loading="lazy" />
+      </figure>
+    </div>
+    <figure>
+      <figcaption><span>AI Desk V2 인터랙션 모션 프리뷰 (1280×800 실녹화)</span><span class="tag-v2">124px 코어 전환 → 승인 → 6단계 파이프라인 → 독립 검증 → 보고서</span></figcaption>
+      <video controls playsinline preload="metadata" src="./verification-v2/ai-desk-v2-motion-preview.webm"></video>
+    </figure>
+  </section>
+
+  <section>
+    <h2>5. V2 전 상태 검증 스크린샷 갤러리</h2>
+    <div class="gallery-grid">
+      <figure><figcaption><span>활성 대화 · 백테스트 비교 · 근거</span></figcaption><img src="./verification-v2/02-active-conversation.png" alt="V2 Active" loading="lazy" /></figure>
+      <figure><figcaption><span>가설 설계 및 탐색 계획 초안</span></figcaption><img src="./verification-v2/03-research-planning.png" alt="V2 Planning" loading="lazy" /></figure>
+      <figure><figcaption><span>재무·강건성 · 워크포워드 검증</span></figcaption><img src="./verification-v2/06-validation.png" alt="V2 Validation" loading="lazy" /></figure>
+      <figure><figcaption><span>근거 인스펙터 · 과적합(PBO) 검사</span></figcaption><img src="./verification-v2/07-evidence-inspection.png" alt="V2 Evidence" loading="lazy" /></figure>
+      <figure><figcaption><span>다중 후보 비교 및 검토 제외 토글</span></figcaption><img src="./verification-v2/09-candidate-comparison.png" alt="V2 Candidate" loading="lazy" /></figure>
+      <figure><figcaption><span>추천 없음 (NO_RECOMMENDATION)</span></figcaption><img src="./verification-v2/10-no-recommendation.png" alt="V2 No Recommendation" loading="lazy" /></figure>
+      <figure><figcaption><span>오류·월간 한도·로컬 폴백·복구</span></figcaption><img src="./verification-v2/11-error-recovery.png" alt="V2 Error Recovery" loading="lazy" /></figure>
+      <figure><figcaption><span>대화 및 과거 탐색 이력 드로어</span></figcaption><img src="./verification-v2/12-history.png" alt="V2 History" loading="lazy" /></figure>
+      <figure><figcaption><span>모바일 완료 보고서 (390×844)</span></figcaption><img src="./verification-v2/15-mobile-report.png" alt="V2 Mobile Report" loading="lazy" /></figure>
+    </div>
+  </section>
+</div>
+</body>
+</html>

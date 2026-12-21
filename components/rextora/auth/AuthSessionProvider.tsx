@@ -1,6 +1,7 @@
 "use client";
 
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, type ReactNode } from "react";
+import { invalidateUserJsonCache } from "@/src/lib/rextora/client/requestCache";
 import type { PublicRextoraUser, RextoraPermission } from "@/src/lib/rextora/auth/authTypes";
 import { roleHasPermission } from "@/src/lib/rextora/auth/permissions";
 
@@ -13,6 +14,13 @@ export function AuthSessionProvider({
   user: PublicRextoraUser | null;
   children: ReactNode;
 }) {
+  const previousUserRef = useRef<string | null>(null);
+  useEffect(() => {
+    const next = user?.userId ?? null;
+    const previous = previousUserRef.current;
+    if (previous && previous !== next) invalidateUserJsonCache(previous);
+    previousUserRef.current = next;
+  }, [user?.userId]);
   return <AuthSessionContext.Provider value={user}>{children}</AuthSessionContext.Provider>;
 }
 

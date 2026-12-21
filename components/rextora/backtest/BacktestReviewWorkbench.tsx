@@ -1,6 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { CandlestickChart } from "@/components/rextora/charts/CandlestickChart";
+import { candlesToPoints } from "@/src/lib/rextora/charts/adapters";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { Badge, Button, Card, Metric, Skeleton, StatusBanner } from "@/components/ui/primitives";
@@ -60,7 +62,8 @@ import {
 import type { StoredStrategyV1 } from "@/src/lib/rextora/strategy/definition/bridge";
 import type { AvailableCandleDateRange } from "@/src/lib/rextora/backtest/backtestDateRange";
 import { resolveEventSequenceFamilyFromStrategy } from "@/src/lib/rextora/backtest/patternOverlayAvailability";
-import { fetchJsonCached } from "@/src/lib/rextora/client/requestCache";
+import { fetchJsonCached, invalidateUserJsonCache, readJsonCacheSnapshot } from "@/src/lib/rextora/client/requestCache";
+import { useAuth } from "@/components/rextora/auth/AuthSessionProvider";
 import { useSetOperatorPageContext } from "@/components/rextora/shell/OperatorPageContext";
 import { clearPaperPrepareIdempotencyKey, paperPrepareIdempotencyKey } from "@/src/lib/rextora/paper/paperActionIdempotency";
 import {
@@ -78,6 +81,7 @@ import {
   backtestOperatorUsableLabel,
 } from "@/src/lib/rextora/backtest/backtestOperatorPresentation";
 import { BacktestOperatorHeader } from "@/components/rextora/backtest/operator/BacktestOperatorHeader";
+import styles from "@/components/rextora/backtest/BacktestReviewWorkbench.module.css";
 import { BacktestKpiGrid } from "@/components/rextora/backtest/operator/BacktestKpiGrid";
 import { BacktestFailurePanel } from "@/components/rextora/backtest/operator/BacktestFailurePanel";
 import { BacktestResultState } from "@/components/rextora/backtest/operator/BacktestResultState";
@@ -332,7 +336,31 @@ function invalidatePersistedBacktestViewCache() {
  * execute a persisted user Backtest Run. Expert cost/AST controls stay on
  * /backtest?expert=1.
  */
+function MarketContext({symbol,interval}:{symbol:string;interval:string}) {
+  const {user} = useAuth();
+  const scope = user?.userId;
+  const [series, setSeries] = useState<OhlcvCandle[] | null>(null);
+  useEffect(()=>{
+    if (!scope || !symbol) return;
+    const controller = new AbortController();
+    const url = `/api/rextora/charts/candles?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(interval)}&limit=120`;
+    void fetchJsonCached<{data?:{symbol:string;interval:string;source:string;candles:OhlcvCandle[]}}>(url,{scope,ttlMs:2000,signal:controller.signal})
+      .then(({data})=>{
+        if (controller.signal.aborted) return;
+        setSeries(data?.source==="binance" && data.symbol===symbol && data.interval===interval && Array.isArray(data.candles) ? data.candles : []);
+      }).catch(()=>{if(!controller.signal.aborted) setSeries([]);});
+    return ()=>controller.abort();
+  },[scope,symbol,interval]);
+  return <section data-testid="backtest-market-preview">
+    <h2>{symbol} · {interval} · 최근 시세</h2>
+    {series?.length ? <CandlestickChart title="시장 미리보기" candles={candlesToPoints(series)} marketOnly showVolume height={400}/> :
+      <p role="status">{series===null && symbol ? "시세를 불러오는 중입니다." : "표시할 시세가 없습니다."}</p>}
+  </section>;
+}
+
 export function BacktestReviewWorkbench() {
+  const { user } = useAuth();
+  const userId = user?.userId ?? "";
   const router = useRouter();
   const searchParams = useSearchParams();
   const urlStrategyId = searchParams.get("strategyId");
@@ -350,8 +378,10 @@ export function BacktestReviewWorkbench() {
   // saved run happened to be open in this tab previously.
   const initialStrategyId = urlStrategyId || (!urlRunId ? sessionBoot?.strategyId : null) || null;
   const initialRunId = urlRunId || (!urlStrategyId ? sessionBoot?.runId : null) || null;
-  const initialSymbol =
-    urlSymbol || (!urlRunId ? (sessionBoot?.symbol ?? "").toUpperCase() : "") || "";
+  // An explicit handoff must never inherit a symbol from a different strategy/run.
+  const initialSymbol = urlSymbol || (urlStrategyId || urlRunId
+    ? ""
+    : (sessionBoot?.symbol ?? "").toUpperCase() || "BTCUSDT");
   const initialTradeId = urlTradeId || (!urlStrategyId && !urlRunId ? sessionBoot?.tradeId : null) || null;
 
   const today = useMemo(() => new Date(), []);
@@ -369,9 +399,7 @@ export function BacktestReviewWorkbench() {
   const [strategyPickerFamily, setStrategyPickerFamily] = useState<
     "all" | "combo" | "pattern" | "general" | "research" | "registered"
   >("all");
-  const [symbol, setSymbol] = useState(
-    () => urlSymbol || (sessionBoot?.symbol ?? "").toUpperCase() || "BTCUSDT",
-  );
+  const [symbol, setSymbol] = useState(() => initialSymbol);
   const [symbolQuery, setSymbolQuery] = useState("");
   const [providerSymbols, setProviderSymbols] = useState<string[]>(() =>
     configuredBacktestSymbols(),
@@ -411,6 +439,15 @@ export function BacktestReviewWorkbench() {
     string | null
   >(null);
   const [savedRuns, setSavedRuns] = useState<SavedBacktestResult[]>([]);
+  const [backtestSnapshotStale, setBacktestSnapshotStale] = useState(false);
+  const [historyQuery, setHistoryQuery] = useState("");
+  const runOptions = useMemo(() => savedRuns.map((run) => ({
+    id: run.id,
+    label: formatSavedRunOptionLabel(run, savedRuns),
+  })), [savedRuns]);
+  const historyMatches = runOptions.filter(({ id, label }) =>
+    `${id} ${label}`.toLowerCase().includes(historyQuery.trim().toLowerCase()),
+  );
   const [selectedRunId, setSelectedRunId] = useState(
     () => initialRunId || "",
   );
@@ -494,7 +531,7 @@ export function BacktestReviewWorkbench() {
   );
 
   const loadRuns = useCallback(
-    async (id: string, sym: string, filter: "current" | "all" = "current") => {
+    async (id: string, sym: string, filter: "current" | "all" = "current", forceFresh = false) => {
       if (!id) {
         setSavedRuns([]);
         setHydrationState("idle");
@@ -504,20 +541,33 @@ export function BacktestReviewWorkbench() {
       setHydrationState((prev) =>
         prev === "loading_strategy" || prev === "idle" ? "loading_runs" : prev,
       );
+      let cacheHasMatchingRuns = false;
       try {
         const qs = new URLSearchParams({ strategyId: id });
         if (filter === "all") qs.set("allSymbols", "1");
         else if (sym) qs.set("symbol", sym);
-        const res = await fetch(
-          `/api/rextora/backtest/run?${qs.toString()}`,
-          { cache: "no-store" },
-        );
-        const json = await res.json();
+        const url = `/api/rextora/backtest/run?${qs.toString()}`;
+        const snapshot = userId
+          ? readJsonCacheSnapshot<{ ok?: boolean; data?: SavedBacktestResult[] }>(url, userId, 120_000)
+          : null;
+        if (snapshot?.value.ok && Array.isArray(snapshot.value.data)) {
+          cacheHasMatchingRuns = snapshot.value.data.some((run) => run.strategyId === id);
+          setSavedRuns(snapshot.value.data);
+          setBacktestSnapshotStale(!snapshot.fresh);
+        } else {
+          setSavedRuns((previous) => previous.filter((run) => run.strategyId === id));
+        }
+        if (forceFresh && userId) invalidateUserJsonCache(userId, url);
+        const json = userId
+          ? await fetchJsonCached<{ ok?: boolean; data?: SavedBacktestResult[] }>(url, {
+              scope: userId, ttlMs: 2_000, force: forceFresh,
+            })
+          : await fetch(url, { cache: "no-store" }).then((res) => res.json());
         if (seq !== runsLoadSeqRef.current) return;
-        const list = (
-          Array.isArray(json.data) ? json.data : []
-        ) as SavedBacktestResult[];
+        if (!json.ok || !Array.isArray(json.data)) throw new Error("저장된 실행 목록 응답을 검증하지 못했습니다.");
+        const list = json.data as SavedBacktestResult[];
         setSavedRuns(list);
+        setBacktestSnapshotStale(false);
         if (
           !appliedInitialRunRef.current &&
           initialRunId &&
@@ -541,12 +591,14 @@ export function BacktestReviewWorkbench() {
         }
       } catch {
         if (seq !== runsLoadSeqRef.current) return;
-        setSavedRuns([]);
-        setHydrationState("error");
-        setHydrationError("저장된 실행 목록을 불러오지 못했습니다.");
+        setSavedRuns((previous) => previous.filter((run) => run.strategyId === id));
+        setHydrationState((previous) => previous === "loading_runs" && cacheHasMatchingRuns ? "idle" : "error");
+        setHydrationError(cacheHasMatchingRuns
+          ? "저장된 결과를 표시하고 있습니다. 최신 이력 확인은 실패했습니다."
+          : "저장된 실행 목록을 불러오지 못했습니다.");
       }
     },
-    [initialRunId],
+    [initialRunId, userId],
   );
 
   const loadSymbolDataRange = useCallback(
@@ -612,51 +664,58 @@ export function BacktestReviewWorkbench() {
   useEffect(() => {
     const timer = setTimeout(() => {
       void Promise.all([
-        fetchJsonCached<{ data?: StoredStrategy[] }>("/api/rextora/strategies", {
-          ttlMs: 1_000,
-        }),
         fetchJsonCached<BacktestSettingsResponse>("/api/rextora/settings", {
-          ttlMs: 1_000,
+          ttlMs: 0, scope: userId,
         }).catch(() => null),
         fetchJsonCached<ActivePaperSessionResponse>(
           "/api/rextora/paper/session?active=1",
-          { ttlMs: 1_000 },
+          { ttlMs: 0, scope: userId },
         ).catch(() => null),
-      ])
-        .then(([j, settingsJson, sessionJson]) => {
+      ]).then(([settingsJson, sessionJson]) => {
+        const uiExpert = Boolean(
+          settingsJson?.data?.settings?.ui?.expertMode ??
+            settingsJson?.data?.settings?.expertMode,
+        );
+        setExpertMode(uiExpert);
+        const cost = settingsJson?.data?.settings?.cost;
+        const effectiveFeeRate =
+          typeof cost?.feeRate === "number"
+            ? cost.feeRate
+            : typeof cost?.takerFee === "number"
+              ? cost.takerFee
+              : DEFAULT_FEE_RATE;
+        const effectiveSlippageRate =
+          typeof cost?.slippageRate === "number"
+            ? cost.slippageRate
+            : DEFAULT_SLIPPAGE_RATE;
+        setBacktestFeeRate(effectiveFeeRate);
+        setBacktestSlippageRate(effectiveSlippageRate);
+        setCostSummary(
+          `백테스트 가정 · 수수료 ${(effectiveFeeRate * 100).toFixed(2)}% · 슬리피지 ${(effectiveSlippageRate * 100).toFixed(2)}%`,
+        );
+        const allowed =
+          settingsJson?.data?.settings?.market?.allowedSymbols ??
+          settingsJson?.data?.settings?.allowedSymbols;
+        setProviderSymbols(configuredBacktestSymbols(allowed));
+        const session = sessionJson?.data?.active;
+        setPaperSessionStrategyId(
+          session && session.status === "active"
+            ? String(session.strategyId ?? "")
+            : null,
+        );
+      });
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [userId]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      void fetchJsonCached<{ data?: StoredStrategy[] }>("/api/rextora/strategies", {
+        ttlMs: 2_000, scope: userId,
+      })
+        .then((j) => {
           const list = (j.data ?? []) as StoredStrategy[];
           setStrategies(list);
-          const uiExpert = Boolean(
-            settingsJson?.data?.settings?.ui?.expertMode ??
-              settingsJson?.data?.settings?.expertMode,
-          );
-          setExpertMode(uiExpert);
-          const cost = settingsJson?.data?.settings?.cost;
-          const effectiveFeeRate =
-            typeof cost?.feeRate === "number"
-              ? cost.feeRate
-              : typeof cost?.takerFee === "number"
-                ? cost.takerFee
-                : DEFAULT_FEE_RATE;
-          const effectiveSlippageRate =
-            typeof cost?.slippageRate === "number"
-              ? cost.slippageRate
-              : DEFAULT_SLIPPAGE_RATE;
-          setBacktestFeeRate(effectiveFeeRate);
-          setBacktestSlippageRate(effectiveSlippageRate);
-          setCostSummary(
-            `백테스트 가정 · 수수료 ${(effectiveFeeRate * 100).toFixed(2)}% · 슬리피지 ${(effectiveSlippageRate * 100).toFixed(2)}%`,
-          );
-          const allowed =
-            settingsJson?.data?.settings?.market?.allowedSymbols ??
-            settingsJson?.data?.settings?.allowedSymbols;
-          setProviderSymbols(configuredBacktestSymbols(allowed));
-          const session = sessionJson?.data?.active;
-          setPaperSessionStrategyId(
-            session && session.status === "active"
-              ? String(session.strategyId ?? "")
-              : null,
-          );
           // Priority: URL → React state → localStorage → fallback
           setStrategyId((prev) => {
             if (initialStrategyId) {
@@ -708,7 +767,7 @@ export function BacktestReviewWorkbench() {
         });
     }, 0);
     return () => clearTimeout(timer);
-  }, [initialStrategyId, initialRunId, urlRunId]);
+  }, [initialStrategyId, initialRunId, urlRunId, userId]);
 
   useEffect(() => {
     if (!strategyId || !strategy) return;
@@ -720,7 +779,11 @@ export function BacktestReviewWorkbench() {
   }, [strategyId, strategy]);
 
   useEffect(() => {
-    if (!strategyId || !strategy || !symbol) return;
+    if (!strategyId || !strategy) return;
+    if (!symbol || (!initialRunId && symbolCompat.selectorDisabled && symbol !== symbolCompat.defaultSymbol)) {
+      const timer = window.setTimeout(() => setSymbol(symbolCompat.defaultSymbol), 0);
+      return () => clearTimeout(timer);
+    }
     syncBacktestStrategyUrl(strategyId, symbol, {
       clearRunId: !initialRunId,
       clearTradeId: !initialTradeId,
@@ -740,6 +803,8 @@ export function BacktestReviewWorkbench() {
     initialRunId,
     initialTradeId,
     symbol,
+    symbolCompat.selectorDisabled,
+    symbolCompat.defaultSymbol,
     savedRunSymbolFilter,
     strategy?.timeframe,
     loadRuns,
@@ -920,11 +985,25 @@ export function BacktestReviewWorkbench() {
     setHydrationState("loading_run");
     setHydrationError(null);
     try {
-      const res = await fetch(
-        `/api/rextora/backtest/run?runId=${encodeURIComponent(runId)}`,
-        { cache: "no-store" },
-      );
-      const json = await res.json();
+      const url = `/api/rextora/backtest/run?runId=${encodeURIComponent(runId)}`;
+      const cached = userId
+        ? readJsonCacheSnapshot<{ ok?: boolean; data?: SavedBacktestResult }>(url, userId, 120_000)
+        : null;
+      const cachedRun = cached?.value.ok ? cached.value.data : undefined;
+      const cachedFresh = cached?.fresh === true;
+      if (cachedRun && (!expectedStrategyId || !cachedRun.strategyId || cachedRun.strategyId === expectedStrategyId)) {
+        setBacktestSnapshotStale(!cachedFresh);
+        setSavedRuns((previous) => previous.some((run) => run.id === cachedRun.id)
+          ? previous
+          : [cachedRun, ...previous]);
+        applySavedRun(cachedRun);
+        if (cachedFresh) return cachedRun;
+      }
+      const json = userId
+        ? await fetchJsonCached<{ ok?: boolean; data?: SavedBacktestResult; error?: string }>(url, {
+            scope: userId, ttlMs: 5_000,
+          })
+        : await fetch(url, { cache: "no-store" }).then((res) => res.json());
       if (seq !== hydrationSeqRef.current) return null;
       if (!json.ok || !json.data) {
         setHydrationState("missing_run");
@@ -948,6 +1027,7 @@ export function BacktestReviewWorkbench() {
       setSavedRuns((prev) =>
         prev.some((r) => r.id === run.id) ? prev : [run, ...prev],
       );
+      setBacktestSnapshotStale(false);
       applySavedRun(run);
       return run;
     } catch (error) {
@@ -1077,7 +1157,7 @@ export function BacktestReviewWorkbench() {
         if (!run) {
           throw Object.assign(new Error("완료된 백테스트 결과를 다시 불러오지 못했습니다."), { code: "BACKTEST_RESULT_RELOAD_FAILED" });
         }
-        await loadRuns(handle.request.strategyId, handle.request.symbols[0] ?? symbol, savedRunSymbolFilter);
+        await loadRuns(handle.request.strategyId, handle.request.symbols[0] ?? symbol, savedRunSymbolFilter, true);
         setRunJustCompleted(true);
         setLastDeduped(Boolean(run.deduplicatedResult));
         setRunFeedback("백테스트가 완료되고 저장되었습니다.");
@@ -1172,7 +1252,7 @@ export function BacktestReviewWorkbench() {
     };
     // Resume the tab's exact persisted request once; the server owns job status.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    }, [userId]);
 
   useEffect(() => () => activeJobAbortRef.current?.abort(), []);
 
@@ -1675,7 +1755,7 @@ export function BacktestReviewWorkbench() {
   ) : null;
 
   return (
-    <div className="v3-bt-workbench space-y-4" data-testid="backtest-review-workbench">
+    <div className={`${styles.workbench} v3-bt-workbench space-y-4`} data-testid="backtest-review-workbench">
       {(searchParams.get("demo") === "1" ||
         (strategy && isDemoStrategyRecord(strategy)) ||
         (selectedRun && isDemoBacktestRecord(selectedRun))) ? (
@@ -1689,124 +1769,28 @@ export function BacktestReviewWorkbench() {
           </p>
         </div>
       ) : null}
-      <BacktestOperatorHeader
-        strategyLabel={
-          customerStrategyTitle(
-            (strategy as { displayAlias?: string | null; displayName?: string | null } | null)
-              ?.displayAlias ||
-              (strategy as { displayName?: string | null } | null)?.displayName ||
-              strategy?.name ||
-              (hydrationState === "missing_strategy"
-                ? "저장된 전략 없음"
-                : "전략 미선택"),
-            report?.symbol ?? symbol,
-            strategy?.timeframe ?? report?.timeframe ?? "",
-          )
-        }
-        strategyType={operatorStrategyType}
-        symbol={report?.symbol ?? symbol}
-        timeframe={
-          strategy?.timeframe
-            ? displayTimeframeLabel(strategy.timeframe)
-            : report?.timeframe
-              ? displayTimeframeLabel(report.timeframe)
-              : "—"
-        }
-        fromDate={report?.fromDate ?? fromDate}
-        toDate={report?.toDate ?? toDate}
-        validationLabel={compactStatus}
-        validationTone={
-          operatorFailure || eligibility?.eligible === false
-            ? "danger"
-            : eligibility?.eligible
-              ? "success"
-              : "muted"
-        }
-        usableLabel={operatorUsable.labelKo}
-        resultContext={operatorResultContext}
-        runId={selectedRunId || null}
-        createdAt={
-          selectedRun?.completedAt
-            ? new Date(selectedRun.completedAt).toLocaleString("ko-KR")
-            : selectedRun?.createdAt
-              ? new Date(selectedRun.createdAt).toLocaleString("ko-KR")
-              : null
-        }
-      />
+      {backtestSnapshotStale ? (
+        <StatusBanner
+          status="info"
+          message="저장된 과거 백테스트를 최근 확인값으로 표시하고 있습니다. 최신 저장 기록을 다시 확인 중이며, 이 값은 현재 계정·시장 상태를 나타내지 않습니다."
+          aria-live="polite"
+        />
+      ) : null}
       {operatorFailure ? <BacktestFailurePanel failure={operatorFailure} /> : null}
       {networkError && !operatorFailure ? (
         <BacktestResultState state="network_error" nextAction={operatorNextAction} />
       ) : null}
-      {primaryKpiHero}
       <section
         id="bt-run"
         className="scroll-mt-20 v3-bt-exec-region space-y-4"
         data-historical-review={historicalReview ? "true" : "false"}
       >
-      <details
-        key={`${selectedRunId || "none"}:${historicalReview ? "hist" : "live"}`}
-        className="v3-bt-setup-disc"
-        open={historicalReview ? undefined : true}
-        data-testid="backtest-setup-disclosure"
-      >
-        <summary className="v3-bt-setup-summary">
-          <strong>{historicalReview ? "실행 설정" : "백테스트 실행"}</strong>
-          <span>
-            {historicalReview
-              ? `비용 가정 · ${customerCostProfile}`
-              : "선택한 전략과 설정으로 과거 데이터를 시뮬레이션합니다."}
-          </span>
-        </summary>
-      <Card
-        className="v3-bt-exec"
-        title="백테스트 실행"
-        description="선택한 전략과 설정으로 과거 데이터를 시뮬레이션합니다."
-        data-testid="backtest-strategy-context"
-      >
-        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-          <label className="text-sm text-slate-300 md:col-span-2 xl:col-span-4">
-            <span className="flex flex-wrap items-center justify-between gap-2">
-              <span>전략 선택</span>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => setStrategyManageOpen(true)}
-                data-testid="backtest-strategy-manage-open"
-              >
-                전략 관리
-              </Button>
-            </span>
-            <div className="mt-1 flex flex-wrap gap-2">
-              <input
-                type="search"
-                className="rextora-input min-w-[180px] flex-1"
-                placeholder="별칭 · 전략명 · Research 검색"
-                value={strategyPickerQuery}
-                onChange={(e) => setStrategyPickerQuery(e.target.value)}
-                data-testid="backtest-strategy-search"
-              />
-              <select
-                className="rounded border border-slate-700 bg-slate-950 px-3 py-2 text-sm"
-                value={strategyPickerFamily}
-                onChange={(e) =>
-                  setStrategyPickerFamily(
-                    e.target.value as typeof strategyPickerFamily,
-                  )
-                }
-                data-testid="backtest-strategy-family-filter"
-              >
-                <option value="all">전체 그룹</option>
-                <option value="combo">패턴 조합</option>
-                <option value="pattern">단일 패턴</option>
-                <option value="general">일반</option>
-                <option value="research">Research 등록</option>
-                <option value="registered">등록 전략</option>
-              </select>
-            </div>
+      <div className={styles.picker} data-testid="backtest-strategy-context">
+          <label htmlFor="bt-strategy-picker">전략</label>
             <select
-              className="mt-2 rextora-input"
+              className="rextora-input"
               value={strategyId}
+              id="bt-strategy-picker"
               onChange={(e) => selectStrategy(e.target.value)}
               data-testid="backtest-strategy-select"
             >
@@ -1935,6 +1919,11 @@ export function BacktestReviewWorkbench() {
                         저장된 전략을 찾을 수 없음
                       </option>
                     ) : null}
+                    {!strategyId && <option value="" disabled>전략 선택</option>}
+                    {strategy && !filtered.some((s) => s.id === strategyId) && (
+                      <option value={strategyId}>현재 선택 · {labelOf(strategy)} (필터 외)</option>
+                    )}
+                    {filtered.length === 0 && <option disabled value="">검색 결과 없음</option>}
                     {groups.filter((g) => g.items.length > 0).map((g) => (
                       <optgroup key={g.label} label={g.label}>
                         {g.items.map((s) => (
@@ -1949,7 +1938,73 @@ export function BacktestReviewWorkbench() {
                 })()
               )}
             </select>
-          </label>
+          <span>{symbol} · {sourceTimeframe || "15m"}</span>
+          <span>{fromDate} – {toDate}</span>
+          <span>비용 · {resolvedCostProfile}</span>
+      </div>
+      <details
+        key={`${selectedRunId || "none"}:${historicalReview ? "hist" : "live"}:${Boolean(report)}`}
+        className="v3-bt-setup-disc"
+        data-testid="backtest-setup-disclosure"
+      >
+        <summary className="v3-bt-setup-summary">
+          <strong>전략 필터 · 시장 · 기간 설정</strong>
+          <span>{customerCostProfile}</span>
+        </summary>
+      <Card
+        className="v3-bt-exec"
+        data-testid="backtest-advanced-context"
+      >
+        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+          <div className="min-w-0 text-sm text-slate-300 md:col-span-2 xl:col-span-4">
+            <span className="flex flex-wrap items-center justify-between gap-2">
+              <span>전략 필터</span>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setStrategyManageOpen(true)}
+                data-testid="backtest-strategy-manage-open"
+              >
+                전략 관리
+              </Button>
+            </span>
+            <div className="mt-1 flex flex-wrap gap-2">
+              <input
+                type="search"
+                className="rextora-input min-w-[180px] flex-1"
+                placeholder="별칭 · 전략명 · Research 검색"
+                aria-label="백테스트 전략 검색"
+                value={strategyPickerQuery}
+                onChange={(e) => setStrategyPickerQuery(e.target.value)}
+                data-testid="backtest-strategy-search"
+              />
+              <select
+                className="rounded border border-slate-700 bg-slate-950 px-3 py-2 text-sm"
+                value={strategyPickerFamily}
+                aria-label="전략 그룹 필터"
+                onChange={(e) =>
+                  setStrategyPickerFamily(
+                    e.target.value as typeof strategyPickerFamily,
+                  )
+                }
+                data-testid="backtest-strategy-family-filter"
+              >
+                <option value="all">전체 그룹</option>
+                <option value="combo">패턴 조합</option>
+                <option value="pattern">단일 패턴</option>
+                <option value="general">일반</option>
+                <option value="research">Research 등록</option>
+                <option value="registered">등록 전략</option>
+              </select>
+            </div>
+            {strategies.length === 0 && hydrationState !== "loading_runs" && (
+              <div className="mt-3 flex flex-wrap gap-4 text-emerald-300">
+                <Link href="/strategies?expert=1">전략 빌더 열기 →</Link>
+                <Link href="/strategy-search">전략 탐색 열기 →</Link>
+              </div>
+            )}
+          </div>
           <details className="text-xs text-slate-500 md:col-span-2 xl:col-span-4">
             <summary className="cursor-pointer">개발자 정보</summary>
             <div className="mt-1 space-y-1 font-mono break-all">
@@ -2161,7 +2216,6 @@ export function BacktestReviewWorkbench() {
       <details
         key={selectedRunId || "no-selected-run"}
         className="v3-bt-history-disc"
-        open={!historicalReview}
         data-testid="backtest-history-disclosure"
       >
         <summary>
@@ -2225,6 +2279,15 @@ export function BacktestReviewWorkbench() {
                 요청한 실행을 찾지 못했습니다. 아래 목록에서 다른 실행을 선택하세요.
               </p>
             ) : null}
+            <input type="search" className="rextora-input mb-2 w-full"
+              aria-label="저장된 백테스트 검색" placeholder="종목 · 날짜 · 실행 ID 검색"
+              value={historyQuery} onChange={(event) => setHistoryQuery(event.target.value)} />
+            {historyQuery.trim() && (
+              <p className="mb-2 text-sm text-slate-300" role="status">
+                검색 결과 {historyMatches.length}개
+                <button type="button" className="ml-3 text-emerald-300" onClick={() => setHistoryQuery("")}>전체 보기</button>
+              </p>
+            )}
             <label className="block text-sm text-slate-300">
               실행 선택
               <select
@@ -2237,9 +2300,12 @@ export function BacktestReviewWorkbench() {
                 data-testid="backtest-run-select"
               >
                 <option value="">저장된 실행 선택</option>
-                {savedRuns.map((r) => (
+                {selectedRun && !historyMatches.some((r) => r.id === selectedRunId) && (
+                  <option value={selectedRunId}>현재 선택 · {formatSavedRunOptionLabel(selectedRun, savedRuns)} (필터 외)</option>
+                )}
+                {historyMatches.map((r) => (
                   <option key={r.id} value={r.id}>
-                    {formatSavedRunOptionLabel(r, savedRuns)}
+                    {r.label}
                   </option>
                 ))}
               </select>
@@ -2338,6 +2404,18 @@ export function BacktestReviewWorkbench() {
       </details>
       </section>
 
+      {primaryKpiHero}
+      {!report && !loading && !runInFlight && (
+        <div className={styles.terminal}>
+          <MarketContext key={symbol + sourceTimeframe} symbol={symbol} interval={sourceTimeframe || "15m"}/>
+          <aside>
+            <h2>실행 정보</h2>
+            <p>시세 미리보기는 백테스트 결과가 아닙니다. 전략과 기간을 지정해 실행하거나 저장된 실행을 선택하세요.</p>
+            <Link href="/strategies?expert=1">전략 빌더 ↗</Link>
+            <Link href="/strategy-search">전략 탐색 ↗</Link>
+          </aside>
+        </div>
+      )}
       <details className="v3-bt-disc" data-testid="backtest-error-coverage">
         <summary>오류 · 커버리지</summary>
         <div className="v3-bt-disc-body">
@@ -2419,7 +2497,7 @@ export function BacktestReviewWorkbench() {
         </div>
       ) : report && eligibility ? (
         <>
-          <div className={resultRefreshing ? "bt-op-refreshing" : undefined}>
+          <div className={`${styles.results} ${resultRefreshing ? "bt-op-refreshing" : ""}`}>
           <div
             id="bt-overview"
             className="v3-bt-overview"
@@ -2730,6 +2808,50 @@ export function BacktestReviewWorkbench() {
         </div>
       )}
 
+      <BacktestOperatorHeader
+        strategyLabel={
+          customerStrategyTitle(
+            (strategy as { displayAlias?: string | null; displayName?: string | null } | null)
+              ?.displayAlias ||
+              (strategy as { displayName?: string | null } | null)?.displayName ||
+              strategy?.name ||
+              (hydrationState === "missing_strategy"
+                ? "저장된 전략 없음"
+                : "전략 미선택"),
+            report?.symbol ?? symbol,
+            strategy?.timeframe ?? report?.timeframe ?? "",
+          )
+        }
+        strategyType={operatorStrategyType}
+        symbol={report?.symbol ?? symbol}
+        timeframe={
+          strategy?.timeframe
+            ? displayTimeframeLabel(strategy.timeframe)
+            : report?.timeframe
+              ? displayTimeframeLabel(report.timeframe)
+              : "—"
+        }
+        fromDate={report?.fromDate ?? fromDate}
+        toDate={report?.toDate ?? toDate}
+        validationLabel={compactStatus}
+        validationTone={
+          operatorFailure || eligibility?.eligible === false
+            ? "danger"
+            : eligibility?.eligible
+              ? "success"
+              : "muted"
+        }
+        usableLabel={operatorUsable.labelKo}
+        resultContext={operatorResultContext}
+        runId={selectedRunId || null}
+        createdAt={
+          selectedRun?.completedAt
+            ? new Date(selectedRun.completedAt).toLocaleString("ko-KR")
+            : selectedRun?.createdAt
+              ? new Date(selectedRun.createdAt).toLocaleString("ko-KR")
+              : null
+        }
+      />
       <section
         id="bt-technical"
         className="v3-bt-tech scroll-mt-20"

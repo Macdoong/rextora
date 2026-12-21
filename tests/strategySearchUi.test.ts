@@ -59,7 +59,10 @@ describe("strategySearch operator UX", () => {
   it("page and workbench expose operator structure", () => {
     const page = fs.readFileSync(PAGE_PATH, "utf8");
     expect(page).toContain("전략 탐색");
-    expect(page).toContain("StrategySearchWorkbench");
+    expect(page).toContain("<StrategySearchV5Workbench");
+    const production = readUi("v5/StrategySearchV5Workbench.tsx");
+    expect(production).toContain("<StrategySearchV5Builder");
+    expect(production).toContain("<StrategySearchV5Terminal");
     const workbench = readUi("StrategySearchWorkbench.tsx");
     expect(workbench).toContain("JobCreateForm");
     expect(workbench).toContain("SearchStatusCard");

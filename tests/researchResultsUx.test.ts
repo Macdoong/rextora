@@ -846,10 +846,9 @@ describe("UI source contracts", () => {
   });
 
   it("Results workbench nav and storage/history management", () => {
-    const src = fs.readFileSync(
-      path.join(process.cwd(), "components/rextora/results/ResultsWorkbench.tsx"),
-      "utf8",
-    );
+    const src = ["ResultsWorkbench.tsx", "ResultsV6Presentation.tsx", "CurrentResearchResultsPanel.tsx"]
+      .map(file => fs.readFileSync(path.join(process.cwd(), "components/rextora/results", file), "utf8"))
+      .join("\n");
     expect(src).toContain("useState(false)");
     expect(src).toContain("results-section-nav");
     expect(src).toContain("results-section-outcome");

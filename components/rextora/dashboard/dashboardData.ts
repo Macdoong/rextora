@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { isTestResearchJob } from "@/src/lib/rextora/strategySearch/testJobFilter";
 import { observeSearchTerminalJobs } from "@/src/lib/rextora/strategySearch/searchTerminalNotification";
-import { fetchJsonCached } from "@/src/lib/rextora/client/requestCache";
+import { fetchJsonCached, readJsonCacheSnapshot } from "@/src/lib/rextora/client/requestCache";
+import { useAuth } from "@/components/rextora/auth/AuthSessionProvider";
 import {
   DASHBOARD_RESEARCH_LIST_LIMIT,
   buildDashboardAttentionItems,
@@ -22,6 +23,7 @@ export type ResearchJob = {
   executionActive?: boolean;
   symbols?: string[];
   timeframe?: string;
+  createdAt?: string | number | null;
   uniqueEvaluatedCount?: number;
   qualifiedCount?: number;
   statistics?: { passed?: number | null };
@@ -142,7 +144,11 @@ export function historyStatusLabel(status: string): string {
 }
 
 export function useDashboardData() {
+  const { user } = useAuth();
+  const userId = user?.userId ?? "";
+  const [strategyCount, setStrategyCount] = useState<number | null>(null);
   const [jobs, setJobs] = useState<ResearchJob[]>([]);
+  const [researchSnapshotStale, setResearchSnapshotStale] = useState(false);
   const [status, setStatus] = useState<DashStatus | null>(null);
   const [paperName, setPaperName] = useState<string | null>(null);
   const [paperSessionStatus, setPaperSessionStatus] = useState<string | null>(
@@ -157,15 +163,15 @@ export function useDashboardData() {
       const [jRes, dRes, sRes, pRes] = await Promise.all([
         fetchJsonCached<{ data?: { jobs?: ResearchJob[] } | ResearchJob[] }>(
           `/api/rextora/strategy-search?limit=${DASHBOARD_RESEARCH_LIST_LIMIT}`,
-          { ttlMs: 2_000 },
+          { ttlMs: 2_000, scope: userId },
         ),
         fetchJsonCached<{ data?: { status?: DashStatus }; status?: DashStatus }>(
           "/api/rextora/trading/dashboard",
-          { ttlMs: 5_000 },
+          { ttlMs: 0, scope: userId },
         ),
         fetchJsonCached<{ data?: Array<{ paperActive?: boolean; name?: string }> }>(
           "/api/rextora/strategies",
-          { ttlMs: 2_000 },
+          { ttlMs: 2_000, scope: userId },
         ),
         fetchJsonCached<{
           data?: {
@@ -176,7 +182,7 @@ export function useDashboardData() {
               exchangeCalled?: boolean;
             } | null;
           };
-        }>("/api/rextora/paper/session?active=1", { ttlMs: 2_000 }),
+        }>("/api/rextora/paper/session?active=1", { ttlMs: 0, scope: userId }),
       ]);
       const list: ResearchJob[] = Array.isArray(jRes.data)
         ? jRes.data
@@ -185,6 +191,8 @@ export function useDashboardData() {
         ? list.filter((j) => !isTestResearchJob(j))
         : [];
       setJobs(visible);
+      setStrategyCount(Array.isArray(sRes.data) ? sRes.data.length : null);
+      setResearchSnapshotStale(false);
       setStatus(dRes.data?.status ?? dRes.status ?? null);
       const session = pRes.data?.active ?? null;
       if (session?.status) {
@@ -226,16 +234,49 @@ export function useDashboardData() {
     } finally {
       setInitialLoading(false);
     }
-  }, []);
+  }, [userId]);
+
+  // Seed only read-only research summaries from the current owner's in-memory
+  // cache. Account/session permissions below remain fresh server reads.
+  useEffect(() => {
+    if (!userId) return;
+    let active = true;
+    const jobsUrl = `/api/rextora/strategy-search?limit=${DASHBOARD_RESEARCH_LIST_LIMIT}`;
+    const jobsSnapshot = readJsonCacheSnapshot<{
+      data?: { jobs?: ResearchJob[] } | ResearchJob[];
+    }>(jobsUrl, userId, 120_000);
+    const strategiesSnapshot = readJsonCacheSnapshot<{
+      data?: Array<{ paperActive?: boolean; name?: string }>;
+    }>("/api/rextora/strategies", userId, 120_000);
+    queueMicrotask(() => {
+    if (!active) return;
+    if (jobsSnapshot) {
+      const rows = Array.isArray(jobsSnapshot.value.data)
+        ? jobsSnapshot.value.data
+        : jobsSnapshot.value.data?.jobs ?? [];
+      if (Array.isArray(rows)) {
+        setJobs(rows.filter((job) => !isTestResearchJob(job)));
+        setResearchSnapshotStale(!jobsSnapshot.fresh);
+      }
+    }
+    if (strategiesSnapshot && Array.isArray(strategiesSnapshot.value.data)) {
+      setStrategyCount(strategiesSnapshot.value.data.length);
+    }
+    });
+    return () => { active = false; };
+  }, [userId]);
 
   useEffect(() => {
-    const boot = window.setTimeout(() => {
-      void refresh();
-    }, 0);
-    const t = setInterval(() => void refresh(), 8000);
+    const refreshIfVisible = () => {
+      if (!document.hidden) void refresh();
+    };
+    const boot = window.setTimeout(refreshIfVisible, 0);
+    const t = setInterval(refreshIfVisible, 8000);
+    document.addEventListener("visibilitychange", refreshIfVisible);
     return () => {
       window.clearTimeout(boot);
       clearInterval(t);
+      document.removeEventListener("visibilitychange", refreshIfVisible);
     };
   }, [refresh]);
 
@@ -295,6 +336,8 @@ export function useDashboardData() {
 
   return {
     jobs,
+    strategyCount,
+    researchSnapshotStale,
     status,
     paperName,
     paperSessionStatus,

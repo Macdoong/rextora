@@ -151,10 +151,10 @@ describe("Completed dashboard final design", () => {
     expect(css).toMatch(/ss-completed-dashboard-layout--typography[\s\S]*Apple SD Gothic Neo/);
   });
 
-  it("B-C: bright recommendation and insight tiles (no dark gray contract)", () => {
+  it("B-C: recommendation and insight tiles use distinct semantic theme surfaces", () => {
     const css = read("components/rextora/v3/strategy-search.css");
-    expect(css).toMatch(/ss-completed-rec-visual__tile--return[\s\S]*236 253 245/);
-    expect(css).toMatch(/ss-completed-insight-tiles--bright[\s\S]*239 246 255/);
+    expect(css).toMatch(/ss-completed-rec-visual__tile--return\s*\{[^}]*background: var\(--v3-success-soft\)/);
+    expect(css).toMatch(/ss-completed-insight-tiles--bright .ss-completed-insight-tiles__tile--reason\s*\{[^}]*background: var\(--v3-ai-soft\)/);
     expect(css).toContain("ss-completed-insight-tiles--bright");
     render(
       <CompletedDashboard
@@ -270,8 +270,8 @@ describe("Completed dashboard final design", () => {
     expect(readability).toContain(':not([data-completed-action="secondary"])');
     expect(readability).toContain(':not([data-completed-action="tertiary"])');
     const css = read("components/rextora/v3/strategy-search.css");
-    expect(css).toMatch(/data-completed-action="secondary"[\s\S]*219 234 254/);
-    expect(css).toMatch(/data-completed-action="tertiary"[\s\S]*255 255 255/);
+    expect(css).toMatch(/ss-completed-actions__secondary\.rextora-btn-text\s*\{[^}]*background: var\(--v3-ai-soft\)/);
+    expect(css).toMatch(/ss-completed-actions__tertiary\.rextora-btn-text\s*\{[^}]*background: var\(--v3-surface\)/);
     expect(css).toMatch(/ss-completed-actions__primary[\s\S]*37 99 235/);
   });
 

@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
+import { Search, Workflow, Bell, BookOpen, ChartColumn, History, Layers, Link2, Sparkles, CircleHelp, Library, GraduationCap } from "lucide-react";
 import { ModeBadge } from "@/components/rextora/ModeBadge";
 import { LifecycleNavigation } from "@/components/rextora/shell/LifecycleNavigation";
 import {
@@ -53,6 +54,7 @@ function SidebarNavLink({
     return (
       <Link
         href={item.href}
+        prefetch={true}
         title={item.label}
         data-testid={sidebarNavTestId(item.href)}
         data-active={active ? "true" : "false"}
@@ -63,7 +65,7 @@ function SidebarNavLink({
         <span className="v3-shell-nav-ico" aria-hidden="true">
           <NavIcon id={item.id} />
         </span>
-        <span className="v3-shell-nav-label">{item.label}</span>
+        <span className="v3-shell-nav-label">{item.id==="dashboard"?"워크스페이스":item.label}</span>
       </Link>
     );
   }
@@ -72,6 +74,7 @@ function SidebarNavLink({
     return (
       <Link
         href={item.href}
+        prefetch={true}
         title={item.label}
         data-testid={`shell-bottom-nav-${item.id}`}
         data-active={active ? "true" : "false"}
@@ -89,6 +92,7 @@ function SidebarNavLink({
   return (
     <Link
       href={item.href}
+      prefetch={true}
       title={item.label}
       className="rextora-sidebar-supporting-link v3-shell-nav-link v3-hover"
       data-active={active ? "true" : "false"}
@@ -98,19 +102,56 @@ function SidebarNavLink({
       <span className="v3-shell-nav-ico" aria-hidden="true">
         <NavIcon id={item.id} />
       </span>
-      <span className="v3-shell-nav-label">{item.label}</span>
+      <span className="v3-shell-nav-label">{item.id==="dashboard"?"워크스페이스":item.label}</span>
     </Link>
   );
 }
 
+const shortcuts = [
+  {label:"전략 빌더",href:"/strategies?expert=1",Icon:Workflow},
+  {label:"전략 관리",href:"/results?tab=library",Icon:Library},
+  {label:"AI 후보",href:"/ai-candidates",Icon:Sparkles},
+  {label:"연구 자산·검증",href:"/results",Icon:Layers},
+  {label:"거래 기록",href:"/trades",Icon:History},
+  {label:"거래소 연결",href:"/settings#exchange",Icon:Link2},
+  {label:"알림 센터",href:"/alerts",Icon:Bell},
+  {label:"AI 브리핑",href:"/ai-reports",Icon:BookOpen},
+  {label:"학습 기록",href:"/learning-log",Icon:GraduationCap},
+  {label:"비용 분석",href:"/cost-analysis",Icon:ChartColumn},
+  {label:"도움말 · 시작 가이드 다시 보기",href:"/dashboard?firstRun=1",Icon:CircleHelp},
+];
+
 export function Sidebar() {
   const pathname = usePathname();
+  const router = useRouter();
   const { role } = useAuth();
+  useEffect(() => {
+    router.prefetch("/settings");
+  }, [router]);
   const [menuOpen, setMenuOpen] = useState(false);
   const mobileDrawerRef = useRef<HTMLElement>(null);
   const fullMenuTriggerRef = useRef<HTMLButtonElement>(null);
+  const palette = useRef<HTMLDialogElement>(null);
+  const [query, setQuery] = useState("");
+  useEffect(() => {
+    const keyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k" && !document.querySelector("dialog[open]")) {
+        event.preventDefault();
+        palette.current?.showModal();
+      }
+    };
+    window.addEventListener("keydown",keyDown);
+    return () => window.removeEventListener("keydown",keyDown);
+  }, []);
   const previousPathnameRef = useRef(pathname);
   const sidebarNavigationItems = visibleShellNavItems(role);
+  const links = (start:number,end:number) => shortcuts.slice(start,end).map(({href,label,Icon})=>
+    <Link key={href} href={href} prefetch={href==="/strategies?expert=1" ? true : undefined} title={label} onClick={()=>setMenuOpen(false)}
+      className="rextora-sidebar-supporting-link v3-shell-nav-link" data-active={pathname===href && href!=="/results"}>
+      <span className="v3-shell-nav-ico"><Icon size={17}/></span><span className="v3-shell-nav-label">{label}</span>
+    </Link>);
+  const matches = [...sidebarNavigationItems,...shortcuts].filter((item,index,list)=>list.findIndex(other=>other.href===item.href)===index &&
+    (item.label+" "+item.href).toLowerCase().includes(query.trim().toLowerCase()));
   const supportingNavItems = sidebarNavigationItems.filter((item) =>
     (V3_OPERATIONS_NAV_IDS as readonly string[]).includes(item.id),
   );
@@ -177,49 +218,63 @@ export function Sidebar() {
 
   return (
     <>
+      <dialog className="studio-picker" ref={palette} aria-label="메뉴 검색" onClose={()=>setQuery("")}>
+        <form method="dialog"><button type="submit">닫기</button></form>
+        <input aria-label="이동할 메뉴" placeholder="메뉴 검색" value={query} onChange={e=>setQuery(e.target.value)} autoFocus
+          onKeyDown={event=>{
+            if (event.nativeEvent.isComposing) return;
+            const first=palette.current?.querySelector("a");
+            if(event.key==="Enter") first?.click();
+            if(event.key==="ArrowDown"){event.preventDefault();first?.focus();}
+          }} />
+        {!matches.length && <p role="status">일치하는 메뉴가 없습니다. 다른 검색어를 입력하세요.</p>}
+        {matches.map(item=>
+          <Link key={item.href} href={item.href} prefetch={true} onClick={()=>palette.current?.close()}>{item.label}</Link>)}
+      </dialog>
       <aside className="rextora-desktop-sidebar v3-shell-sidebar sticky top-0 hidden h-screen min-[1180px]:flex">
         <header className="rextora-sidebar-identity rextora-sidebar-region v3-shell-brand">
-          <Image
-            className="rextora-brand-full-logo"
-            src="/brand/rextora-logo-main-transparent.png"
-            alt="Rextora"
-            width={460}
-            height={128}
-            priority
-            unoptimized
-          />
-          <Image
-            className="rextora-brand-compact-icon"
-            src="/brand/rextora-icon-main.png"
-            alt="Rextora"
-            width={114}
-            height={114}
-            priority
-            unoptimized
-          />
+          <Link
+            href="/dashboard"
+            prefetch={true}
+            className="rextora-sidebar-brand-link"
+            aria-label="Rextora 워크스페이스"
+          >
+            <Image
+              className="rextora-brand-full-logo"
+              src="/brand/rextora-v2-horizontal.svg"
+              alt="Rextora"
+              width={460}
+              height={128}
+              priority
+              unoptimized
+            />
+            <Image
+              className="rextora-brand-compact-icon"
+              src="/brand/rextora-v2-mark.svg"
+              alt="Rextora"
+              width={114}
+              height={114}
+              priority
+              unoptimized
+            />
+          </Link>
         </header>
 
-        <section
-          className="rextora-sidebar-mode rextora-sidebar-region v3-shell-mode-card"
-          aria-label="현재 거래 모드"
-        >
-          <div className="rextora-sidebar-mode-row">
-            <span className="rextora-sidebar-mode-label">
-              {OPERATOR_LABEL.currentMode}
-            </span>
-            <ModeBadge />
-          </div>
-          <p className="rextora-sidebar-mode-note">
-            실전 매매는 게이트·승인·위험 제한을 모두 통과한 뒤에만 실행됩니다.
-          </p>
-        </section>
 
+
+        <button type="button" className="studio-search v5-find" onClick={()=>palette.current?.showModal()}>
+          <Search size={16}/> 화면과 기능 검색 <kbd>⌘ K</kbd>
+        </button>
         <nav
           aria-label="주요 메뉴"
           className="rextora-sidebar-nav"
           data-testid="main-nav"
           data-navigation-group={sidebarNavigationGroups[0]?.id}
         >
+          <div className="studio-start">
+            <p className="rextora-sidebar-section-label">시작</p>
+            {sidebarNavigationItems.filter(item=>item.id==="dashboard").map(item=><SidebarNavLink key={item.id} item={item} pathname={pathname} variant="desktop" />)}
+          </div>
           {agentDeskItem ? (
             <section
               className="rextora-sidebar-agent-entry"
@@ -239,9 +294,10 @@ export function Sidebar() {
             aria-label="전략 검증"
           >
             <p className="rextora-sidebar-section-label rextora-sidebar-section-label--pipeline">
-              전략 검증
+              연구
             </p>
-            <LifecycleNavigation variant="compact-sidebar" />
+            <LifecycleNavigation variant="compact-sidebar" researchOnly />
+            {links(0,4)}
           </section>
 
           <section
@@ -251,7 +307,7 @@ export function Sidebar() {
           >
             <p className="rextora-sidebar-section-label">운영</p>
             <div className="rextora-sidebar-supporting-links">
-              {supportingNavItems.map((item) => (
+              {[...strategyNavItems.filter(item=>item.id==="paper-trading"||item.id==="live-trading"),...supportingNavItems.filter(item=>item.id==="scalp-arena"),...supportingNavItems.filter(item=>item.id==="risk")].map((item) => (
                 <SidebarNavLink
                   key={item.href}
                   item={item}
@@ -259,9 +315,17 @@ export function Sidebar() {
                   variant="desktop"
                 />
               ))}
+              {links(4,6)}
+              <p className="rextora-sidebar-section-label">서비스</p>
+              {links(6,11)}
             </div>
           </section>
         </nav>
+
+        <div className="v3-shell-sidebar-pinned" aria-label="관리">
+          {supportingNavItems.filter(item=>item.id==="settings"||item.id==="admin-users").map(item=>
+            <SidebarNavLink key={item.id} item={item} pathname={pathname} variant="desktop" />)}
+        </div>
 
         <footer className="rextora-sidebar-footer v3-shell-account-wrap">
           <AuthIdentity />
@@ -271,11 +335,13 @@ export function Sidebar() {
       <div className="rextora-mobile-header v3-shell-compact-top sticky top-0 z-40 min-[1180px]:hidden">
         <div className="v3-shell-compact-top-row">
           <Link
-            href="/ai-desk"
+            href="/dashboard"
+            prefetch={true}
             className="v3-shell-compact-brand flex min-h-11 items-center"
+            aria-label="Rextora 워크스페이스"
           >
             <Image
-              src="/brand/rextora-mark-v3.png"
+              src="/brand/rextora-v2-mark.svg"
               alt="Rextora"
               width={119}
               height={105}
@@ -284,6 +350,7 @@ export function Sidebar() {
               unoptimized
             />
           </Link>
+          <button className="studio-search" aria-label="메뉴 검색" onClick={()=>palette.current?.showModal()}><Search size={18}/></button>
           <div className="v3-shell-compact-mode">
             <ModeBadge />
           </div>
@@ -312,14 +379,22 @@ export function Sidebar() {
         hidden={!menuOpen}
       >
         <header className="v3-shell-mobile-drawer-brand">
-          <Image
-            src="/brand/rextora-logo-main-transparent.png"
-            alt="Rextora"
-            width={460}
-            height={128}
-            className="v3-shell-mobile-drawer-logo"
-            unoptimized
-          />
+          <Link
+            href="/dashboard"
+            prefetch={true}
+            className="rextora-sidebar-brand-link"
+            aria-label="Rextora 워크스페이스"
+            onClick={() => setMenuOpen(false)}
+          >
+            <Image
+              src="/brand/rextora-v2-horizontal.svg"
+              alt="Rextora"
+              width={460}
+              height={128}
+              className="v3-shell-mobile-drawer-logo"
+              unoptimized
+            />
+          </Link>
         </header>
         <section className="v3-shell-mode-card v3-shell-mobile-drawer-mode" aria-label="현재 거래 모드">
           <div className="rextora-sidebar-mode-row">
@@ -349,6 +424,7 @@ export function Sidebar() {
             <section aria-label="전략 검증">
               <p className="rextora-sidebar-section-label">전략 검증</p>
               <div className="rextora-sidebar-supporting-links">
+                {links(0,4)}
                 {strategyNavItems.map((item) => (
                   <SidebarNavLink
                     key={item.href}
@@ -366,6 +442,7 @@ export function Sidebar() {
             <section aria-label="운영">
               <p className="rextora-sidebar-section-label">운영</p>
               <div className="rextora-sidebar-supporting-links">
+                {links(4,11)}
                 {supportingNavItems.map((item) => (
                   <SidebarNavLink
                     key={item.href}

@@ -592,6 +592,10 @@ describe("Strategy Builder condition preservation", () => {
       if (url.includes("catalog=safe_params")) {
         return { json: async () => ({ ok: true, data: [] }) } as Response;
       }
+      // The editor independently preloads the selected strategy's chart.
+      if (url.startsWith("/api/rextora/strategies/preview?")) {
+        return Response.json({ ok: true, data: { empty: true, candles: [], markers: [], levels: [] } });
+      }
       strategyListCalls += 1;
       if (strategyListCalls === 2) return staleList;
       const strategies = listStrategies().filter((item) => item.id.startsWith("demo_strategy_condition_"));
@@ -629,7 +633,13 @@ describe("Strategy Builder condition preservation", () => {
   it("hands the selected strategy identity through to the Backtest route", async () => {
     const { strategy } = seedConditionStrategy();
     await renderBuilder(strategy.id);
+    const search = screen.getByLabelText("저장 전략 검색");
+    fireEvent.change(search, { target: { value: "missing-fixture-id" } });
+    expect(screen.queryByTestId(`strategy-row-${strategy.id}`)).toBeNull();
+    fireEvent.click(screen.getByText("전체 보기"));
+    expect(screen.getByTestId(`strategy-row-${strategy.id}`).getAttribute("aria-pressed")).toBe("true");
     fireEvent.click(screen.getByTestId("strategy-step-chip-6"));
+    expect(screen.getByTestId("strategy-step-chip-6").getAttribute("aria-current")).toBe("step");
 
     expect(screen.getByTestId("strategy-backtest-link").getAttribute("href")).toBe(
       `/backtest?strategyId=${encodeURIComponent(strategy.id)}`,

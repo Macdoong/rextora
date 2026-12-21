@@ -26,6 +26,9 @@ test("AI Desk presents saved research history beside the workspace and keeps it 
   await page.goto("/ai-desk");
   const panel = page.getByTestId("dashboard-agent-workspace");
   const history = panel.getByRole("region", { name: "저장된 대화 목록" });
+  await expect(panel.getByTestId("agent-conversation-history")).toHaveAttribute("aria-expanded", "false");
+  await expect(history).toBeHidden();
+  await panel.getByTestId("agent-conversation-history").click();
   await expect(history).toBeVisible();
   await expect(panel.getByTestId("agent-conversation-history")).toHaveAttribute("aria-expanded", "true");
   await expect(panel.getByTestId("agent-research-history-empty")).toBeVisible();
@@ -94,6 +97,9 @@ test("AI Desk finds a saved research conversation in an older paginated history 
   const panel = page.getByTestId("dashboard-agent-workspace");
   await expect(panel).toHaveAttribute("data-agent-session-hydrated", "true");
   const history = panel.getByRole("region", { name: "저장된 대화 목록" });
+  await expect(panel.getByTestId("agent-conversation-history")).toHaveAttribute("aria-expanded", "false");
+  await expect(history).toBeHidden();
+  await panel.getByTestId("agent-conversation-history").click();
   await expect(history).toBeVisible();
   const researchHistory = panel.getByTestId("agent-research-history");
   const jobRow = researchHistory.locator(`[data-testid="agent-research-history-item"][data-job-id="${job.id}"]`);

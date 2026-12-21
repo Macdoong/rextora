@@ -1,0 +1,30 @@
+# REXTORA Menu 03 — Strategy Search V5 Production Implementation Mapping
+
+- **Authoritative Visual & Interaction Prototype:** [REXTORA_STRATEGY_SEARCH_V5.html](file:///Users/macdoong/Documents/Rextora/design-review/strategy-search/REXTORA_STRATEGY_SEARCH_V5.html)
+- **Preserved 52-Function Baseline:** [STRATEGY_SEARCH_FUNCTION_INVENTORY.md](file:///Users/macdoong/Documents/Rextora/design-review/strategy-search/STRATEGY_SEARCH_FUNCTION_INVENTORY.md) & [STRATEGY_SEARCH_V4_FUNCTION_COVERAGE.md](file:///Users/macdoong/Documents/Rextora/design-review/strategy-search/STRATEGY_SEARCH_V4_FUNCTION_COVERAGE.md)
+- **Production Safety Constraint:** Phase 01-E HTML design-only iteration. Zero edits to `app/`, `components/`, `src/`, `public/`. Immutable production classifications preserved (`13 Verified / 7 Partially / 0 Broken / 30 Unverified / 2 Externally blocked`).
+
+---
+
+## 1. V5 High-Craft Canvas/SVG Visualizations → Production Component & Contract Mapping
+
+| V5 Element | Production Target Component | Verified State / API Contract | Phase 02 Integration Notes |
+|---|---|---|---|
+| **Verified Crypto Icon Registry (10 symbols)** | `JobCreateForm.tsx`, `public/crypto-icons/*.svg` | `OPERATOR_SUPPORTED_SYMBOLS`, exchange catalog API | Resolve icon filename by base asset symbol (`btc.svg`..`dot.svg`) directly from verified `public/crypto-icons/` rather than monogram letter fallbacks where SVG exists. |
+| **Stage 1 Interactive Candlestick Preview (`#stage1Canvas`)** | `GuidedApproachEssentials.tsx`, `JobCreateForm.tsx` | `selectedSymbol`, `selectedTimeframe` (`1m/3m/5m/15m/1h`), candle density | Reuse conceptual timeframe density canvas (`rAF` transition on symbol/timeframe selection) explicitly labeled as educational density preview unless connected to cached historical candles. |
+| **Stage 2 3–5s Sequential Strategy Demonstrations (`#stage2Canvas`)** | `GuidedAutomaticObjectivePanel.tsx` | `BEGINNER_PRESET_MAP`, `TRADING_STYLE_MAP` (`safe`, `balanced`, `aggressive`) | Render 3 educational Canvas sequences (`CONSERVATIVE`, `BALANCED`, `AGGRESSIVE`) with replay trigger & settled state under `prefers-reduced-motion`. |
+| **Stage 3 Coverage & Interactive Range Timeline (`#stage3Canvas`)** | `GuidedCustomPeriodFields.tsx`, `GuidedAutomaticTimeBudget.tsx` | `customFrom`, `customTo`, market historical candle availability API | Bind daily bar coverage array from actual backend availability endpoint when integrated; show explicit estimated/demo indicator in offline states. |
+| **Stage 4 Risk & Per-Side/Round-Trip Cost Lab (`#stage4Canvas`)** | `GuidedValidationStep.tsx`, `costStress.ts` | `maxMdd`, `feeRate` (편도), `slippageRate` (편도), `costStressScenarios` (`1.5x`) | Bind `maxMdd` slider/input & per-side cost inputs directly; compute round-trip `2 × (feeRate + slippageRate)` and `1.5×` stressed cost matching `backtestCostAssumptionsDiagnosis.ts`. |
+| **Stage 5 Sequential Validation Sweep & Blueprint** | `StrategySearchFinalReview.tsx`, `formValidation.ts` | `validateStrategySearchForm()`, `rangesForSpace()` | Trigger section validation states strictly from `validateStrategySearchForm()` (`INVALID` blocks green check); compute per-family applicable combination estimate from `searchSpaces.ts`. |
+| **96px Multi-Layer Research Engine Core (`#engineCoreCanvas`)** | `StrategySearchRunningVisual.tsx`, `SearchStatusCard.tsx` | `StrategySearchJobStatus` + active lifecycle stage | Drive orbital velocity & node lighting strictly from `detail.status` (`queued`/`running`/`validating`/`recovering` active; `paused`/`completed`/`cancelled`/`failed` stationary). |
+| **Authoritative 6-Stage Pipeline (`renderPipeline`)** | `StrategySearchRunningVisual.tsx` | `EVALUATION_PIPELINE_STAGES`, `deriveEvaluationPipelineStages()` | Derive node state, connector beam, stage counter (`X/6`), footer, and core state from single authoritative active stage source. |
+| **Live Candidate Distribution Canvas (`#scatterCanvas`)** | `StrategySearchRunningVisual.tsx` | `StrategySearchActivityEvent`, `candidates`, `SAFE` vs `PATTERN` | Keep `SAFE` and `PATTERN` views strictly separated; show `|MDD|% × Net Return%`, `0%` line, `maxMdd` threshold, 1-shot arrival halo (`newDotIds` once only), and `0px` hover marker invariance. |
+| **Evaluation Throughput Canvas (`#throughputCanvas`)** | New sub-view inside `StrategySearchRunningVisual.tsx` | Timestamped `StrategySearchActivityEvent` stream | Derive cumulative Evaluated / Gate-Passed / Rejected time series & observed evaluation rate strictly from actual timestamped event arrivals (no fabricated per-worker telemetry if absent). |
+| **Auto-Follow / Scroll-Lock Korean Activity Stream** | `StrategySearchRunningVisual.tsx`, `SearchStatusCard.tsx` | `StrategySearchActivityEvent` | Auto-follow only when user `scrollTop <= 18px`; preserve scroll position when browsing older events; show `최신 이벤트 ↑`; translate `reasonCodes` cleanly with collapsible raw event codes. |
+| **Financial & Robustness Charts + Candidate Tables** | `CompletedDashboard.tsx`, `QualifiedResultsPanel.tsx`, `ResearchRankingGroups.tsx` | `fetchResearchResultsSummary()`, `heldOutValidationApi.ts` | Animated transitions across `candidates`, `charts` (Gross/Net/1.5× equity + Drawdown + Funnel), `validation` (Holdout/WF/CSCV-PBO/Jitter), `activity`, and calm `NO_RECOMMENDATION` breakdown. |
+
+---
+
+## 2. 52-Function Inventory Preservation Summary (`SS-01` .. `SS-52`)
+
+All 52 existing functions from `STRATEGY_SEARCH_FUNCTION_INVENTORY.md` remain mapped and preserved across V5's shared Guided/Expert state (`STORE.form`), History Drawer (`SS-34`, `SS-50`), Inspector & Storage Null-Preservation (`SS-29`, `SS-49`), Config Save/Load Modal (`SS-21`), Compare Modal (`SS-48`), Print Report Preview (`SS-47`), Export Guard (`SS-46`), Candidate Detail Modal & Promote Confirm (`SS-42`, `SS-43`), Failure & Recovery Workflows (`SS-31`..`SS-33`), Read-Only Permission Gate (`SS-26`), Korean IME Search (`SS-07`, `SS-10`), and 6-Viewport Responsive Mobile Architecture (`SS-52`).

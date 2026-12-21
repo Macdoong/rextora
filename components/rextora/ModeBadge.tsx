@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/primitives";
 import { FlaskConical, Zap } from "lucide-react";
 import { fetchJsonCached } from "@/src/lib/rextora/client/requestCache";
 import { DemoDataBadge } from "@/components/rextora/DemoDataBadge";
+import { useAuth } from "@/components/rextora/auth/AuthSessionProvider";
 
 type ModePayload = {
   status?: { modeLabel?: "모의 거래" | "실전 거래" };
@@ -15,6 +16,7 @@ type FirstRunPayload = {
 };
 
 export function ModeBadge() {
+  const { user } = useAuth();
   const [modeLabel, setModeLabel] = useState<"모의 거래" | "실전 거래">("모의 거래");
   const [demoActive, setDemoActive] = useState(false);
 
@@ -25,11 +27,11 @@ export function ModeBadge() {
         const [body, firstRun] = await Promise.all([
           fetchJsonCached<{ ok: boolean; data: ModePayload }>(
             "/api/rextora/trading/dashboard",
-            { ttlMs: 5_000 },
+            { ttlMs: 0, scope: user?.userId ?? "unauthenticated" },
           ),
           fetchJsonCached<{ ok: boolean; data: FirstRunPayload }>(
             "/api/rextora/first-run",
-            { ttlMs: 5_000 },
+            { ttlMs: 5_000, scope: user?.userId ?? "unauthenticated" },
           ),
         ]);
         if (!active) return;
@@ -45,7 +47,7 @@ export function ModeBadge() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [user?.userId]);
 
   const isLive = modeLabel === "실전 거래";
 

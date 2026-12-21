@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/primitives";
 import { authRoleLabelKo } from "@/src/lib/rextora/auth/authPresentation";
@@ -30,15 +31,24 @@ export function AuthIdentity() {
           {authRoleLabelKo(user.role)}
         </div>
       </div>
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        data-testid="auth-logout"
-        onClick={() => void logout()}
-      >
-        로그아웃
-      </Button>
+      <div className="flex flex-col gap-1">
+        <Link
+          href="/"
+          className="v3-shell-home-link text-xs text-slate-300 underline-offset-4 hover:text-emerald-300 hover:underline"
+          data-testid="auth-public-home"
+        >
+          렉스토라 홈페이지
+        </Link>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          data-testid="auth-logout"
+          onClick={() => void logout()}
+        >
+          로그아웃
+        </Button>
+      </div>
     </div>
   );
 }

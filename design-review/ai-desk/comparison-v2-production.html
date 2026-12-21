@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>REXTORA — AI Desk V2 승인 시안 vs 프로덕션 통합 비교 갤러리</title>
+<style>
+  @font-face {
+    font-family: "Pretendard Variable";
+    src: url("./assets/PretendardVariable.woff2") format("woff2-variations");
+    font-weight: 100 900;
+    font-style: normal;
+    font-display: swap;
+  }
+  :root {
+    --bg-0: #080a0f;
+    --bg-1: #0c1017;
+    --bg-2: #121722;
+    --hairline: rgba(255,255,255,0.09);
+    --ink: #f1f3f7;
+    --ink-2: #c8ced8;
+    --muted: #a0a9b8;
+    --brand: #1cd898;
+    --brand-ink: #8ff4cf;
+    --warn-ink: #fde3ad;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 28px 24px 64px;
+    background: var(--bg-0); color: var(--ink);
+    font-family: "Pretendard Variable", "Pretendard", -apple-system, BlinkMacSystemFont, sans-serif;
+    line-height: 1.56;
+  }
+  .wrap { max-width: 1500px; margin: 0 auto; display: flex; flex-direction: column; gap: 36px; }
+  header {
+    display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+    padding-bottom: 18px; border-bottom: 1px solid var(--hairline);
+  }
+  h1 { margin: 0; font-size: 26px; font-weight: 700; letter-spacing: -0.025em; }
+  .sub { margin-top: 6px; font-size: 14.5px; color: var(--ink-2); }
+  .nav-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+  .btn {
+    display: inline-flex; align-items: center; gap: 6px; padding: 9px 15px; border-radius: 8px;
+    background: var(--bg-2); border: 1px solid var(--hairline); color: var(--ink);
+    text-decoration: none; font-size: 14px; font-weight: 600;
+  }
+  .btn-primary { background: var(--brand); color: #041d15; border-color: transparent; }
+  section { display: flex; flex-direction: column; gap: 14px; }
+  h2 { margin: 0; font-size: 19px; font-weight: 680; letter-spacing: -0.02em; }
+  p.desc { margin: 0; font-size: 14px; color: var(--muted); }
+  .compare-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+  .gallery-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+  figure {
+    margin: 0; background: var(--bg-1); border: 1px solid var(--hairline); border-radius: 12px; overflow: hidden;
+    display: flex; flex-direction: column;
+  }
+  figcaption {
+    padding: 11px 14px; font-size: 13.5px; font-weight: 620; color: var(--ink-2);
+    border-bottom: 1px solid var(--hairline); display: flex; justify-content: space-between; gap: 8px;
+  }
+  .tag-ref { color: var(--warn-ink); }
+  .tag-prod { color: var(--brand-ink); }
+  img, video { display: block; width: 100%; height: auto; background: #05070b; }
+  @media (max-width: 980px) {
+    .compare-grid, .gallery-grid { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>REXTORA — Menu 02 AI Desk V2 승인 시안 vs 프로덕션 통합 비교</h1>
+      <div class="sub">BUILD_ID=ZW97rsTeF1GashU2yvFJT · 가변 폭(960/1120/1240px) · 124px AI 코어 · 인라인 승인 · 4탭 보고서 · 모달 · NO_RECOMMENDATION · 한글 IME · Reduced Motion</div>
+    </div>
+    <div class="nav-actions">
+      <a class="btn btn-primary" href="http://localhost:3000/ai-desk" target="_blank">실제 AI Desk 열기 ↗</a>
+      <a class="btn" href="./REXTORA_AI_DESK_V2.html" target="_blank">승인된 V2 시안 열기 ↗</a>
+      <a class="btn" href="./AI_DESK_PRODUCTION_FUNCTION_COVERAGE.md">52기능 프로덕션 커버리지</a>
+    </div>
+  </header>
+
+  <section>
+    <h2>1. 빈 세션 및 124px AI 코어 · 보더리스 명령 행 (1440×900)</h2>
+    <p class="desc">좌·우 서랍 기본 접힘 상태(aria-expanded="false"), 124px 중앙 코어 오브, 2열 명령 행, 8.97:1 비활성 전송 버튼 대비.</p>
+    <div class="compare-grid">
+      <figure>
+        <figcaption><span>승인 시안 V2</span><span class="tag-ref">REXTORA_AI_DESK_V2.html</span></figcaption>
+        <img src="./verification-v2/01-empty-session.png" alt="V2 빈 세션 기준 시안" />
+      </figure>
+      <figure>
+        <figcaption><span>프로덕션 적용</span><span class="tag-prod">/ai-desk (ZW97rsTeF1GashU2yvFJT)</span></figcaption>
+        <img src="./production-verification/prod-empty-1440x900.png" alt="프로덕션 AI Desk 빈 세션" />
+      </figure>
+    </div>
+  </section>
+
+  <section>
+    <h2>2. 탐색 계획 · 6단 스쿼클 파이프라인 · 인라인 승인 (1440×900)</h2>
+    <p class="desc">실제 "BTC 탐색 계획 준비해" 요청 시 실행 폭(1120px) 확장, 6단 파이프라인, 입력창 상단 3열 승인 카드 및 "왜 대기?" 동작.</p>
+    <div class="compare-grid">
+      <figure>
+        <figcaption><span>승인 시안 V2</span><span class="tag-ref">Approval Center</span></figcaption>
+        <img src="./verification-v2/04-approval.png" alt="V2 인라인 승인 시안" />
+      </figure>
+      <figure>
+        <figcaption><span>프로덕션 적용</span><span class="tag-prod">실제 탐색 계획 + 승인 카드</span></figcaption>
+        <img src="./production-verification/prod-approval-inline-1440x900.png" alt="프로덕션 인라인 승인 화면" />
+      </figure>
+    </div>
+  </section>
+
+  <section>
+    <h2>3. 4탭 금융 보고서 · 과적합 진단 · 후보 상세 모달 (1440×900)</h2>
+    <p class="desc">보고서 폭(1240px) 확장, 요약·평가 퍼널, 후보 비교, 검증·과적합 진단(PBO/Holdout), ESC 닫기 지원 상세 모달.</p>
+    <div class="gallery-grid">
+      <figure>
+        <figcaption><span>요약 · 평가 퍼널</span><span class="tag-prod">Tab 1</span></figcaption>
+        <img src="./production-verification/prod-report-4tab-summary-1440x900.png" alt="프로덕션 4탭 보고서 요약" />
+      </figure>
+      <figure>
+        <figcaption><span>후보 비교 &amp; PBO 검증</span><span class="tag-prod">Tab 2 &amp; Tab 3</span></figcaption>
+        <img src="./production-verification/prod-report-4tab-validation-1440x900.png" alt="프로덕션 검증 과적합 진단 탭" />
+      </figure>
+      <figure>
+        <figcaption><span>후보 근거·규칙 상세 모달</span><span class="tag-prod">Modal + Escape</span></figcaption>
+        <img src="./production-verification/prod-candidate-modal-1440x900.png" alt="프로덕션 후보 상세 모달" />
+      </figure>
+    </div>
+  </section>
+
+  <section>
+    <h2>4. NO_RECOMMENDATION · 서랍 패널 · Reduced Motion · 모바일</h2>
+    <p class="desc">허위 성과 금지(84건 탈락 사유 분포), 320px/380px 서랍 클리핑 해소, prefers-reduced-motion 정지 상태, 390×844 반응형 확인.</p>
+    <div class="gallery-grid">
+      <figure>
+        <figcaption><span>NO_RECOMMENDATION 보고서</span><span class="tag-prod">SOLUSDT 84건 탈락 기준</span></figcaption>
+        <img src="./production-verification/prod-no-recommendation-1440x900.png" alt="프로덕션 NO_RECOMMENDATION 보고서" />
+      </figure>
+      <figure>
+        <figcaption><span>좌측 대화 기록 서랍</span><span class="tag-prod">320px History Drawer</span></figcaption>
+        <img src="./production-verification/prod-history-drawer-1440x900.png" alt="프로덕션 대화 기록 서랍" />
+      </figure>
+      <figure>
+        <figcaption><span>우측 3탭 연구 컨텍스트</span><span class="tag-prod">380px Inspector</span></figcaption>
+        <img src="./production-verification/prod-inspector-drawer-1440x900.png" alt="프로덕션 3탭 연구 컨텍스트" />
+      </figure>
+      <figure>
+        <figcaption><span>모바일 빈 세션 (390×844)</span><span class="tag-prod">가로 오버플로 0</span></figcaption>
+        <img src="./production-verification/prod-empty-390x844.png" alt="모바일 빈 세션" />
+      </figure>
+      <figure>
+        <figcaption><span>모바일 보고서 (390×844)</span><span class="tag-prod">반응형 스택</span></figcaption>
+        <img src="./production-verification/prod-report-mobile-390x844.png" alt="모바일 보고서" />
+      </figure>
+      <figure>
+        <figcaption><span>모션 동작 녹화 (WebM)</span><span class="tag-prod">서랍 · 파이프라인 · 승인 전환</span></figcaption>
+        <video controls muted playsinline src="./production-verification/ai-desk-production-motion.webm"></video>
+      </figure>
+    </div>
+  </section>
+</div>
+</body>
+</html>

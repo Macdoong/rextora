@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { defineConfig, devices } from "@playwright/test";
 import { createOwnedE2eDataRoot } from "./tests/e2e/e2eDataRootLifecycle";
@@ -19,7 +20,7 @@ const e2eDataRoot = configuredDataRoot
   : ownedDataRoot!.root;
 const e2eOutputRoot = configuredOutputRoot
   ? path.resolve(configuredOutputRoot)
-  : path.join(process.cwd(), "tmp", "codex-master-run", "playwright-runs");
+  : path.join(os.tmpdir(), "rextora-playwright-runs");
 const e2eOutputRunId = createPlaywrightRunId(process.env.REXTORA_E2E_OUTPUT_RUN_ID);
 process.env.REXTORA_E2E_OUTPUT_RUN_ID = e2eOutputRunId;
 const e2eOutputDir = createPlaywrightRunOutputDir(e2eOutputRoot, e2eOutputRunId);

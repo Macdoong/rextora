@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { Badge, Button, Card, Metric } from "@/components/ui/primitives";
 import {
   resolveStoredStrategyKind,
@@ -63,6 +64,8 @@ import {
   getStepChipState,
   SKIP_SAVE_CONFIRM_MESSAGE,
 } from "@/components/rextora/strategy/builder/saveAndNext";
+import styles from "@/components/rextora/strategy/builder/StrategyBuilderPanel.module.css";
+import { useAuth } from "@/components/rextora/auth/AuthSessionProvider";
 
 const STEPS = [
   "전략 선택",
@@ -694,9 +697,28 @@ function definitionContainsUneditableCondition(
 }
 
 export function StrategyBuilderPanel() {
+  const {user} = useAuth();
   const [strategies, setStrategies] = useState<StoredStrategy[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [step, setStep] = useState(0);
+  const [strategyQuery, setStrategyQuery] = useState("");
+  const stepRail = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const rail = stepRail.current;
+    const active = rail?.children[step];
+    if (!rail || !active || rail.scrollWidth <= rail.clientWidth) return;
+    const cell = active.getBoundingClientRect();
+    const bounds = rail.getBoundingClientRect();
+    if (cell.left < bounds.left || cell.right > bounds.right) {
+      rail.scrollLeft += cell.left - bounds.left - (bounds.width - cell.width) / 2;
+    }
+  }, [step]);
+  const visibleStrategies = useMemo(() => {
+    const query = strategyQuery.trim().toLowerCase();
+    return strategies.filter((item) =>
+      [item.name, item.id, item.timeframe].join(" ").toLowerCase().includes(query),
+    );
+  }, [strategies, strategyQuery]);
   const [message, setMessage] = useState("");
   const [dirty, setDirty] = useState(false);
   const selectedIdRef = useRef(selectedId);
@@ -759,7 +781,8 @@ export function StrategyBuilderPanel() {
   const [drawnTrendlineSide, setDrawnTrendlineSide] = useState<DrawnPriceTrendlineSide>("support");
   const [drawnTrendlineTolerance, setDrawnTrendlineTolerance] = useState(0.3);
   const [drawnTrendlineTrigger, setDrawnTrendlineTrigger] = useState<DrawnPriceTrendlineTrigger>("touch");
-  const [drawTargetSide, setDrawTargetSide] = useState<"long" | "short">("long");
+  const [drawingSide, setDrawTargetSide] = useState<"long" | "short">("long");
+  const drawTargetSide = step === 1 ? "long" : step === 2 ? "short" : drawingSide;
   const [drawTolerancePercent, setDrawTolerancePercent] = useState(5);
   const [preview, setPreview] = useState<{
     candles: CandlePoint[];
@@ -797,6 +820,8 @@ export function StrategyBuilderPanel() {
   const [completedSteps, setCompletedSteps] = useState<Set<number>>(
     () => new Set(),
   );
+  const draftRecoveryAttempted = useRef(false);
+  const draftStorageKey = user?.userId ? `rextora.strategy-builder.draft:${user.userId}` : null;
 
   function resetChartAuthoringState() {
     previewRequestIdRef.current += 1;
@@ -853,6 +878,39 @@ export function StrategyBuilderPanel() {
     const list = (sJson.data ?? []) as StoredStrategy[];
     setStrategies(list);
     setCatalog(cJson.data ?? []);
+    if (!draftRecoveryAttempted.current && draftStorageKey) {
+      draftRecoveryAttempted.current = true;
+      try {
+        const raw = sessionStorage.getItem(draftStorageKey);
+        const saved = raw ? JSON.parse(raw) : null;
+        const draftStrategy = list.find((item) => item.id === saved?.selectedId);
+        if (saved?.dirty === true && draftStrategy && saved.version === 1) {
+          selectedIdRef.current = draftStrategy.id;
+          setSelectedId(draftStrategy.id);
+          setStep(Number.isInteger(saved.step) ? Math.max(0, Math.min(STEPS.length - 1, saved.step)) : 0);
+          setStrategyQuery(typeof saved.strategyQuery === "string" ? saved.strategyQuery : "");
+          setEditName(typeof saved.editName === "string" ? saved.editName : draftStrategy.name);
+          setEditParams(saved.editParams && typeof saved.editParams === "object" ? saved.editParams : {...draftStrategy.params});
+          setTimeframe(typeof saved.timeframe === "string" ? saved.timeframe : draftStrategy.timeframe);
+          if (saved.longGroup?.type === "group" && saved.shortGroup?.type === "group") {
+            setLongGroup(saved.longGroup);
+            setShortGroup(saved.shortGroup);
+          }
+          if (Number.isFinite(saved.sl)) setSl(saved.sl);
+          if (Number.isFinite(saved.tp)) setTp(saved.tp);
+          if (Number.isFinite(saved.maxHold)) setMaxHold(saved.maxHold);
+          if (Number.isFinite(saved.basePct)) setBasePct(saved.basePct);
+          if (Number.isFinite(saved.costK)) setCostK(saved.costK);
+          setEditBaseStrategyRevision(draftStrategy.strategyRevision);
+          dirtyRef.current = true;
+          setDirty(true);
+          setMessage("이전 화면에서 작성 중이던 변경사항을 복원했습니다. 저장 전까지 전략에 반영되지 않습니다.");
+          return;
+        }
+      } catch {
+        try { sessionStorage.removeItem(draftStorageKey); } catch { /* storage unavailable */ }
+      }
+    }
     if (dirtyRef.current || requestedSelectedId !== selectedIdRef.current) return;
     const cur = list.find((s) => s.id === requestedSelectedId) ?? list[0];
     if (cur) {
@@ -877,6 +935,7 @@ export function StrategyBuilderPanel() {
       setCostK(definition?.execution.costGuardK ?? cur.params.cost_guard_k);
     }
   }, [
+    draftStorageKey,
     setStrategies,
     setCatalog,
     setSelectedId,
@@ -892,6 +951,17 @@ export function StrategyBuilderPanel() {
     setBasePct,
     setCostK,
   ]);
+
+  useEffect(() => {
+    if (!draftStorageKey || !dirty || !selectedId) return;
+    try {
+      sessionStorage.setItem(draftStorageKey, JSON.stringify({
+        version:1, dirty:true, selectedId, step, strategyQuery, editName,
+        editParams, timeframe, longGroup, shortGroup, sl, tp, maxHold,
+        basePct, costK, savedAt:Date.now(),
+      }));
+    } catch { /* retain in-memory draft if browser storage is unavailable */ }
+  }, [draftStorageKey,dirty,selectedId,step,strategyQuery,editName,editParams,timeframe,longGroup,shortGroup,sl,tp,maxHold,basePct,costK]);
 
   useEffect(() => {
     const t = setTimeout(() => void load(), 0);
@@ -929,6 +999,9 @@ export function StrategyBuilderPanel() {
     if (json.ok) {
       setMessage(action === "save" ? "저장되었습니다." : "완료");
       setDraftDirty(false);
+      if (draftStorageKey) {
+        try { sessionStorage.removeItem(draftStorageKey); } catch { /* storage unavailable */ }
+      }
       if (action === "create" && json.data?.id) {
         const created = json.data as StoredStrategy;
         const definition = canonicalDefinitionFor(created);
@@ -1177,6 +1250,18 @@ export function StrategyBuilderPanel() {
     };
   }
 
+  // Only prefetch the saved definition. Never reset drawing state on tab changes.
+  useEffect(() => {
+    if (!selectedId || hasUnsupportedSchema || dirty || preview) return;
+    const controller = new AbortController();
+    const requestId = previewRequestIdRef.current;
+    const url = `/api/rextora/strategies/preview?id=${encodeURIComponent(selectedId)}&symbol=BTCUSDT&interval=${timeframe}`;
+    void fetch(url, { signal: controller.signal }).then(response=>response.json()).then(json=>{
+      if (json.ok && !controller.signal.aborted && requestId === previewRequestIdRef.current && selectedId === selectedIdRef.current) setPreview(json.data);
+    }).catch(()=>{ /* Manual preview remains available. */ });
+    return () => controller.abort();
+  }, [selectedId, timeframe, hasUnsupportedSchema, dirty, preview]);
+
   async function loadPreview() {
     resetChartAuthoringState();
     const requestId = previewRequestIdRef.current;
@@ -1415,7 +1500,7 @@ export function StrategyBuilderPanel() {
   }
 
   return (
-    <div className="space-y-4" data-testid="strategy-builder">
+    <div className={`${styles.root} space-y-4`} data-testid="strategy-builder">
       <div className="sr-only" data-testid="strategy-manager" />
       {dirty && (
         <div
@@ -1426,58 +1511,8 @@ export function StrategyBuilderPanel() {
         </div>
       )}
 
-      <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
-        <div className="mb-2 flex items-center justify-between gap-3 text-sm">
-          <span className="font-semibold text-white">
-            {step + 1}. {STEPS[step]}
-          </span>
-          <span className="text-slate-400">
-            {step + 1} / {STEPS.length}
-          </span>
-        </div>
-        <div className="h-1.5 overflow-hidden rounded-full bg-slate-800">
-          <div
-            className="h-full rounded-full bg-sky-500 transition-all"
-            style={{ width: `${((step + 1) / STEPS.length) * 100}%` }}
-          />
-        </div>
-        <div
-          className="mt-2 flex flex-wrap gap-1"
-          data-testid="strategy-step-chips"
-        >
-          {STEPS.map((label, i) => {
-            const state = getStepChipState({
-              index: i,
-              currentStep: step,
-              dirty,
-              completedSteps,
-            });
-            const chipClass =
-              state === "completed"
-                ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-200"
-                : state === "current"
-                  ? "border-sky-500/50 bg-sky-500/15 text-sky-100"
-                  : state === "unsaved"
-                    ? "border-amber-500/50 bg-amber-500/15 text-amber-100"
-                    : "border-slate-700 bg-slate-900/40 text-slate-500";
-            return (
-              <button
-                key={label}
-                type="button"
-                data-testid={`strategy-step-chip-${i}`}
-                data-state={state}
-                className={`rounded border px-2 py-1 text-[11px] ${chipClass}`}
-                onClick={() => setStep(i)}
-              >
-                {state === "completed" ? "✓ " : state === "unsaved" ? "● " : ""}
-                {label}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      <div className="flex flex-wrap items-center gap-2">
+      <div className={`${styles.toolbar} flex flex-wrap items-center gap-2`}>
+        <strong className={styles.identity}>{selected?.name ?? "전략 선택"} · {timeframe}</strong>
         <Button
           tone="muted"
           disabled={step === 0}
@@ -1499,7 +1534,7 @@ export function StrategyBuilderPanel() {
               <Button
                 tone="success"
                 data-testid="strategy-copy"
-                disabled={hasUnsupportedSchema}
+                disabled={!selected || hasUnsupportedSchema}
                 onClick={() => void copySelectedStrategy()}
               >
                 복사해서 수정하기
@@ -1507,7 +1542,7 @@ export function StrategyBuilderPanel() {
             ) : (
               <Button
                 data-testid="strategy-copy"
-                disabled={hasUnsupportedSchema}
+                disabled={!selected || hasUnsupportedSchema}
                 onClick={() => void copySelectedStrategy()}
               >
                 복사본 만들기
@@ -1525,8 +1560,9 @@ export function StrategyBuilderPanel() {
             {saving ? "저장 중..." : "저장 후 다음"}
           </Button>
         )}
-        {step === 6 && (
-          <a
+        {(step === 6 || (step < 6 && selected && !dirty)) && (
+          <Link
+            prefetch={false}
             href={
               selectedId
                 ? `/backtest?strategyId=${encodeURIComponent(selectedId)}`
@@ -1541,7 +1577,7 @@ export function StrategyBuilderPanel() {
             data-testid="strategy-backtest-link"
           >
             백테스트 실행
-          </a>
+          </Link>
         )}
         {step === 7 && (
           <Button
@@ -1645,7 +1681,7 @@ export function StrategyBuilderPanel() {
           </details>
         )}
       </div>
-      {message && <p className="text-sm text-slate-300">{message}</p>}
+      {message && <p role="status" className="text-sm text-slate-300">{message}</p>}
       {hasEventSequence && (
         <p
           className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-100"
@@ -1723,252 +1759,15 @@ export function StrategyBuilderPanel() {
       )}
 
       <div
-        className={`grid gap-4 ${step === 0 ? "lg:grid-cols-[280px_1fr]" : ""}`}
+        className={`${styles.editorGrid} grid gap-4`}
+        data-authoring={step <= 5}
       >
-        {step === 0 && (
-          <Card title="전략 목록" data-testid="strategy-list">
-            <div className="max-h-[520px] space-y-2 overflow-y-auto">
-              {strategies.map((s) => (
-                <button
-                  key={s.id}
-                  type="button"
-                  data-testid={`strategy-row-${s.id}`}
-                  className={`w-full rounded-lg border px-3 py-2 text-left text-sm ${selectedId === s.id ? "border-sky-500 bg-sky-500/10" : "border-slate-800"}`}
-                  onClick={() => {
-                    if (selectedId === s.id) return;
-                    const definition = canonicalDefinitionFor(s);
-                    selectStrategy(s.id);
-                    setEditBaseStrategyRevision(s.strategyRevision);
-                    setEditParams({ ...s.params });
-                    setEditName(s.name);
-                    setTimeframe(
-                      definition?.timeframe ??
-                        (s.timeframe === "unknown" ? "15m" : s.timeframe),
-                    );
-                    setLongGroup(
-                      definition?.entryConditions.long ?? emptyGroup("AND"),
-                    );
-                    setShortGroup(
-                      definition?.entryConditions.short ?? emptyGroup("AND"),
-                    );
-                    setSl(definition?.risk.stopLossAtrMult ?? s.params.sl_atr_mult);
-                    setTp(definition?.risk.takeProfitAtrMult ?? s.params.tp_atr_mult);
-                    setMaxHold(
-                      definition?.risk.maxHoldBars ?? s.params.max_hold_bars,
-                    );
-                    setBasePct(
-                      definition?.positionSizing.baseBalancePct ??
-                        s.params.base_bal_pct,
-                    );
-                    setCostK(
-                      definition?.execution.costGuardK ?? s.params.cost_guard_k,
-                    );
-                    setDraftDirty(false);
-                    void load();
-                  }}
-                >
-                  <div className="font-medium text-white">{s.name}</div>
-                  <div className="mt-1 flex flex-wrap gap-1">
-                    {statusBadge(s)}
-                  </div>
-                </button>
-              ))}
-            </div>
-          </Card>
-        )}
-
-        <div className="space-y-4 min-w-0">
-          {step === 0 && (
-            <Card title="1. 전략 선택">
-              <p className="mb-3 text-sm text-slate-400">
-                기존 전략을 복사하거나, 내 전략·새 전략을 선택하세요.
-              </p>
-              <div className="mb-3 grid gap-2 md:grid-cols-5">
-                {[
-                  "전략 선택",
-                  "복사본 만들기",
-                  "백테스트 검증",
-                  "모의 매매 적용",
-                  "실전 후보 등록",
-                ].map((label, index) => (
-                  <div
-                    key={label}
-                    className={`rounded-lg border p-3 text-center text-xs ${index === 0 ? "border-orange-500/40 bg-orange-500/10 text-orange-100" : "border-slate-700 bg-slate-900/60 text-slate-300"}`}
-                  >
-                    <div className="mb-1 text-slate-500">{index + 1}</div>
-                    {label}
-                  </div>
-                ))}
-              </div>
-              <p className="mb-3 text-sm text-slate-300">
-                전략을 선택한 뒤 백테스트 → 모의 매매 → 실전 후보 순서로
-                검증하세요.
-              </p>
-              <div className="grid gap-3 md:grid-cols-2">
-                <label className="text-sm text-slate-300">
-                  전략 이름
-                  <input
-                    className="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-3 py-2"
-                    value={editName}
-                    disabled={isReadOnly}
-                    onChange={(e) => {
-                      setEditName(e.target.value);
-                      setDraftDirty(true);
-                    }}
-                  />
-                </label>
-                <label className="text-sm text-slate-300">
-                  적용 시간봉
-                  <select
-                    className="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-3 py-2"
-                    value={timeframe}
-                    disabled={isReadOnly}
-                    onChange={(e) => {
-                      resetChartAuthoringState();
-                      setTimeframe(e.target.value);
-                      setDraftDirty(true);
-                    }}
-                  >
-                    {["1m", "3m", "5m", "15m", "1h"].map((tf) => (
-                      <option key={tf} value={tf}>
-                        {tf === "1h" ? "1시간봉" : `${tf.replace("m", "")}분봉`}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-              <div className="mt-3 grid grid-cols-2 gap-2 md:grid-cols-4">
-                <Metric
-                  label="전략 구분"
-                  value={
-                    isLocked
-                      ? "잠긴 전략"
-                      : isSearchStrategy(selected)
-                        ? "탐색 합격 전략"
-                        : "사용자 복사 전략"
-                  }
-                />
-                <Metric
-                  label="출처"
-                  value={
-                    isLocked
-                      ? "잠김"
-                      : isSearchStrategy(selected)
-                        ? "전략 탐색"
-                        : "사용자"
-                  }
-                />
-                <Metric
-                  label="모의 적용"
-                  value={selected?.paperActive ? "예" : "아니오"}
-                />
-                <Metric
-                  label="실전 후보"
-                  value={selected?.liveEligible ? "예" : "아니오"}
-                />
-              </div>
-              {isSearchStrategy(selected) ? (
-                <p className="mt-3 text-sm text-slate-400">
-                  전략 탐색에서 등록된 합격 후보입니다. 백테스트·모의·실전 후보는
-                  별도 단계에서만 진행됩니다.
-                </p>
-              ) : null}
-            </Card>
-          )}
-
-          {(step === 1 || step === 2) && (
-            <Card
-              title={step === 1 ? "2. 매수 조건 설정" : "3. 매도 조건 설정"}
-            >
+        {step <= 5 && (
+          <section className={styles.canvas} aria-label="차트 작업 공간">
+            <Card>
+              <p className="mb-2 text-sm text-slate-300">BTCUSDT · {timeframe}{dirty && " · 신호는 저장된 전략 기준입니다."}</p>
               <div className="mb-2 flex flex-wrap gap-2">
-                <Badge>
-                  {step === 1 ? longGroup.operator : shortGroup.operator} 그룹
-                </Badge>
-              </div>
-              <ConditionList
-                group={step === 1 ? longGroup : shortGroup}
-                locked={isReadOnly}
-                baseTimeframe={timeframe}
-                onChange={(g) => {
-                  if (step === 1) setLongGroup(g);
-                  else setShortGroup(g);
-                  setDraftDirty(true);
-                }}
-              />
-              {isLocked && (
-                <p className="mt-2 text-xs text-slate-400">
-                  이 전략은 조건 트리 대신 확인된 파라미터로 동작합니다.
-                  아래에서 파라미터를 확인하세요.
-                </p>
-              )}
-            </Card>
-          )}
-
-          {step === 3 && (
-            <Card title="4. 손절·익절 설정">
-              <div className="grid gap-3 md:grid-cols-3">
-                <Num
-                  label="손절 기준 (ATR 배수)"
-                  value={sl}
-                  disabled={isReadOnly}
-                  onChange={(v) => {
-                    setSl(v);
-                    setDraftDirty(true);
-                  }}
-                />
-                <Num
-                  label="익절 기준 (ATR 배수)"
-                  value={tp}
-                  disabled={isReadOnly}
-                  onChange={(v) => {
-                    setTp(v);
-                    setDraftDirty(true);
-                  }}
-                />
-                <Num
-                  label="최대 보유 시간 (봉)"
-                  value={maxHold}
-                  disabled={isReadOnly}
-                  onChange={(v) => {
-                    setMaxHold(v);
-                    setDraftDirty(true);
-                  }}
-                />
-              </div>
-            </Card>
-          )}
-
-          {step === 4 && (
-            <Card title="5. 자금 관리 설정">
-              <div className="grid gap-3 md:grid-cols-2">
-                <Num
-                  label="진입 금액 비율"
-                  value={basePct}
-                  step={0.001}
-                  disabled={isReadOnly}
-                  onChange={(v) => {
-                    setBasePct(v);
-                    setDraftDirty(true);
-                  }}
-                />
-                <Num
-                  label="거래 비용 제한 배수"
-                  value={costK}
-                  step={0.1}
-                  disabled={isReadOnly}
-                  onChange={(v) => {
-                    setCostK(v);
-                    setDraftDirty(true);
-                  }}
-                />
-              </div>
-            </Card>
-          )}
-
-          {step === 5 && (
-            <Card title="6. 조건 확인 · 미리보기">
-              <div className="mb-2 flex flex-wrap gap-2">
-                <Button disabled={hasUnsupportedSchema} onClick={() => void loadPreview()}>
+                <Button disabled={!selected || hasUnsupportedSchema} onClick={() => void loadPreview()}>
                   차트 미리보기
                 </Button>
                 {(
@@ -1994,6 +1793,85 @@ export function StrategyBuilderPanel() {
                   </button>
                 ))}
               </div>
+              {preview?.source === "binance" && preview.candles.length > 1 ? (
+                  <div className={styles.drawBar}>
+                    <button
+                      type="button"
+                      disabled={isReadOnly}
+                      aria-pressed={candleDrawingEnabled}
+                      data-testid="candle-sequence-drawing-toggle"
+                      className={`rounded border px-3 py-2 text-sm ${candleDrawingEnabled ? "border-sky-400 bg-sky-500/15 text-sky-100" : "border-slate-700 text-slate-200"}`}
+                      onClick={() => {
+                        setCandleDrawingEnabled((enabled) => !enabled);
+                        setPriceZoneDrawingEnabled(false);
+                        setPriceLevelDrawingEnabled(false);
+                        setTrendlineDrawingEnabled(false);
+                        setDrawnPriceZonePoints([]);
+                        setDrawnPriceLevelPoints([]);
+                        setDrawnTrendlinePoints([]);
+                      }}
+                    >
+                      {candleDrawingEnabled ? "캔들 선택 중" : "캔들 시퀀스"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isReadOnly}
+                      aria-pressed={priceZoneDrawingEnabled}
+                      data-testid="drawn-price-zone-toggle"
+                      className={`rounded border px-3 py-2 text-sm ${priceZoneDrawingEnabled ? "border-amber-400 bg-amber-500/15 text-amber-100" : "border-slate-700 text-slate-200"}`}
+                      onClick={() => {
+                        setPriceZoneDrawingEnabled((enabled) => !enabled);
+                        setPriceLevelDrawingEnabled(false);
+                        setTrendlineDrawingEnabled(false);
+                        setCandleDrawingEnabled(false);
+                        setDrawnCandleIndices([]);
+                        setDrawnPriceLevelPoints([]);
+                        setDrawnTrendlinePoints([]);
+                        setDrawnPriceZonePoints([]);
+                      }}
+                    >
+                      {priceZoneDrawingEnabled ? "가격 구간 지정 중" : "가격 구간"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isReadOnly}
+                      aria-pressed={priceLevelDrawingEnabled}
+                      data-testid="drawn-price-level-toggle"
+                      className={`rounded border px-3 py-2 text-sm ${priceLevelDrawingEnabled ? "border-cyan-400 bg-cyan-500/15 text-cyan-100" : "border-slate-700 text-slate-200"}`}
+                      onClick={() => {
+                        setPriceLevelDrawingEnabled((enabled) => !enabled);
+                        setPriceZoneDrawingEnabled(false);
+                        setTrendlineDrawingEnabled(false);
+                        setCandleDrawingEnabled(false);
+                        setDrawnCandleIndices([]);
+                        setDrawnPriceZonePoints([]);
+                        setDrawnPriceLevelPoints([]);
+                        setDrawnTrendlinePoints([]);
+                      }}
+                    >
+                      {priceLevelDrawingEnabled ? "수평선 지정 중" : "수평 가격선"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isReadOnly}
+                      aria-pressed={trendlineDrawingEnabled}
+                      data-testid="drawn-trendline-toggle"
+                      className={`rounded border px-3 py-2 text-sm ${trendlineDrawingEnabled ? "border-violet-400 bg-violet-500/15 text-violet-100" : "border-slate-700 text-slate-200"}`}
+                      onClick={() => {
+                        setTrendlineDrawingEnabled((enabled) => !enabled);
+                        setPriceZoneDrawingEnabled(false);
+                        setPriceLevelDrawingEnabled(false);
+                        setCandleDrawingEnabled(false);
+                        setDrawnCandleIndices([]);
+                        setDrawnPriceZonePoints([]);
+                        setDrawnPriceLevelPoints([]);
+                        setDrawnTrendlinePoints([]);
+                      }}
+                    >
+                      {trendlineDrawingEnabled ? "추세선 지정 중" : "추세선"}
+                    </button>
+                  </div>
+              ) : null}
               {preview?.empty ? (
                 <p className="text-sm text-slate-400">
                   {preview.emptyLabel ?? "캔들 데이터가 없습니다."}
@@ -2004,7 +1882,7 @@ export function StrategyBuilderPanel() {
                   candles={preview.candles}
                   markers={overlays.entries ? preview.markers : []}
                   levels={filteredLevels}
-                  height={320}
+                  height={420}
                   showVolume={overlays.volume}
                   zones={[
                     ...(preview.zones ?? []),
@@ -2047,92 +1925,20 @@ export function StrategyBuilderPanel() {
                         : undefined}
                 />
               ) : (
-                <p className="text-sm text-slate-500">미리보기를 실행하세요.</p>
+                <div className={styles.emptyChart}>
+                  <strong>미리보기를 실행하세요.</strong>
+                  <p>전략을 선택하면 완료된 캔들 위에서 조건을 그릴 수 있습니다.</p>
+                </div>
               )}
               {preview?.source === "binance" && preview.candles.length > 1 ? (
                 <div className="mt-3 rounded-lg border border-slate-800 bg-slate-950/60 p-3" data-testid="candle-sequence-drawing">
                   <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={isReadOnly}
-                      aria-pressed={candleDrawingEnabled}
-                      data-testid="candle-sequence-drawing-toggle"
-                      className={`rounded border px-3 py-2 text-sm ${candleDrawingEnabled ? "border-sky-400 bg-sky-500/15 text-sky-100" : "border-slate-700 text-slate-200"}`}
-                      onClick={() => {
-                        setCandleDrawingEnabled((enabled) => !enabled);
-                        setPriceZoneDrawingEnabled(false);
-                        setPriceLevelDrawingEnabled(false);
-                        setTrendlineDrawingEnabled(false);
-                        setDrawnPriceZonePoints([]);
-                        setDrawnPriceLevelPoints([]);
-                        setDrawnTrendlinePoints([]);
-                      }}
-                    >
-                      {candleDrawingEnabled ? "캔들 선택 중 · 다시 눌러 종료" : "차트에서 캔들 시퀀스 그리기"}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isReadOnly}
-                      aria-pressed={priceZoneDrawingEnabled}
-                      data-testid="drawn-price-zone-toggle"
-                      className={`rounded border px-3 py-2 text-sm ${priceZoneDrawingEnabled ? "border-amber-400 bg-amber-500/15 text-amber-100" : "border-slate-700 text-slate-200"}`}
-                      onClick={() => {
-                        setPriceZoneDrawingEnabled((enabled) => !enabled);
-                        setPriceLevelDrawingEnabled(false);
-                        setTrendlineDrawingEnabled(false);
-                        setCandleDrawingEnabled(false);
-                        setDrawnCandleIndices([]);
-                        setDrawnPriceLevelPoints([]);
-                        setDrawnTrendlinePoints([]);
-                        setDrawnPriceZonePoints([]);
-                      }}
-                    >
-                      {priceZoneDrawingEnabled ? "가격 구간 지정 중 · 다시 눌러 종료" : "차트에서 가격 구간 그리기"}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isReadOnly}
-                      aria-pressed={priceLevelDrawingEnabled}
-                      data-testid="drawn-price-level-toggle"
-                      className={`rounded border px-3 py-2 text-sm ${priceLevelDrawingEnabled ? "border-cyan-400 bg-cyan-500/15 text-cyan-100" : "border-slate-700 text-slate-200"}`}
-                      onClick={() => {
-                        setPriceLevelDrawingEnabled((enabled) => !enabled);
-                        setPriceZoneDrawingEnabled(false);
-                        setTrendlineDrawingEnabled(false);
-                        setCandleDrawingEnabled(false);
-                        setDrawnCandleIndices([]);
-                        setDrawnPriceZonePoints([]);
-                        setDrawnPriceLevelPoints([]);
-                        setDrawnTrendlinePoints([]);
-                      }}
-                    >
-                      {priceLevelDrawingEnabled ? "수평선 지정 중 · 다시 눌러 종료" : "차트에서 수평 가격선 그리기"}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isReadOnly}
-                      aria-pressed={trendlineDrawingEnabled}
-                      data-testid="drawn-trendline-toggle"
-                      className={`rounded border px-3 py-2 text-sm ${trendlineDrawingEnabled ? "border-violet-400 bg-violet-500/15 text-violet-100" : "border-slate-700 text-slate-200"}`}
-                      onClick={() => {
-                        setTrendlineDrawingEnabled((enabled) => !enabled);
-                        setPriceZoneDrawingEnabled(false);
-                        setPriceLevelDrawingEnabled(false);
-                        setCandleDrawingEnabled(false);
-                        setDrawnCandleIndices([]);
-                        setDrawnPriceZonePoints([]);
-                        setDrawnPriceLevelPoints([]);
-                        setDrawnTrendlinePoints([]);
-                      }}
-                    >
-                      {trendlineDrawingEnabled ? "추세선 지정 중 · 다시 눌러 종료" : "차트에서 추세선 그리기"}
-                    </button>
                     <label className="flex items-center gap-2 text-sm text-slate-300">
                       적용 방향
                       <select
                         aria-label="시퀀스 조건 적용 방향"
                         value={drawTargetSide}
-                        disabled={isReadOnly}
+                        disabled={isReadOnly || step === 1 || step === 2}
                         onChange={(event) => setDrawTargetSide(event.target.value as "long" | "short")}
                         className="rounded border border-slate-700 bg-slate-950 px-2 py-1"
                       >
@@ -2217,7 +2023,7 @@ export function StrategyBuilderPanel() {
                     </div>
                   ) : null}
                   {priceLevelDrawingEnabled ? (
-                    <label className="mt-2 flex w-fit items-center gap-2 text-xs text-slate-300">
+                    <label className="mt-2 flex w-fit items-center gap-2 text-sm text-slate-300">
                       신호 방식
                       <select
                         aria-label="수평 가격선 신호 방식"
@@ -2348,6 +2154,304 @@ export function StrategyBuilderPanel() {
                 </p>
               ) : null}
             </Card>
+          </section>
+        )}
+        <div className={styles.inspector}>
+          <h2 className={styles.panelTitle}>조건 편집</h2>
+        <div
+          className={`${styles.stepRail} mt-2 flex flex-wrap gap-1`}
+          data-testid="strategy-step-chips"
+          ref={stepRail}
+        >
+          {STEPS.map((label, i) => {
+            const state = getStepChipState({
+              index: i,
+              currentStep: step,
+              dirty,
+              completedSteps,
+            });
+            const chipClass =
+              state === "completed"
+                ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-200"
+                : state === "current"
+                  ? "border-sky-500/50 bg-sky-500/15 text-sky-100"
+                  : state === "unsaved"
+                    ? "border-amber-500/50 bg-amber-500/15 text-amber-100"
+                    : "border-slate-700 bg-slate-900/40 text-slate-500";
+            return (
+              <button
+                key={["전략","Long","Short","Exit","위험","검토","검증","Paper","Live"][i]}
+                type="button"
+                data-testid={`strategy-step-chip-${i}`}
+                data-state={state}
+                aria-current={i === step ? "step" : undefined}
+                className={`${styles.stepChip} rounded border px-2 py-1 ${chipClass}`}
+                onClick={() => setStep(i)}
+              >
+                {state === "completed" ? "✓ " : state === "unsaved" ? "● " : ""}
+                {label}
+              </button>
+            );
+          })}
+        </div>
+          {step === 0 && selected && !hasEventSequence && !hasUneditableConditions && !isLocked && (
+            <Card title="Long · 진입 조건">
+              <ConditionList group={longGroup} locked={isReadOnly} baseTimeframe={timeframe}
+                onChange={(g)=>{setLongGroup(g);setDraftDirty(true);}}/>
+            </Card>
+          )}
+        {step === 0 && (
+          <Card title="전략 목록" data-testid="strategy-list">
+            <input
+              type="search"
+              className="rextora-input mb-2 w-full"
+              aria-label="저장 전략 검색"
+              placeholder="전략명 · ID · 시간 단위 검색"
+              value={strategyQuery}
+              onChange={(event) => setStrategyQuery(event.target.value)}
+            />
+            {strategyQuery.trim() && (
+              <div className="mb-2 flex items-center justify-between text-sm text-slate-300">
+                <span role="status">검색 결과 {visibleStrategies.length}개</span>
+                <button type="button" className="p-2 text-emerald-300" onClick={() => setStrategyQuery("")}>전체 보기</button>
+              </div>
+            )}
+            <div className="max-h-[520px] space-y-2 overflow-y-auto">
+              {visibleStrategies.map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  data-testid={`strategy-row-${s.id}`}
+                  aria-pressed={selectedId === s.id}
+                  className={`w-full rounded-lg border px-3 py-2 text-left text-sm ${selectedId === s.id ? "border-sky-500 bg-sky-500/10" : "border-slate-800"}`}
+                  onClick={() => {
+                    if (selectedId === s.id) return;
+                    const definition = canonicalDefinitionFor(s);
+                    selectStrategy(s.id);
+                    setEditBaseStrategyRevision(s.strategyRevision);
+                    setEditParams({ ...s.params });
+                    setEditName(s.name);
+                    setTimeframe(
+                      definition?.timeframe ??
+                        (s.timeframe === "unknown" ? "15m" : s.timeframe),
+                    );
+                    setLongGroup(
+                      definition?.entryConditions.long ?? emptyGroup("AND"),
+                    );
+                    setShortGroup(
+                      definition?.entryConditions.short ?? emptyGroup("AND"),
+                    );
+                    setSl(definition?.risk.stopLossAtrMult ?? s.params.sl_atr_mult);
+                    setTp(definition?.risk.takeProfitAtrMult ?? s.params.tp_atr_mult);
+                    setMaxHold(
+                      definition?.risk.maxHoldBars ?? s.params.max_hold_bars,
+                    );
+                    setBasePct(
+                      definition?.positionSizing.baseBalancePct ??
+                        s.params.base_bal_pct,
+                    );
+                    setCostK(
+                      definition?.execution.costGuardK ?? s.params.cost_guard_k,
+                    );
+                    setDraftDirty(false);
+                    void load();
+                  }}
+                >
+                  <div className="font-medium text-white">{s.name}</div>
+                  <div className="mt-1 flex flex-wrap gap-1">
+                    {statusBadge(s)}
+                  </div>
+                </button>
+              ))}
+            </div>
+          </Card>
+        )}
+
+        <div className="space-y-4 min-w-0">
+          {step === 0 && (
+            <Card title="전략 속성">
+              <div className="grid gap-3 md:grid-cols-2">
+                <label className="text-sm text-slate-300">
+                  전략 이름
+                  <input
+                    className="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-3 py-2"
+                    value={editName}
+                    disabled={isReadOnly}
+                    onChange={(e) => {
+                      setEditName(e.target.value);
+                      setDraftDirty(true);
+                    }}
+                  />
+                </label>
+                <label className="text-sm text-slate-300">
+                  적용 시간봉
+                  <select
+                    className="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-3 py-2"
+                    value={timeframe}
+                    disabled={isReadOnly}
+                    onChange={(e) => {
+                      resetChartAuthoringState();
+                      setTimeframe(e.target.value);
+                      setDraftDirty(true);
+                    }}
+                  >
+                    {["1m", "3m", "5m", "15m", "1h"].map((tf) => (
+                      <option key={tf} value={tf}>
+                        {tf === "1h" ? "1시간봉" : `${tf.replace("m", "")}분봉`}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+              <div className="mt-3 grid grid-cols-2 gap-2">
+                <Metric
+                  label="전략 구분"
+                  value={
+                    isLocked
+                      ? "잠긴 전략"
+                      : isSearchStrategy(selected)
+                        ? "탐색 합격 전략"
+                        : "사용자 복사 전략"
+                  }
+                />
+                <Metric
+                  label="출처"
+                  value={
+                    isLocked
+                      ? "잠김"
+                      : isSearchStrategy(selected)
+                        ? "전략 탐색"
+                        : "사용자"
+                  }
+                />
+                <Metric
+                  label="모의 적용"
+                  value={selected?.paperActive ? "예" : "아니오"}
+                />
+                <Metric
+                  label="실전 후보"
+                  value={selected?.liveEligible ? "예" : "아니오"}
+                />
+              </div>
+              {isSearchStrategy(selected) ? (
+                <p className="mt-3 text-sm text-slate-400">
+                  전략 탐색에서 등록된 합격 후보입니다. 백테스트·모의·실전 후보는
+                  별도 단계에서만 진행됩니다.
+                </p>
+              ) : null}
+            </Card>
+          )}
+
+          {(step === 1 || step === 2) && (
+            <Card
+              title={step === 1 ? "2. 매수 조건 설정" : "3. 매도 조건 설정"}
+            >
+              <div className="mb-2 flex flex-wrap gap-2">
+                <Badge>
+                  {step === 1 ? longGroup.operator : shortGroup.operator} 그룹
+                </Badge>
+              </div>
+              <ConditionList
+                group={step === 1 ? longGroup : shortGroup}
+                locked={isReadOnly}
+                baseTimeframe={timeframe}
+                onChange={(g) => {
+                  if (step === 1) setLongGroup(g);
+                  else setShortGroup(g);
+                  setDraftDirty(true);
+                }}
+              />
+              {isLocked && (
+                <p className="mt-2 text-xs text-slate-400">
+                  이 전략은 조건 트리 대신 확인된 파라미터로 동작합니다.
+                  아래에서 파라미터를 확인하세요.
+                </p>
+              )}
+            </Card>
+          )}
+
+          {step === 3 && (
+            <Card title="4. 손절·익절 설정">
+              <div className="grid gap-3 md:grid-cols-3">
+                <Num
+                  label="손절 기준 (ATR 배수)"
+                  value={sl}
+                  disabled={isReadOnly}
+                  onChange={(v) => {
+                    setSl(v);
+                    setDraftDirty(true);
+                  }}
+                />
+                <Num
+                  label="익절 기준 (ATR 배수)"
+                  value={tp}
+                  disabled={isReadOnly}
+                  onChange={(v) => {
+                    setTp(v);
+                    setDraftDirty(true);
+                  }}
+                />
+                <Num
+                  label="최대 보유 시간 (봉)"
+                  value={maxHold}
+                  disabled={isReadOnly}
+                  onChange={(v) => {
+                    setMaxHold(v);
+                    setDraftDirty(true);
+                  }}
+                />
+              </div>
+            </Card>
+          )}
+
+          {step === 4 && (
+            <Card title="5. 자금 관리 설정">
+              <div className="grid gap-3 md:grid-cols-2">
+                <Num
+                  label="진입 금액 비율"
+                  value={basePct}
+                  step={0.001}
+                  disabled={isReadOnly}
+                  onChange={(v) => {
+                    setBasePct(v);
+                    setDraftDirty(true);
+                  }}
+                />
+                <Num
+                  label="거래 비용 제한 배수"
+                  value={costK}
+                  step={0.1}
+                  disabled={isReadOnly}
+                  onChange={(v) => {
+                    setCostK(v);
+                    setDraftDirty(true);
+                  }}
+                />
+              </div>
+            </Card>
+          )}
+
+          {step === 5 && (
+            <Card title="6. 조건 확인 · 미리보기">
+              <div className="mb-3 flex gap-2">
+                {(["long", "short"] as const).map(side => (
+                  <button type="button" key={side} aria-pressed={drawTargetSide === side}
+                    className={styles.side} onClick={() => setDrawTargetSide(side)}>
+                    {side === "long" ? "매수 조건" : "매도 조건"}
+                  </button>
+                ))}
+              </div>
+              <ConditionList
+                group={drawTargetSide === "long" ? longGroup : shortGroup}
+                locked={isReadOnly}
+                baseTimeframe={timeframe}
+                onChange={(group) => {
+                  if (drawTargetSide === "long") setLongGroup(group);
+                  else setShortGroup(group);
+                  setDraftDirty(true);
+                }}
+              />
+            </Card>
           )}
 
           {step === 6 && (
@@ -2374,13 +2478,13 @@ export function StrategyBuilderPanel() {
                   ) : (
                     <>
                       Paper 준비에는 동일 전략의 완료 Backtest와 비용 근거가 필요합니다. 먼저 Backtest에서 이 전략을 검증한 뒤 해당 결과에서 Paper를 준비하세요.{" "}
-                      <a
+                      <Link prefetch={false}
                         href={`/backtest?strategyId=${encodeURIComponent(selectedId)}`}
                         className="font-medium text-sky-200 underline underline-offset-2 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-300"
                         data-testid="strategy-paper-backtest-link"
                       >
                         백테스트 실행
-                      </a>
+                      </Link>
                       {" "}Live 실행은 지원되지 않습니다.
                     </>
                   )}
@@ -2451,7 +2555,7 @@ export function StrategyBuilderPanel() {
                           }}
                         />
                       ) : canEdit && typeof raw === "boolean" ? (
-                        <label className="mt-2 flex items-center gap-2 text-xs">
+                        <label className="mt-2 flex items-center gap-2 text-sm">
                           <input
                             type="checkbox"
                             checked={raw}
@@ -2583,6 +2687,7 @@ export function StrategyBuilderPanel() {
             </Card>
           )}
         </div>
+        </div>
       </div>
     </div>
   );
@@ -2711,7 +2816,7 @@ function ConditionGroupEditor({
         >
           또는(OR)
         </button>
-        <label className="grid gap-1 text-xs text-slate-300">
+        <label className="grid gap-1 text-sm text-slate-300">
           그룹 시간봉
           <select
             aria-label={`그룹 ${group.id} 시간봉`}
@@ -2824,7 +2929,7 @@ function ConditionGroupEditor({
                   </p>
                 ) : null}
                 <div className="flex flex-wrap items-center gap-2">
-                  <label className="flex items-center gap-1 text-xs">
+                  <label className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-sm">
                     <input
                       type="checkbox"
                       disabled={childEditorLocked}
@@ -2838,7 +2943,7 @@ function ConditionGroupEditor({
                   <span className="text-slate-200">
                     {child.description ?? child.type}
                   </span>
-                  <label className="grid gap-1 text-xs text-slate-300">
+                  <label className="grid gap-1 text-sm text-slate-300">
                     조건 시간봉
                     <select
                       aria-label={`조건 ${child.description ?? child.id} 시간봉`}
@@ -2977,7 +3082,7 @@ function ConditionGroupEditor({
                         const disabledByComparison = field.key === "compare_to_price" && indicatorSlopeMode;
                         const fieldDisabled = childEditorLocked || disabledByDependency || disabledByComparison;
                         return field.kind === "boolean" ? (
-                          <label key={field.key} htmlFor={inputId} className="flex items-center gap-2 text-xs text-slate-300">
+                          <label key={field.key} htmlFor={inputId} className="flex items-center gap-2 text-sm text-slate-300">
                             <input
                               id={inputId}
                               type="checkbox"
@@ -2998,7 +3103,7 @@ function ConditionGroupEditor({
                             {field.label}
                           </label>
                         ) : field.kind === "select" ? (
-                          <label key={field.key} htmlFor={inputId} className="grid gap-1 text-xs text-slate-300">
+                          <label key={field.key} htmlFor={inputId} className="grid gap-1 text-sm text-slate-300">
                             {field.label}
                             <select
                               id={inputId}
@@ -3023,7 +3128,7 @@ function ConditionGroupEditor({
                             </select>
                           </label>
                         ) : (
-                          <label key={field.key} htmlFor={inputId} className="grid gap-1 text-xs text-slate-300">
+                          <label key={field.key} htmlFor={inputId} className="grid gap-1 text-sm text-slate-300">
                             {field.label}
                             <input
                               id={inputId}
@@ -3047,7 +3152,7 @@ function ConditionGroupEditor({
                         );
                       })}
                       {usesComparison ? (
-                        <label htmlFor={`condition-${child.id}-comparison`} className="grid gap-1 text-xs text-slate-300">
+                        <label htmlFor={`condition-${child.id}-comparison`} className="grid gap-1 text-sm text-slate-300">
                           비교 방식
                           <select
                             id={`condition-${child.id}-comparison`}
@@ -3065,7 +3170,7 @@ function ConditionGroupEditor({
                         </label>
                       ) : null}
                       {comparisonUsesBooleanValue ? (
-                        <label className="flex items-center gap-2 text-xs text-slate-300">
+                        <label className="flex items-center gap-2 text-sm text-slate-300">
                           <input
                             type="checkbox"
                             aria-label="조건이 참"
@@ -3079,7 +3184,7 @@ function ConditionGroupEditor({
                       {showNumericValue ? child.comparison === "between" && usesComparison ? (
                         <div className="grid grid-cols-2 gap-2">
                           {[0, 1].map((rangeIndex) => (
-                            <label key={rangeIndex} htmlFor={`condition-${child.id}-value-${rangeIndex}`} className="grid gap-1 text-xs text-slate-300">
+                            <label key={rangeIndex} htmlFor={`condition-${child.id}-value-${rangeIndex}`} className="grid gap-1 text-sm text-slate-300">
                               {child.type === "candle_body_ratio"
                                 ? rangeIndex === 0 ? "최소 몸통 비율" : "최대 몸통 비율"
                                 : rangeIndex === 0 ? "범위 최솟값" : "범위 최댓값"}
@@ -3102,7 +3207,7 @@ function ConditionGroupEditor({
                           ))}
                         </div>
                       ) : (
-                        <label htmlFor={`condition-${child.id}-value`} className="grid gap-1 text-xs text-slate-300">
+                        <label htmlFor={`condition-${child.id}-value`} className="grid gap-1 text-sm text-slate-300">
                           {child.type === "candle_body_ratio" ? candleBodyRatioThresholdLabel(child.comparison) : child.type === "rsi" ? "기준 RSI" : child.type === "roc" ? "ROC 기준 변화율(%)" : child.type === "cost_guard" ? "비용 대비 기대수익 배수" : child.type === "breakout_volume_multiplier" ? "평균 대비 거래량 배수" : child.type === "min_quote_volume" ? "최소 거래대금" : child.type === "quote_volume_rank" ? "최대 거래대금 순위" : child.type === "min_volatility" ? "최소 변동성(%)" : child.type === "max_volatility" ? "최대 변동성(%)" : child.type === "spread_limit" ? "최대 스프레드(%)" : "기준값"}
                           <input
                             id={`condition-${child.id}-value`}

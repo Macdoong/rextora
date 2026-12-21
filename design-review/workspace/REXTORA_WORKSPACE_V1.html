@@ -1,0 +1,2521 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>REXTORA — 워크스페이스 V1 디자인 시안</title>
+<style>
+  :root {
+    --bg-base: #090d12;
+    --bg-shell: #0c1118;
+    --bg-panel: #101720;
+    --bg-elevated: #151e29;
+    --bg-hover: #1a2533;
+    --bg-input: #0a0f15;
+    --line: #1e2937;
+    --line-strong: #2c3b4f;
+    --ink: #eef3f8;
+    --ink-2: #b4c0ce;
+    --muted: #8494a7;
+    --brand: #14d89f;
+    --brand-ink: #041d16;
+    --brand-soft: rgba(20, 216, 159, 0.13);
+    --brand-line: rgba(20, 216, 159, 0.36);
+    --danger: #f06565;
+    --danger-soft: rgba(240, 101, 101, 0.13);
+    --warn: #f2b84b;
+    --warn-soft: rgba(242, 184, 75, 0.13);
+    --info: #78a9ff;
+    --info-soft: rgba(120, 169, 255, 0.13);
+    --radius-sm: 6px;
+    --radius-md: 10px;
+    --radius-lg: 12px;
+    --sidebar-w: 224px;
+    --topbar-h: 52px;
+    --font-ui: "Pretendard Variable", "Pretendard", -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+    --font-mono: ui-monospace, "JetBrains Mono", "SFMono-Regular", Menlo, Consolas, monospace;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--bg-base);
+    color: var(--ink);
+    font-family: var(--font-ui);
+    font-size: 14px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    overflow-x: hidden;
+  }
+  a { color: inherit; text-decoration: none; }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+  .num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; }
+
+  /* Shell Layout */
+  .app-shell {
+    display: flex;
+    min-height: 100vh;
+    width: 100%;
+    max-width: 100vw;
+  }
+
+  /* Desktop Sidebar */
+  .sidebar {
+    width: var(--sidebar-w);
+    flex: 0 0 var(--sidebar-w);
+    background: var(--bg-shell);
+    border-right: 1px solid var(--line);
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    position: sticky;
+    top: 0;
+    z-index: 30;
+    padding: 12px 10px 10px;
+  }
+  .sidebar-brand {
+    display: flex;
+    align-items: center;
+    padding: 4px 8px 12px;
+    border-bottom: 1px solid var(--line);
+    margin-bottom: 6px;
+  }
+  .sidebar-brand svg { width: 142px; height: 23px; display: block; }
+  .sidebar-search-btn {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+    padding: 7px 10px;
+    margin: 6px 0 6px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--line);
+    background: var(--bg-input);
+    color: var(--muted);
+    font-size: 13px;
+    transition: border-color .15s, color .15s;
+  }
+  .sidebar-search-btn:hover { border-color: var(--line-strong); color: var(--ink); }
+  .kbd-chip {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--line-strong);
+    color: var(--ink-2);
+  }
+  .sidebar-nav {
+    flex: 1 1 0;
+    min-height: 0;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    padding-right: 2px;
+  }
+  .nav-group-label {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+    padding: 8px 10px 3px;
+    letter-spacing: 0.01em;
+  }
+  .nav-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 10px;
+    min-height: 33px;
+    border-radius: var(--radius-sm);
+    font-size: 13.5px;
+    font-weight: 500;
+    color: var(--ink-2);
+    border: 1px solid transparent;
+    background: transparent;
+    text-align: left;
+    width: 100%;
+    transition: background .14s, color .14s, border-color .14s;
+  }
+  .nav-item:hover { background: var(--bg-hover); color: var(--ink); }
+  .nav-item.is-active {
+    background: var(--brand-soft);
+    color: var(--brand);
+    border-color: var(--brand-line);
+    font-weight: 650;
+  }
+  .nav-ico { width: 16px; height: 16px; flex: none; opacity: 0.88; }
+  .sidebar-footer {
+    border-top: 1px solid var(--line);
+    padding: 8px 8px 2px;
+    margin-top: 6px;
+    display: grid;
+    gap: 2px;
+  }
+  .user-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 2px 0 4px;
+  }
+  .user-name { font-size: 13.5px; font-weight: 650; color: var(--ink); }
+  .user-role { font-size: 12px; color: var(--info); font-weight: 600; }
+  .footer-link {
+    font-size: 13px;
+    color: var(--muted);
+    padding: 4px 0;
+    text-align: left;
+    background: none;
+    border: 0;
+  }
+  .footer-link:hover { color: var(--ink); }
+
+  /* Mobile Header + Bottom Nav */
+  .mobile-topbar {
+    display: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 14px;
+    background: var(--bg-shell);
+    border-bottom: 1px solid var(--line);
+    position: sticky;
+    top: 0;
+    z-index: 35;
+  }
+  .mobile-brand-left { display: flex; align-items: center; gap: 10px; }
+  .mobile-brand-left svg { width: 26px; height: 22px; display: block; }
+  .mobile-bottom-nav {
+    display: none;
+    position: fixed;
+    left: 0; right: 0; bottom: 0;
+    height: 60px;
+    background: rgba(12, 17, 24, 0.96);
+    backdrop-filter: blur(10px);
+    border-top: 1px solid var(--line);
+    z-index: 40;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+  .mobile-bottom-btn {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--muted);
+    background: none;
+    border: 0;
+    padding: 4px;
+  }
+  .mobile-bottom-btn.is-active { color: var(--brand); font-weight: 650; }
+
+  /* Main Area */
+  .main-col {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* 52px Topbar (ContextBar) */
+  .topbar {
+    min-height: var(--topbar-h);
+    background: rgba(12, 17, 24, 0.92);
+    backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--line);
+    padding: 8px 24px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    position: sticky;
+    top: 0;
+    z-index: 25;
+  }
+  .topbar-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    flex-wrap: wrap;
+  }
+  .breadcrumb { font-size: 13.5px; color: var(--muted); white-space: nowrap; }
+  .breadcrumb strong { color: var(--ink); font-weight: 650; }
+  .mode-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-size: 12.5px;
+    font-weight: 600;
+    border: 1px solid var(--brand-line);
+    background: var(--brand-soft);
+    color: var(--brand);
+    white-space: nowrap;
+  }
+  .mode-pill.is-emergency {
+    border-color: rgba(240, 101, 101, 0.45);
+    background: var(--danger-soft);
+    color: var(--danger);
+  }
+  .topbar-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    position: relative;
+  }
+  .top-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 34px;
+    padding: 0 11px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--line-strong);
+    background: var(--bg-panel);
+    color: var(--ink-2);
+    font-size: 13px;
+    font-weight: 550;
+    white-space: nowrap;
+    transition: background .14s, border-color .14s, color .14s;
+  }
+  .top-btn:hover { background: var(--bg-hover); color: var(--ink); border-color: #3a4c64; }
+  .top-btn.is-icon { width: 34px; padding: 0; justify-content: center; }
+  .top-btn.is-accent { border-color: var(--brand-line); color: var(--brand); }
+  .sim-select {
+    height: 34px;
+    padding: 0 10px;
+    border-radius: var(--radius-sm);
+    border: 1px solid rgba(120, 169, 255, 0.35);
+    background: rgba(120, 169, 255, 0.08);
+    color: var(--info);
+    font-size: 12.5px;
+    font-weight: 600;
+  }
+
+  /* Popovers in Topbar */
+  .popover-wrap { position: relative; }
+  .popover-panel {
+    position: absolute;
+    top: calc(100% + 8px);
+    right: 0;
+    width: 340px;
+    max-width: calc(100vw - 24px);
+    background: var(--bg-elevated);
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-md);
+    box-shadow: 0 18px 40px rgba(0, 0, 0, 0.55);
+    padding: 14px;
+    z-index: 60;
+    display: none;
+  }
+  .popover-panel.is-open { display: block; }
+  .popover-title {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 14px;
+    font-weight: 650;
+    margin-bottom: 10px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--line);
+  }
+  .kv-list { display: grid; gap: 7px; }
+  .kv-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 13px;
+  }
+  .kv-row span:first-child { color: var(--muted); }
+  .kv-row strong, .kv-row code { color: var(--ink); font-weight: 600; text-align: right; }
+
+  /* Workspace Content Container */
+  .workspace-wrap {
+    width: 100%;
+    max-width: 1480px;
+    margin: 0 auto;
+    padding: 18px 24px 36px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  /* Prototype Disclaimer Banner (Compact) */
+  .proto-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 7px 12px;
+    border-radius: var(--radius-sm);
+    background: rgba(120, 169, 255, 0.08);
+    border: 1px solid rgba(120, 169, 255, 0.24);
+    font-size: 13px;
+    color: var(--ink-2);
+    flex-wrap: wrap;
+  }
+  .proto-banner strong { color: var(--info); }
+
+  /* Emergency Banner */
+  .emergency-banner {
+    display: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 14px;
+    border-radius: var(--radius-md);
+    background: var(--danger-soft);
+    border: 1px solid rgba(240, 101, 101, 0.45);
+    color: #ffd0d0;
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .emergency-banner.is-visible { display: flex; }
+
+  /* Page Heading + AI Command Bar */
+  .page-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .page-head h1 {
+    margin: 0;
+    font-size: 28px;
+    line-height: 1.2;
+    letter-spacing: -0.03em;
+    font-weight: 720;
+  }
+  .head-sub { font-size: 13px; color: var(--muted); margin-top: 2px; }
+  .head-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 36px;
+    padding: 0 13px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--line-strong);
+    background: var(--bg-panel);
+    color: var(--ink);
+    font-size: 13.5px;
+    font-weight: 600;
+    transition: background .14s, border-color .14s;
+  }
+  .btn:hover { background: var(--bg-hover); border-color: #3d5068; }
+  .btn-primary {
+    background: var(--brand);
+    border-color: var(--brand);
+    color: var(--brand-ink);
+    font-weight: 700;
+  }
+  .btn-primary:hover { background: #2ce4ad; border-color: #2ce4ad; }
+  .btn-sm { height: 32px; padding: 0 10px; font-size: 13px; }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+  /* AI Research Command Bar (DeskPrompt) */
+  .ai-cmd-bar {
+    background: linear-gradient(100deg, rgba(16, 40, 36, 0.92), rgba(16, 23, 32, 0.96));
+    border: 1px solid #2b4e45;
+    border-radius: var(--radius-md);
+    padding: 10px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .ai-cmd-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .ai-cmd-icon {
+    width: 30px;
+    height: 30px;
+    border-radius: 7px;
+    background: var(--brand-soft);
+    border: 1px solid var(--brand-line);
+    color: var(--brand);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+  }
+  .ai-cmd-input {
+    flex: 1 1 auto;
+    min-width: 0;
+    background: transparent;
+    border: 0;
+    color: var(--ink);
+    font-size: 14px;
+    padding: 6px 4px;
+    outline: none;
+  }
+  .ai-cmd-input::placeholder { color: #8da8a0; }
+  .ai-cmd-chips {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .chip-btn {
+    padding: 4px 10px;
+    border-radius: 999px;
+    border: 1px solid #26423b;
+    background: rgba(12, 24, 23, 0.72);
+    color: var(--ink-2);
+    font-size: 12.5px;
+    transition: border-color .14s, color .14s, background .14s;
+  }
+  .chip-btn:hover { border-color: var(--brand-line); color: var(--brand); background: var(--brand-soft); }
+
+  /* Primary 2-Column Market Terminal Grid */
+  .terminal-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 336px;
+    gap: 16px;
+    align-items: stretch;
+  }
+  .panel {
+    background: var(--bg-panel);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-lg);
+    min-width: 0;
+  }
+
+  /* Chart Panel */
+  .chart-panel {
+    padding: 14px 16px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .chart-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .ticker-block {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .ticker-title { font-size: 18px; font-weight: 700; color: var(--ink); }
+  .ticker-price { font-size: 26px; font-weight: 750; letter-spacing: -0.02em; color: var(--ink); }
+  .ticker-delta { font-size: 13.5px; font-weight: 650; }
+  .ticker-delta.is-up { color: var(--brand); }
+  .ticker-delta.is-down { color: var(--danger); }
+  .chart-controls {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .seg-group {
+    display: inline-flex;
+    background: var(--bg-input);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    padding: 2px;
+    gap: 2px;
+  }
+  .seg-btn {
+    padding: 4px 9px;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--muted);
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .seg-btn:hover { color: var(--ink); }
+  .seg-btn.is-active { background: var(--bg-hover); color: var(--brand); }
+  .ctrl-btn {
+    height: 30px;
+    padding: 0 10px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--line);
+    background: var(--bg-input);
+    color: var(--ink-2);
+    font-size: 13px;
+    font-weight: 550;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .ctrl-btn:hover { border-color: var(--line-strong); color: var(--ink); }
+  .ctrl-btn[aria-pressed="true"] {
+    background: var(--brand-soft);
+    border-color: var(--brand-line);
+    color: var(--brand);
+  }
+  .chart-toolbar-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 6px 10px;
+    padding: 6px 10px;
+    background: var(--bg-input);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+  }
+  .ohlcv-hud {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--muted);
+    white-space: nowrap;
+    flex-wrap: wrap;
+  }
+  .ohlcv-hud b { color: var(--ink); font-weight: 600; margin-left: 2px; }
+  .chart-tools-scroll {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    overflow-x: auto;
+    max-width: 100%;
+    scrollbar-width: none;
+  }
+  .chart-tools-scroll::-webkit-scrollbar { display: none; }
+  .tool-mini {
+    height: 26px;
+    padding: 0 8px;
+    border-radius: 4px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--ink-2);
+    font-size: 12.5px;
+    font-weight: 550;
+    white-space: nowrap;
+  }
+  .tool-mini:hover { background: var(--bg-elevated); color: var(--ink); border-color: var(--line); }
+  .tool-mini[aria-pressed="true"] { background: var(--brand-soft); color: var(--brand); border-color: var(--brand-line); }
+
+  .chart-stage {
+    position: relative;
+    height: 410px;
+    background: #0a0f16;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    overflow: hidden;
+  }
+  .chart-stage canvas { width: 100%; height: 100%; display: block; cursor: crosshair; }
+  .chart-stage.is-pan canvas { cursor: grab; }
+  .chart-overlay-msg {
+    position: absolute;
+    inset: 0;
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    background: rgba(10, 15, 22, 0.9);
+    text-align: center;
+    padding: 20px;
+  }
+  .chart-overlay-msg.is-visible { display: flex; }
+  .chart-help-popover {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    width: 270px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-sm);
+    padding: 10px 12px;
+    font-size: 13px;
+    color: var(--ink-2);
+    box-shadow: 0 12px 28px rgba(0,0,0,0.5);
+    display: none;
+    z-index: 10;
+  }
+  .chart-help-popover.is-open { display: block; }
+  .chart-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 12.5px;
+    color: var(--muted);
+    flex-wrap: wrap;
+  }
+  .status-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 6px; background: var(--brand); }
+  .status-dot.is-stale { background: var(--warn); }
+  .status-dot.is-err { background: var(--danger); }
+
+  /* Right Watchlist + AI Brief */
+  .right-rail {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-width: 0;
+  }
+  .watchlist-panel {
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    flex: 1 1 auto;
+  }
+  .panel-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .panel-head h2 { margin: 0; font-size: 16px; font-weight: 680; color: var(--ink); }
+  .watch-sub { font-size: 12.5px; color: var(--muted); }
+  .watch-list { display: flex; flex-direction: column; gap: 4px; margin-top: 2px; }
+  .watch-row {
+    display: grid;
+    grid-template-columns: 44px minmax(56px, 1fr) auto;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 10px;
+    border-radius: var(--radius-sm);
+    border: 1px solid transparent;
+    background: transparent;
+    width: 100%;
+    text-align: left;
+    transition: background .14s, border-color .14s;
+  }
+  .watch-row:hover { background: var(--bg-elevated); }
+  .watch-row.is-selected {
+    background: var(--brand-soft);
+    border-color: var(--brand-line);
+  }
+  .watch-sym strong { display: block; font-size: 14px; font-weight: 700; color: var(--ink); }
+  .watch-sym span { display: block; font-size: 12px; color: var(--muted); }
+  .watch-spark { width: 100%; height: 26px; display: block; }
+  .watch-price { text-align: right; }
+  .watch-price strong { display: block; font-size: 14px; font-weight: 650; }
+  .watch-pct {
+    display: inline-block;
+    font-size: 12px;
+    font-weight: 650;
+    margin-top: 1px;
+  }
+  .watch-pct.is-up { color: var(--brand); }
+  .watch-pct.is-down { color: var(--danger); }
+
+  .brief-card {
+    padding: 14px;
+    background: linear-gradient(160deg, rgba(18, 30, 39, 0.96), rgba(14, 21, 30, 0.98));
+    border: 1px solid #243547;
+    border-radius: var(--radius-lg);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .brief-top { display: flex; align-items: center; justify-content: space-between; }
+  .brief-kicker { font-size: 12.5px; font-weight: 700; color: var(--brand); letter-spacing: 0.02em; }
+  .brief-title { margin: 0; font-size: 16px; font-weight: 680; }
+  .brief-copy { margin: 0; font-size: 13.5px; color: var(--ink-2); }
+  .brief-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-top: 6px;
+    border-top: 1px solid var(--line);
+    font-size: 13px;
+  }
+  .text-link { color: var(--brand); font-weight: 600; background: none; border: 0; padding: 0; }
+  .text-link:hover { text-decoration: underline; }
+
+  /* Unified 5-Tile Summary Strip (Merges studio-stats + SafetyStrip highlights) */
+  .summary-strip {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    background: var(--bg-panel);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-lg);
+    overflow: hidden;
+  }
+  .summary-tile {
+    padding: 13px 16px;
+    border-right: 1px solid var(--line);
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    text-align: left;
+    background: transparent;
+    border-top: 0; border-bottom: 0; border-left: 0;
+    transition: background .14s;
+  }
+  .summary-tile:last-child { border-right: 0; }
+  .summary-tile:hover { background: var(--bg-elevated); }
+  .tile-label { font-size: 12.5px; color: var(--muted); font-weight: 550; }
+  .tile-value { font-size: 19px; font-weight: 720; color: var(--ink); line-height: 1.25; }
+  .tile-hint { font-size: 12.5px; color: var(--ink-2); }
+  .tile-value.is-bad { color: var(--danger); }
+  .tile-value.is-ok { color: var(--brand); }
+  .tile-value.is-warn { color: var(--warn); }
+
+  /* Provenance Compact Alert */
+  .provenance-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 9px 14px;
+    border-radius: var(--radius-md);
+    border: 1px solid rgba(242, 184, 75, 0.35);
+    background: rgba(242, 184, 75, 0.08);
+    font-size: 13px;
+    color: #f9dfb0;
+    flex-wrap: wrap;
+  }
+
+  /* Unified Operations Hub with Tabs (Eliminates 3,556px Vertical Bloat) */
+  .ops-hub {
+    background: var(--bg-panel);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-lg);
+    padding: 14px 16px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .hub-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    border-bottom: 1px solid var(--line);
+    padding-bottom: 10px;
+    flex-wrap: wrap;
+  }
+  .hub-tabs {
+    display: inline-flex;
+    gap: 4px;
+    background: var(--bg-input);
+    border: 1px solid var(--line);
+    padding: 3px;
+    border-radius: var(--radius-sm);
+    flex-wrap: wrap;
+  }
+  .hub-tab {
+    padding: 6px 13px;
+    border-radius: 4px;
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    font-size: 13.5px;
+    font-weight: 600;
+  }
+  .hub-tab:hover { color: var(--ink); }
+  .hub-tab.is-active { background: var(--bg-hover); color: var(--brand); }
+  .hub-pane { display: none; flex-direction: column; gap: 14px; }
+  .hub-pane.is-active { display: flex; }
+  .hub-grid-2 {
+    display: grid;
+    grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+    gap: 14px;
+  }
+  .sub-box {
+    background: var(--bg-shell);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    padding: 14px;
+    min-width: 0;
+  }
+  .sub-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+  .sub-head h3 { margin: 0; font-size: 15.5px; font-weight: 680; }
+  .meta-pill {
+    font-size: 12px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--line-strong);
+    color: var(--ink-2);
+    font-weight: 600;
+  }
+
+  /* 6-Stage Pipeline */
+  .pipeline-track {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 6px;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .stage-step {
+    padding: 9px 10px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--line);
+    background: var(--bg-panel);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    text-align: left;
+    transition: border-color .14s;
+  }
+  .stage-step:hover { border-color: var(--line-strong); }
+  .stage-step.is-current { border-color: var(--brand-line); background: var(--brand-soft); }
+  .stage-num { font-size: 11.5px; color: var(--muted); }
+  .stage-name { font-size: 13px; font-weight: 650; color: var(--ink); }
+  .stage-state { font-size: 12px; font-weight: 600; color: var(--muted); }
+  .stage-state.is-bad { color: var(--danger); }
+  .stage-state.is-ok { color: var(--brand); }
+
+  /* Koyfin-style Hairline Matrix (No box-in-box clutter) */
+  .matrix-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    border-top: 1px solid var(--line);
+    margin-top: 10px;
+  }
+  .matrix-cell {
+    padding: 10px 4px;
+    border-bottom: 1px solid var(--line);
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .matrix-cell:nth-child(odd) { padding-right: 12px; border-right: 1px solid var(--line); }
+  .matrix-cell:nth-child(even) { padding-left: 12px; }
+  .m-lbl { font-size: 12.5px; color: var(--muted); }
+  .m-val { font-size: 14px; font-weight: 650; color: var(--ink); }
+
+  /* Recent Jobs + Attention Queue */
+  .activity-list { display: flex; flex-direction: column; gap: 6px; }
+  .activity-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 9px 11px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--line);
+    background: var(--bg-panel);
+    text-align: left;
+    width: 100%;
+  }
+  .activity-row:hover { border-color: var(--line-strong); background: var(--bg-elevated); }
+  .activity-row.is-selected { border-color: var(--brand-line); }
+  .queue-filters { display: flex; gap: 4px; flex-wrap: wrap; }
+  .filter-pill {
+    padding: 3px 9px;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: transparent;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .filter-pill.is-active { background: var(--bg-hover); color: var(--ink); border-color: var(--line-strong); }
+  .queue-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--line);
+    background: var(--bg-panel);
+  }
+  .queue-idx {
+    width: 22px; height: 22px; border-radius: 50%;
+    background: var(--warn-soft); color: var(--warn);
+    font-size: 12px; font-weight: 700;
+    display: inline-flex; align-items: center; justify-content: center; flex: none;
+  }
+
+  /* 6 Operational KPIs */
+  .kpi-6 {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .kpi-cell {
+    background: var(--bg-shell);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    padding: 11px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .kpi-cell span { font-size: 12.5px; color: var(--muted); }
+  .kpi-cell strong { font-size: 18px; font-weight: 700; }
+  .kpi-bar { height: 4px; background: var(--line); border-radius: 99px; overflow: hidden; margin-top: 4px; }
+  .kpi-bar > i { display: block; height: 100%; background: var(--brand); }
+
+  /* Risk Gauges Grid */
+  .risk-matrix {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .risk-item { display: flex; flex-direction: column; gap: 4px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+  .risk-top { display: flex; justify-content: space-between; font-size: 13px; }
+  .risk-top span { color: var(--muted); }
+  .risk-top b { font-weight: 650; }
+  .gauge-track { height: 5px; background: var(--line); border-radius: 99px; overflow: hidden; }
+  .gauge-fill { height: 100%; border-radius: 99px; background: var(--brand); transition: width .2s; }
+  .gauge-fill.is-warn { background: var(--warn); }
+  .gauge-fill.is-bad { background: var(--danger); }
+
+  /* System Nodes */
+  .node-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+  .node-pill {
+    padding: 9px 10px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--line);
+    background: var(--bg-panel);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 13px;
+  }
+
+  /* AI Bottom Action Strip */
+  .ai-strip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 14px;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--line);
+    background: var(--bg-shell);
+    flex-wrap: wrap;
+  }
+
+  /* Overlays / Modals / Drawers */
+  .backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(3, 6, 11, 0.72);
+    backdrop-filter: blur(4px);
+    z-index: 80;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+  }
+  .backdrop.is-open { display: flex; }
+  .modal-card {
+    width: 100%;
+    max-width: 560px;
+    max-height: 90vh;
+    overflow-y: auto;
+    background: var(--bg-elevated);
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-lg);
+    padding: 20px;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+  }
+  .modal-card.is-wide { max-width: 1060px; }
+  .modal-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 12px;
+  }
+  .modal-head h2 { margin: 0; font-size: 18px; font-weight: 700; }
+
+  .choice-btn {
+    width: 100%;
+    padding: 12px 14px;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--line-strong);
+    background: var(--bg-panel);
+    color: var(--ink);
+    font-size: 14px;
+    font-weight: 600;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    text-align: left;
+    transition: border-color .14s, background .14s;
+  }
+  .choice-btn:hover { border-color: var(--brand-line); background: var(--bg-hover); }
+  .choice-btn.is-primary { background: var(--brand); color: var(--brand-ink); border-color: var(--brand); }
+  .choice-btn.is-selected { border-color: var(--brand); background: var(--brand-soft); color: var(--brand); }
+
+  /* AI Drawer */
+  .drawer-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(3, 6, 11, 0.6);
+    z-index: 85;
+    display: none;
+    justify-content: flex-end;
+  }
+  .drawer-backdrop.is-open { display: flex; }
+  .drawer-panel {
+    width: 420px;
+    max-width: 100vw;
+    height: 100%;
+    background: var(--bg-shell);
+    border-left: 1px solid var(--line-strong);
+    display: flex;
+    flex-direction: column;
+  }
+  .drawer-head {
+    padding: 14px 16px;
+    border-bottom: 1px solid var(--line);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .drawer-body {
+    flex: 1 1 auto;
+    overflow-y: auto;
+    padding: 14px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .msg-bubble {
+    padding: 10px 12px;
+    border-radius: var(--radius-md);
+    font-size: 13.5px;
+    border: 1px solid var(--line);
+    background: var(--bg-panel);
+  }
+  .msg-bubble.is-user { background: var(--brand-soft); border-color: var(--brand-line); align-self: flex-end; max-width: 88%; }
+  .drawer-foot { padding: 12px 16px; border-top: 1px solid var(--line); display: flex; gap: 8px; }
+
+  /* Mobile Full Menu Drawer */
+  .mobile-drawer-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(3, 6, 11, 0.7);
+    z-index: 90;
+    display: none;
+  }
+  .mobile-drawer-backdrop.is-open { display: block; }
+  .mobile-drawer {
+    width: min(86vw, 340px);
+    height: 100%;
+    background: var(--bg-shell);
+    border-right: 1px solid var(--line-strong);
+    padding: 14px 12px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  /* Toast */
+  .toast {
+    position: fixed;
+    bottom: 22px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: var(--bg-elevated);
+    border: 1px solid var(--brand-line);
+    color: var(--ink);
+    padding: 9px 16px;
+    border-radius: var(--radius-md);
+    font-size: 13.5px;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+    z-index: 120;
+    display: none;
+  }
+  .toast.is-open { display: block; }
+
+  /* Responsive Rules */
+  @media (max-width: 1179px) {
+    .sidebar { display: none; }
+    .mobile-topbar { display: flex; }
+    .mobile-bottom-nav { display: grid; }
+    .topbar { padding: 6px 14px; top: 43px; min-height: 44px; }
+    .topbar-left { display: none; }
+    .topbar-right { width: 100%; justify-content: space-between; gap: 6px; }
+    .topbar .top-btn[aria-label="화면 검색"] { display: none; }
+    .workspace-wrap { padding: 12px 14px 86px; gap: 10px; }
+    .terminal-grid { grid-template-columns: minmax(0, 1fr); }
+    .summary-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .summary-tile { border-bottom: 1px solid var(--line); }
+    .pipeline-track { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .kpi-6 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .hub-grid-2 { grid-template-columns: minmax(0, 1fr); }
+    .risk-matrix { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .toast { bottom: 74px; width: calc(100vw - 28px); text-align: center; }
+  }
+  @media (max-width: 639px) {
+    .page-head h1 { font-size: 24px; }
+    .chart-stage { height: 300px; }
+    .ohlcv-hud { display: none; }
+    .summary-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .summary-tile:nth-child(5) { grid-column: span 2; }
+    .pipeline-track { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .kpi-6 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .risk-matrix { grid-template-columns: minmax(0, 1fr); }
+    .node-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .matrix-grid { grid-template-columns: minmax(0, 1fr); }
+    .matrix-cell:nth-child(odd) { border-right: 0; padding-right: 0; }
+    .matrix-cell:nth-child(even) { padding-left: 0; }
+    .top-btn, .btn, .sim-select { min-height: 40px; }
+    .nav-item { min-height: 42px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { transition: none !important; animation: none !important; }
+  }
+</style>
+</head>
+<body>
+<div class="app-shell" id="appRoot">
+  <!-- Desktop Sidebar -->
+  <aside class="sidebar" aria-label="주 메뉴">
+    <div class="sidebar-brand">
+      <button type="button" style="background:none;border:0;padding:0" title="REXTORA 대시보드(워크스페이스)" onclick="showRoutePreview('/dashboard', '워크스페이스')">
+        <!-- Approved Rextora V2 Horizontal SVG -->
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 397 64" role="img" aria-label="REXTORA">
+          <defs>
+            <linearGradient id="mintDesk" gradientUnits="userSpaceOnUse" x1="105.5" y1="42" x2="273.5" y2="256">
+              <stop stop-color="#a0f6d7"/><stop offset=".574" stop-color="#5ce7b5"/><stop offset="1" stop-color="#318d87"/>
+            </linearGradient>
+          </defs>
+          <path transform="scale(.37) translate(-105.5 -42)" fill="url(#mintDesk)" d="M105.5 42H244L318.5 108.4 255.2 162.6 326.5 214.8H259.9L177.7 143H211.4L190.3 124.3H233.7L260 103.1 222.6 79.1H105.5ZM105.5 97.8H148.3V214.8H105.5Z"/>
+          <g transform="translate(33.8 -290.35)" fill="#edf4f7" fill-rule="evenodd">
+            <path id="rLtr" d="M63.46 346V298.66H81.4C92.3 298.66 98.7 304.2 98.7 313.6Q98.7 323.2 89.9 326.9L100 346H90.4L81.2 328.3H72V346ZM72 305.6V321.6H80.4Q89.9 321.6 89.9 313.6Q89.9 305.6 80.4 305.6Z"/>
+            <path d="M106.46 298.66H137.15V305.88H115.04V318.53H135.93V325.42H115.04V338.78H137.15V346H106.46Z"/>
+            <path d="M142.5 298.66H152.75L163.6 316.1 174.85 298.66H184.5L169 322 184 346H174.1L163.2 328.5 151.8 346H142.6L157.8 322Z"/>
+            <path d="M188.35 298.66H225.3V305.88H211.1V346H202.55V305.88H188.35Z"/>
+            <path d="M250 297.87C264 297.87 272.43 307.1 272.43 322.3S264 346.85 250 346.85 227.57 337.5 227.57 322.3 236 297.87 250 297.87ZM250 305.32C241.5 305.32 236.35 311.8 236.35 322.3S241.5 339.6 250 339.6 263.65 332.8 263.65 322.3 258.5 305.32 250 305.32Z"/>
+            <use href="#rLtr" x="216.5"/>
+            <path d="M319.4 346L336.4 298.66H346.3L363 346H354L350 333.84H332.8L328.8 346ZM334.8 327.2H347.9L341.35 306.6Z"/>
+          </g>
+        </svg>
+      </button>
+    </div>
+
+    <button type="button" class="sidebar-search-btn" onclick="openPalette()" aria-label="화면과 기능 검색">
+      <span>화면과 기능 검색</span>
+      <span class="kbd-chip">⌘K</span>
+    </button>
+
+    <nav class="sidebar-nav" id="desktopSidebarNav"></nav>
+
+    <div class="sidebar-footer">
+      <div class="user-row">
+        <span class="user-name" id="sidebarUserName">임시 대표</span>
+        <span class="user-role" id="sidebarUserRole">대표</span>
+      </div>
+      <button type="button" class="footer-link" onclick="showRoutePreview('/', '렉스토라 홈페이지')">렉스토라 홈페이지</button>
+      <button type="button" class="footer-link" onclick="showRoutePreview('/login', '로그아웃(프로토타입 프리뷰)')">로그아웃</button>
+    </div>
+  </aside>
+
+  <!-- Main Column -->
+  <div class="main-col">
+    <!-- Mobile Top Header -->
+    <div class="mobile-topbar">
+      <div class="mobile-brand-left">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="39.5 0 221 172.8" role="img" aria-label="REXTORA">
+          <defs><linearGradient id="mintMob" gradientUnits="userSpaceOnUse" x1="105.5" y1="42" x2="273.5" y2="256"><stop stop-color="#a0f6d7"/><stop offset=".574" stop-color="#5ce7b5"/><stop offset="1" stop-color="#318d87"/></linearGradient></defs>
+          <path transform="translate(-66 -42)" fill="url(#mintMob)" d="M105.5 42H244L318.5 108.4 255.2 162.6 326.5 214.8H259.9L177.7 143H211.4L190.3 124.3H233.7L260 103.1 222.6 79.1H105.5ZM105.5 97.8H148.3V214.8H105.5Z"/>
+        </svg>
+        <strong style="font-size:14.5px">워크스페이스</strong>
+      </div>
+      <div style="display:flex;align-items:center;gap:6px">
+        <span class="mode-pill" id="mobileModePill">모의 거래</span>
+        <button type="button" class="top-btn is-icon" onclick="openPalette()" aria-label="화면 검색">🔍</button>
+      </div>
+    </div>
+
+    <!-- Sticky 52px Context Topbar -->
+    <header class="topbar" data-testid="shell-context-bar">
+      <div class="topbar-left">
+        <div class="breadcrumb">Rextora / <strong>워크스페이스</strong></div>
+        <span class="mode-pill" id="topModePill">모의 거래 · 실전 차단</span>
+      </div>
+
+      <div class="topbar-right">
+        <select id="simStateSelect" class="sim-select" aria-label="프로토타입 상태 시뮬레이션" onchange="applyProtoState(this.value)">
+          <option value="normal">상태: 정상 운영</option>
+          <option value="loading">상태: 로딩 중</option>
+          <option value="empty">상태: 빈 기록(초기)</option>
+          <option value="stale">상태: 이전 시세 표시</option>
+          <option value="error">상태: 시세 오류</option>
+          <option value="emergency">상태: 비상 정지</option>
+          <option value="readonly">상태: 조회 전용</option>
+        </select>
+
+        <!-- 작업 상태 Popover -->
+        <div class="popover-wrap">
+          <button type="button" class="top-btn" id="workStatusBtn" onclick="toggleHeaderMenu('workPopover')">작업 상태 ▾</button>
+          <div class="popover-panel" id="workPopover" role="region" aria-label="현재 작업 상태">
+            <div class="popover-title"><span>현재 작업 상태</span><button type="button" class="tool-mini" onclick="closeHeaderMenus()">닫기</button></div>
+            <div class="kv-list">
+              <div class="kv-row"><span>현재 단계</span><strong id="popStage">홈 / 워크스페이스</strong></div>
+              <div class="kv-row"><span>선택 전략</span><strong id="popStrategy">Z11 · 변동성 돌파 (예시)</strong></div>
+              <div class="kv-row"><span>종목 / 주기</span><strong id="popSymTf">BTCUSDT · 15m</strong></div>
+              <div class="kv-row"><span>거래 모드</span><strong id="popMode">모의 거래</strong></div>
+              <div class="kv-row"><span>위험 상태</span><strong id="popRisk">정상</strong></div>
+              <div class="kv-row"><span>AI 상태</span><strong id="popAi">대기</strong></div>
+            </div>
+          </div>
+        </div>
+
+        <button type="button" class="top-btn is-icon" onclick="openPalette()" aria-label="화면 검색" title="화면 검색 (⌘K)">🔍</button>
+        <button type="button" class="top-btn is-icon" onclick="showRoutePreview('/alerts', '알림 센터')" aria-label="알림" title="알림 센터">🔔</button>
+        <button type="button" class="top-btn is-icon" onclick="showRoutePreview('/settings', '시스템 설정')" aria-label="시스템 설정" title="시스템 설정">⚙️</button>
+
+        <!-- 기술 정보 Popover -->
+        <div class="popover-wrap">
+          <button type="button" class="top-btn" id="techDetailBtn" onclick="toggleHeaderMenu('techPopover')">기술 정보</button>
+          <div class="popover-panel" id="techPopover" role="region" aria-label="선택된 작업 기술 상세">
+            <div class="popover-title"><span>기술 정보</span><button type="button" class="tool-mini" onclick="closeHeaderMenus()">닫기</button></div>
+            <div class="kv-list">
+              <div class="kv-row"><span>선택 전략 ID</span><code class="num" id="techStratId">proto_z11_vol_v2</code></div>
+              <div class="kv-row"><span>탐색 Job</span><code class="num" id="techJobId">job_proto_041</code></div>
+              <div class="kv-row"><span>백테스트 Run</span><code class="num" id="techRunId">run_proto_128</code></div>
+              <div class="kv-row"><span>Paper 세션</span><code class="num" id="techPaperId">paper_proto_active</code></div>
+              <div class="kv-row"><span>종목 / 주기</span><code class="num" id="techSymTf">BTCUSDT · 15m</code></div>
+              <div class="kv-row"><span>AI 세션</span><code class="num">0턴 · 대기</code></div>
+              <div class="kv-row"><span>경로</span><code class="num">/dashboard</code></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Workspace Body -->
+    <main class="workspace-wrap">
+      <div class="proto-banner" role="note">
+        <span><strong>[V1 인터랙티브 디자인 프로토타입]</strong> 표시된 가격·잔고·성과는 UI 검수용 예시 데이터이며 실거래·유료 AI·거래소 연결을 수행하지 않습니다.</span>
+        <button type="button" class="text-link" onclick="applyProtoState('normal')">초기 상태 복원</button>
+      </div>
+
+      <div class="emergency-banner" id="emergencyBanner" role="alert">
+        <span>⚠️ 비상 정지 활성: 모든 신규 전략 실행·진입이 즉시 차단되었습니다. 포지션과 위험 한도를 점검하세요.</span>
+        <button type="button" class="btn btn-sm" onclick="applyProtoState('normal')">시뮬레이션 해제</button>
+      </div>
+
+      <!-- Page Header -->
+      <section class="page-head">
+        <div>
+          <h1>시장과 연구</h1>
+          <div class="head-sub" id="headSubText">실시간 시세 구조 검토 · AI 연구 질문 · 전략 검증 파이프라인 통합 관제</div>
+        </div>
+        <div class="head-actions">
+          <button type="button" class="btn" onclick="showRoutePreview('/results', '연구 기록')">연구 기록</button>
+          <button type="button" class="btn" onclick="openOnboarding('entry')">시작 안내</button>
+          <button type="button" class="btn btn-primary" onclick="openAiDrawer()">AI 트레이딩 직원</button>
+        </div>
+      </section>
+
+      <!-- Integrated AI Research Command Bar -->
+      <section class="ai-cmd-bar" aria-label="AI 연구 빠른 질문">
+        <div class="ai-cmd-row">
+          <div class="ai-cmd-icon" aria-hidden="true">✦</div>
+          <input
+            type="text"
+            id="aiPromptInput"
+            class="ai-cmd-input"
+            placeholder="예: ETH 15분봉 추세 전략을 비교해 줘 (승인 없이 실전 주문은 실행되지 않습니다)"
+            onkeydown="if(event.key==='Enter'){submitQuickPrompt();}"
+          />
+          <button type="button" class="btn btn-primary btn-sm" id="aiPromptSubmitBtn" onclick="submitQuickPrompt()">전송</button>
+        </div>
+        <div class="ai-cmd-chips">
+          <button type="button" class="chip-btn" onclick="runSuggestedPrompt('BTC 15분봉 변동성 돌파 전략의 최근 비용 대비 손익을 비교해 줘')">BTC 15m 추세 비교</button>
+          <button type="button" class="chip-btn" onclick="runSuggestedPrompt('오늘 뭘 확인하고 어떤 연구부터 시작해야 해?')">오늘 해야 할 연구 확인</button>
+          <button type="button" class="chip-btn" onclick="runSuggestedPrompt('현재 위험 한도 상태와 실전 게이트 차단 사유를 정리해 줘')">위험 한도 · 게이트 점검</button>
+        </div>
+      </section>
+
+      <!-- Asymmetric 2-Column Market Terminal -->
+      <section class="terminal-grid" aria-label="시장 터미널">
+        <!-- Left: Chart -->
+        <div class="panel chart-panel">
+          <div class="chart-head">
+            <div class="ticker-block">
+              <span class="ticker-title" id="chartPairTitle">BTC / USDT</span>
+              <strong class="ticker-price num" id="chartPrice">—</strong>
+              <span class="ticker-delta num is-up" id="chartDelta">—</span>
+            </div>
+            <div class="chart-controls">
+              <select id="symbolSelect" class="ctrl-btn" aria-label="종목" onchange="selectSymbol(this.value)">
+                <option value="BTC">BTC</option>
+                <option value="ETH">ETH</option>
+                <option value="SOL">SOL</option>
+                <option value="BNB">BNB</option>
+                <option value="XRP">XRP</option>
+              </select>
+              <div class="seg-group" role="group" aria-label="봉 간격">
+                <button type="button" class="seg-btn" data-tf="1m" onclick="selectInterval('1m')">1m</button>
+                <button type="button" class="seg-btn" data-tf="5m" onclick="selectInterval('5m')">5m</button>
+                <button type="button" class="seg-btn is-active" data-tf="15m" onclick="selectInterval('15m')">15m</button>
+                <button type="button" class="seg-btn" data-tf="1h" onclick="selectInterval('1h')">1h</button>
+              </div>
+              <button type="button" class="ctrl-btn" id="volumeToggleBtn" aria-pressed="true" onclick="toggleVolume()">거래량</button>
+              <button type="button" class="ctrl-btn" id="refreshBtn" aria-label="시세 새로고침" onclick="refreshMarket()">↻</button>
+            </div>
+          </div>
+
+          <div class="chart-toolbar-row">
+            <div class="ohlcv-hud num" id="ohlcvHud">
+              <span><span id="hudSubLabel">BTCUSDT · 15m</span></span>
+              <span>시<b id="hudO">—</b></span>
+              <span>고<b id="hudH">—</b></span>
+              <span>저<b id="hudL">—</b></span>
+              <span>종<b id="hudC">—</b></span>
+              <span>량<b id="hudV">—</b></span>
+            </div>
+            <div class="chart-tools-scroll" role="toolbar" aria-label="차트 제어">
+              <button type="button" class="tool-mini" id="panBtn" aria-pressed="false" onclick="togglePanMode()">차트 탐색</button>
+              <button type="button" class="tool-mini" onclick="zoomChart(0.75)">확대</button>
+              <button type="button" class="tool-mini" onclick="zoomChart(1.35)">축소</button>
+              <button type="button" class="tool-mini" onclick="fitAllCandles()">전체 보기</button>
+              <button type="button" class="tool-mini" onclick="resetChartView()">기본 구간</button>
+              <button type="button" class="tool-mini" onclick="openFullscreenChart()">전체화면</button>
+              <button type="button" class="tool-mini" id="chartHelpBtn" aria-label="차트 도움말" onclick="toggleChartHelp()">?</button>
+            </div>
+          </div>
+
+          <div class="chart-stage" id="chartStage">
+            <canvas id="candleCanvas"></canvas>
+            <div class="chart-help-popover" id="chartHelpPopover" role="dialog" aria-label="차트 조작 안내">
+              <strong style="display:block;margin-bottom:4px;color:var(--ink)">차트 조작 안내</strong>
+              • 마우스 휠 또는 확대/축소 버튼으로 봉 간격 확대<br/>
+              • ‘차트 탐색’ 활성 또는 드래그로 과거 구간 이동<br/>
+              • ‘기본 구간’ 클릭 시 최근 60개 봉으로 복원
+            </div>
+            <div class="chart-overlay-msg" id="chartOverlayMsg" role="status">
+              <div id="chartOverlayText" style="color:var(--ink-2)">시장 데이터를 불러오는 중입니다.</div>
+              <button type="button" class="btn btn-sm" id="chartRetryBtn" onclick="applyProtoState('normal')">시세 다시 조회</button>
+            </div>
+          </div>
+
+          <div class="chart-foot">
+            <span id="chartStatusLine"><span class="status-dot" id="chartStatusDot"></span>Binance 포맷 · 프로토타입 조회 <span id="chartStamp">—</span> · 마지막 봉은 변동 가능</span>
+            <span class="num" id="chartRangeInfo">최근 120봉 범위 계산 중</span>
+          </div>
+        </div>
+
+        <!-- Right: Watchlist + AI Brief -->
+        <div class="right-rail">
+          <div class="panel watchlist-panel">
+            <div class="panel-head">
+              <div>
+                <h2>관심 시장</h2>
+                <div class="watch-sub" id="watchSub">15m · 24봉 대비 (프로토타입)</div>
+              </div>
+              <button type="button" class="ctrl-btn" id="rankToggleBtn" aria-pressed="false" onclick="toggleWatchRank()">변동률 ↕</button>
+            </div>
+            <div class="watch-list" id="watchList"></div>
+          </div>
+
+          <aside class="brief-card" aria-label="AI 시장 검토 브리프">
+            <div class="brief-top">
+              <button type="button" class="text-link brief-kicker" onclick="showRoutePreview('/ai-desk', 'AI Desk')">✧ AI DESK ↗</button>
+              <span class="meta-pill" id="briefRangePill">120봉 요약</span>
+            </div>
+            <h3 class="brief-title" id="briefTitle">BTC · 15m 시장 검토</h3>
+            <p class="brief-copy" id="briefBody">—</p>
+            <div class="brief-actions">
+              <button type="button" class="text-link" onclick="runSuggestedPrompt(document.getElementById('briefTitle').textContent + ' 기준 전략 아이디어 1건 제안해 줘')">이 종목 AI 검토 →</button>
+              <button type="button" class="text-link" style="color:var(--ink-2)" onclick="showRoutePreview('/cost-analysis', '비용 분석')">비용 분석 →</button>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- Unified 5-Tile Summary Strip -->
+      <nav class="summary-strip" aria-label="워크스페이스 요약">
+        <button type="button" class="summary-tile" onclick="showRoutePreview('/results?tab=library', '전략 라이브러리')">
+          <span class="tile-label">전략 라이브러리</span>
+          <strong class="tile-value num" id="tileLibrary">4개</strong>
+          <span class="tile-hint" id="tileLibraryHint">보유 검증 전략</span>
+        </button>
+        <button type="button" class="summary-tile" onclick="showRoutePreview('/strategy-search', '전략 탐색')">
+          <span class="tile-label">탐색 작업</span>
+          <strong class="tile-value" id="tileSearch">진행중 1</strong>
+          <span class="tile-hint" id="tileSearchHint">최근 기록 이어서 보기</span>
+        </button>
+        <button type="button" class="summary-tile" onclick="showRoutePreview('/results', '탐색 결과')">
+          <span class="tile-label">최근 연구 결과</span>
+          <strong class="tile-value is-ok" id="tileResults">완료</strong>
+          <span class="tile-hint" id="tileResultsHint">보존된 근거 비교</span>
+        </button>
+        <button type="button" class="summary-tile" onclick="showRoutePreview('/paper-trading', '모의매매')">
+          <span class="tile-label">모의매매</span>
+          <strong class="tile-value num" id="tilePaper">대기</strong>
+          <span class="tile-hint" id="tilePaperHint">가상 세션 확인</span>
+        </button>
+        <button type="button" class="summary-tile" onclick="showRoutePreview('/live-trading', '실전 진입')">
+          <span class="tile-label">실전 거래 · 게이트</span>
+          <strong class="tile-value is-bad" id="tileLive">차단</strong>
+          <span class="tile-hint" id="tileLiveHint">일손실 1.28% · 승인 대기</span>
+        </button>
+      </nav>
+
+      <!-- Provenance Notice -->
+      <aside class="provenance-bar" id="provenanceBar" aria-label="거래 데이터 출처 안내">
+        <span><strong>예시 또는 미확인 거래 데이터:</strong> 저장된 실전 잔고가 없을 때 포지션·수익률·계좌 자산 수치는 예시 표기이며 실제 실거래 기록이나 연구 증거가 아닙니다.</span>
+        <button type="button" class="text-link" style="color:#ffd88a" onclick="selectHubTab('positions')">포지션 상세 보기</button>
+      </aside>
+
+      <!-- Unified Operations & Research Hub (Tabs replace 8-card vertical sprawl) -->
+      <section class="ops-hub" aria-label="운영 및 연구 관제 허브">
+        <div class="hub-bar">
+          <div class="hub-tabs" role="tablist" aria-label="관제 허브 탭">
+            <button type="button" class="hub-tab is-active" role="tab" aria-selected="true" data-tab="research" onclick="selectHubTab('research')">연구 · 파이프라인</button>
+            <button type="button" class="hub-tab" role="tab" aria-selected="false" data-tab="positions" onclick="selectHubTab('positions')">포지션 · 실행</button>
+            <button type="button" class="hub-tab" role="tab" aria-selected="false" data-tab="risk" onclick="selectHubTab('risk')">위험 · 시스템</button>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px">
+            <button type="button" class="btn btn-sm" id="expandAllBtn" aria-pressed="false" onclick="toggleExpandAllTabs()">전체 한눈에 보기</button>
+          </div>
+        </div>
+
+        <!-- TAB 1: Research & Pipeline -->
+        <div class="hub-pane is-active" id="pane-research">
+          <div class="sub-box">
+            <div class="sub-head">
+              <h3>전략 검증 단계 · <span id="selectedStratTitle" style="color:var(--brand)">Z11 · 변동성 돌파 V2</span></h3>
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <button type="button" class="btn btn-sm" onclick="showRoutePreview('/results', '탐색 결과')">탐색 결과</button>
+                <button type="button" class="btn btn-sm" onclick="showRoutePreview('/paper-trading', '모의매매')">모의매매 확인</button>
+                <button type="button" class="btn btn-primary btn-sm" onclick="showRoutePreview('/ai-desk', 'AI Desk')">AI Desk에서 새 연구 시작</button>
+              </div>
+            </div>
+            <ol class="pipeline-track" id="pipelineTrack"></ol>
+            <div class="matrix-grid">
+              <div class="matrix-cell"><span class="m-lbl">선택 전략 이름</span><span class="m-val" id="pipeStratName">Z11 · 변동성 돌파 V2 (예시)</span></div>
+              <div class="matrix-cell"><span class="m-lbl">종목 / 주기</span><span class="m-val num" id="pipeSymTf">BTCUSDT · 15m</span></div>
+              <div class="matrix-cell"><span class="m-lbl">모의매매</span><span class="m-val" id="pipePaperStatus">준비 대기</span></div>
+              <div class="matrix-cell"><span class="m-lbl">실전 승인</span><span class="m-val" style="color:var(--warn)" id="pipeApprovalStatus">설정에서 실전 허용을 켜야 합니다.</span></div>
+            </div>
+          </div>
+
+          <div class="hub-grid-2">
+            <div class="sub-box">
+              <div class="sub-head">
+                <h3>최근 탐색 활동</h3>
+                <button type="button" class="text-link" onclick="showRoutePreview('/results', '연구 자산')">연구 자산 →</button>
+              </div>
+              <div class="activity-list" id="recentActivityList"></div>
+              <div id="activityEmptyNotice" style="display:none;color:var(--muted);padding:10px 0">
+                아직 탐색 기록이 없습니다. <button type="button" class="text-link" onclick="showRoutePreview('/strategy-search', '전략 탐색')">전략 탐색 열기</button>
+              </div>
+              <div id="selectedJobPreview" style="margin-top:10px;padding:10px;border-radius:6px;background:var(--bg-panel);border:1px solid var(--line);font-size:13px;display:none"></div>
+            </div>
+
+            <div class="sub-box">
+              <div class="sub-head">
+                <h3>지금 확인할 것 (<span id="queueCount">2</span>건)</h3>
+                <div class="queue-filters">
+                  <button type="button" class="filter-pill is-active" onclick="setQueueFilter('all', this)">전체</button>
+                  <button type="button" class="filter-pill" onclick="setQueueFilter('review', this)">검증 필요</button>
+                  <button type="button" class="filter-pill" onclick="setQueueFilter('gate', this)">실전 게이트</button>
+                </div>
+              </div>
+              <div class="activity-list" id="attentionQueueList"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 2: Positions & Execution -->
+        <div class="hub-pane" id="pane-positions">
+          <div class="kpi-6" id="kpiGrid">
+            <div class="kpi-cell"><span>계좌 자산 (예시)</span><strong class="num" id="kpiEquity">10,000.00 USDT</strong><span style="font-size:12px" id="kpiEquitySub">Paper 기준 계정</span></div>
+            <div class="kpi-cell"><span>오늘 실현 손익</span><strong class="num is-up" style="color:var(--brand)" id="kpiRealized">+142.50 USDT</strong><span style="font-size:12px" id="kpiCostLine">수수료 4.20 · 슬리피지 1.10</span></div>
+            <div class="kpi-cell"><span>미실현 손익</span><strong class="num" id="kpiUnrealized">+38.10 USDT</strong><div class="kpi-bar"><i style="width:62%"></i></div></div>
+            <div class="kpi-cell"><span>오늘 거래</span><strong class="num" id="kpiTrades">6건</strong><div class="kpi-bar"><i style="width:30%"></i></div></div>
+            <div class="kpi-cell"><span>오늘 승률</span><strong class="num" id="kpiWinRate">66.7%</strong><div class="kpi-bar"><i style="width:67%"></i></div></div>
+            <div class="kpi-cell"><span>모의매매 상태</span><strong id="kpiPaper">대기</strong><span style="font-size:12px">세션 0 활성</span></div>
+          </div>
+
+          <div class="hub-grid-2">
+            <div class="sub-box">
+              <div class="sub-head">
+                <h3>현재 포지션</h3>
+                <span class="meta-pill" id="posProvenancePill">예시 데이터</span>
+              </div>
+              <div id="positionsContainer"></div>
+            </div>
+            <div class="sub-box">
+              <div class="sub-head">
+                <h3>시장 · 실행 모니터</h3>
+                <span class="meta-pill" id="opsLastUpdated">최근 갱신</span>
+              </div>
+              <div class="matrix-grid" id="opsMonitorMatrix"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 3: Risk & System -->
+        <div class="hub-pane" id="pane-risk">
+          <div class="sub-box">
+            <div class="sub-head">
+              <h3>위험 · 실전 게이트</h3>
+              <div style="display:flex;gap:8px">
+                <button type="button" class="btn btn-sm" onclick="showRoutePreview('/risk', '위험 관리')">위험 관리</button>
+                <button type="button" class="btn btn-sm" onclick="showRoutePreview('/live-trading', '실전 진입')">실전 진입</button>
+              </div>
+            </div>
+            <div class="risk-matrix" id="riskMatrix"></div>
+            <div class="matrix-grid" style="margin-top:8px">
+              <div class="matrix-cell"><span class="m-lbl">실전 게이트</span><span class="m-val" id="riskLiveGate" style="color:var(--danger)">차단</span></div>
+              <div class="matrix-cell"><span class="m-lbl">승인 조건</span><span class="m-val" style="color:var(--warn)">설정에서 실전 거래 허용 및 증거 확인 필요</span></div>
+            </div>
+          </div>
+
+          <div class="sub-box">
+            <div class="sub-head">
+              <h3>시스템 상태 (시세 · 실행 · 큐 · API)</h3>
+              <button type="button" class="text-link" onclick="showRoutePreview('/settings#system', '시스템 설정')">시스템 설정 →</button>
+            </div>
+            <div class="node-row" id="systemNodesRow"></div>
+          </div>
+
+          <div class="ai-strip">
+            <div>
+              <strong>AI 트레이딩 직원</strong>
+              <span style="color:var(--muted);margin-left:8px" id="aiStripCopy">연구 목표와 제약을 설명하고, 승인 후 실제 탐색을 시작합니다.</span>
+            </div>
+            <button type="button" class="btn btn-primary btn-sm" id="bottomAiOpenBtn" onclick="openAiDrawer()">AI 열기</button>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<!-- Mobile Bottom Navigation -->
+<nav class="mobile-bottom-nav" aria-label="모바일 빠른 메뉴">
+  <button type="button" class="mobile-bottom-btn is-active" onclick="showRoutePreview('/dashboard', '워크스페이스')"><span>워크</span><span>홈</span></button>
+  <button type="button" class="mobile-bottom-btn" onclick="showRoutePreview('/ai-desk', 'AI Desk')"><span>AI</span><span>Desk</span></button>
+  <button type="button" class="mobile-bottom-btn" onclick="showRoutePreview('/strategy-search', '전략 탐색')"><span>탐색</span><span>연구</span></button>
+  <button type="button" class="mobile-bottom-btn" onclick="showRoutePreview('/backtest', '백테스트')"><span>백테</span><span>검증</span></button>
+  <button type="button" class="mobile-bottom-btn" onclick="openMobileDrawer()"><span>☰</span><span>전체 메뉴</span></button>
+</nav>
+
+<!-- Mobile Drawer -->
+<div class="mobile-drawer-backdrop" id="mobileDrawerBackdrop" onclick="if(event.target===this) closeMobileDrawer()">
+  <nav class="mobile-drawer" aria-label="모바일 전체 메뉴">
+    <div style="display:flex;justify-content:space-between;align-items:center;padding-bottom:10px;border-bottom:1px solid var(--line);margin-bottom:6px">
+      <strong>REXTORA 전체 메뉴</strong>
+      <button type="button" class="btn btn-sm" onclick="closeMobileDrawer()">닫기</button>
+    </div>
+    <div id="mobileDrawerList"></div>
+  </nav>
+</div>
+
+<!-- Onboarding Modal (EntryExperience + 10-Step Guide) -->
+<div class="backdrop" id="onboardingBackdrop" role="dialog" aria-modal="true" aria-label="Rextora 시작하기">
+  <div class="modal-card">
+    <div id="onboardingEntryView">
+      <div class="modal-head">
+        <h2>어떤 일부터 해볼까요?</h2>
+        <button type="button" class="tool-mini" onclick="closeOnboarding()">닫기</button>
+      </div>
+      <p style="margin:0 0 14px;color:var(--ink-2)">처음 진입 시 내 작업 목적에 맞는 화면으로 바로 안내합니다. 언제든 헤더의 ‘시작 안내’에서 다시 열 수 있습니다.</p>
+      <div style="display:grid;gap:8px">
+        <button type="button" class="choice-btn is-primary" onclick="closeOnboarding(); openAiDrawer();"><span>AI와 첫 연구</span><span>→</span></button>
+        <button type="button" class="choice-btn" onclick="closeOnboarding(); showRoutePreview('/strategies?expert=1', '직접 규칙 설계 (전략 빌더)')"><span>직접 규칙 설계</span><span>→</span></button>
+        <button type="button" class="choice-btn" onclick="closeOnboarding(); showRoutePreview('/scalp-arena', '거래 화면 체험 (REXTORA ARENA)')"><span>거래 화면 체험</span><span>→</span></button>
+      </div>
+      <div style="display:flex;justify-content:space-between;margin-top:16px;padding-top:12px;border-top:1px solid var(--line)">
+        <button type="button" class="text-link" onclick="switchOnboardingMode('guide')">제품 안내 보기 (10단계)</button>
+        <button type="button" class="footer-link" onclick="closeOnboarding(); showToast('안내를 건너뛰었습니다. 설정/헤더에서 다시 열 수 있습니다.');">안내 건너뛰기</button>
+      </div>
+    </div>
+
+    <div id="onboardingGuideView" style="display:none">
+      <div class="modal-head">
+        <h2 id="guideStepTitle">Rextora 시작 안내</h2>
+        <span class="meta-pill num" id="guideStepCount">1 / 10</span>
+      </div>
+      <p id="guideStepDesc" style="margin:0 0 14px;color:var(--ink-2)"></p>
+      <div id="guideDynamicBody" style="margin-bottom:14px"></div>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding-top:12px;border-top:1px solid var(--line)">
+        <button type="button" class="btn btn-sm" id="guidePrevBtn" onclick="stepGuide(-1)">이전</button>
+        <button type="button" class="footer-link" onclick="switchOnboardingMode('entry')">경로 선택으로</button>
+        <button type="button" class="btn btn-primary btn-sm" id="guideNextBtn" onclick="stepGuide(1)">다음</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Command Palette (⌘K) -->
+<div class="backdrop" id="paletteBackdrop" role="dialog" aria-modal="true" aria-label="화면과 기능 검색" onclick="if(event.target===this) closePalette()">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h2>화면과 기능 검색</h2>
+      <span class="kbd-chip">ESC 닫기</span>
+    </div>
+    <input type="text" id="paletteInput" style="width:100%;padding:10px 12px;border-radius:8px;border:1px solid var(--line-strong);background:var(--bg-input);margin-bottom:10px" placeholder="메뉴명 또는 경로 입력 (예: AI Desk, 백테스트, 위험)" oninput="renderPaletteList(this.value)" />
+    <div id="paletteList" style="display:grid;gap:4px;max-height:300px;overflow-y:auto"></div>
+  </div>
+</div>
+
+<!-- Fullscreen Chart Modal -->
+<div class="backdrop" id="fsChartBackdrop" role="dialog" aria-modal="true" aria-label="차트 전체화면">
+  <div class="modal-card is-wide">
+    <div class="modal-head">
+      <h2 id="fsChartTitle">BTC / USDT · 15m 전체화면 미리보기</h2>
+      <button type="button" class="btn btn-sm" onclick="closeFullscreenChart()">닫기 (ESC)</button>
+    </div>
+    <div style="height:520px;background:#0a0f16;border:1px solid var(--line);border-radius:10px;overflow:hidden">
+      <canvas id="fsCandleCanvas" style="width:100%;height:100%;display:block"></canvas>
+    </div>
+  </div>
+</div>
+
+<!-- AI Drawer -->
+<div class="drawer-backdrop" id="aiDrawerBackdrop" onclick="if(event.target===this) closeAiDrawer()">
+  <aside class="drawer-panel" role="dialog" aria-modal="true" aria-label="AI 트레이딩 직원">
+    <div class="drawer-head">
+      <div>
+        <strong style="font-size:15.5px">AI 트레이딩 직원</strong>
+        <div style="font-size:12px;color:var(--muted)">승인 후에만 실행 · 프로토타입 데모(유료 호출 없음)</div>
+      </div>
+      <div style="display:flex;gap:6px">
+        <button type="button" class="btn btn-sm" onclick="appendAiBotMessage('이전 목표(BTC 15m 변동성 돌파 검토)를 이어서 확인합니다.')">이어서</button>
+        <button type="button" class="btn btn-sm" onclick="closeAiDrawer()">닫기</button>
+      </div>
+    </div>
+    <div class="drawer-body" id="aiMessages">
+      <div class="msg-bubble">안녕하세요. 시장 구조를 확인한 뒤 검증 가능한 전략 가설을 정리하고, 승인 시에만 백테스트 또는 모의평가를 제안합니다.</div>
+      <div class="msg-bubble" id="aiApprovalCard" style="border-color:rgba(242,184,75,0.4)">
+        <div style="font-size:12px;color:var(--warn);font-weight:700;margin-bottom:4px">승인 대기 제안 (시뮬레이션)</div>
+        <div>후보 <strong>Z11 · 변동성 돌파 V2</strong>를 BTCUSDT 15m 기준으로 90일 백테스트에 전달할까요?</div>
+        <div style="display:flex;gap:8px;margin-top:8px">
+          <button type="button" class="btn btn-primary btn-sm" onclick="approvePrototypePlan()">승인 (시뮬레이션)</button>
+          <button type="button" class="btn btn-sm" onclick="cancelPrototypePlan()">취소</button>
+        </div>
+      </div>
+    </div>
+    <div class="drawer-foot">
+      <input type="text" id="drawerPromptInput" style="flex:1;padding:8px 10px;border-radius:6px;border:1px solid var(--line-strong);background:var(--bg-input)" placeholder="연구 질문 입력…" onkeydown="if(event.key==='Enter'){sendDrawerPrompt();}" />
+      <button type="button" class="btn btn-primary btn-sm" onclick="sendDrawerPrompt()">전송</button>
+    </div>
+  </aside>
+</div>
+
+<div class="toast" id="toastBox" role="status" aria-live="polite"></div>
+
+<script>
+const NAV_ITEMS = [
+  { group: "시작", id: "dashboard", label: "워크스페이스", href: "/dashboard", active: true },
+  { group: "시작", id: "ai-desk", label: "AI Desk", href: "/ai-desk" },
+  { group: "연구", id: "strategy-search", label: "전략 탐색", href: "/strategy-search" },
+  { group: "연구", id: "results", label: "탐색 결과", href: "/results" },
+  { group: "연구", id: "backtest", label: "백테스트", href: "/backtest" },
+  { group: "연구", id: "builder", label: "전략 빌더", href: "/strategies?expert=1" },
+  { group: "연구", id: "library", label: "전략 관리", href: "/results?tab=library" },
+  { group: "연구", id: "ai-candidates", label: "AI 후보", href: "/ai-candidates" },
+  { group: "연구", id: "research-assets", label: "연구 자산·검증", href: "/results" },
+  { group: "운영", id: "paper-trading", label: "모의매매", href: "/paper-trading" },
+  { group: "운영", id: "live-trading", label: "실전 진입", href: "/live-trading" },
+  { group: "운영", id: "scalp-arena", label: "REXTORA ARENA", href: "/scalp-arena" },
+  { group: "운영", id: "risk", label: "위험 관리", href: "/risk" },
+  { group: "운영", id: "settings", label: "시스템 설정", href: "/settings" },
+  { group: "운영", id: "admin", label: "회원 관리", href: "/admin" },
+];
+
+const EXTRA_SHORTCUTS = [
+  { label: "거래 기록", href: "/trades" },
+  { label: "거래소 연결", href: "/settings#exchange" },
+  { label: "알림 센터", href: "/alerts" },
+  { label: "AI 브리핑", href: "/ai-reports" },
+  { label: "학습 기록", href: "/learning-log" },
+  { label: "비용 분석", href: "/cost-analysis" },
+  { label: "도움말 · 시작 가이드 다시 보기", href: "/dashboard?firstRun=1" },
+];
+
+const BASE_COINS = {
+  BTC: { name: "Bitcoin", price: 44168.4, step: 145, decimals: 1 },
+  ETH: { name: "Ethereum", price: 1390.77, step: 7.4, decimals: 2 },
+  SOL: { name: "Solana", price: 55.30, step: 0.48, decimals: 2 },
+  BNB: { name: "BNB", price: 431.04, step: 2.3, decimals: 2 },
+  XRP: { name: "XRP", price: 0.7394, step: 0.006, decimals: 4 },
+};
+
+const JOBS_DATA = [
+  { id: "job_proto_041", name: "BTC 15m 변동성 돌파 탐색", evals: 128, status: "진행중", href: "/strategy-search", summary: "상위 3개 후보가 비용·슬리피지 스트레스 검사를 통과했습니다." },
+  { id: "job_proto_039", name: "ETH 1h 추세 추종 + ATR 손절", evals: 240, status: "완료", href: "/results", summary: "1건 후보가 Holdout/Walk-Forward 검증을 완료해 라이브러리에 보존되었습니다." },
+  { id: "job_proto_036", name: "SOL 5m 단기 스캘핑 탐색", evals: 96, status: "추천 보류", href: "/results", summary: "거래 수수료·슬리피지 반영 후 기대값이 기준 미달이어서 추천 보류(NO_RECOMMENDATION) 기록됨." },
+  { id: "job_proto_031", name: "BNB 15m 거래량 급증 모델", evals: 180, status: "완료", href: "/results", summary: "최대 낙폭 -4.2%, 백테스트 재현 기록 저장 완료." },
+];
+
+const QUEUE_ITEMS = [
+  { id: "q1", type: "gate", title: "실전 차단: 설정에서 실전 거래 허용 필요", desc: "실전 게이트·승인·위험 조건을 모두 충족해야 활성화됩니다.", route: "/live-trading", action: "실전 게이트" },
+  { id: "q2", type: "review", title: "진행 중인 탐색 후보 3건 비교 대기", desc: "수수료 0.04% 및 슬리피지 스트레스 기준을 확인하세요.", route: "/results", action: "결과 보기" },
+];
+
+const GUIDE_STEPS = [
+  { title: "어떤 일부터 해볼까요?", desc: "작업 공간으로 바로 이동하거나 다음을 눌러 안내를 확인하세요." },
+  { title: "어느 정도 익숙하신가요?", desc: "선택은 안내 순서를 맞추는 데만 사용됩니다. 계정·위험 설정은 바뀌지 않습니다.", kind: "exp" },
+  { title: "먼저 하고 싶은 일을 골라주세요", desc: "선택한 목표가 다음 추천 경로에 반영됩니다.", kind: "obj" },
+  { title: "AI Desk — 질문과 저장된 근거", desc: "자연어로 연구 목표를 정리하고 승인 후 탐색을 시작합니다." },
+  { title: "전략 탐색 — 작업 상태와 후보", desc: "유전·그리드 탐색 및 추천 보류(NO_RECOMMENDATION) 근거를 확인합니다." },
+  { title: "백테스트 — 실제 결과 검토", desc: "수수료·슬리피지·낙폭과 거래 내역을 차트 위에서 검증합니다." },
+  { title: "전략 빌더 — 기존 조건으로 구성", desc: "중첩 AND/OR 규칙과 차트 도형으로 직접 전략을 작성합니다." },
+  { title: "연구 라이브러리 — 검증 근거 비교", desc: "보존된 후보들의 견고성 지표를 비교합니다." },
+  { title: "Paper — 별도 모의 세션", desc: "명시적 승인 후 가상 자금으로 실시간 체결을 검증합니다." },
+  { title: "Arena — 관찰과 수동 조작", desc: "실시간 호가 HUD·포커스 모드로 모의 또는 보호된 매매를 체험합니다.", kind: "demo" },
+];
+
+const state = {
+  symbol: "BTC",
+  interval: "15m",
+  showVolume: true,
+  panMode: false,
+  rankByVolatility: false,
+  viewCount: 60,
+  viewOffset: 0,
+  protoMode: "normal",
+  hubTab: "research",
+  expandAll: false,
+  queueFilter: "all",
+  selectedJobId: "job_proto_041",
+  guideStep: 0,
+  expChoice: "new",
+  objChoice: "explore",
+  candlesByKey: {},
+};
+
+// Deterministic PRNG seeded by symbol + interval so prototype candles never flicker randomly
+function hashSeed(str) {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+function genCandles(sym, tf) {
+  const key = `${sym}|${tf}`;
+  if (state.candlesByKey[key]) return state.candlesByKey[key];
+  const cfg = BASE_COINS[sym];
+  let seed = hashSeed(key);
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  const tfMult = tf === "1m" ? 0.35 : tf === "5m" ? 0.65 : tf === "15m" ? 1 : 1.75;
+  const rows = [];
+  let p = cfg.price * (0.985 + rand() * 0.02);
+  const now = Date.now();
+  const msStep = tf === "1m" ? 60000 : tf === "5m" ? 300000 : tf === "15m" ? 900000 : 3600000;
+  for (let i = 119; i >= 0; i--) {
+    const drift = (rand() - 0.488) * cfg.step * tfMult;
+    const o = p;
+    const c = Math.max(cfg.price * 0.7, o + drift);
+    const wickTop = rand() * cfg.step * tfMult * 0.7;
+    const wickBot = rand() * cfg.step * tfMult * 0.7;
+    const h = Math.max(o, c) + wickTop;
+    const l = Math.min(o, c) - wickBot;
+    const v = Math.round((120 + rand() * 880) * (1 + Math.abs(drift) / (cfg.step * tfMult + 0.0001)));
+    rows.push({ t: now - i * msStep, o, h, l, c, v });
+    p = c;
+  }
+  state.candlesByKey[key] = rows;
+  return rows;
+}
+
+function fmtPrice(sym, val) {
+  const d = BASE_COINS[sym].decimals;
+  return Number(val).toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
+}
+
+function renderSidebarNav() {
+  const desktop = document.getElementById("desktopSidebarNav");
+  const mobileList = document.getElementById("mobileDrawerList");
+  const groups = ["시작", "연구", "운영"];
+  let html = "";
+  for (const g of groups) {
+    html += `<div class="nav-group-label">${g}</div>`;
+    for (const item of NAV_ITEMS.filter(n => n.group === g)) {
+      html += `<button type="button" class="nav-item${item.active ? " is-active" : ""}" onclick="closeMobileDrawer(); showRoutePreview('${item.href}', '${item.label}')">
+        <span class="nav-ico">◈</span><span>${item.label}</span></button>`;
+    }
+  }
+  desktop.innerHTML = html;
+  mobileList.innerHTML = html;
+}
+
+function renderWatchlist() {
+  const el = document.getElementById("watchList");
+  const coins = Object.keys(BASE_COINS).map(sym => {
+    const candles = genCandles(sym, state.interval);
+    const cur = candles[candles.length - 1].c;
+    const prev = candles[candles.length - 25].c;
+    const pct = ((cur / prev) - 1) * 100;
+    return { sym, candles, cur, pct };
+  });
+  if (state.rankByVolatility) {
+    coins.sort((a, b) => Math.abs(b.pct) - Math.abs(a.pct));
+  }
+  document.getElementById("watchSub").textContent = `${state.interval} · 24봉 대비 (프로토타입)`;
+
+  el.innerHTML = coins.map(({ sym, candles, cur, pct }) => {
+    const pts = candles.slice(-28).map(r => r.c);
+    const min = Math.min(...pts), max = Math.max(...pts), rng = max - min || 1;
+    const poly = pts.map((v, i) => `${(i * 64 / (pts.length - 1)).toFixed(1)},${(24 - 22 * (v - min) / rng).toFixed(1)}`).join(" ");
+    const isUp = pct >= 0;
+    return `<button type="button" class="watch-row${state.symbol === sym ? " is-selected" : ""}" aria-pressed="${state.symbol === sym}" onclick="selectSymbol('${sym}')">
+      <div class="watch-sym"><strong>${sym}</strong><span>${BASE_COINS[sym].name}</span></div>
+      <svg class="watch-spark" viewBox="0 0 64 26" aria-hidden="true">
+        <polyline fill="none" stroke="${isUp ? "#14d89f" : "#f06565"}" stroke-width="1.6" points="${poly}" />
+      </svg>
+      <div class="watch-price num">
+        <strong>${fmtPrice(sym, cur)}</strong>
+        <span class="watch-pct ${isUp ? "is-up" : "is-down"}">${pct >= 0 ? "+" : ""}${pct.toFixed(2)}%</span>
+      </div>
+    </button>`;
+  }).join("");
+}
+
+function drawChartOnCanvas(canvasEl, hoverIndex = null) {
+  if (!canvasEl) return;
+  const rect = canvasEl.parentElement.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  const w = Math.max(280, Math.floor(rect.width));
+  const h = Math.max(240, Math.floor(rect.height));
+  canvasEl.width = w * dpr;
+  canvasEl.height = h * dpr;
+  const ctx = canvasEl.getContext("2d");
+  ctx.scale(dpr, dpr);
+  ctx.clearRect(0, 0, w, h);
+
+  const all = genCandles(state.symbol, state.interval);
+  const start = Math.max(0, all.length - state.viewCount - state.viewOffset);
+  const end = Math.min(all.length, start + state.viewCount);
+  const visible = all.slice(start, end);
+  if (!visible.length) return;
+
+  const padL = 10, padR = 64, padT = 16, padB = 26;
+  const plotW = w - padL - padR;
+  const volH = state.showVolume ? Math.floor((h - padT - padB) * 0.18) : 0;
+  const priceH = h - padT - padB - volH - (state.showVolume ? 8 : 0);
+
+  let hi = -Infinity, lo = Infinity, maxVol = 1;
+  for (const c of visible) {
+    if (c.h > hi) hi = c.h;
+    if (c.l < lo) lo = c.l;
+    if (c.v > maxVol) maxVol = c.v;
+  }
+  const padPrice = (hi - lo) * 0.08 || 1;
+  hi += padPrice; lo -= padPrice;
+  const yOf = (p) => padT + ((hi - p) / (hi - lo)) * priceH;
+
+  // Faint Horizontal Grid + Price Scale
+  ctx.font = `11px ${getComputedStyle(document.body).getPropertyValue("--font-mono")}`;
+  ctx.textAlign = "left";
+  for (let i = 0; i <= 4; i++) {
+    const py = padT + (priceH * i) / 4;
+    const pVal = hi - ((hi - lo) * i) / 4;
+    ctx.strokeStyle = "#17202b";
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(padL, py); ctx.lineTo(w - padR, py); ctx.stroke();
+    ctx.fillStyle = "#7d8fa4";
+    ctx.fillText(fmtPrice(state.symbol, pVal), w - padR + 6, py + 4);
+  }
+
+  const slot = plotW / visible.length;
+  const bodyW = Math.max(2, Math.min(12, slot * 0.64));
+  visible.forEach((c, idx) => {
+    const cx = padL + idx * slot + slot / 2;
+    const up = c.c >= c.o;
+    const col = up ? "#14d89f" : "#f06565";
+    ctx.strokeStyle = col;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(cx, yOf(c.h)); ctx.lineTo(cx, yOf(c.l)); ctx.stroke();
+    const top = yOf(Math.max(c.o, c.c));
+    const bot = yOf(Math.min(c.o, c.c));
+    ctx.fillStyle = col;
+    ctx.fillRect(cx - bodyW / 2, top, bodyW, Math.max(1.5, bot - top));
+
+    if (state.showVolume) {
+      const vh = (c.v / maxVol) * volH;
+      ctx.fillStyle = up ? "rgba(20,216,159,0.28)" : "rgba(240,101,101,0.28)";
+      ctx.fillRect(cx - bodyW / 2, h - padB - vh, bodyW, vh);
+    }
+  });
+
+  // Time Labels
+  ctx.fillStyle = "#7d8fa4";
+  ctx.textAlign = "left";
+  ctx.fillText(new Date(visible[0].t).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" }), padL, h - 8);
+  ctx.textAlign = "right";
+  ctx.fillText(new Date(visible[visible.length - 1].t).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" }), w - padR, h - 8);
+
+  // Crosshair + Last Price Line
+  const last = visible[visible.length - 1];
+  const lastY = yOf(last.c);
+  ctx.setLineDash([3, 3]);
+  ctx.strokeStyle = "rgba(20, 216, 159, 0.45)";
+  ctx.beginPath(); ctx.moveTo(padL, lastY); ctx.lineTo(w - padR, lastY); ctx.stroke();
+  ctx.setLineDash([]);
+
+  const activeIdx = hoverIndex != null && hoverIndex >= 0 && hoverIndex < visible.length ? hoverIndex : visible.length - 1;
+  const hc = visible[activeIdx];
+  document.getElementById("hudO").textContent = fmtPrice(state.symbol, hc.o);
+  document.getElementById("hudH").textContent = fmtPrice(state.symbol, hc.h);
+  document.getElementById("hudL").textContent = fmtPrice(state.symbol, hc.l);
+  document.getElementById("hudC").textContent = fmtPrice(state.symbol, hc.c);
+  document.getElementById("hudV").textContent = hc.v.toLocaleString("en-US");
+
+  if (hoverIndex != null && hoverIndex >= 0 && hoverIndex < visible.length) {
+    const hx = padL + hoverIndex * slot + slot / 2;
+    const hy = yOf(hc.c);
+    ctx.strokeStyle = "rgba(255,255,255,0.22)";
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath(); ctx.moveTo(hx, padT); ctx.lineTo(hx, h - padB); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(padL, hy); ctx.lineTo(w - padR, hy); ctx.stroke();
+    ctx.setLineDash([]);
+  }
+}
+
+function updateMarketHeaderAndBrief() {
+  const all = genCandles(state.symbol, state.interval);
+  const last = all[all.length - 1];
+  const prev24 = all[all.length - 25];
+  const delta = ((last.c / prev24.c) - 1) * 100;
+  const hi120 = Math.max(...all.map(c => c.h));
+  const lo120 = Math.min(...all.map(c => c.l));
+
+  document.getElementById("chartPairTitle").textContent = `${state.symbol} / USDT`;
+  document.getElementById("symbolSelect").value = state.symbol;
+  document.getElementById("chartPrice").textContent = fmtPrice(state.symbol, last.c);
+  const dEl = document.getElementById("chartDelta");
+  dEl.textContent = `${delta >= 0 ? "+" : ""}${delta.toFixed(2)}% · 24봉`;
+  dEl.className = `ticker-delta num ${delta >= 0 ? "is-up" : "is-down"}`;
+  document.getElementById("hudSubLabel").textContent = `${state.symbol}USDT · ${state.interval}`;
+  document.getElementById("chartRangeInfo").textContent = `120봉 고가 ${fmtPrice(state.symbol, hi120)} · 저가 ${fmtPrice(state.symbol, lo120)}`;
+  document.getElementById("briefTitle").textContent = `${state.symbol} · ${state.interval} 시장 검토`;
+  document.getElementById("briefBody").textContent = `최근 120개 봉의 고가는 ${fmtPrice(state.symbol, hi120)}, 저가는 ${fmtPrice(state.symbol, lo120)}입니다. 변동 폭 대비 수수료·슬리피지 검증을 권장합니다.`;
+  document.getElementById("popSymTf").textContent = `${state.symbol}USDT · ${state.interval}`;
+  document.getElementById("techSymTf").textContent = `${state.symbol}USDT · ${state.interval}`;
+  document.getElementById("pipeSymTf").textContent = `${state.symbol}USDT · ${state.interval}`;
+  document.getElementById("chartStamp").textContent = new Date().toLocaleTimeString("ko-KR");
+}
+
+function renderPipelineAndJobs() {
+  const isEmpty = state.protoMode === "empty";
+  const stages = [
+    { num: "01", label: "전략 탐색", status: isEmpty ? "대기" : "진행중", cls: isEmpty ? "" : "is-ok", href: "/ai-desk", current: true },
+    { num: "02", label: "전략", status: isEmpty ? "대기" : "후보 4건", cls: isEmpty ? "" : "is-ok", href: "/results" },
+    { num: "03", label: "백테스트", status: isEmpty ? "대기" : "검증 1건", cls: "", href: "/backtest" },
+    { num: "04", label: "모의매매", status: "대기", cls: "", href: "/paper-trading" },
+    { num: "05", label: "실전 승인", status: "차단", cls: "is-bad", href: "/live-trading" },
+    { num: "06", label: "실전 진입", status: "차단", cls: "is-bad", href: "/live-trading" },
+  ];
+  document.getElementById("pipelineTrack").innerHTML = stages.map(s => `
+    <li><button type="button" class="stage-step${s.current ? " is-current" : ""}" onclick="showRoutePreview('${s.href}', '${s.label}')">
+      <span class="stage-num num">${s.num}</span>
+      <span class="stage-name">${s.label}</span>
+      <span class="stage-state ${s.cls}">${s.status}</span>
+    </button></li>
+  `).join("");
+
+  const listEl = document.getElementById("recentActivityList");
+  const emptyEl = document.getElementById("activityEmptyNotice");
+  const previewEl = document.getElementById("selectedJobPreview");
+  if (isEmpty) {
+    listEl.innerHTML = "";
+    emptyEl.style.display = "block";
+    previewEl.style.display = "none";
+  } else {
+    emptyEl.style.display = "none";
+    listEl.innerHTML = JOBS_DATA.map(j => `
+      <button type="button" class="activity-row${state.selectedJobId === j.id ? " is-selected" : ""}" onclick="selectJob('${j.id}')">
+        <span style="font-weight:600">${j.name}</span>
+        <span class="num" style="font-size:12.5px;color:${j.status === "완료" ? "var(--brand)" : j.status === "추천 보류" ? "var(--warn)" : "var(--info)"}">${j.evals}개 평가 · ${j.status}</span>
+      </button>
+    `).join("");
+    const activeJob = JOBS_DATA.find(x => x.id === state.selectedJobId);
+    if (activeJob) {
+      previewEl.style.display = "block";
+      previewEl.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px">
+        <strong>${activeJob.name}</strong>
+        <button type="button" class="text-link" onclick="showRoutePreview('${activeJob.href}', '${activeJob.name}')">상세 열기 →</button>
+      </div><div style="color:var(--ink-2)">${activeJob.summary}</div>`;
+    }
+  }
+}
+
+function renderAttentionQueue() {
+  const listEl = document.getElementById("attentionQueueList");
+  const filtered = state.queueFilter === "all" ? QUEUE_ITEMS : QUEUE_ITEMS.filter(q => q.type === state.queueFilter);
+  document.getElementById("queueCount").textContent = String(filtered.length);
+  listEl.innerHTML = filtered.map((q, idx) => `
+    <div class="queue-item">
+      <div style="display:flex;align-items:flex-start;gap:10px">
+        <span class="queue-idx num">${idx + 1}</span>
+        <div>
+          <div style="font-weight:650;font-size:13.5px">${q.title}</div>
+          <div style="font-size:12.5px;color:var(--muted)">${q.desc}</div>
+        </div>
+      </div>
+      <button type="button" class="btn btn-sm" onclick="showRoutePreview('${q.route}', '${q.action}')">${q.action}</button>
+    </div>
+  `).join("");
+}
+
+function renderPositionsAndOps() {
+  const isEmpty = state.protoMode === "empty";
+  const posEl = document.getElementById("positionsContainer");
+  if (isEmpty) {
+    posEl.innerHTML = `<div style="padding:18px 0;color:var(--muted)">열린 포지션이 없습니다. 승인된 전략으로 모의매매를 시작할 수 있습니다.</div>`;
+  } else {
+    posEl.innerHTML = `<div class="activity-row" style="cursor:default">
+      <div><strong>BTCUSDT</strong> <span class="meta-pill" style="color:var(--brand);border-color:var(--brand-line)">LONG · 2.0x</span>
+        <div class="num" style="font-size:12.5px;color:var(--muted);margin-top:3px">진입 44,020.0 · 현재 44,168.4 · 손절/익절 보호 설정</div>
+      </div>
+      <div class="num" style="text-align:right"><strong style="color:var(--brand)">+38.10 USDT</strong><div style="font-size:12.5px;color:var(--brand)">+0.67%</div></div>
+    </div>`;
+  }
+  const metrics = [
+    ["감시 종목", isEmpty ? "0" : "40개"],
+    ["진입 가능 후보", isEmpty ? "0" : "1건"],
+    ["열린 포지션", isEmpty ? "0" : "1 / 3 (예시)"],
+    ["실행 큐", state.protoMode === "emergency" ? "차단됨 (비상 정지)" : "수신 5 · 대기 1 · 실행 0"],
+    ["마지막 갱신", new Date().toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" })],
+    ["거래 데이터 출처", "프로토타입 예시"],
+  ];
+  document.getElementById("opsMonitorMatrix").innerHTML = metrics.map(([l, v]) => `
+    <div class="matrix-cell"><span class="m-lbl">${l}</span><span class="m-val num">${v}</span></div>
+  `).join("");
+}
+
+function renderRiskAndSystem() {
+  const isEmerg = state.protoMode === "emergency";
+  const gauges = [
+    ["일 손실", "-1.28% / -5%", 26, isEmerg ? "is-bad" : ""],
+    ["계좌 낙폭", "-0.42% / -10%", 4, ""],
+    ["포지션 수", "1 / 3 (예시)", 33, ""],
+    ["레버리지", "2.0x / 2.5x", 80, isEmerg ? "is-bad" : "is-warn"],
+    ["연속 손실", "0 / 6", 0, ""],
+    ["오늘 거래 한도", "6 / 20", 30, ""],
+  ];
+  document.getElementById("riskMatrix").innerHTML = gauges.map(([lbl, txt, pct, cls]) => `
+    <div class="risk-item">
+      <div class="risk-top"><span>${lbl}</span><b class="num">${txt}</b></div>
+      <div class="gauge-track"><div class="gauge-fill ${cls}" style="width:${pct}%"></div></div>
+    </div>
+  `).join("");
+
+  const errMode = state.protoMode === "error";
+  const nodes = [
+    ["시세 피드", errMode ? "실패" : state.protoMode === "stale" ? "주의" : "정상", errMode ? "var(--danger)" : state.protoMode === "stale" ? "var(--warn)" : "var(--brand)"],
+    ["실행 엔진", isEmerg ? "정지" : "대기", isEmerg ? "var(--danger)" : "var(--ink-2)"],
+    ["작업 큐", "정상", "var(--brand)"],
+    ["API 게이트", "정상", "var(--brand)"],
+  ];
+  document.getElementById("systemNodesRow").innerHTML = nodes.map(([n, st, col]) => `
+    <div class="node-pill"><span>${n}</span><strong style="color:${col}">${st}</strong></div>
+  `).join("");
+}
+
+function selectSymbol(sym) {
+  state.symbol = sym;
+  state.viewOffset = 0;
+  renderWatchlist();
+  updateMarketHeaderAndBrief();
+  drawChartOnCanvas(document.getElementById("candleCanvas"));
+}
+
+function selectInterval(tf) {
+  state.interval = tf;
+  state.viewOffset = 0;
+  document.querySelectorAll(".seg-btn[data-tf]").forEach(btn => btn.classList.toggle("is-active", btn.dataset.tf === tf));
+  renderWatchlist();
+  updateMarketHeaderAndBrief();
+  drawChartOnCanvas(document.getElementById("candleCanvas"));
+}
+
+function toggleVolume() {
+  state.showVolume = !state.showVolume;
+  document.getElementById("volumeToggleBtn").setAttribute("aria-pressed", String(state.showVolume));
+  drawChartOnCanvas(document.getElementById("candleCanvas"));
+}
+
+function refreshMarket() {
+  updateMarketHeaderAndBrief();
+  showToast(`${state.symbol} (${state.interval}) 프로토타입 시세를 재조회했습니다.`);
+}
+
+function toggleWatchRank() {
+  state.rankByVolatility = !state.rankByVolatility;
+  document.getElementById("rankToggleBtn").setAttribute("aria-pressed", String(state.rankByVolatility));
+  renderWatchlist();
+}
+
+function togglePanMode() {
+  state.panMode = !state.panMode;
+  document.getElementById("panBtn").setAttribute("aria-pressed", String(state.panMode));
+  document.getElementById("chartStage").classList.toggle("is-pan", state.panMode);
+}
+
+function zoomChart(factor) {
+  state.viewCount = Math.max(20, Math.min(120, Math.round(state.viewCount * factor)));
+  drawChartOnCanvas(document.getElementById("candleCanvas"));
+}
+
+function fitAllCandles() {
+  state.viewCount = 120;
+  state.viewOffset = 0;
+  drawChartOnCanvas(document.getElementById("candleCanvas"));
+}
+
+function resetChartView() {
+  state.viewCount = 60;
+  state.viewOffset = 0;
+  drawChartOnCanvas(document.getElementById("candleCanvas"));
+}
+
+function toggleChartHelp() {
+  document.getElementById("chartHelpPopover").classList.toggle("is-open");
+}
+
+function openFullscreenChart() {
+  document.getElementById("fsChartTitle").textContent = `${state.symbol} / USDT · ${state.interval} 전체화면 미리보기`;
+  document.getElementById("fsChartBackdrop").classList.add("is-open");
+  requestAnimationFrame(() => drawChartOnCanvas(document.getElementById("fsCandleCanvas")));
+}
+
+function closeFullscreenChart() {
+  document.getElementById("fsChartBackdrop").classList.remove("is-open");
+}
+
+function selectJob(id) {
+  state.selectedJobId = id;
+  renderPipelineAndJobs();
+}
+
+function setQueueFilter(filter, btnEl) {
+  state.queueFilter = filter;
+  document.querySelectorAll(".filter-pill").forEach(b => b.classList.remove("is-active"));
+  btnEl.classList.add("is-active");
+  renderAttentionQueue();
+}
+
+function selectHubTab(tabName) {
+  state.hubTab = tabName;
+  state.expandAll = false;
+  document.getElementById("expandAllBtn").setAttribute("aria-pressed", "false");
+  document.querySelectorAll(".hub-tab").forEach(t => {
+    const active = t.dataset.tab === tabName;
+    t.classList.toggle("is-active", active);
+    t.setAttribute("aria-selected", String(active));
+  });
+  document.querySelectorAll(".hub-pane").forEach(p => {
+    p.classList.toggle("is-active", p.id === `pane-${tabName}`);
+  });
+}
+
+function toggleExpandAllTabs() {
+  state.expandAll = !state.expandAll;
+  document.getElementById("expandAllBtn").setAttribute("aria-pressed", String(state.expandAll));
+  if (state.expandAll) {
+    document.querySelectorAll(".hub-pane").forEach(p => p.classList.add("is-active"));
+  } else {
+    selectHubTab(state.hubTab);
+  }
+}
+
+function applyProtoState(mode) {
+  state.protoMode = mode;
+  document.getElementById("simStateSelect").value = mode;
+  const overlay = document.getElementById("chartOverlayMsg");
+  const overlayText = document.getElementById("chartOverlayText");
+  const dot = document.getElementById("chartStatusDot");
+  const topPill = document.getElementById("topModePill");
+  const emerg = document.getElementById("emergencyBanner");
+  const promptInput = document.getElementById("aiPromptInput");
+  const promptBtn = document.getElementById("aiPromptSubmitBtn");
+  const aiStrip = document.getElementById("aiStripCopy");
+
+  overlay.classList.remove("is-visible");
+  dot.className = "status-dot";
+  topPill.classList.remove("is-emergency");
+  emerg.classList.remove("is-visible");
+  promptInput.disabled = false;
+  promptBtn.disabled = false;
+  aiStrip.textContent = "연구 목표와 제약을 설명하고, 승인 후 실제 탐색을 시작합니다.";
+  document.getElementById("sidebarUserRole").textContent = mode === "readonly" ? "감사(조회 전용)" : "대표";
+
+  if (mode === "loading") {
+    overlayText.textContent = "시장 데이터와 연구 상태를 불러오는 중입니다…";
+    overlay.classList.add("is-visible");
+    document.getElementById("tileLibrary").textContent = "조회 중";
+    document.getElementById("tileSearch").textContent = "조회 중";
+  } else if (mode === "error") {
+    overlayText.textContent = "거래소 시세를 확인할 수 없습니다. 연결을 확인한 뒤 다시 시도하세요.";
+    overlay.classList.add("is-visible");
+    dot.classList.add("is-err");
+  } else if (mode === "stale") {
+    dot.classList.add("is-stale");
+    showToast("이전 시세 표시 상태를 시뮬레이션합니다.");
+  } else if (mode === "empty") {
+    document.getElementById("tileLibrary").textContent = "0개";
+    document.getElementById("tileSearch").textContent = "대기";
+    document.getElementById("tileResults").textContent = "—";
+    document.getElementById("kpiEquity").textContent = "—";
+    document.getElementById("kpiRealized").textContent = "0.00 USDT";
+    document.getElementById("kpiUnrealized").textContent = "—";
+    document.getElementById("kpiTrades").textContent = "0";
+    document.getElementById("kpiWinRate").textContent = "—";
+  } else if (mode === "emergency") {
+    topPill.classList.add("is-emergency");
+    topPill.textContent = "비상 정지 · 모든 진입 차단";
+    emerg.classList.add("is-visible");
+  } else if (mode === "readonly") {
+    promptInput.disabled = true;
+    promptBtn.disabled = true;
+    aiStrip.textContent = "조회 전용 권한에서는 AI 실행 및 전략 변경을 시작할 수 없습니다.";
+  }
+
+  if (mode === "normal" || mode === "stale" || mode === "readonly" || mode === "error" || mode === "loading") {
+    topPill.textContent = mode === "readonly" ? "모의 거래 · 조회 전용" : "모의 거래 · 실전 차단";
+  }
+  if (mode !== "empty" && mode !== "loading") {
+    document.getElementById("tileLibrary").textContent = "4개";
+    document.getElementById("tileSearch").textContent = "진행중 1";
+    document.getElementById("tileResults").textContent = "완료";
+    document.getElementById("kpiEquity").textContent = "10,000.00 USDT";
+    document.getElementById("kpiRealized").textContent = "+142.50 USDT";
+    document.getElementById("kpiUnrealized").textContent = "+38.10 USDT";
+    document.getElementById("kpiTrades").textContent = "6건";
+    document.getElementById("kpiWinRate").textContent = "66.7%";
+  }
+  renderPipelineAndJobs();
+  renderPositionsAndOps();
+  renderRiskAndSystem();
+}
+
+/* Popovers, Palette, Onboarding, AI Drawer */
+function closeHeaderMenus() {
+  document.querySelectorAll(".popover-panel").forEach(p => p.classList.remove("is-open"));
+}
+function toggleHeaderMenu(id) {
+  const el = document.getElementById(id);
+  const open = el.classList.contains("is-open");
+  closeHeaderMenus();
+  if (!open) el.classList.add("is-open");
+}
+
+function openPalette() {
+  closeHeaderMenus();
+  document.getElementById("paletteBackdrop").classList.add("is-open");
+  const inp = document.getElementById("paletteInput");
+  inp.value = "";
+  renderPaletteList("");
+  requestAnimationFrame(() => inp.focus());
+}
+function closePalette() {
+  document.getElementById("paletteBackdrop").classList.remove("is-open");
+}
+function renderPaletteList(q) {
+  const all = [...NAV_ITEMS, ...EXTRA_SHORTCUTS];
+  const kw = q.trim().toLowerCase();
+  const filtered = all.filter(i => `${i.label} ${i.href}`.toLowerCase().includes(kw));
+  document.getElementById("paletteList").innerHTML = filtered.length
+    ? filtered.map(i => `<button type="button" class="activity-row" onclick="closePalette(); showRoutePreview('${i.href}', '${i.label}')"><span>${i.label}</span><code class="num" style="color:var(--muted)">${i.href}</code></button>`).join("")
+    : `<div style="padding:12px;color:var(--muted)">일치하는 화면이 없습니다.</div>`;
+}
+
+function openOnboarding(mode = "entry") {
+  closeHeaderMenus();
+  document.getElementById("onboardingBackdrop").classList.add("is-open");
+  switchOnboardingMode(mode);
+}
+function closeOnboarding() {
+  document.getElementById("onboardingBackdrop").classList.remove("is-open");
+}
+function switchOnboardingMode(mode) {
+  document.getElementById("onboardingEntryView").style.display = mode === "entry" ? "block" : "none";
+  document.getElementById("onboardingGuideView").style.display = mode === "guide" ? "block" : "none";
+  if (mode === "guide") renderGuideStep();
+}
+function renderGuideStep() {
+  const step = GUIDE_STEPS[state.guideStep];
+  document.getElementById("guideStepCount").textContent = `${state.guideStep + 1} / ${GUIDE_STEPS.length}`;
+  document.getElementById("guideStepTitle").textContent = step.title;
+  document.getElementById("guideStepDesc").textContent = step.desc;
+  document.getElementById("guidePrevBtn").disabled = state.guideStep === 0;
+  document.getElementById("guideNextBtn").textContent = state.guideStep === GUIDE_STEPS.length - 1 ? "안내 완료" : "다음";
+  const body = document.getElementById("guideDynamicBody");
+  if (step.kind === "exp") {
+    body.innerHTML = [["new", "처음 사용합니다"], ["familiar", "기본 기능은 익숙합니다"], ["advanced", "전략·검증 흐름에 익숙합니다"]].map(([v, l]) =>
+      `<button type="button" class="choice-btn${state.expChoice === v ? " is-selected" : ""}" style="margin-bottom:6px" onclick="state.expChoice='${v}'; renderGuideStep()"><span>${l}</span><span>${state.expChoice === v ? "✓" : ""}</span></button>`
+    ).join("");
+  } else if (step.kind === "obj") {
+    body.innerHTML = [["explore", "시장과 연구 기능 둘러보기"], ["test_idea", "보유한 아이디어 검증하기"], ["build_strategy", "전략을 구성하고 백테스트하기"]].map(([v, l]) =>
+      `<button type="button" class="choice-btn${state.objChoice === v ? " is-selected" : ""}" style="margin-bottom:6px" onclick="state.objChoice='${v}'; renderGuideStep()"><span>${l}</span><span>${state.objChoice === v ? "✓" : ""}</span></button>`
+    ).join("");
+  } else if (step.kind === "demo") {
+    body.innerHTML = `<button type="button" class="choice-btn" onclick="closeOnboarding(); applyProtoState('normal'); showToast('예시 데모 워크스페이스 상태로 전환했습니다.');">데모로 둘러보기 (예시 데이터)</button>`;
+  } else {
+    body.innerHTML = "";
+  }
+}
+function stepGuide(delta) {
+  const next = state.guideStep + delta;
+  if (next >= GUIDE_STEPS.length) {
+    closeOnboarding();
+    state.guideStep = 0;
+    showToast("시작 안내를 완료했습니다.");
+    return;
+  }
+  state.guideStep = Math.max(0, next);
+  renderGuideStep();
+}
+
+function openAiDrawer() {
+  closeHeaderMenus();
+  document.getElementById("aiDrawerBackdrop").classList.add("is-open");
+}
+function closeAiDrawer() {
+  document.getElementById("aiDrawerBackdrop").classList.remove("is-open");
+}
+function appendAiUserAndReply(txt) {
+  const box = document.getElementById("aiMessages");
+  const u = document.createElement("div");
+  u.className = "msg-bubble is-user";
+  u.textContent = txt;
+  box.appendChild(u);
+  const b = document.createElement("div");
+  b.className = "msg-bubble";
+  b.textContent = `[프로토타입 응답] '${txt}' 요청을 ${state.symbol} ${state.interval} 문맥으로 접수했습니다. 실제 탐색·유료 AI 호출은 본 시안에서 실행되지 않습니다.`;
+  box.appendChild(b);
+  box.scrollTop = box.scrollHeight;
+}
+function appendAiBotMessage(msg) {
+  const box = document.getElementById("aiMessages");
+  const b = document.createElement("div");
+  b.className = "msg-bubble";
+  b.textContent = msg;
+  box.appendChild(b);
+  box.scrollTop = box.scrollHeight;
+}
+function submitQuickPrompt() {
+  const inp = document.getElementById("aiPromptInput");
+  const val = inp.value.trim();
+  if (!val) { openAiDrawer(); return; }
+  inp.value = "";
+  openAiDrawer();
+  appendAiUserAndReply(val);
+}
+function runSuggestedPrompt(q) {
+  openAiDrawer();
+  appendAiUserAndReply(q);
+}
+function sendDrawerPrompt() {
+  const inp = document.getElementById("drawerPromptInput");
+  const val = inp.value.trim();
+  if (!val) return;
+  inp.value = "";
+  appendAiUserAndReply(val);
+}
+function approvePrototypePlan() {
+  document.getElementById("aiApprovalCard").innerHTML = `<div style="color:var(--brand);font-weight:650">✓ 시뮬레이션 승인 완료 (실제 엔진/주문 미실행)</div><div style="font-size:12.5px;color:var(--ink-2);margin-top:4px">프로덕션 반영 시 /backtest?strategyId=proto_z11_vol_v2 경로로 전달됩니다.</div>`;
+}
+function cancelPrototypePlan() {
+  document.getElementById("aiApprovalCard").innerHTML = `<div style="color:var(--muted)">승인 제안을 취소했습니다.</div>`;
+}
+
+function openMobileDrawer() { document.getElementById("mobileDrawerBackdrop").classList.add("is-open"); }
+function closeMobileDrawer() { document.getElementById("mobileDrawerBackdrop").classList.remove("is-open"); }
+
+let toastTimer = null;
+function showToast(msg) {
+  const el = document.getElementById("toastBox");
+  el.textContent = msg;
+  el.classList.add("is-open");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("is-open"), 3400);
+}
+function showRoutePreview(href, label) {
+  showToast(`[연결 경로 보존] ${label} → ${href} (V1 시안에서는 현재 메뉴에 머무름)`);
+}
+
+// Chart Hover Crosshair & Wheel Zoom
+function setupChartEvents() {
+  const canvas = document.getElementById("candleCanvas");
+  let dragging = false;
+  let dragX = 0;
+  canvas.addEventListener("mousemove", (e) => {
+    const r = canvas.getBoundingClientRect();
+    const plotW = Math.max(100, r.width - 74);
+    const x = e.clientX - r.left - 10;
+    const idx = Math.floor((x / plotW) * state.viewCount);
+    if (dragging && state.panMode) {
+      const dx = e.clientX - dragX;
+      if (Math.abs(dx) > 10) {
+        state.viewOffset = Math.max(0, Math.min(120 - state.viewCount, state.viewOffset + (dx > 0 ? 2 : -2)));
+        dragX = e.clientX;
+      }
+    }
+    drawChartOnCanvas(canvas, idx);
+  });
+  canvas.addEventListener("mousedown", (e) => { dragging = true; dragX = e.clientX; });
+  window.addEventListener("mouseup", () => { dragging = false; });
+  canvas.addEventListener("mouseleave", () => drawChartOnCanvas(canvas, null));
+  canvas.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    zoomChart(e.deltaY > 0 ? 1.15 : 0.85);
+  }, { passive: false });
+}
+
+window.addEventListener("keydown", (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+    e.preventDefault();
+    openPalette();
+  } else if (e.key === "Escape") {
+    closeHeaderMenus();
+    closePalette();
+    closeOnboarding();
+    closeFullscreenChart();
+    closeAiDrawer();
+    closeMobileDrawer();
+  }
+});
+window.addEventListener("resize", () => {
+  drawChartOnCanvas(document.getElementById("candleCanvas"));
+  if (document.getElementById("fsChartBackdrop").classList.contains("is-open")) {
+    drawChartOnCanvas(document.getElementById("fsCandleCanvas"));
+  }
+});
+
+// Boot
+renderSidebarNav();
+renderWatchlist();
+updateMarketHeaderAndBrief();
+renderPipelineAndJobs();
+renderAttentionQueue();
+renderPositionsAndOps();
+renderRiskAndSystem();
+setupChartEvents();
+drawChartOnCanvas(document.getElementById("candleCanvas"));
+</script>
+</body>
+</html>

@@ -11,6 +11,7 @@ import { AgentLifecycleActivityFeed } from "./AgentLifecycleActivityFeed";
 import { WalkForwardResearchStatus } from "./WalkForwardResearchStatus";
 import { AgentResearchJobReport } from "./AgentResearchJobReport";
 import { sanitizePrimaryUserText } from "@/src/lib/rextora/agent/v2/reasoning/userVisibleSanitizer";
+import { fetchAgentSessionRaw } from "./agentSessionSync";
 import {
   formatActivityEventLineKo,
   sanitizeRecentActivityEvents,
@@ -109,11 +110,10 @@ function EngineStatusPanel({
     inFlightRef.current = true;
     setRefreshing(true);
     try {
-      const response = await fetch(
+      const response = await fetchAgentSessionRaw(
         `/api/rextora/agent/session?sessionId=${encodeURIComponent(sessionId)}`,
-        { cache: "no-store", credentials: "same-origin" },
       );
-      const payload = (await response.json()) as {
+      const payload = (response.data ?? {}) as {
         ok?: boolean;
         activePaperStatus?: AgentEngineStatusSnapshot["activePaper"] | null;
         session?: {
@@ -273,6 +273,16 @@ function EngineStatusPanel({
               >
                 상세 기록 보기
               </Link>
+              {!error && entry.key === "search" && entry.jobId &&
+              ["queued", "running", "paused", "interrupted", "pause_requested", "cancel_requested", "cancelling"].includes(entry.status) ? (
+                <Link
+                  href={`/strategy-search?jobId=${encodeURIComponent(entry.jobId)}`}
+                  className="ml-2 inline-flex min-h-8 items-center rounded text-xs font-medium text-sky-200 underline underline-offset-2 focus-visible:outline focus-visible:outline-2"
+                  data-testid="agent-search-manage-job"
+                >
+                  탐색 실행 관리
+                </Link>
+              ) : null}
               {!error && entry.key === "search" &&
               ["paused", "interrupted"].includes(entry.status) &&
               onRequestSearchResume ? (
@@ -683,6 +693,7 @@ interface AgentWorkspacePanelProps {
   onReportPersisted?: () => Promise<boolean>;
   existingReportJobIds?: readonly string[];
   compact?: boolean;
+  variant?: "drawer" | "embedded" | "workspace";
 }
 
 export function AgentWorkspacePanel({
@@ -695,132 +706,177 @@ export function AgentWorkspacePanel({
   onReportPersisted,
   existingReportJobIds = [],
   compact = false,
+  variant = "drawer",
 }: AgentWorkspacePanelProps) {
+  const isWorkspace = variant === "workspace";
+  const [inspectorTab, setInspectorTab] = useState<"mission" | "engine" | "events">("mission");
   const searchJobId = workspace?.searchJobId ?? fallbackSearchJobId;
+
   return (
     <aside
-      className="space-y-3 rounded-xl border border-slate-800/80 bg-slate-950/50 p-3"
+      className={isWorkspace
+        ? "space-y-3"
+        : "space-y-3 rounded-xl border border-slate-800/80 bg-slate-950/50 p-3"}
       data-testid="agent-workspace-panel"
       aria-label="AI 워크스페이스"
     >
-      <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
-        <Layers3 className="size-3.5 text-emerald-400" />
-        AI 워크스페이스
-      </div>
-
-      <div className="grid gap-2 sm:grid-cols-2">
-        <div className="rounded-lg bg-slate-900/60 p-2.5">
-          <p className="flex items-center gap-1 text-[11px] text-slate-500">
-            <Target className="size-3" />
-            현재 미션
-          </p>
-          <p className="mt-1 text-sm text-slate-100" data-testid="agent-workspace-mission">
-            {sanitizePrimaryUserText(timeline.currentObjectiveKo)}
-          </p>
-        </div>
-        <div className="rounded-lg bg-slate-900/60 p-2.5">
-          <p className="flex items-center gap-1 text-[11px] text-slate-500">
-            <Compass className="size-3" />
-            라이프사이클
-          </p>
-          <p className="mt-1 text-sm text-slate-100" data-testid="agent-workspace-lifecycle">
-            {sanitizePrimaryUserText(timeline.lifecycleLabelKo)}
-            {workspace
-              ? ` · ${sanitizePrimaryUserText(workspace.jobsKo)}`
-              : ""}
-          </p>
+      <div className="flex items-center justify-between gap-2">
+        <div className={isWorkspace
+          ? "flex items-center gap-2 text-[13px] font-semibold text-[#f1f3f7]"
+          : "flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-500"}>
+          <Layers3 className="size-3.5 text-emerald-400" />
+          {isWorkspace ? "연구 컨텍스트 · 실행 검사" : "AI 워크스페이스"}
         </div>
       </div>
 
-      <MissionTimelineView timeline={timeline} compact={compact} />
-
-      {sessionId ? <AgentLifecycleActivityFeed key={`activity-feed:${sessionId}`} sessionId={sessionId} /> : null}
-
-      {workspace ? (
-        <p
-          role="status"
-          className={`rounded-md border px-2.5 py-2 text-xs ${
-            workspace.evidenceReadStatus === "unavailable"
-              ? "border-rose-500/25 bg-rose-950/20 text-rose-200"
-              : workspace.evidenceReadStatus === "partial"
-                ? "border-amber-500/25 bg-amber-950/20 text-amber-100"
-                : "border-slate-800 bg-slate-900/40 text-slate-400"
-          }`}
-          data-testid="agent-workspace-evidence-status"
-        >
-          {sanitizePrimaryUserText(workspace.evidenceNoteKo)}
-        </p>
-      ) : null}
-
-      {workspace?.searchJobId ? (
-        <WalkForwardResearchStatus key={`walk-forward:${workspace.searchJobId}`} jobId={workspace.searchJobId} />
-      ) : null}
-
-      {sessionId ? (
-        <EngineStatusPanel
-          key={`engine-status:${sessionId}`}
-          sessionId={sessionId}
-          fallbackSearchJobId={workspace?.searchJobId ?? fallbackSearchJobId}
-          onRequestSearchResume={onRequestSearchResume}
-          onRequestResearchReport={onRequestResearchReport}
-          onReportPersisted={onReportPersisted}
-          existingReportJobIds={existingReportJobIds}
-        />
-      ) : searchJobId ? (
-        <SearchActivityFeed
-          key={searchJobId}
-          jobId={searchJobId}
-        />
-      ) : null}
-
-      <div className="rounded-lg border border-amber-500/20 bg-amber-950/15 p-2.5">
-        <p className="flex items-center gap-1 text-[11px] text-amber-200/80">
-          <ShieldAlert className="size-3" />
-          차단 · 대기
-        </p>
-        <ul className="mt-1 space-y-1 text-xs text-slate-300" data-testid="agent-workspace-blockers">
-          {timeline.blockersKo.slice(0, 3).map((b) => (
-            <li key={b}>{sanitizePrimaryUserText(b)}</li>
+      {isWorkspace ? (
+        <div className="rx-ins-tabs" role="tablist" aria-label="연구 컨텍스트 탭">
+          {([
+            ["mission", "미션·단계"],
+            ["engine", "실행·모니터"],
+            ["events", "근거·이벤트"],
+          ] as const).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              aria-selected={inspectorTab === key}
+              onClick={() => setInspectorTab(key)}
+              className={`rx-ins-tab ${inspectorTab === key ? "is-active" : ""}`}
+            >
+              {label}
+            </button>
           ))}
-        </ul>
-        {timeline.nextRecommendation ? (
-          <p
-            className="mt-2 text-sm font-medium text-emerald-100"
-            data-testid="agent-workspace-next-action"
+        </div>
+      ) : null}
+
+      <div className={isWorkspace && inspectorTab !== "mission" ? "rx-report-tab-hidden" : "space-y-3"}>
+        <div className={isWorkspace ? "grid gap-2" : "grid gap-2 sm:grid-cols-2"}>
+          <div className={isWorkspace ? "rx-ins-section rounded-lg border border-white/[0.08] bg-[#121722] p-3" : "rounded-lg bg-slate-900/60 p-2.5"}>
+            <p className={isWorkspace ? "flex items-center gap-1.5 text-[12.5px] font-medium text-[#a0a9b8]" : "flex items-center gap-1 text-[11px] text-slate-500"}>
+              <Target className="size-3.5" />
+              현재 미션
+            </p>
+            <p className={isWorkspace ? "mt-1 text-[14px] font-medium text-[#f1f3f7]" : "mt-1 text-sm text-slate-100"} data-testid="agent-workspace-mission">
+              {sanitizePrimaryUserText(timeline.currentObjectiveKo)}
+            </p>
+          </div>
+          <div className={isWorkspace ? "rx-ins-section rounded-lg border border-white/[0.08] bg-[#121722] p-3" : "rounded-lg bg-slate-900/60 p-2.5"}>
+            <p className={isWorkspace ? "flex items-center gap-1.5 text-[12.5px] font-medium text-[#a0a9b8]" : "flex items-center gap-1 text-[11px] text-slate-500"}>
+              <Compass className="size-3.5" />
+              라이프사이클
+            </p>
+            <p className={isWorkspace ? "mt-1 text-[14px] font-medium text-[#f1f3f7]" : "mt-1 text-sm text-slate-100"} data-testid="agent-workspace-lifecycle">
+              {sanitizePrimaryUserText(timeline.lifecycleLabelKo)}
+              {workspace
+                ? ` · ${sanitizePrimaryUserText(workspace.jobsKo)}`
+                : ""}
+            </p>
+          </div>
+        </div>
+
+        <MissionTimelineView timeline={timeline} compact={compact} variant={variant} />
+
+        <div className={isWorkspace ? "rounded-lg border border-amber-500/25 bg-amber-950/15 p-3" : "rounded-lg border border-amber-500/20 bg-amber-950/15 p-2.5"}>
+          <p className={isWorkspace ? "flex items-center gap-1.5 text-[12.5px] font-semibold text-[#f4c978]" : "flex items-center gap-1 text-[11px] text-amber-200/80"}>
+            <ShieldAlert className="size-3.5" />
+            차단 · 대기
+          </p>
+          <ul className={isWorkspace ? "mt-1.5 space-y-1 text-[13px] text-[#c8ced8]" : "mt-1 space-y-1 text-xs text-slate-300"} data-testid="agent-workspace-blockers">
+            {timeline.blockersKo.slice(0, 3).map((b) => (
+              <li key={b}>{sanitizePrimaryUserText(b)}</li>
+            ))}
+          </ul>
+          {timeline.nextRecommendation ? (
+            <p
+              className={isWorkspace ? "mt-2 text-[13.5px] font-medium text-[#6ef0c2]" : "mt-2 text-sm font-medium text-emerald-100"}
+              data-testid="agent-workspace-next-action"
+            >
+              다음 행동 ·{" "}
+              {sanitizePrimaryUserText(timeline.nextRecommendation.labelKo)}
+            </p>
+          ) : null}
+        </div>
+
+        {(timeline.whyRecommendedKo ||
+          timeline.whyRejectedKo ||
+          timeline.whyWaitingKo) && (
+          <div
+            className={isWorkspace ? "space-y-1.5 rounded-lg border border-white/[0.08] bg-[#121722] p-3 text-[13px] text-[#c8ced8]" : "space-y-1.5 rounded-lg bg-slate-900/50 p-2.5 text-xs text-slate-400"}
+            data-testid="agent-workspace-explainability"
           >
-            다음 행동 ·{" "}
-            {sanitizePrimaryUserText(timeline.nextRecommendation.labelKo)}
+            {timeline.whyRecommendedKo ? (
+              <p>
+                <span className={isWorkspace ? "text-[#a0a9b8]" : "text-slate-500"}>왜 추천 · </span>
+                {sanitizePrimaryUserText(timeline.whyRecommendedKo)}
+              </p>
+            ) : null}
+            {timeline.whyRejectedKo ? (
+              <p>
+                <span className={isWorkspace ? "text-[#a0a9b8]" : "text-slate-500"}>왜 거부 · </span>
+                {sanitizePrimaryUserText(timeline.whyRejectedKo)}
+              </p>
+            ) : null}
+            {timeline.whyWaitingKo ? (
+              <p>
+                <span className={isWorkspace ? "text-[#a0a9b8]" : "text-slate-500"}>왜 대기 · </span>
+                {sanitizePrimaryUserText(timeline.whyWaitingKo)}
+              </p>
+            ) : null}
+          </div>
+        )}
+      </div>
+
+      <div className={isWorkspace && inspectorTab !== "events" ? "rx-report-tab-hidden" : "space-y-3"}>
+        {sessionId ? (
+          <AgentLifecycleActivityFeed
+            key={`activity-feed:${sessionId}`}
+            sessionId={sessionId}
+            variant={variant}
+          />
+        ) : null}
+
+        {workspace ? (
+          <p
+            role="status"
+            className={`rounded-md border px-2.5 py-2 text-[13px] ${
+              workspace.evidenceReadStatus === "unavailable"
+                ? "border-rose-500/25 bg-rose-950/20 text-rose-200"
+                : workspace.evidenceReadStatus === "partial"
+                  ? "border-amber-500/25 bg-amber-950/20 text-amber-100"
+                  : isWorkspace
+                    ? "border-white/10 bg-[#121722] text-[#c8ced8]"
+                    : "border-slate-800 bg-slate-900/40 text-slate-400"
+            }`}
+            data-testid="agent-workspace-evidence-status"
+          >
+            {sanitizePrimaryUserText(workspace.evidenceNoteKo)}
           </p>
         ) : null}
       </div>
 
-      {(timeline.whyRecommendedKo ||
-        timeline.whyRejectedKo ||
-        timeline.whyWaitingKo) && (
-        <div
-          className="space-y-1.5 rounded-lg bg-slate-900/50 p-2.5 text-xs text-slate-400"
-          data-testid="agent-workspace-explainability"
-        >
-          {timeline.whyRecommendedKo ? (
-            <p>
-              <span className="text-slate-500">왜 추천 · </span>
-              {sanitizePrimaryUserText(timeline.whyRecommendedKo)}
-            </p>
-          ) : null}
-          {timeline.whyRejectedKo ? (
-            <p>
-              <span className="text-slate-500">왜 거부 · </span>
-              {sanitizePrimaryUserText(timeline.whyRejectedKo)}
-            </p>
-          ) : null}
-          {timeline.whyWaitingKo ? (
-            <p>
-              <span className="text-slate-500">왜 대기 · </span>
-              {sanitizePrimaryUserText(timeline.whyWaitingKo)}
-            </p>
-          ) : null}
-        </div>
-      )}
+      <div className={isWorkspace && inspectorTab !== "engine" ? "rx-report-tab-hidden" : "space-y-3"}>
+        {workspace?.searchJobId ? (
+          <WalkForwardResearchStatus key={`walk-forward:${workspace.searchJobId}`} jobId={workspace.searchJobId} />
+        ) : null}
+
+        {sessionId ? (
+          <EngineStatusPanel
+            key={`engine-status:${sessionId}`}
+            sessionId={sessionId}
+            fallbackSearchJobId={workspace?.searchJobId ?? fallbackSearchJobId}
+            onRequestSearchResume={onRequestSearchResume}
+            onRequestResearchReport={onRequestResearchReport}
+            onReportPersisted={onReportPersisted}
+            existingReportJobIds={existingReportJobIds}
+          />
+        ) : searchJobId ? (
+          <SearchActivityFeed
+            key={searchJobId}
+            jobId={searchJobId}
+          />
+        ) : null}
+      </div>
     </aside>
   );
 }

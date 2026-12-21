@@ -37,9 +37,9 @@ const toneClass: Record<Tone, string> = {
 
 const buttonVariantClass: Record<ButtonVariant, string> = {
   primary:
-    "border-sky-500/40 bg-sky-700 text-white hover:bg-sky-800 shadow-sm shadow-sky-900/30",
+    "border-[#8cfbd3] bg-[#5ce7b5] text-[#06221c] hover:bg-[#a0f6d7] shadow-sm",
   secondary:
-    "border-slate-600/80 bg-slate-800/90 text-slate-100 hover:bg-slate-700/90",
+    "border-[#2a3b4b] bg-[#172330] text-[#edf4f7] hover:bg-[#203549]",
   danger:
     "border-red-500/40 bg-red-600/90 text-white hover:bg-red-500",
   ghost:

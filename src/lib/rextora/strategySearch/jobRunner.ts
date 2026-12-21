@@ -8,6 +8,7 @@
  */
 
 import type { OhlcvCandle } from "../data/ohlcvTypes";
+import { recordResearchOperation } from "./researchOperationStore";
 import type { SafeV44Params } from "../strategy/strategyTypes";
 import { GENERIC_SEARCH_BASELINE_PARAMS } from "../strategy/safeV44Params";
 import { isPatternCandidateParams } from "./patternSearchSpaces";
@@ -685,6 +686,7 @@ export async function runSearchJob(
     }
   }
   let iterationsThisRun = 0;
+  let lastOperationSampleAt = 0;
   let lastLiveTop10Passed = 0;
   const LIVE_TOP10_EVERY_PASSED = 5;
   const startedMs = Date.now() - statistics.elapsedMs;
@@ -932,6 +934,21 @@ export async function runSearchJob(
       }
 
       // Generate
+      // Registry-owned runs are observable; standalone evaluator/runner calls
+      // retain the original checkpoint write contract (no extra IO).
+      const sampleOperation = Boolean(store?.executionOwnerId) && Date.now() - lastOperationSampleAt >= 5000;
+      if (sampleOperation) lastOperationSampleAt = Date.now();
+      const detailedSample = sampleOperation && completed === 0;
+      const observedFamily = sampleOperation ? currentSearchSpace()?.labelKo : undefined;
+      const observe = (operation: import("./researchOperations").ResearchOperation) => {
+        // Capture the initial operation chain; later candidates already have
+        // durable outcome events, so sample only their start. Avoid multiple
+        // extra checkpoint commits per recurrent candidate.
+        if (detailedSample || (sampleOperation && operation === "evaluating_candidate")) recordResearchOperation(input.jobId, {
+          operation, ordinal: iteration, family: observedFamily,
+        }, store);
+      };
+      observe("generating_candidate");
       let candidate: StrategySearchCandidate;
       try {
         candidate = generateNextCandidate({
@@ -1118,7 +1135,9 @@ export async function runSearchJob(
       const failureReasons: Array<{ code: string; message: string }> = [];
       try {
         await throwIfEvaluationCancelled(shouldCancel);
+        observe("evaluating_candidate");
         evaluation = await evaluate({
+          onResearchOperation: observe,
           candidate,
           symbols: job.config.symbols,
           timeframe: job.config.timeframe,
@@ -1233,6 +1252,7 @@ export async function runSearchJob(
         eventSequenceCostModel,
         ...(searchSpace ? { searchSpaceId: searchSpace.id } : {}),
       });
+      observe("persisting_result");
       if (persistSearchTrialSafe(trial, store) === "conflict") {
         statistics = recordError(statistics);
         completed += 1;
