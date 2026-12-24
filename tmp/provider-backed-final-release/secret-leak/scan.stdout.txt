@@ -1,4 +1,0 @@
-{
-  "secretLeakCount": 0,
-  "surfaces": 0
-}

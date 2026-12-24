@@ -1,8 +1,0 @@
-B-1024: FAIL
-{
-  "passed": false,
-  "failures": [
-    "B-1024"
-  ],
-  "provider": "openai"
-}

@@ -43,3 +43,24 @@ RELEASE01_*
 .oa05-backups/
 test-results/
 playwright-report/
+
+# RELEASE-01-A recurrence prevention rules
+RELEASE01A_*
+tmp/
+tmp-*
+.claude/
+CLAUDE.md
+design-review/
+docs/handover/
+docs/ANTIGRAVITY_HANDOVER.md
+docs/V2_INTEGRATION_PROGRESS.md
+docs/step28-bcd-complete-implementation-report.md
+docs/arena-design-reference/
+docs/arena-step21e-assets/
+cursor_analysis.log
+cursor_install.sh
+binance_direct_test.js
+git_diff_*.txt
+todo_app/
+__pycache__/
+*.pyc
