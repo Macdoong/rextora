@@ -6,7 +6,13 @@
  */
 
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { productionRextoraDataRootCanonical } from "./runtimePaths";
+import {
+  assertIsolatedPathSafe,
+  isExplicitIsolatedRuntime,
+  resolveRealCanonicalPath,
+} from "./isolationGuard";
 
 export const UNSAFE_TEST_REXTORA_STORE =
   "UNSAFE_TEST_REXTORA_STORE: Test writes must use an isolated REXTORA_DATA_DIR.";
@@ -20,8 +26,12 @@ export function isRextoraTestRuntime(): boolean {
 }
 
 function checkoutProductionRextoraDataRoot(): string {
-  // Stable against process.chdir() during tests.
-  return path.resolve(__dirname, "../../../../data/rextora");
+  // Stable against process.chdir() during tests; compatible with both CJS and ESM (e.g. Vite SSR auth:bootstrap).
+  const currentDir =
+    typeof __dirname === "string"
+      ? __dirname
+      : path.dirname(fileURLToPath(import.meta.url));
+  return path.resolve(currentDir, "../../../../data/rextora");
 }
 
 function productionRoots(): string[] {
@@ -32,19 +42,21 @@ function productionRoots(): string[] {
 }
 
 export function isPathInsideProductionRextoraStore(resolvedPath: string): boolean {
-  const abs = path.resolve(resolvedPath);
+  const { resolved: abs } = resolveRealCanonicalPath(path.resolve(resolvedPath));
   return productionRoots().some((prod) => {
-    const prefix = prod.endsWith(path.sep) ? prod : prod + path.sep;
-    return abs === prod || abs.startsWith(prefix);
+    const { resolved: prodReal } = resolveRealCanonicalPath(prod);
+    const prefix = prodReal.endsWith(path.sep) ? prodReal : prodReal + path.sep;
+    return abs === prodReal || abs.startsWith(prefix);
   });
 }
 
 /**
- * Throw before a test-runtime write if the target is the real production
- * data/rextora tree. No-op outside test runtimes.
+ * Throw before a test-runtime or explicit-isolated-runtime write if the target
+ * is the real production data/rextora tree (including via symlinks/aliases).
+ * Normal production runtime (no isolation flag, no REXTORA_DATA_DIR) is unaffected.
  */
 export function assertTestStoreIsNotProduction(resolvedPath: string): void {
-  if (!isRextoraTestRuntime()) return;
+  if (!isRextoraTestRuntime() && !isExplicitIsolatedRuntime()) return;
   if (!resolvedPath || resolvedPath.trim() === "") {
     throw new Error(UNSAFE_TEST_REXTORA_STORE);
   }
@@ -52,5 +64,8 @@ export function assertTestStoreIsNotProduction(resolvedPath: string): void {
     throw new Error(
       `${UNSAFE_TEST_REXTORA_STORE} Refusing write to production path: ${path.resolve(resolvedPath)}`,
     );
+  }
+  if (process.env.REXTORA_ISOLATED_RUNTIME === "1") {
+    assertIsolatedPathSafe(resolvedPath, "store_write");
   }
 }

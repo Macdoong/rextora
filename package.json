@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "next dev",
     "build": "node --max-old-space-size=8192 node_modules/next/dist/bin/next build --webpack",
-    "start": "next start",
+    "start": "next start -H 0.0.0.0 -p ${PORT:-3000}",
     "start:backtest-worker": "node scripts/start-backtest-worker.mjs",
     "lint": "eslint . --max-warnings=0",
     "test": "vitest run --maxWorkers=1 --no-file-parallelism",
@@ -18,12 +18,14 @@
   "dependencies": {
     "@rextora/runtime-paths": "file:packages/rextora-runtime-paths/rextora-runtime-paths-1.0.0.tgz",
     "@rextora/strategy-runtime-io": "file:packages/rextora-strategy-runtime-io/rextora-strategy-runtime-io-1.0.0.tgz",
+    "ai": "7.1.18",
     "cryptocurrency-icons": "^0.18.1",
     "lightweight-charts": "^5.0.9",
     "lucide-react": "^1.25.0",
-    "next": "latest",
+    "next": "16.5.3",
     "react": "latest",
-    "react-dom": "latest"
+    "react-dom": "latest",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@next/bundle-analyzer": "^16.2.10",
@@ -38,9 +40,12 @@
     "eslint": "latest",
     "eslint-config-next": "latest",
     "jsdom": "^29.1.1",
-    "postcss": "latest",
+    "postcss": "8.5.23",
     "tailwindcss": "latest",
     "typescript": "latest",
     "vitest": "latest"
+  },
+  "engines": {
+    "node": ">=20.18.0"
   }
 }
