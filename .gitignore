@@ -30,3 +30,16 @@ git_status_*.txt
 # Local authentication runtime data
 data/auth-sessions.json
 data/auth-login-attempts.json
+
+# Internal prompts, reports, evidence archives, and local backups
+OA*_*.json
+OA*_*.md
+OA*_*.zip
+OA*_PROMPT.txt
+OA05A_*.diff
+PHASE_*
+RELEASE01_*
+.oa04-backups/
+.oa05-backups/
+test-results/
+playwright-report/
