@@ -12,6 +12,7 @@ import { OperatorPageContextProvider } from "@/components/rextora/shell/Operator
 import { ShellAgentWorkspace } from "@/components/rextora/shell/ShellAgentWorkspace";
 import { AuthSessionProvider } from "@/components/rextora/auth/AuthSessionProvider";
 import type { PublicRextoraUser } from "@/src/lib/rextora/auth/authTypes";
+import { usePathname } from "next/navigation";
 
 export function GlobalShell({
   children,
@@ -20,9 +21,15 @@ export function GlobalShell({
   children: ReactNode;
   user: PublicRextoraUser;
 }) {
+  const pathname = usePathname() ?? "";
+  const readOnlyVerification = pathname === "/results/safe-read";
+  const resultsPath = pathname === "/results" || pathname.startsWith("/results/");
   return (
     <AuthSessionProvider user={user}>
-      <AgentSessionProvider>
+      <AgentSessionProvider
+        readOnlyMode={readOnlyVerification}
+        deferUntilActivated={resultsPath && !readOnlyVerification}
+      >
       <GlobalAgentPresentationProvider>
         <OperatorPageContextProvider>
         <div className="dashboard-shell v3-shell">
@@ -33,11 +40,13 @@ export function GlobalShell({
             </header>
             <div className="rextora-main-workspace">
               <div className="rextora-main-content">
-                <MarketSelectionProvider key={user.userId} ownerId={user.userId}>{children}</MarketSelectionProvider>
+                {resultsPath ? children : (
+                  <MarketSelectionProvider key={user.userId} ownerId={user.userId}>{children}</MarketSelectionProvider>
+                )}
               </div>
               <ShellAgentWorkspace>
                 <ClientHydrated>
-                  <GlobalAgentAssistant />
+                  {!readOnlyVerification ? <GlobalAgentAssistant /> : null}
                 </ClientHydrated>
               </ShellAgentWorkspace>
             </div>

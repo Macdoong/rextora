@@ -1,0 +1,9 @@
+.v3-admin-users {
+  padding-bottom: 112px;
+}
+
+@media (max-width: 767px) {
+  .v3-admin-users {
+    padding-bottom: calc(112px + env(safe-area-inset-bottom));
+  }
+}

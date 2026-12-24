@@ -1,9 +1,9 @@
 .root {
-  --builder-accent: var(--v3-brand, #5ce7b5);
-  --builder-border: var(--v3-border, #223041);
-  --builder-surface: var(--v3-surface, #101923);
+  --builder-accent: var(--v3-brand, #64e4bc);
+  --builder-border: var(--v3-border, #2a303a);
+  --builder-surface: var(--v3-surface, #121720);
   min-width: 0;
-  color: var(--v3-text-primary, #edf4f7);
+  color: var(--v3-text-primary, #eef2f6);
 }
 
 .root :global(.rextora-card) {
@@ -16,7 +16,7 @@
 }
 
 .root :global(.rextora-card-title) {
-  color: var(--v3-text-primary, #edf4f7);
+  color: var(--v3-text-primary, #eef2f6);
   font-size: 18px;
   letter-spacing: -0.015em;
 }
@@ -24,8 +24,8 @@
 .root :global(input:not([type="checkbox"]):not([type="radio"])),
 .root :global(select),
 .root :global(textarea) {
-  color: var(--v3-text-primary, #edf4f7);
-  background-color: #0b121a;
+  color: var(--v3-text-primary, #eef2f6);
+  background-color: #0b0e13;
   border-color: var(--builder-border);
   border-radius: 10px;
   font-variant-numeric: tabular-nums;
@@ -38,7 +38,7 @@
   outline: 2px solid color-mix(in srgb, var(--builder-accent) 72%, transparent);
   outline-offset: 1px;
   border-color: var(--builder-accent);
-  background-color: #0c151d;
+  background-color: #0e141d;
 }
 
 .identity { margin-inline-end:auto; overflow-wrap:anywhere; font-size:15px; }
@@ -171,7 +171,12 @@
 
 @container (min-width: 960px) {
   .editorGrid[data-authoring="true"] {
-    grid-template-columns: minmax(0, 1.65fr) minmax(385px, 1fr);
+    grid-template-columns: minmax(0, 1.35fr) minmax(360px, 1fr);
+    align-items: start;
+  }
+  .editorGrid[data-authoring="true"] .canvas {
+    position: sticky;
+    top: 12px;
   }
   .editorGrid[data-authoring="true"] .inspector {
     max-height: max(560px, 79dvh);
@@ -214,6 +219,7 @@
 @media (max-width: 767px) {
   .root {
     gap: 12px;
+    padding-bottom: calc(84px + env(safe-area-inset-bottom));
   }
 
 

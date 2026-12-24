@@ -364,6 +364,7 @@ export function BacktestReviewWorkbench() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const urlStrategyId = searchParams.get("strategyId");
+  const urlStrategyHash = searchParams.get("strategyHash")?.trim() || null;
   const expertQuery = searchParams.get("expert") === "1";
   const urlRunId = searchParams.get("runId");
   const urlSymbol = (searchParams.get("symbol") ?? "").toUpperCase();
@@ -1308,8 +1309,9 @@ export function BacktestReviewWorkbench() {
     try {
       const request: BacktestJobRequest = {
         strategyId,
-        // Canonical definition identity (not SafeV44-compatible paramsHash).
-        strategyHash: strategy.strategyHash ?? strategy.paramsHash ?? "",
+        // Immutable version binding: preserve handoff strategyHash when provided so the
+        // server refuses silent execution if the strategy changed after handoff.
+        strategyHash: urlStrategyHash || (strategy.strategyHash ?? strategy.paramsHash ?? ""),
         feeRate: backtestFeeRate,
         slippageRate: backtestSlippageRate,
         symbols: [symbol],
@@ -1780,6 +1782,65 @@ export function BacktestReviewWorkbench() {
       {networkError && !operatorFailure ? (
         <BacktestResultState state="network_error" nextAction={operatorNextAction} />
       ) : null}
+      {urlStrategyHash &&
+      strategy &&
+      (strategy.strategyHash ?? strategy.paramsHash ?? "") &&
+      urlStrategyHash !== (strategy.strategyHash ?? strategy.paramsHash ?? "") ? (
+        <div
+          className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-sm text-rose-100"
+          role="alert"
+          data-testid="backtest-strategy-hash-mismatch"
+        >
+          전달받은 전략 버전({urlStrategyHash.slice(0, 10)})과 현재 저장된 전략 버전(
+          {(strategy.strategyHash ?? strategy.paramsHash ?? "").slice(0, 10)})이 일치하지 않습니다.
+          변경된 버전을 조용히 실행하지 않도록 차단됩니다. 전략을 다시 선택해 주세요.
+        </div>
+      ) : null}
+      <BacktestOperatorHeader
+        strategyLabel={
+          customerStrategyTitle(
+            (strategy as { displayAlias?: string | null; displayName?: string | null } | null)
+              ?.displayAlias ||
+              (strategy as { displayName?: string | null } | null)?.displayName ||
+              strategy?.name ||
+              (hydrationState === "missing_strategy"
+                ? "저장된 전략 없음"
+                : "전략 미선택"),
+            report?.symbol ?? symbol,
+            strategy?.timeframe ?? report?.timeframe ?? "",
+          )
+        }
+        strategyType={operatorStrategyType}
+        symbol={report?.symbol ?? symbol}
+        timeframe={
+          strategy?.timeframe
+            ? displayTimeframeLabel(strategy.timeframe)
+            : report?.timeframe
+              ? displayTimeframeLabel(report.timeframe)
+              : "—"
+        }
+        fromDate={report?.fromDate ?? fromDate}
+        toDate={report?.toDate ?? toDate}
+        validationLabel={compactStatus}
+        validationTone={
+          operatorFailure || eligibility?.eligible === false
+            ? "danger"
+            : eligibility?.eligible
+              ? "success"
+              : "muted"
+        }
+        usableLabel={operatorUsable.labelKo}
+        resultContext={operatorResultContext}
+        runId={selectedRunId || null}
+        createdAt={
+          selectedRun?.completedAt
+            ? new Date(selectedRun.completedAt).toLocaleString("ko-KR")
+            : selectedRun?.createdAt
+              ? new Date(selectedRun.createdAt).toLocaleString("ko-KR")
+              : null
+        }
+      />
+      {primaryKpiHero}
       <section
         id="bt-run"
         className="scroll-mt-20 v3-bt-exec-region space-y-4"
@@ -2216,6 +2277,7 @@ export function BacktestReviewWorkbench() {
       <details
         key={selectedRunId || "no-selected-run"}
         className="v3-bt-history-disc"
+        open={!historicalReview}
         data-testid="backtest-history-disclosure"
       >
         <summary>
@@ -2404,7 +2466,6 @@ export function BacktestReviewWorkbench() {
       </details>
       </section>
 
-      {primaryKpiHero}
       {!report && !loading && !runInFlight && (
         <div className={styles.terminal}>
           <MarketContext key={symbol + sourceTimeframe} symbol={symbol} interval={sourceTimeframe || "15m"}/>
@@ -2808,50 +2869,6 @@ export function BacktestReviewWorkbench() {
         </div>
       )}
 
-      <BacktestOperatorHeader
-        strategyLabel={
-          customerStrategyTitle(
-            (strategy as { displayAlias?: string | null; displayName?: string | null } | null)
-              ?.displayAlias ||
-              (strategy as { displayName?: string | null } | null)?.displayName ||
-              strategy?.name ||
-              (hydrationState === "missing_strategy"
-                ? "저장된 전략 없음"
-                : "전략 미선택"),
-            report?.symbol ?? symbol,
-            strategy?.timeframe ?? report?.timeframe ?? "",
-          )
-        }
-        strategyType={operatorStrategyType}
-        symbol={report?.symbol ?? symbol}
-        timeframe={
-          strategy?.timeframe
-            ? displayTimeframeLabel(strategy.timeframe)
-            : report?.timeframe
-              ? displayTimeframeLabel(report.timeframe)
-              : "—"
-        }
-        fromDate={report?.fromDate ?? fromDate}
-        toDate={report?.toDate ?? toDate}
-        validationLabel={compactStatus}
-        validationTone={
-          operatorFailure || eligibility?.eligible === false
-            ? "danger"
-            : eligibility?.eligible
-              ? "success"
-              : "muted"
-        }
-        usableLabel={operatorUsable.labelKo}
-        resultContext={operatorResultContext}
-        runId={selectedRunId || null}
-        createdAt={
-          selectedRun?.completedAt
-            ? new Date(selectedRun.completedAt).toLocaleString("ko-KR")
-            : selectedRun?.createdAt
-              ? new Date(selectedRun.createdAt).toLocaleString("ko-KR")
-              : null
-        }
-      />
       <section
         id="bt-technical"
         className="v3-bt-tech scroll-mt-20"

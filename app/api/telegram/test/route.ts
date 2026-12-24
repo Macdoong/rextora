@@ -5,5 +5,9 @@ import { denyUnlessPermitted } from "@/src/lib/rextora/auth/requireUser";
 export async function POST(request: Request) {
   const denied = await denyUnlessPermitted(request, "settings:write");
   if (denied) return denied;
-  return NextResponse.json(await sendTestMessage());
+  const result = await sendTestMessage();
+  if ("blocked" in result && result.blocked) {
+    return NextResponse.json(result, { status: 403 });
+  }
+  return NextResponse.json(result);
 }

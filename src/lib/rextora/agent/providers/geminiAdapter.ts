@@ -4,6 +4,7 @@
  */
 
 import { getProviderKey } from "../providerConfig";
+import { evaluateExternalSideEffectPolicy, recordActualOutboundTransportInvocation } from "../../storage/externalSideEffectGuard";
 import { buildGeminiGenerationConfig } from "../v2/providers/geminiRequestConfig";
 import type { EvidencePackage, LLMProviderAdapter, LLMResult } from "../llmTypes";
 import { buildInterpretationPrompt } from "./promptBuilder";
@@ -67,6 +68,10 @@ export class GeminiAdapter implements LLMProviderAdapter {
   }
 
   async call(evidence: EvidencePackage, signal: AbortSignal): Promise<LLMResult> {
+    const policy = evaluateExternalSideEffectPolicy("ai_provider");
+    if (!policy.allowed) {
+      return { ok: false, errorKo: policy.messageKo, provider: "gemini", retriable: false };
+    }
     const key = getProviderKey("gemini");
     if (!key) {
       return { ok: false, errorKo: "Gemini API 키가 설정되지 않았습니다.", provider: "gemini", retriable: false };
@@ -80,6 +85,7 @@ export class GeminiAdapter implements LLMProviderAdapter {
 
     let response: Response;
     try {
+      recordActualOutboundTransportInvocation("ai_provider");
       response = await fetch(this.buildUrl("generateContent"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },

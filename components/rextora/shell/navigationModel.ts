@@ -130,8 +130,7 @@ export const SHELL_NAVIGATION_GROUPS: readonly ShellNavigationGroup[] = [
         lifecycleLabel: "모의매매",
         lifecycleNavId: "paper",
         isActive: (pathname) =>
-          pathname.startsWith("/paper-trading") ||
-          pathname.startsWith("/trades"),
+          pathname.startsWith("/paper-trading"),
       },
       {
         id: "live-trading",

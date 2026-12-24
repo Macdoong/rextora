@@ -2418,6 +2418,25 @@ export function AgentMessage({
               </div>
             ) : null}
 
+            {response.sdkTrace ? (
+              <div
+                className="rounded-lg border border-slate-700/70 bg-slate-900/55 px-3 py-2 text-xs leading-relaxed text-slate-300"
+                data-testid="agent-sdk-provenance"
+              >
+                <p className="font-medium text-slate-200">
+                  검증 출처 · {response.sdkTrace.sdkPackage} ({response.sdkTrace.mode})
+                </p>
+                <p className="mt-0.5 text-slate-400">
+                  추적 ID {response.sdkTrace.correlationId.slice(0, 8)} · 도구 호출 {response.sdkTrace.toolHandlersInvoked}건 · 거부된 변경 {response.sdkTrace.deniedBusinessActionCount}건 · 외부 요청 {response.sdkTrace.externalRequests}건
+                </p>
+                {response.sdkTrace.tools.length > 0 ? (
+                  <p className="mt-0.5 text-slate-400">
+                    근거: {response.sdkTrace.tools.map((t) => `${t.toolId}(${t.status}${t.provenance ? `:${t.provenance}` : ""})`).join(", ")}
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
+
             {response.reasoningMeta?.fallbackUsed === false &&
             response.providerMeta?.spendBudgetEstimate ? (
               <div

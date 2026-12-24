@@ -72,6 +72,7 @@ export function RiskOperatorWorkbench({
   emergencyStopActive,
   approvalLabel,
   modeLabel,
+  onRefresh,
 }: {
   loaded: boolean;
   riskView: UnifiedRiskView | null;
@@ -81,6 +82,7 @@ export function RiskOperatorWorkbench({
   emergencyStopActive: boolean;
   approvalLabel: string;
   modeLabel: string;
+  onRefresh?: () => void;
 }) {
   const rows = riskOperatorRowsFromUnified(riskView ?? {});
   const utilization = riskOperatorUtilizationFromUnified(riskView ?? {});
@@ -129,7 +131,19 @@ export function RiskOperatorWorkbench({
             현재 한도와 사용량만 표시합니다. 한도 값은 여기서 바꾸지 않습니다.
           </p>
         </header>
-        <p className="v3-rk-asof">읽기 전용 · 변경 없음</p>
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="v3-rk-asof">읽기 전용 · 변경 없음</p>
+          {onRefresh ? (
+            <button
+              type="button"
+              className="v3-rk-refresh"
+              data-testid="risk-refresh-btn"
+              onClick={onRefresh}
+            >
+              다시 조회
+            </button>
+          ) : null}
+        </div>
       </div>
 
       <AgentContextStrip pageLabelKo="위험 관리" />

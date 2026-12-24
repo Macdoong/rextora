@@ -862,6 +862,22 @@
   }
 }
 
+.v3-res-read-only-banner {
+  margin-bottom: 12px;
+  border: 1px solid color-mix(in srgb, var(--v3-brand) 45%, transparent);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--v3-brand) 9%, transparent);
+  padding: 10px 12px;
+  color: var(--v3-text-secondary);
+  font-size: 13px;
+}
+
+.v3-res-read-only-pagination {
+  display: flex;
+  justify-content: center;
+  padding: 16px 0 24px;
+}
+
 .v3-results .rextora-badge.v3-res-badge-unregistered.text-slate-100 {
   background: var(--v3-surface-muted) !important;
   color: var(--v3-text-secondary) !important;
@@ -2642,4 +2658,23 @@
   color: var(--v3-text-secondary);
   font-size: 13px;
   font-weight: 650;
+}
+
+/* Keep Storage notes out of the global assistant's fixed mobile footprint. */
+@media (max-width: 767px) {
+  .v3-shell:has(.v3-results) .dashboard-main {
+    padding-bottom: calc(136px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .v3-results .rx-storage [data-testid="storage-aggregate-status"],
+  .v3-results .rx-storage [data-testid="storage-partial-subtotal"],
+  .v3-results .rx-storage [data-testid="storage-cache-diagnostics"],
+  .v3-results .rx-storage [data-testid="storage-summary-ready"] > h3,
+  .v3-results .rx-storage [data-testid="storage-summary-ready"] > small {
+    max-width: calc(100% - 58px);
+  }
+
+  .v3-results .rx-storage [data-testid="storage-summary-ready"] > small {
+    display: block;
+  }
 }

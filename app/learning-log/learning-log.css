@@ -1,0 +1,9 @@
+.rx-learning-page {
+  padding-bottom: 112px;
+}
+
+@media (max-width: 767px) {
+  .rx-learning-page {
+    padding-bottom: calc(112px + env(safe-area-inset-bottom));
+  }
+}

@@ -63,11 +63,17 @@ import {
   type StrategySearchStoreOptions,
 } from "./jobStore";
 import {
+  ensurePartialResearchResultsProjection,
+} from "./resultsProjectionStore";
+import {
   getSearchPlan,
   markPlanPaused,
   saveSearchPlan,
 } from "./searchPlan";
-import { refreshLiveResearchTop10 } from "./researchResultsSummary";
+import {
+  buildAndPersistResearchResultsProjection,
+  refreshLiveResearchTop10,
+} from "./researchResultsSummary";
 import { getPersistedJitterPassStatus } from "./persistedJitterGate";
 import { SearchExecutionOwnershipLostError } from "./executionOwnershipFence";
 import { getPersistedCostStressPassStatus } from "./persistedCostStressGate";
@@ -215,6 +221,16 @@ function freezeLiveTop10OnTerminal(
     finalizeResearchTop10(jobId, store);
   } catch {
     /* non-fatal — live snapshot remains usable */
+  }
+  try {
+    const latest = getSearchJob(jobId, { ...store, readOnly: true });
+    buildAndPersistResearchResultsProjection(
+      jobId,
+      store,
+      latest?.status === "completed" ? "complete" : "partial",
+    );
+  } catch {
+    /* projection failure must not damage or fail the authoritative Search result */
   }
 }
 
@@ -607,6 +623,11 @@ export async function runSearchJob(
       `cannot run job in status: ${job.status}`,
     );
   }
+  try {
+    ensurePartialResearchResultsProjection(job.id, store);
+  } catch {
+    /* a missing/failed projection never blocks the authoritative Search write path */
+  }
 
   let payload: StrategySearchRunnerCheckpointPayload;
   try {
@@ -623,6 +644,7 @@ export async function runSearchJob(
   } catch (err) {
     if (err instanceof StrategySearchCheckpointError) {
       transitionJobToFailed(job.id, err.message, store);
+      freezeLiveTop10OnTerminal(job.id, store);
       throw new StrategySearchJobRunnerError(
         "CORRUPT_CHECKPOINT",
         err.message,
@@ -1443,6 +1465,7 @@ export async function runSearchJob(
       if (err.code === "FATAL" || err.code === "CORRUPT_CHECKPOINT") {
         try {
           transitionJobToFailed(input.jobId, err.message, store);
+          freezeLiveTop10OnTerminal(input.jobId, store);
         } catch {
           // ignore secondary failure
         }
@@ -1455,6 +1478,7 @@ export async function runSearchJob(
     ) {
       try {
         transitionJobToFailed(input.jobId, err.message, store);
+        freezeLiveTop10OnTerminal(input.jobId, store);
       } catch {
         // ignore
       }
@@ -1466,6 +1490,7 @@ export async function runSearchJob(
         err instanceof Error ? err.message : "job runner failed",
         store,
       );
+      freezeLiveTop10OnTerminal(input.jobId, store);
     } catch {
       // ignore
     }

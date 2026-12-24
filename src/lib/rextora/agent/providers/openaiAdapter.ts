@@ -4,6 +4,7 @@
  */
 
 import { getProviderKey } from "../providerConfig";
+import { evaluateExternalSideEffectPolicy, recordActualOutboundTransportInvocation } from "../../storage/externalSideEffectGuard";
 import type { EvidencePackage, LLMProviderAdapter, LLMResult } from "../llmTypes";
 import { buildInterpretationPrompt } from "./promptBuilder";
 import {
@@ -51,6 +52,10 @@ export class OpenAIAdapter implements LLMProviderAdapter {
   }
 
   async call(evidence: EvidencePackage, signal: AbortSignal): Promise<LLMResult> {
+    const policy = evaluateExternalSideEffectPolicy("ai_provider");
+    if (!policy.allowed) {
+      return { ok: false, errorKo: policy.messageKo, provider: "openai", retriable: false };
+    }
     const key = getProviderKey("openai");
     if (!key) {
       return { ok: false, errorKo: "OpenAI API 키가 설정되지 않았습니다.", provider: "openai", retriable: false };
@@ -61,6 +66,7 @@ export class OpenAIAdapter implements LLMProviderAdapter {
 
     let response: Response;
     try {
+      recordActualOutboundTransportInvocation("ai_provider");
       response = await fetch(OPENAI_CHAT_URL, {
         method: "POST",
         headers: {

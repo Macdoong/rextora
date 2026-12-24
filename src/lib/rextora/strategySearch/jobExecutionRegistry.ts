@@ -6,6 +6,8 @@
  */
 
 import crypto from "node:crypto";
+import { registerRuntimeObservationReader } from "../runtimeObservability";
+import { admitAndTrackExecution, MaintenanceGateBlockedError } from "../runtimeMaintenanceGate";
 import { recordResearchOperation } from "./researchOperationStore";
 import type { OhlcvCandle } from "../data/ohlcvTypes";
 import { loadHistoricalCandles } from "../data/historicalCandleLoader";
@@ -143,6 +145,8 @@ type ActiveEntry = {
 };
 
 const activeRuns = new Map<string, ActiveEntry>();
+
+registerRuntimeObservationReader("strategy-search", () => ({ activeExecutionCount: activeRuns.size }));
 
 function executionRegistryKey(
   jobId: string,
@@ -613,6 +617,12 @@ export function startSearchJobExecution(
   jobId: string,
   deps: SearchJobExecutionDeps = {},
 ): { jobId: string; accepted: true; ownerId: string } {
+  const admitted = admitAndTrackExecution("strategy-search", jobId);
+  if (!admitted.allowed) {
+    throw new MaintenanceGateBlockedError(admitted.code, admitted.message);
+  }
+  let handedOffToAsync = false;
+  try {
   const resolved = mergeDeps(deps);
   const store = resolved.storeOptions;
   const registryKey = executionRegistryKey(jobId, store);
@@ -721,6 +731,7 @@ export function startSearchJobExecution(
       "strategy-search execution setup failed",
     );
   }
+  handedOffToAsync = true;
 
   const startedAt = new Date().toISOString();
   const heartbeatTimer = setInterval(() => {
@@ -1092,11 +1103,15 @@ export function startSearchJobExecution(
       );
     })
     .finally(() => {
-      const current = activeRuns.get(registryKey);
-      if (current?.startedAt === startedAt) {
-        if (current.heartbeatTimer) clearInterval(current.heartbeatTimer);
-        activeRuns.delete(registryKey);
-        releaseJobExecutionOwnership(jobId, ownerId, releaseReason, store);
+      try {
+        const current = activeRuns.get(registryKey);
+        if (current?.startedAt === startedAt) {
+          if (current.heartbeatTimer) clearInterval(current.heartbeatTimer);
+          activeRuns.delete(registryKey);
+          releaseJobExecutionOwnership(jobId, ownerId, releaseReason, store);
+        }
+      } finally {
+        admitted.finish();
       }
     });
 
@@ -1109,4 +1124,9 @@ export function startSearchJobExecution(
   });
   void promise;
   return { jobId, accepted: true, ownerId };
+  } finally {
+    if (!handedOffToAsync) {
+      admitted.finish();
+    }
+  }
 }

@@ -1,0 +1,53 @@
+.v3-risk {
+  padding-bottom: 96px;
+}
+
+.v3-risk .v3-rk-pagehead {
+  gap: 12px;
+  align-items: flex-end;
+}
+
+.v3-risk .v3-rk-refresh {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  background: rgba(19, 22, 27, 0.9);
+  color: #eef1f6;
+  font-size: 13px;
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.v3-risk .v3-rk-refresh:hover {
+  border-color: rgba(100, 228, 188, 0.55);
+  background: rgba(25, 29, 36, 0.95);
+}
+
+.v3-risk .v3-rk-refresh:focus-visible {
+  outline: 2px solid #64e4bc;
+  outline-offset: 2px;
+}
+
+.v3-risk .v3-rk-statusbar {
+  font-variant-numeric: tabular-nums;
+}
+
+.v3-risk .v3-rk-metric b,
+.v3-risk .v3-rk-gauge b {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 767px) {
+  .v3-risk {
+    padding-bottom: calc(96px + env(safe-area-inset-bottom));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .v3-risk .v3-rk-refresh {
+    transition: none;
+  }
+}

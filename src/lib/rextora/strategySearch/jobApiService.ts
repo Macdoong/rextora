@@ -38,6 +38,7 @@ import {
   ensureSearchJob,
   getSearchJob,
   getSearchTrial,
+  listSearchJobIndexReadOnlyPage,
   listSearchJobs,
   listSearchTrials,
   type StrategySearchStoreOptions,
@@ -105,6 +106,7 @@ import {
 import { strategySearchRoot } from "../storage/runtimePaths";
 import {
   getJobArchiveRecord,
+  getJobArchiveRecordReadOnly,
   isJobArchived,
   listArchivedResearchJobs,
   listVisibleResearchJobs,
@@ -832,6 +834,13 @@ function resolveStore(
 ): StrategySearchStoreOptions | undefined {
   if (!defaultStoreOptionsForTests) return options;
   return { ...defaultStoreOptionsForTests, ...options };
+}
+
+/** Resolve the server's current Search store without granting write behavior. */
+export function resolveStrategySearchApiStoreOptions(
+  options?: StrategySearchStoreOptions,
+): StrategySearchStoreOptions | undefined {
+  return resolveStore(options);
 }
 
 export function getSearchJobForApi(
@@ -2154,6 +2163,135 @@ export function listStrategySearchJobsApi(
       ...summarizeJob(job, store, false),
       isArchived: isJobArchived(job.id, store),
     }));
+}
+
+/**
+ * A deliberately small summary for the authenticated verification route.
+ * It reads at most `limit` index entries and the matching job files. It does
+ * not recover jobs, scan trial directories, inspect execution ownership, or
+ * compute ranking/aggregate summaries.
+ */
+export function listStrategySearchJobsReadOnlyPageApi(options: {
+  limit: number;
+  cursor?: string | null;
+  archivedOnly?: boolean;
+  viewerUserId: string;
+  viewerRole?: import("../auth/authTypes").RextoraRole | null;
+  rootDir?: string;
+}): {
+  jobs: Array<{
+    id: string;
+    status: StrategySearchJob["status"];
+    createdAt: string;
+    updatedAt: string;
+    startedAt: string | null;
+    finishedAt: string | null;
+    searchName: string;
+    symbols: string[];
+    timeframe: string;
+    uniqueEvaluatedCount: number | null;
+    qualifiedCount: number | null;
+    ownerUserId: string | null;
+    isArchived: boolean;
+  }>;
+  nextCursor: string | null;
+  scanned: number;
+  bytesRead: number;
+} {
+  const store = resolveStore(options.rootDir ? { rootDir: options.rootDir } : undefined);
+  const page = listSearchJobIndexReadOnlyPage({
+    rootDir: store?.rootDir,
+    limit: options.limit,
+    cursor: options.cursor,
+  });
+  const viewer = { userId: options.viewerUserId, role: options.viewerRole ?? undefined };
+  const jobs = [];
+  for (const { row } of page.entries) {
+    if (!row || typeof row.id !== "string") continue;
+    let job: StrategySearchJob | null;
+    try {
+      job = getSearchJob(row.id, { ...store, readOnly: true });
+    } catch {
+      // A corrupt or mismatched record remains untouched and is not surfaced.
+      continue;
+    }
+    if (!job || !canReadStrategySearchResource(viewer, job)) continue;
+    let archived = false;
+    try {
+      const archive = getJobArchiveRecordReadOnly(job.id, { ...store, readOnly: true });
+      archived = Boolean(archive && !archive.restoredAt);
+    } catch {
+      // Corrupt archive metadata is not repaired or interpreted as archived.
+      continue;
+    }
+    if (options.archivedOnly && !archived) continue;
+    if (!options.archivedOnly && archived) continue;
+    jobs.push({
+      id: job.id,
+      status: job.status,
+      createdAt: job.createdAt,
+      updatedAt: job.updatedAt,
+      startedAt: job.startedAt,
+      finishedAt: job.finishedAt,
+      searchName: job.config.strategyTemplateId,
+      symbols: [...job.config.symbols],
+      timeframe: job.config.timeframe,
+      // Full counts live in job plans and are intentionally omitted from this
+      // bounded list path; the UI labels them as unavailable.
+      uniqueEvaluatedCount: null,
+      qualifiedCount: null,
+      ownerUserId: job.ownerUserId ?? null,
+      isArchived: archived,
+    });
+  }
+  return {
+    jobs,
+    nextCursor: page.nextCursor,
+    scanned: page.entries.length,
+    bytesRead: page.bytesRead,
+  };
+}
+
+/** Read a single, already selected job record without repairing missing state. */
+export function getStrategySearchJobReadOnlyApi(input: {
+  jobId: string;
+  viewerUserId: string;
+  viewerRole?: import("../auth/authTypes").RextoraRole | null;
+  rootDir?: string;
+}): ReturnType<typeof listStrategySearchJobsReadOnlyPageApi>["jobs"][number] | null {
+  const store = resolveStore(input.rootDir ? { rootDir: input.rootDir } : undefined);
+  let job: StrategySearchJob | null;
+  try {
+    job = getSearchJob(input.jobId, { ...store, readOnly: true });
+  } catch {
+    return null;
+  }
+  if (!job || !canReadStrategySearchResource(
+    { userId: input.viewerUserId, role: input.viewerRole ?? undefined },
+    job,
+  )) return null;
+  let archived = false;
+  try {
+    const archive = getJobArchiveRecordReadOnly(job.id, { ...store, readOnly: true });
+    archived = Boolean(archive && !archive.restoredAt);
+  } catch {
+    return null;
+  }
+  return {
+    id: job.id,
+    status: job.status,
+    createdAt: job.createdAt,
+    updatedAt: job.updatedAt,
+    startedAt: job.startedAt,
+    finishedAt: job.finishedAt,
+    searchName: job.config.strategyTemplateId,
+    symbols: [...job.config.symbols],
+    timeframe: job.config.timeframe,
+    uniqueEvaluatedCount: null,
+    qualifiedCount: null,
+    ownerUserId: job.ownerUserId ?? null,
+    isArchived: archived,
+  };
 }
 
 export function deleteStrategySearchJobApi(

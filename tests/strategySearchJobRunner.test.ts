@@ -25,6 +25,11 @@ import {
 } from "../src/lib/rextora/strategySearch";
 import { saveJobExecutionProfile } from "../src/lib/rextora/strategySearch/jobExecutionProfile";
 import { getPersistedJitterPassStatus } from "../src/lib/rextora/strategySearch/persistedJitterGate";
+import {
+  readResearchResultsProjectionReadOnly,
+  researchResultsProjectionPath,
+} from "../src/lib/rextora/strategySearch/resultsProjectionStore";
+import { ensureStrategyStore } from "../src/lib/rextora/strategy/strategyStore";
 
 const tempRoots: string[] = [];
 
@@ -276,6 +281,47 @@ describe("strategySearch jobRunner", () => {
     expect(result.job.checkpoint.completedIterations).toBe(3);
   });
 
+  it("writes a complete Results projection from the terminal Search lifecycle", async () => {
+    const root = makeTempRoot();
+    const opts = { rootDir: path.join(root, "strategy-search") };
+    const previousStrategiesDir = process.env.REXTORA_STRATEGIES_DIR;
+    const previousDataDir = process.env.REXTORA_DATA_DIR;
+    process.env.REXTORA_STRATEGIES_DIR = path.join(root, "strategies");
+    process.env.REXTORA_DATA_DIR = root;
+    try {
+      ensureStrategyStore();
+      const job = createSearchJob(sampleConfig({ maxIterations: 1 }), opts);
+      const result = await runSearchJob({
+        jobId: job.id,
+        storeOptions: opts,
+        ...evalFixtures(),
+        evaluate: mockEval(() => 1),
+      });
+
+      const projection = readResearchResultsProjectionReadOnly(job.id, opts);
+      expect(result.job.status).toBe("completed");
+      expect(projection?.projection).toMatchObject({
+        jobId: job.id,
+        completeness: "complete",
+        summary: { jobId: job.id, status: "completed" },
+      });
+
+      const beforeDuplicateRun = fs.readFileSync(researchResultsProjectionPath(job.id, opts));
+      await expect(runSearchJob({
+        jobId: job.id,
+        storeOptions: opts,
+        ...evalFixtures(),
+        evaluate: mockEval(() => 1),
+      })).rejects.toBeInstanceOf(StrategySearchJobRunnerError);
+      expect(fs.readFileSync(researchResultsProjectionPath(job.id, opts))).toEqual(beforeDuplicateRun);
+    } finally {
+      if (previousStrategiesDir === undefined) delete process.env.REXTORA_STRATEGIES_DIR;
+      else process.env.REXTORA_STRATEGIES_DIR = previousStrategiesDir;
+      if (previousDataDir === undefined) delete process.env.REXTORA_DATA_DIR;
+      else process.env.REXTORA_DATA_DIR = previousDataDir;
+    }
+  });
+
   it("recovers from one transient checkpoint rename failure within the configured retry bound", async () => {
     const root = makeTempRoot();
     const opts = { rootDir: root };
@@ -362,6 +408,7 @@ describe("strategySearch jobRunner", () => {
       expect(failed?.status).toBe("failed");
       expect(failed?.failureMessage).toContain("checkpoint write failed after retries");
       expect(listSearchTrials(job.id, opts)).toHaveLength(1);
+      expect(readResearchResultsProjectionReadOnly(job.id, opts)?.projection.completeness).toBe("partial");
 
       resumeSearchJobForRun(job.id, opts);
       const recovered = await runSearchJob({

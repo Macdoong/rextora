@@ -1,9 +1,12 @@
 import {
   createStrategySearchJobApi,
+  getStrategySearchJobReadOnlyApi,
+  listStrategySearchJobsReadOnlyPageApi,
   listStrategySearchJobsApi,
 } from "@/src/lib/rextora/strategySearch/jobApiService";
 import {
   requireAuthenticatedUser,
+  requireAuthenticatedUserReadOnly,
   requirePermission,
 } from "@/src/lib/rextora/auth/requireUser";
 import { StrategySearchApiError } from "@/src/lib/rextora/strategySearch/jobApiService";
@@ -23,15 +26,79 @@ import {
   strategySearchError,
   strategySearchJson,
 } from "@/src/lib/rextora/strategySearch/jobApiHttp";
+import { ReadOnlyArrayPageError } from "@/src/lib/rextora/storage/readOnlyJsonArrayPage";
 
 /** GET /api/rextora/strategy-search — list newest jobs (default limit 20) */
 export async function GET(request: Request) {
-  const auth = requireAuthenticatedUser(request);
+  const url = new URL(request.url);
+  const hasReadOnlyPage = url.searchParams.has("readOnlyPage");
+  const auth = hasReadOnlyPage
+    ? requireAuthenticatedUserReadOnly(request)
+    : requireAuthenticatedUser(request);
   if (!auth.ok) return auth.response;
 
   const start = Date.now();
   try {
-    const url = new URL(request.url);
+    const readOnlyPage = url.searchParams.get("readOnlyPage");
+    if (readOnlyPage !== null) {
+      if (readOnlyPage !== "1" || url.searchParams.getAll("readOnlyPage").length !== 1) {
+        throw new StrategySearchApiError(
+          "INVALID_REQUEST",
+          "읽기 전용 페이지 옵션이 올바르지 않습니다.",
+          400,
+        );
+      }
+      const allowed = new Set(["readOnlyPage", "jobId", "limit", "cursor", "archivedOnly"]);
+      if ([...url.searchParams.keys()].some((key) => !allowed.has(key))) {
+        throw new StrategySearchApiError(
+          "INVALID_REQUEST",
+          "읽기 전용 탐색 목록 요청 값이 올바르지 않습니다.",
+          400,
+        );
+      }
+      const jobId = url.searchParams.get("jobId");
+      const cursor = url.searchParams.get("cursor");
+      const limitParam = url.searchParams.get("limit");
+      const archivedOnlyParam = url.searchParams.get("archivedOnly");
+      if (jobId != null) {
+        if (cursor != null || limitParam != null || archivedOnlyParam != null || jobId.length > 256) {
+          throw new StrategySearchApiError(
+            "INVALID_REQUEST",
+            "읽기 전용 작업 상세 요청 값이 올바르지 않습니다.",
+            400,
+          );
+        }
+        const data = getStrategySearchJobReadOnlyApi({
+          jobId,
+          viewerUserId: auth.user.userId,
+          viewerRole: auth.user.role,
+        });
+        if (!data) {
+          throw new StrategySearchApiError("JOB_NOT_FOUND", "strategy-search job not found", 404);
+        }
+        return strategySearchJson(data, Date.now() - start, { headers: { "Cache-Control": "no-store" } });
+      }
+      const limit = limitParam == null ? 40 : Number(limitParam);
+      if (
+        !Number.isInteger(limit) || limit < 1 || limit > 40 ||
+        (cursor != null && (!cursor || cursor.length > 2048)) ||
+        (archivedOnlyParam != null && archivedOnlyParam !== "true" && archivedOnlyParam !== "false")
+      ) {
+        throw new StrategySearchApiError(
+          "INVALID_REQUEST",
+          "읽기 전용 탐색 목록 요청 값이 올바르지 않습니다.",
+          400,
+        );
+      }
+      const data = listStrategySearchJobsReadOnlyPageApi({
+        limit,
+        cursor,
+        archivedOnly: archivedOnlyParam === "true",
+        viewerUserId: auth.user.userId,
+        viewerRole: auth.user.role,
+      });
+      return strategySearchJson(data, Date.now() - start, { headers: { "Cache-Control": "no-store" } });
+    }
     const limitParam = url.searchParams.get("limit");
     const offsetParam = url.searchParams.get("offset");
     const beforeCreatedAt = url.searchParams.get("beforeCreatedAt");
@@ -72,6 +139,12 @@ export async function GET(request: Request) {
     });
     return strategySearchJson(data, Date.now() - start);
   } catch (err) {
+    if (err instanceof ReadOnlyArrayPageError) {
+      return strategySearchError(
+        new StrategySearchApiError("INVALID_REQUEST", err.message, err.status),
+        Date.now() - start,
+      );
+    }
     return strategySearchError(err, Date.now() - start);
   }
 }

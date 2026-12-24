@@ -1,0 +1,52 @@
+.rx-alerts-page {
+  padding-bottom: 96px;
+}
+
+.rx-alerts-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.rx-alerts-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid #2a313d;
+  background: #13161b;
+  color: #a8b4c4;
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color 140ms ease, color 140ms ease, background 140ms ease;
+}
+
+.rx-alerts-chip:hover {
+  border-color: rgba(100, 228, 188, 0.45);
+  color: #eef1f6;
+}
+
+.rx-alerts-chip[aria-pressed="true"] {
+  border-color: rgba(100, 228, 188, 0.7);
+  background: rgba(100, 228, 188, 0.12);
+  color: #eef1f6;
+}
+
+.rx-alerts-chip:focus-visible {
+  outline: 2px solid #64e4bc;
+  outline-offset: 2px;
+}
+
+@media (max-width: 767px) {
+  .rx-alerts-page {
+    padding-bottom: calc(96px + env(safe-area-inset-bottom));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rx-alerts-chip {
+    transition: none;
+  }
+}

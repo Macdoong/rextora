@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { Badge, Button, Card, Metric } from "@/components/ui/primitives";
 import {
   resolveStoredStrategyKind,
@@ -698,6 +699,10 @@ function definitionContainsUneditableCondition(
 
 export function StrategyBuilderPanel() {
   const {user} = useAuth();
+  const searchParams = useSearchParams();
+  const urlStrategyId = searchParams.get("strategyId")?.trim() || null;
+  const [staleUrlStrategyId, setStaleUrlStrategyId] = useState<string | null>(null);
+  const urlSelectionAppliedRef = useRef<string | null>(null);
   const [strategies, setStrategies] = useState<StoredStrategy[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [step, setStep] = useState(0);
@@ -912,7 +917,25 @@ export function StrategyBuilderPanel() {
       }
     }
     if (dirtyRef.current || requestedSelectedId !== selectedIdRef.current) return;
-    const cur = list.find((s) => s.id === requestedSelectedId) ?? list[0];
+    let cur: StoredStrategy | undefined;
+    if (urlStrategyId && urlSelectionAppliedRef.current !== urlStrategyId) {
+      urlSelectionAppliedRef.current = urlStrategyId;
+      const matched = list.find((s) => s.id === urlStrategyId);
+      if (matched) {
+        setStaleUrlStrategyId(null);
+        cur = matched;
+      } else {
+        setStaleUrlStrategyId(urlStrategyId);
+        selectedIdRef.current = "";
+        setSelectedId("");
+        setEditParams(null);
+        setEditName("");
+        setEditBaseStrategyRevision(undefined);
+        return;
+      }
+    } else {
+      cur = list.find((s) => s.id === requestedSelectedId) ?? list[0];
+    }
     if (cur) {
       const definition = canonicalDefinitionFor(cur);
       selectedIdRef.current = cur.id;
@@ -936,6 +959,7 @@ export function StrategyBuilderPanel() {
     }
   }, [
     draftStorageKey,
+    urlStrategyId,
     setStrategies,
     setCatalog,
     setSelectedId,
@@ -1502,6 +1526,15 @@ export function StrategyBuilderPanel() {
   return (
     <div className={`${styles.root} space-y-4`} data-testid="strategy-builder">
       <div className="sr-only" data-testid="strategy-manager" />
+      {staleUrlStrategyId && (
+        <div
+          className="rounded-lg border border-rose-500/40 bg-rose-950/40 px-3 py-2 text-sm text-rose-100"
+          role="alert"
+          data-testid="builder-stale-strategy-notice"
+        >
+          요청한 전략({staleUrlStrategyId})을 찾을 수 없거나 접근 권한이 없습니다. 다른 전략으로 자동 대체하지 않았습니다.
+        </div>
+      )}
       {dirty && (
         <div
           className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-100"
@@ -1565,7 +1598,11 @@ export function StrategyBuilderPanel() {
             prefetch={false}
             href={
               selectedId
-                ? `/backtest?strategyId=${encodeURIComponent(selectedId)}`
+                ? `/backtest?strategyId=${encodeURIComponent(selectedId)}${
+                    (selected?.strategyHash ?? selected?.paramsHash)
+                      ? `&strategyHash=${encodeURIComponent(selected?.strategyHash ?? selected?.paramsHash ?? "")}`
+                      : ""
+                  }`
                 : "/backtest"
             }
             aria-disabled={hasUnsupportedSchema}
@@ -1757,6 +1794,43 @@ export function StrategyBuilderPanel() {
           원본 조건과 실행 의미를 보존하기 위해 전체 편집과 저장을 비활성화했습니다.
         </p>
       )}
+
+      <div
+        className={`${styles.stepRail} mt-2 flex flex-wrap gap-1`}
+        data-testid="strategy-step-chips"
+        ref={stepRail}
+      >
+        {STEPS.map((label, i) => {
+          const state = getStepChipState({
+            index: i,
+            currentStep: step,
+            dirty,
+            completedSteps,
+          });
+          const chipClass =
+            state === "completed"
+              ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-200"
+              : state === "current"
+                ? "border-sky-500/50 bg-sky-500/15 text-sky-100"
+                : state === "unsaved"
+                  ? "border-amber-500/50 bg-amber-500/15 text-amber-100"
+                  : "border-slate-700 bg-slate-900/40 text-slate-500";
+          return (
+            <button
+              key={["전략","Long","Short","Exit","위험","검토","검증","Paper","Live"][i]}
+              type="button"
+              data-testid={`strategy-step-chip-${i}`}
+              data-state={state}
+              aria-current={i === step ? "step" : undefined}
+              className={`${styles.stepChip} rounded border px-2 py-1 ${chipClass}`}
+              onClick={() => setStep(i)}
+            >
+              {state === "completed" ? "✓ " : state === "unsaved" ? "● " : ""}
+              {label}
+            </button>
+          );
+        })}
+      </div>
 
       <div
         className={`${styles.editorGrid} grid gap-4`}
@@ -2158,42 +2232,6 @@ export function StrategyBuilderPanel() {
         )}
         <div className={styles.inspector}>
           <h2 className={styles.panelTitle}>조건 편집</h2>
-        <div
-          className={`${styles.stepRail} mt-2 flex flex-wrap gap-1`}
-          data-testid="strategy-step-chips"
-          ref={stepRail}
-        >
-          {STEPS.map((label, i) => {
-            const state = getStepChipState({
-              index: i,
-              currentStep: step,
-              dirty,
-              completedSteps,
-            });
-            const chipClass =
-              state === "completed"
-                ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-200"
-                : state === "current"
-                  ? "border-sky-500/50 bg-sky-500/15 text-sky-100"
-                  : state === "unsaved"
-                    ? "border-amber-500/50 bg-amber-500/15 text-amber-100"
-                    : "border-slate-700 bg-slate-900/40 text-slate-500";
-            return (
-              <button
-                key={["전략","Long","Short","Exit","위험","검토","검증","Paper","Live"][i]}
-                type="button"
-                data-testid={`strategy-step-chip-${i}`}
-                data-state={state}
-                aria-current={i === step ? "step" : undefined}
-                className={`${styles.stepChip} rounded border px-2 py-1 ${chipClass}`}
-                onClick={() => setStep(i)}
-              >
-                {state === "completed" ? "✓ " : state === "unsaved" ? "● " : ""}
-                {label}
-              </button>
-            );
-          })}
-        </div>
           {step === 0 && selected && !hasEventSequence && !hasUneditableConditions && !isLocked && (
             <Card title="Long · 진입 조건">
               <ConditionList group={longGroup} locked={isReadOnly} baseTimeframe={timeframe}
@@ -2479,7 +2517,11 @@ export function StrategyBuilderPanel() {
                     <>
                       Paper 준비에는 동일 전략의 완료 Backtest와 비용 근거가 필요합니다. 먼저 Backtest에서 이 전략을 검증한 뒤 해당 결과에서 Paper를 준비하세요.{" "}
                       <Link prefetch={false}
-                        href={`/backtest?strategyId=${encodeURIComponent(selectedId)}`}
+                        href={`/backtest?strategyId=${encodeURIComponent(selectedId)}${
+                          (selected?.strategyHash ?? selected?.paramsHash)
+                            ? `&strategyHash=${encodeURIComponent(selected?.strategyHash ?? selected?.paramsHash ?? "")}`
+                            : ""
+                        }`}
                         className="font-medium text-sky-200 underline underline-offset-2 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-300"
                         data-testid="strategy-paper-backtest-link"
                       >

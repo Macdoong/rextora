@@ -4,6 +4,7 @@
  */
 
 import type { AiProviderId } from "./providerTypes";
+import { evaluateExternalSideEffectPolicy, recordActualOutboundTransportInvocation } from "../../../storage/externalSideEffectGuard";
 import crypto from "node:crypto";
 import { recordProviderUsage, reserveProviderSpend } from "./providerUsageLedger";
 import {
@@ -76,8 +77,13 @@ async function testOpenAi(
   apiKey: string,
   model: string,
 ): Promise<ProviderConnectionTestResult> {
+  const policy = evaluateExternalSideEffectPolicy("ai_provider");
+  if (!policy.allowed) {
+    return { ok: false, provider: "openai", model, summaryKo: policy.messageKo, errorKo: policy.messageKo, errorCategory: "network", httpStatus: 403, latencyMs: 0, usage: null } as unknown as ProviderConnectionTestResult;
+  }
   const start = Date.now();
   try {
+    recordActualOutboundTransportInvocation("ai_provider");
     const response = await fetch("https://api.openai.com/v1/chat/completions", {
       method: "POST",
       headers: {
@@ -174,9 +180,14 @@ async function testGemini(
   apiKey: string,
   model: string,
 ): Promise<ProviderConnectionTestResult> {
+  const policy = evaluateExternalSideEffectPolicy("ai_provider");
+  if (!policy.allowed) {
+    return { ok: false, provider: "gemini", model, summaryKo: policy.messageKo, errorKo: policy.messageKo, errorCategory: "network", httpStatus: 403, latencyMs: 0, usage: null } as unknown as ProviderConnectionTestResult;
+  }
   const start = Date.now();
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
   try {
+    recordActualOutboundTransportInvocation("ai_provider");
     const response = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },

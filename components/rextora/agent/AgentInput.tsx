@@ -20,7 +20,7 @@ export function AgentInput({
   disabled = false,
   disabledReason,
   onStop,
-  placeholder = "가설, 심볼, 비교 조건을 입력하세요.",
+  placeholder = "가설, 심볼, 비교 조건 입력",
   contextTopLeft,
   contextTopRight,
   onTypingChange,

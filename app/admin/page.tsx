@@ -1,3 +1,4 @@
+import "./admin-workbench.css";
 import { AdminUsersConsole } from "@/components/rextora/admin/AdminUsersConsole";
 import { requireAdminPageUser } from "@/src/lib/rextora/auth/pageAuth";
 

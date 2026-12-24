@@ -9,6 +9,7 @@ import {
   liveGateRealOrderLabel,
 } from "@/src/lib/rextora/live/liveGateOperatorPresentation";
 import { riskOperatorStatePresentation } from "@/src/lib/rextora/risk/riskOperatorPresentation";
+import "./risk-workbench.css";
 
 export default function RiskOperatorPage() {
   const [riskView, setRiskView] = useState<UnifiedRiskView | null>(null);
@@ -104,6 +105,11 @@ export default function RiskOperatorPage() {
         emergencyStopActive={emergencyStopActive}
         approvalLabel="위험 페이지 · 승인 변경 없음"
         modeLabel="검증 모드"
+        onRefresh={() => {
+          setLoaded(false);
+          setRequestError(false);
+          setRefreshKey((key) => key + 1);
+        }}
       />}
     </div>
   );

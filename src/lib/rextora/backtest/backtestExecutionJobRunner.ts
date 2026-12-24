@@ -14,8 +14,12 @@ import {
 } from "./backtestExecutionJobStore";
 import type { SavedBacktestResult } from "./backtestTypes";
 import { BacktestCancellationError, isBacktestCancellationError } from "./backtestCancellation";
+import { registerRuntimeObservationReader } from "../runtimeObservability";
+import { admitAndTrackExecution, MaintenanceGateBlockedError } from "../runtimeMaintenanceGate";
 
 const activeBacktestControllers = new Map<string, AbortController>();
+
+registerRuntimeObservationReader("backtest-runner", () => ({ activeControllerCount: activeBacktestControllers.size }));
 
 export function requestBacktestJobCancellation(
   jobId: string,
@@ -37,7 +41,17 @@ export async function runBacktestExecutionJob(
   jobId: string,
   ownerUserId: string,
 ): Promise<BacktestExecutionJobResult> {
-  const claimed = claimBacktestExecutionJob(jobId, ownerUserId);
+  const admitted = admitAndTrackExecution("backtest-runner", jobId);
+  if (!admitted.allowed) {
+    throw new MaintenanceGateBlockedError(admitted.code, admitted.message);
+  }
+  let claimed;
+  try {
+    claimed = claimBacktestExecutionJob(jobId, ownerUserId);
+  } catch (err) {
+    admitted.finish();
+    throw err;
+  }
   const controller = new AbortController();
   activeBacktestControllers.set(jobId, controller);
 
@@ -123,5 +137,6 @@ export async function runBacktestExecutionJob(
   return { job: completed, run: saved, recovered: false };
   } finally {
     if (activeBacktestControllers.get(jobId) === controller) activeBacktestControllers.delete(jobId);
+    admitted.finish();
   }
 }

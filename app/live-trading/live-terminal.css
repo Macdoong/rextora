@@ -9,3 +9,9 @@
   .v5-live-terminal {grid-template-columns: minmax(0,1fr)}
   .v5-live-terminal .v5-live-inspector {padding-left:0;border:0}
 }
+@media(max-width:767px) {
+  .v5-live-terminal {padding-bottom:calc(84px + env(safe-area-inset-bottom))}
+}
+@media(prefers-reduced-motion:reduce) {
+  .v5-live-terminal *, .v5-live-terminal *::before, .v5-live-terminal *::after {transition:none!important;animation:none!important}
+}

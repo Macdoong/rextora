@@ -1,4 +1,5 @@
 import { getConfig } from "./config";
+import { registerRuntimeObservationReader } from "./runtimeObservability";
 
 import { evaluateLiveSafetyGate } from "./liveSafetyGate";
 import { isServerTpSlManagerReady } from "./serverTpSlReadiness";
@@ -66,6 +67,12 @@ let serverTpSlState: ServerTpSlState = { active: false, failedCount: 0 };
 let liveStatus: LiveExecutionStatus = "LIVE_BLOCKED";
 
 let executionLock = false;
+
+registerRuntimeObservationReader("live-manager", () => ({
+  executionLocked: executionLock,
+  liveStatus,
+  serverProtectionActive: serverTpSlState.active,
+}));
 
 
 

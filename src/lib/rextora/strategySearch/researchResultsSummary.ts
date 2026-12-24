@@ -67,6 +67,10 @@ import {
   findLatestSameScopeTop10,
   getResearchTop10,
 } from "./researchTop10";
+import {
+  researchResultsProjectionSourceFingerprint,
+  saveResearchResultsProjection,
+} from "./resultsProjectionStore";
 
 /**
  * Results can be requested after the trial file is atomically persisted but
@@ -331,6 +335,13 @@ export interface ResearchResultsSummary {
     promotionEligible: false;
     provenanceStatus: "legacy_unclassified";
     count: number;
+  };
+  /** Read-only endpoint metadata; never part of the stored calculation. */
+  resultsProjection?: {
+    schemaVersion: 1;
+    status: "complete" | "partial" | "stale" | "unavailable";
+    createdAt: string | null;
+    reason: string | null;
   };
 }
 
@@ -903,6 +914,7 @@ function toCard(
 export function buildResearchResultsSummary(
   jobId: string,
   options?: StrategySearchStoreOptions,
+  buildOptions?: { persistTop10?: boolean },
 ): ResearchResultsSummary {
   const job = getSearchJob(jobId, options);
   if (!job) {
@@ -1347,12 +1359,13 @@ export function buildResearchResultsSummary(
         previousSameScope,
         options,
         champAHashes: recommendedHashes,
+        persist: buildOptions?.persistTop10 !== false,
       });
   const isTerminal =
     job.status === "completed" ||
     job.status === "cancelled" ||
     job.status === "failed";
-  if (isTerminal && top10Snapshot && !top10Snapshot.finalizedAt) {
+  if (buildOptions?.persistTop10 !== false && isTerminal && top10Snapshot && !top10Snapshot.finalizedAt) {
     finalizeResearchTop10(jobId, options);
   }
   const top10Cards = (top10Snapshot?.entries ?? [])
@@ -1585,6 +1598,52 @@ export function buildResearchResultsSummary(
   };
 }
 
+/** Build through the existing calculation path, then durably persist its output. */
+export function buildAndPersistResearchResultsProjection(
+  jobId: string,
+  options?: StrategySearchStoreOptions,
+  completeness?: "complete" | "partial",
+  buildOptions?: { persistTop10?: boolean },
+): ResearchResultsSummary {
+  const sourceJob = getSearchJob(jobId, options);
+  if (!sourceJob) throw new Error(`strategy-search job not found: ${jobId}`);
+  const summary = buildResearchResultsSummary(jobId, options, { persistTop10: buildOptions?.persistTop10 ?? false });
+  const latestJob = getSearchJob(jobId, { ...options, readOnly: true });
+  if (
+    !latestJob ||
+    researchResultsProjectionSourceFingerprint({
+      jobId: latestJob.id,
+      ownerUserId: latestJob.ownerUserId?.trim() || null,
+      jobUpdatedAt: latestJob.updatedAt,
+      checkpointUpdatedAt: latestJob.checkpoint.updatedAt,
+      status: latestJob.status,
+      completedIterations: latestJob.checkpoint.completedIterations,
+      nextIteration: latestJob.checkpoint.nextIteration,
+    }) !==
+      researchResultsProjectionSourceFingerprint({
+        jobId: sourceJob.id,
+        ownerUserId: sourceJob.ownerUserId?.trim() || null,
+        jobUpdatedAt: sourceJob.updatedAt,
+        checkpointUpdatedAt: sourceJob.checkpoint.updatedAt,
+        status: sourceJob.status,
+        completedIterations: sourceJob.checkpoint.completedIterations,
+        nextIteration: sourceJob.checkpoint.nextIteration,
+      })
+  ) {
+    return summary;
+  }
+  saveResearchResultsProjection({
+    job: latestJob,
+    summary,
+    // A failed or cancelled search has a final snapshot, but its result set is
+    // still partial relative to the requested search. Only completed jobs can
+    // claim a complete projection.
+    completeness: completeness ?? (latestJob.status === "completed" ? "complete" : "partial"),
+    options,
+  });
+  return summary;
+}
+
 /** Runtime integrity checks for Results UI / API consumers. */
 export function validateResearchResultsIntegrity(
   summary: ResearchResultsSummary,
@@ -1734,6 +1793,8 @@ export function refreshLiveResearchTop10(
       !t.paramsHash.startsWith("invalid_"),
   );
   if (!hasQualified) return getResearchTop10(jobId, options);
-  buildResearchResultsSummary(jobId, options);
+  // Preserve the pre-projection refresh contract: this path also persists the
+  // live Top-10 snapshot while publishing the read-only Results projection.
+  buildAndPersistResearchResultsProjection(jobId, options, "partial", { persistTop10: true });
   return getResearchTop10(jobId, options);
 }

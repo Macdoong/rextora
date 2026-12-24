@@ -11,6 +11,7 @@ import {
   ensureStrategyStore,
   getStrategyById,
   listStrategies,
+  listStrategiesReadOnlyPage,
   registerLiveCandidate,
   regenerateStrategyAutoName,
   restoreCloneFromSource,
@@ -29,7 +30,8 @@ import {
   StrategyDeletionRequestConflictError,
   StrategyProvenanceDetachAuditOutcomeError,
 } from "@/src/lib/rextora/strategySearch/strategyDeletionSafety";
-import { listProductionStrategies } from "@/src/lib/rextora/strategy/strategyMetadata";
+import { isTestStrategy, listProductionStrategies } from "@/src/lib/rextora/strategy/strategyMetadata";
+import { ReadOnlyArrayPageError } from "@/src/lib/rextora/storage/readOnlyJsonArrayPage";
 import type { SafeV44Params, StoredStrategy, StrategyTimeframe } from "@/src/lib/rextora/strategy/strategyTypes";
 import { emptyGroup, type CanonicalStrategyDefinition } from "@/src/lib/rextora/strategy/definition/types";
 import { getSafeParamCatalog } from "@/src/lib/rextora/strategy/definition/safeParamCatalog";
@@ -43,6 +45,7 @@ import {
   forbiddenResponse,
   originRejectedResponse,
   requireAuthenticatedUser,
+  requireAuthenticatedUserReadOnly,
 } from "@/src/lib/rextora/auth/requireUser";
 import { isSameOriginMutation } from "@/src/lib/rextora/auth/requestSecurity";
 import {
@@ -75,8 +78,48 @@ function requireExpectedStrategyRevision(value: string | undefined): string {
 }
 
 export async function GET(request: Request) {
-  const auth = requireAuthenticatedUser(request);
+  const { searchParams } = new URL(request.url);
+  const hasReadOnlyPage = searchParams.has("readOnlyPage");
+  const auth = hasReadOnlyPage
+    ? requireAuthenticatedUserReadOnly(request)
+    : requireAuthenticatedUser(request);
   if (!auth.ok) return auth.response;
+
+  const readOnlyPage = searchParams.get("readOnlyPage");
+  if (readOnlyPage !== null) {
+    if (readOnlyPage !== "1" || searchParams.getAll("readOnlyPage").length !== 1) {
+      return NextResponse.json({ ok: false, error: "읽기 전용 페이지 옵션이 올바르지 않습니다." }, { status: 400 });
+    }
+    const allowed = new Set(["readOnlyPage", "limit", "cursor"]);
+    const limitValue = searchParams.get("limit");
+    const limit = limitValue == null ? 40 : Number(limitValue);
+    const cursor = searchParams.get("cursor");
+    if (
+      [...searchParams.keys()].some((key) => !allowed.has(key)) ||
+      !Number.isInteger(limit) || limit < 1 || limit > 40 ||
+      (cursor != null && (!cursor || cursor.length > 2048))
+    ) {
+      return NextResponse.json({ ok: false, error: "전략 페이지 요청 값이 올바르지 않습니다." }, { status: 400 });
+    }
+    try {
+      const page = listStrategiesReadOnlyPage({ maxIndexRows: limit, cursor });
+      const items = page.items
+        .filter((strategy) => !isTestStrategy(strategy) && canReadStoredStrategy(auth.user, strategy))
+        .map(withStrategyRevision);
+      return NextResponse.json({
+        ok: true,
+        data: { items, nextCursor: page.nextCursor, scanned: page.scanned },
+      }, { headers: { "Cache-Control": "no-store" } });
+    } catch (error) {
+      if (error instanceof ReadOnlyArrayPageError) {
+        return NextResponse.json({ ok: false, error: error.message }, { status: error.status });
+      }
+      return NextResponse.json(
+        { ok: false, error: koreanError(error) },
+        { status: error instanceof StrategyValidationError ? 409 : 500 },
+      );
+    }
+  }
 
   try {
     ensureStrategyStore();
@@ -86,7 +129,6 @@ export async function GET(request: Request) {
       { status: 500 },
     );
   }
-  const { searchParams } = new URL(request.url);
   const id = searchParams.get("id");
   const catalog = searchParams.get("catalog");
   const includeTest = searchParams.get("includeTest") === "1";

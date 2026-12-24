@@ -80,6 +80,7 @@ import {
   authorizedArchivedResearchCount,
   storageAggregatePresentation,
 } from "./storageSummaryPresentation";
+import { strategyVaultPresentation } from "./strategyVaultPresentation";
 import { DemoDataBadge } from "@/components/rextora/DemoDataBadge";
 import { clearPaperPrepareIdempotencyKey, paperPrepareIdempotencyKey } from "@/src/lib/rextora/paper/paperActionIdempotency";
 import {
@@ -104,6 +105,10 @@ type StrategyRow = {
   liveEligible?: boolean;
   createdAt?: string;
   updatedAt?: string;
+  type?: string | null;
+  strategyType?: string | null;
+  testData?: boolean;
+  metadata?: { testData?: boolean };
   lastBacktest?: {
     totalReturn?: number;
     mdd?: number;
@@ -394,7 +399,17 @@ function paperStatusLabel(
   });
 }
 
-export function ResultsWorkbench({isolatedDetailed=false}:{isolatedDetailed?:boolean}={}) {
+export function ResultsWorkbench({
+  isolatedDetailed = false,
+  readOnlyVerification = false,
+  safeReadData = false,
+}: {
+  isolatedDetailed?: boolean;
+  readOnlyVerification?: boolean;
+  /** Use bounded, recovery-free reads while keeping the normal Results actions visible. */
+  safeReadData?: boolean;
+} = {}) {
+  const boundedReadPath = readOnlyVerification || safeReadData;
   const { user } = useAuth();
   const cacheScope = user?.userId ?? "";
   const searchParams = useSearchParams();
@@ -408,6 +423,7 @@ export function ResultsWorkbench({isolatedDetailed=false}:{isolatedDetailed?:boo
   const [selectedJobIdOverride, setSelectedJobIdOverride] = useState<
     string | null | undefined
   >(undefined);
+  const selectedJobIdOverrideRef = useRef<string | null | undefined>(undefined);
   const [retainedJobId, setRetainedJobId] = useState<string | null>(null);
   const [strategies, setStrategies] = useState<StrategyRow[]>([]);
   const [researchCards, setResearchCards] = useState<ResearchResultCardView[]>([]);
@@ -415,6 +431,9 @@ export function ResultsWorkbench({isolatedDetailed=false}:{isolatedDetailed?:boo
     null,
   );
   const [jobs, setJobs] = useState<JobSummary[]>([]);
+  const currentJobsRef = useRef<JobSummary[]>([]);
+  const [readOnlyNextCursor, setReadOnlyNextCursor] = useState<string | null>(null);
+  const [readOnlyPageLoading, setReadOnlyPageLoading] = useState(false);
   const [jobsLoadState, setJobsLoadState] = useState<"loading" | "ready" | "error">(
     "loading",
   );
@@ -561,6 +580,7 @@ export function ResultsWorkbench({isolatedDetailed=false}:{isolatedDetailed?:boo
       : jobs.find((j) => j.id === selectedJobId) ?? null;
 
   const selectResearchJobForView = useCallback((jobId: string) => {
+    selectedJobIdOverrideRef.current = jobId;
     setSelectedJobIdOverride(jobId);
     setRetainedJobId(jobId);
     if (typeof window !== "undefined") {
@@ -575,6 +595,8 @@ export function ResultsWorkbench({isolatedDetailed=false}:{isolatedDetailed?:boo
 
   const refreshSeqRef = useRef(0);
   const refreshAbortRef = useRef<AbortController | null>(null);
+  const boundedReadSeqRef = useRef(0);
+  const boundedReadAbortRef = useRef<AbortController | null>(null);
 
   const fetchOwnedJson = useCallback(<T,>(url: string, options: {signal: AbortSignal; ttlMs: number; force: boolean}) => {
     if (cacheScope) return fetchJsonCached<T>(url, {...options, scope: cacheScope});
@@ -586,7 +608,114 @@ export function ResultsWorkbench({isolatedDetailed=false}:{isolatedDetailed?:boo
     });
   }, [cacheScope]);
 
+  const refreshReadOnlyPage = useCallback(async (cursor: string | null = null, append = false) => {
+    if (!boundedReadPath) return;
+    boundedReadAbortRef.current?.abort();
+    const controller = new AbortController();
+    boundedReadAbortRef.current = controller;
+    const requestSequence = ++boundedReadSeqRef.current;
+    if (resultsTab === "advanced") {
+      setLoading(false);
+      setReadOnlyPageLoading(false);
+      return;
+    }
+    setReadOnlyPageLoading(true);
+    if (!append) setLoading(true);
+    try {
+      let nextItems: StrategyRow[] | JobSummary[] = [];
+      let nextCursor: string | null = null;
+      if (resultsTab === "library") {
+        const params = new URLSearchParams({ readOnlyPage: "1", limit: "40" });
+        if (cursor) params.set("cursor", cursor);
+        const response = await fetch(`/api/rextora/strategies?${params}`, { cache: "no-store", signal: controller.signal });
+        if (requestSequence !== boundedReadSeqRef.current) return;
+        const payload = await response.json() as { ok?: boolean; data?: { items?: StrategyRow[]; nextCursor?: string | null } };
+        if (requestSequence !== boundedReadSeqRef.current) return;
+        if (!response.ok || !payload.ok || !Array.isArray(payload.data?.items)) {
+          throw new Error("읽기 전용 전략 목록을 불러오지 못했습니다.");
+        }
+        nextItems = payload.data.items;
+        nextCursor = payload.data.nextCursor ?? null;
+        strategiesAuthoritativeRef.current = true;
+        setStrategies((current) => append ? [...current, ...(nextItems as StrategyRow[])] : nextItems as StrategyRow[]);
+        setLibraryLoadState(nextItems.length === 0 && !append ? "true_empty" : "loaded");
+      } else if (jobIdFromUrl && resultsTab !== "history" && !append) {
+        const params = new URLSearchParams({ readOnlyPage: "1", jobId: jobIdFromUrl });
+        const response = await fetch(`/api/rextora/strategy-search?${params}`, { cache: "no-store", signal: controller.signal });
+        if (requestSequence !== boundedReadSeqRef.current) return;
+        const payload = await response.json() as { ok?: boolean; data?: JobSummary };
+        if (requestSequence !== boundedReadSeqRef.current) return;
+        if (!response.ok || !payload.ok || !payload.data || payload.data.id !== jobIdFromUrl) {
+          throw new Error("선택한 탐색 기록을 읽기 전용으로 확인하지 못했습니다.");
+        }
+        nextItems = [payload.data];
+        setJobs([payload.data]);
+        currentJobsRef.current = [payload.data];
+        setJobsLoadState("ready");
+        setRetainedJobId(jobIdFromUrl);
+      } else {
+        const params = new URLSearchParams({ readOnlyPage: "1", limit: "40" });
+        if (cursor) params.set("cursor", cursor);
+        if (resultsTab === "history" && historyView === "archived") params.set("archivedOnly", "true");
+        const response = await fetch(`/api/rextora/strategy-search?${params}`, { cache: "no-store", signal: controller.signal });
+        if (requestSequence !== boundedReadSeqRef.current) return;
+        const payload = await response.json() as { ok?: boolean; data?: { jobs?: JobSummary[]; nextCursor?: string | null } };
+        if (requestSequence !== boundedReadSeqRef.current) return;
+        if (!response.ok || !payload.ok || !Array.isArray(payload.data?.jobs)) {
+          throw new Error("읽기 전용 탐색 목록을 불러오지 못했습니다.");
+        }
+        nextItems = payload.data.jobs;
+        nextCursor = payload.data.nextCursor ?? null;
+        setJobs((current) => append ? [...current, ...(nextItems as JobSummary[])] : nextItems as JobSummary[]);
+        setJobsLoadState("ready");
+        setArchivedQueryState("ready");
+        setRetainedJobId((current) => {
+          if (selectedJobIdOverrideRef.current !== undefined) return selectedJobIdOverrideRef.current;
+          if (jobIdFromUrl) return jobIdFromUrl;
+          const merged = append ? [...currentJobsRef.current, ...(nextItems as JobSummary[])] : nextItems as JobSummary[];
+          return current && merged.some((job) => job.id === current) ? current : merged[0]?.id ?? null;
+        });
+        currentJobsRef.current = append ? [...currentJobsRef.current, ...(nextItems as JobSummary[])] : nextItems as JobSummary[];
+      }
+      setReadOnlyNextCursor(nextCursor);
+      setError(null);
+    } catch (cause) {
+      if (controller.signal.aborted || requestSequence !== boundedReadSeqRef.current) return;
+      setError(cause instanceof Error ? cause.message : "읽기 전용 조회에 실패했습니다.");
+      if (!append) {
+        setJobsLoadState("error");
+        setLibraryLoadState("error");
+      }
+    } finally {
+      if (requestSequence === boundedReadSeqRef.current) {
+        setLoading(false);
+        setLoadingTimedOut(false);
+        setReadOnlyPageLoading(false);
+      }
+    }
+  }, [
+    boundedReadPath,
+    historyView,
+    jobIdFromUrl,
+    resultsTab,
+    setArchivedQueryState,
+    setError,
+    setJobs,
+    setJobsLoadState,
+    setLibraryLoadState,
+    setLoading,
+    setLoadingTimedOut,
+    setReadOnlyNextCursor,
+    setReadOnlyPageLoading,
+    setRetainedJobId,
+    setStrategies,
+  ]);
+
   const refreshPrimary = useCallback(async (viewOverride?: "default" | "archived", force = false) => {
+    if (boundedReadPath) {
+      await refreshReadOnlyPage(null, false);
+      return;
+    }
     const view = viewOverride ?? historyView;
     if (view === "archived") setArchivedQueryState("loading");
     refreshAbortRef.current?.abort();
@@ -635,7 +764,7 @@ export function ResultsWorkbench({isolatedDetailed=false}:{isolatedDetailed?:boo
           setJobs(jobList);
           if (view === "archived") setArchivedQueryState("ready");
           setRetainedJobId((current) => {
-            if (selectedJobIdOverride !== undefined) return selectedJobIdOverride;
+            if (selectedJobIdOverrideRef.current !== undefined) return selectedJobIdOverrideRef.current;
             if (jobIdFromUrl) return jobIdFromUrl;
             if (
               current &&
@@ -688,7 +817,6 @@ export function ResultsWorkbench({isolatedDetailed=false}:{isolatedDetailed?:boo
     fetchOwnedJson,
     historyView,
     jobIdFromUrl,
-    selectedJobIdOverride,
     setError,
     setJobs,
     setJobsLoadState,
@@ -698,12 +826,15 @@ export function ResultsWorkbench({isolatedDetailed=false}:{isolatedDetailed?:boo
     setPaperSession,
     setStrategies,
     setArchivedQueryState,
+    boundedReadPath,
+    refreshReadOnlyPage,
   ]);
 
   // Seed the read-only research library/history from this owner's in-memory
   // cache so route revisits keep meaningful content visible during refresh.
   // The active Paper session remains a no-store authoritative request.
   useEffect(() => {
+    if (boundedReadPath) return;
     if (!cacheScope || historyView !== "default") return;
     let active = true;
     const strategySnapshot = readJsonCacheSnapshot<{ ok?: boolean; data?: StrategyRow[] }>(
@@ -749,9 +880,13 @@ export function ResultsWorkbench({isolatedDetailed=false}:{isolatedDetailed?:boo
     if (seeded) setResearchSnapshotStale(stale);
     });
     return () => { active = false; };
-  }, [cacheScope, historyView, jobIdFromUrl, selectedJobIdOverride]);
+  }, [boundedReadPath, cacheScope, historyView, jobIdFromUrl, selectedJobIdOverride]);
 
   const refreshAfterMutation = useCallback(async (view?: "default" | "archived") => {
+    if (boundedReadPath) {
+      await refreshReadOnlyPage(null, false);
+      return;
+    }
     if (cacheScope) {
       [
         "/api/rextora/strategies",
@@ -762,7 +897,7 @@ export function ResultsWorkbench({isolatedDetailed=false}:{isolatedDetailed?:boo
       ].forEach((url) => invalidateUserJsonCache(cacheScope, url));
     }
     await refreshPrimary(view, true);
-  }, [cacheScope, refreshPrimary]);
+  }, [boundedReadPath, cacheScope, refreshPrimary, refreshReadOnlyPage]);
 
   const refreshStorageSummary = useCallback(async () => {
     if (storageFlightRef.current) return storageFlightRef.current;
@@ -776,7 +911,12 @@ export function ResultsWorkbench({isolatedDetailed=false}:{isolatedDetailed?:boo
     const run = (async () => {
       setStoragePhase((phase) => nextStoragePhase(phase, "start"));
       try {
-        const res = await fetch("/api/rextora/strategy-search/storage-summary" + (storageTraceEnabled ? "?storageTrace=1" : ""));
+        const storageParams = new URLSearchParams();
+        if (boundedReadPath) storageParams.set("readOnlyPage", "1");
+        if (storageTraceEnabled) storageParams.set("storageTrace", "1");
+        const serializedStorageParams = storageParams.toString();
+        const storageQuery = serializedStorageParams ? `?${serializedStorageParams}` : "";
+        const res = await fetch("/api/rextora/strategy-search/storage-summary" + storageQuery);
         if (storageTraceEnabled) {
           storageTraceRef.current.headers = performance.now();
           const timing = res.headers.get("Server-Timing");
@@ -806,7 +946,7 @@ export function ResultsWorkbench({isolatedDetailed=false}:{isolatedDetailed?:boo
     } finally {
       storageFlightRef.current = null;
     }
-  }, [setStoragePhase, setStorageSummary, storageTraceEnabled]);
+  }, [boundedReadPath, setStoragePhase, setStorageSummary, storageTraceEnabled]);
 
   useEffect(() => {
     if (storagePhase !== "success" || !storageSummary || !storageTimingRef.current) return;
@@ -843,6 +983,18 @@ export function ResultsWorkbench({isolatedDetailed=false}:{isolatedDetailed?:boo
   const refresh = refreshAfterMutation;
 
   useEffect(() => {
+    if (boundedReadPath) {
+      if (resultsTab === "advanced") {
+        boundedReadAbortRef.current?.abort();
+        return;
+      }
+      const boot = window.setTimeout(() => void refreshReadOnlyPage(null, false), 0);
+      return () => {
+        window.clearTimeout(boot);
+        boundedReadAbortRef.current?.abort();
+        boundedReadSeqRef.current += 1;
+      };
+    }
     let cancelled = false;
     const boot = window.setTimeout(() => {
       void waitForStorageEntry().then(() => { if (!cancelled) void refreshPrimary(); });
@@ -855,9 +1007,12 @@ export function ResultsWorkbench({isolatedDetailed=false}:{isolatedDetailed?:boo
       cancelled = true;
       window.clearTimeout(boot);
       clearInterval(t);
+      // A fetch adapter can settle after abort. Invalidate its generation
+      // before the next selected-view request is allowed to render.
+      refreshSeqRef.current += 1;
       refreshAbortRef.current?.abort();
     };
-  }, [refreshPrimary]);
+  }, [boundedReadPath, refreshPrimary, refreshReadOnlyPage, resultsTab, historyView]);
 
   useEffect(() => {
     if (!loading) return;
@@ -883,6 +1038,7 @@ export function ResultsWorkbench({isolatedDetailed=false}:{isolatedDetailed?:boo
 
   // Deletion-impact is expensive — only hydrate when research history is opened.
   useEffect(() => {
+    if (boundedReadPath) return;
     if ((!historyOpen && resultsTab !== "history") || jobs.length === 0) return;
     const pending = jobs
       .map((j) => j.id)
@@ -914,7 +1070,7 @@ export function ResultsWorkbench({isolatedDetailed=false}:{isolatedDetailed?:boo
         return next;
       });
     })();
-  }, [jobs, historyOpen, resultsTab]);
+  }, [jobs, historyOpen, boundedReadPath, resultsTab]);
 
   function switchHistoryView(view: "default" | "archived") {
     if (view === historyView) return;
@@ -922,7 +1078,25 @@ export function ResultsWorkbench({isolatedDetailed=false}:{isolatedDetailed?:boo
     setHistoryImpact({});
     setSelectedHistoryIds(new Set());
     setHistoryView(view);
-    void refresh(view);
+  }
+
+  async function loadDeletionImpact(jobId: string) {
+    if (boundedReadPath || impactsFetchedRef.current.has(jobId)) return;
+    impactsFetchedRef.current.add(jobId);
+    try {
+      const response = await fetch(
+        `/api/rextora/strategy-search/${encodeURIComponent(jobId)}/deletion-impact`,
+      );
+      const payload = await response.json();
+      setHistoryImpact((current) => ({
+        ...current,
+        [jobId]: response.ok && payload.ok
+          ? (payload.data as DeletionImpactPreview)
+          : null,
+      }));
+    } catch {
+      setHistoryImpact((current) => ({ ...current, [jobId]: null }));
+    }
   }
 
   const ranked = useMemo(() => {
@@ -1592,6 +1766,7 @@ export function ResultsWorkbench({isolatedDetailed=false}:{isolatedDetailed?:boo
         : "ready",
     returnedCount: jobs.length,
     queryLimit: 40,
+    hasMore: boundedReadPath ? readOnlyNextCursor !== null : undefined,
   });
   const paperCount = strategies.filter((s) => s.paperActive).length;
   const liveCount = strategies.filter((s) => s.liveActive || s.liveEligible).length;
@@ -1804,6 +1979,7 @@ export function ResultsWorkbench({isolatedDetailed=false}:{isolatedDetailed?:boo
             }
           }
           if (json.ok && selectedJobId === jobId) {
+            selectedJobIdOverrideRef.current = null;
             setSelectedJobIdOverride(null);
             setRetainedJobId(null);
           }
@@ -1917,6 +2093,7 @@ export function ResultsWorkbench({isolatedDetailed=false}:{isolatedDetailed?:boo
   }
 
   useEffect(() => {
+    if (boundedReadPath) return;
     try {
       window.localStorage.setItem(
         "rextora.results.libraryShowAll",
@@ -1925,7 +2102,7 @@ export function ResultsWorkbench({isolatedDetailed=false}:{isolatedDetailed?:boo
     } catch {
       /* ignore */
     }
-  }, [libraryShowAll]);
+  }, [libraryShowAll, boundedReadPath]);
 
   useEffect(() => {
     const ids = RESULTS_NAV_ITEMS.map((n) => n.id);
@@ -1979,6 +2156,7 @@ export function ResultsWorkbench({isolatedDetailed=false}:{isolatedDetailed?:boo
   }, [librarySelection]);
   const [libraryEvidence, setLibraryEvidence] = useState<{key:string;data:ResearchProfitFactorEvidence|null} | null>(null);
   useEffect(() => {
+    if (boundedReadPath) return;
     if (resultsTab !== "library" || !libraryEvidenceKey) return;
     const controller = new AbortController();
     void fetch(libraryEvidenceKey,{signal:controller.signal}).then(async response => {
@@ -1986,7 +2164,7 @@ export function ResultsWorkbench({isolatedDetailed=false}:{isolatedDetailed?:boo
       if (!controller.signal.aborted) setLibraryEvidence({key:libraryEvidenceKey,data:response.ok && payload.ok ? payload.data : null});
     }).catch(() => { if (!controller.signal.aborted) setLibraryEvidence({key:libraryEvidenceKey,data:null}); });
     return () => controller.abort();
-  }, [resultsTab,libraryEvidenceKey]);
+  }, [boundedReadPath, resultsTab,libraryEvidenceKey]);
   const libraryProfitFactor = librarySelection ? resolveLibraryProfitFactor(librarySelection, libraryEvidence?.key === libraryEvidenceKey ? libraryEvidence.data : null) : null;
   const savedCurve = librarySelection && selectedJobId && researchCards.find(card =>
     card.sourceResearchJobId === selectedJobId &&
@@ -2002,7 +2180,16 @@ export function ResultsWorkbench({isolatedDetailed=false}:{isolatedDetailed?:boo
       : "선택된 작업 없음";
 
   return (
-    <div className="v3-res-workbench" data-testid="results-workbench">
+    <div
+      className={`v3-res-workbench${readOnlyVerification ? " v3-res-read-only" : ""}`}
+      data-testid="results-workbench"
+      data-read-only-verification={readOnlyVerification ? "true" : undefined}
+    >
+      {readOnlyVerification ? (
+        <div className="v3-res-read-only-banner" role="status" data-testid="read-only-verification-banner">
+          인증 세션을 유지한 읽기 전용 확인 경로 · 복구·수정·집계 기능은 실행하지 않습니다.
+        </div>
+      ) : null}
       {message ? (
         <StatusBanner status={deriveMessageStatus(message)} message={message} aria-live="polite" />
       ) : null}
@@ -2034,7 +2221,7 @@ export function ResultsWorkbench({isolatedDetailed=false}:{isolatedDetailed?:boo
           {!selectedJob && <option value={selectedJobId ?? ""} disabled>탐색 선택</option>}
           {jobs.map(job=><option key={job.id} value={job.id}>{job.searchName || job.id}</option>)}
         </select></label>
-        {selectedJobId && <>
+        {selectedJobId && !readOnlyVerification && <>
           <Link href={buildSearchCompareHref({left:selectedJobId})} data-testid="ss-compare-entry">탐색 비교</Link>
           <SearchJobExportMenu jobId={selectedJobId} status={selectedJob?.status}/>
         </>}
@@ -2104,17 +2291,17 @@ export function ResultsWorkbench({isolatedDetailed=false}:{isolatedDetailed?:boo
             {storagePhase === "loading" && <p role="status" className="rx-series-note">이전 조회 결과 · 캐시 다시 확인 중</p>}
             {storagePhase === "error" && <p role="status" className="rx-series-note">새로고침 실패 · 이전 조회 결과를 표시합니다.</p>}
             <div className="rx-profile">
-              {[
-                ["총 사용량", storageSummary.totalBytes == null ? "미확인" : (storageSummary.totalBytes / 1024 / 1024).toFixed(1) + " MB"],
-                ["연구 기록", storageSummary.totalJobs?.toLocaleString("ko-KR") ?? "미확인"],
-                ["원본 평가 파일", storageSummary.totalTrialFiles?.toLocaleString("ko-KR") ?? "미확인"],
-                ["TOP 10 파일", storageSummary.top10Files?.toLocaleString("ko-KR") ?? "미확인"],
-              ].map(([label, value]) => {
+              {([
+                { id: "totalBytes", label: "총 사용량", metric: storagePresentation.cards.totalBytes },
+                { id: "totalJobs", label: "연구 기록", metric: storagePresentation.cards.totalJobs },
+                { id: "totalTrialFiles", label: "원본 평가 파일", metric: storagePresentation.cards.totalTrialFiles },
+                { id: "top10Files", label: "TOP 10 파일", metric: storagePresentation.cards.top10Files },
+              ]).map(({ id, label, metric }) => {
                 return (
-                  <div key={label}>
+                  <div key={label} data-testid={`storage-card-${id}`}>
                     <small>{label}</small>
-                    <strong>{value}</strong>
-                    <small>{value === "미확인" ? "값 확인 불가" : storagePresentation.valueLabel}</small>
+                    <strong>{metric.value}</strong>
+                    <small>{metric.statusLabel}</small>
                   </div>
                 );
               })}
@@ -2153,7 +2340,7 @@ export function ResultsWorkbench({isolatedDetailed=false}:{isolatedDetailed?:boo
         )}
         {storagePhase === "success" ? (
           <div className="mt-3">
-            <div className="mt-3 flex flex-wrap gap-2">
+            {!readOnlyVerification ? <div className="mt-3 flex flex-wrap gap-2">
               <Button
                 size="sm"
                 variant="outline"
@@ -2175,14 +2362,18 @@ export function ResultsWorkbench({isolatedDetailed=false}:{isolatedDetailed?:boo
                   설정 관리
                 </Button>
               </Link>
-            </div>
+            </div> : null}
           </div>
         ) : null}
       </section>
       </div>
 
       <div className="v3-res-pane" hidden={resultsTab !== "summary" && resultsTab !== "explorer"}>
-      {loading && jobs.length === 0 && selectedJobId == null ? (
+      {boundedReadPath && !selectedJob ? (
+        <Card title="탐색 결과" data-testid="read-only-results-list">
+          <p className="v3-res-maintenance-note">현재 제한 페이지의 기록을 선택하면 저장된 상세 결과 projection만 조회합니다. 전체 결과 인덱스와 원본 평가 파일은 자동 조회하지 않습니다.</p>
+        </Card>
+      ) : loading && jobs.length === 0 && selectedJobId == null ? (
         <Card title="이번 탐색 요약" data-testid="current-research-parent-loading">
           <div
             className="space-y-3"
@@ -2380,13 +2571,21 @@ export function ResultsWorkbench({isolatedDetailed=false}:{isolatedDetailed?:boo
                 <div className="rx-library-workspace">
                 <div className="rx-master">
                   <h3>등록 전략 · {filtered.length}</h3>
-                  {(libraryShowAll ? filtered : filtered.slice(0, LIBRARY_PREVIEW_LIMIT)).map(s =>
-                    <button type="button" key={s.id} aria-pressed={librarySelection?.id===s.id} onClick={()=>setInspectedStrategyId(s.id)}>
-                      <strong>{s.name}</strong>
-                      <small>{s.symbols?.join(", ")} · {s.timeframe} · {formatPct(s.lastBacktest?.totalReturn)}</small>
-                      {s.sourceStatus === "user_copy" && <small className="rx-origin-tag">사용자 복사본</small>}
-                      {s.sourceStatus === "user_created" && parseSourceResearchJobId(s.description) && <small className="rx-origin-tag">탐색 등록</small>}
-                    </button>)}
+                  {(libraryShowAll ? filtered : filtered.slice(0, LIBRARY_PREVIEW_LIMIT)).map(s => {
+                    const vaultPresentation = strategyVaultPresentation(s);
+                    return (
+                      <button type="button" key={s.id} aria-pressed={librarySelection?.id===s.id} onClick={()=>setInspectedStrategyId(s.id)}>
+                        <strong>
+                          {vaultPresentation.testDataLabel && <Badge tone="muted">{vaultPresentation.testDataLabel}</Badge>}
+                          {s.name}
+                        </strong>
+                        <small>{s.symbols?.join(", ")} · {s.timeframe} · {formatPct(s.lastBacktest?.totalReturn)}</small>
+                        {vaultPresentation.metadataLabel && <small>{vaultPresentation.metadataLabel}</small>}
+                        {s.sourceStatus === "user_copy" && <small className="rx-origin-tag">사용자 복사본</small>}
+                        {s.sourceStatus === "user_created" && parseSourceResearchJobId(s.description) && <small className="rx-origin-tag">탐색 등록</small>}
+                      </button>
+                    );
+                  })}
                   {filtered.length > LIBRARY_PREVIEW_LIMIT ? (
                     <div className="pt-2">
                       <Button
@@ -2417,6 +2616,7 @@ export function ResultsWorkbench({isolatedDetailed=false}:{isolatedDetailed?:boo
                   {(librarySelection ? [librarySelection] : []).map((s) => {
                     const trades = tradeCountOf(s);
                     const provenance = parseLibraryProvenance(s.description);
+                    const vaultPresentation = strategyVaultPresentation(s);
                     const metricState = metricStatusKo({
                       hasBacktest: Boolean(s.lastBacktest),
                       totalReturn: s.lastBacktest?.totalReturn,
@@ -2435,6 +2635,7 @@ export function ResultsWorkbench({isolatedDetailed=false}:{isolatedDetailed?:boo
                           <button type="button" className="rx-library-select" aria-pressed={(inspectedStrategyId ?? filtered[0]?.id) === s.id}
                             onClick={() => setInspectedStrategyId(s.id)}>
                           <span className="v3-res-lib-name">
+                            {vaultPresentation.testDataLabel && <Badge tone="muted">{vaultPresentation.testDataLabel}</Badge>}
                             {customerCandidateName({
                               displayAlias: (s as { displayAlias?: string | null }).displayAlias,
                               displayName: (s as { displayName?: string | null }).displayName,
@@ -2445,6 +2646,9 @@ export function ResultsWorkbench({isolatedDetailed=false}:{isolatedDetailed?:boo
                               pattern: provenance.pattern,
                             })}
                           </span></button>
+                          {vaultPresentation.metadataLabel && <small className="v3-res-maintenance-note" data-testid={`library-metadata-${s.id}`}>
+                            {vaultPresentation.metadataLabel}
+                          </small>}
                           <div className="v3-res-lib-meta">
                             {paperStatusLabel(paperSession, s) ? (
                               <span className="v3-res-lifecycle-note" data-testid={`library-paper-note-${s.id}`}>
@@ -2512,7 +2716,7 @@ export function ResultsWorkbench({isolatedDetailed=false}:{isolatedDetailed?:boo
                               ) : null;
                             })()}
                         </div>
-                        <div className="v3-res-lifecycle-actions flex flex-wrap gap-2">
+                        <div className="v3-res-lifecycle-actions flex flex-wrap gap-2" hidden={readOnlyVerification}>
                           {s.lastBacktest ? (
                             (() => {
                               const action = paperActionForStrategy(
@@ -2549,6 +2753,13 @@ export function ResultsWorkbench({isolatedDetailed=false}:{isolatedDetailed?:boo
                               <Button size="sm" className="v3-res-touch">백테스트</Button>
                             </Link>
                           )}
+                          <Link
+                            href={`/strategies?expert=1&strategyId=${encodeURIComponent(s.id)}`}
+                            data-testid="library-open-builder-link"
+                            data-strategy-id={s.id}
+                          >
+                            <Button size="sm" variant="outline" className="v3-res-touch">전략 빌더</Button>
+                          </Link>
                           <div className="relative" data-results-library-menu>
                             <Button
                               size="sm"
@@ -2670,6 +2881,7 @@ export function ResultsWorkbench({isolatedDetailed=false}:{isolatedDetailed?:boo
                                 </button>
                               </div>
                             ) : null}
+                          </div>
                           {s.lastBacktest && paperPreparationBlocks[s.id] ? (
                             <p className="v3-res-evidence-copy w-full text-xs" data-testid={`library-paper-block-${s.id}`}>
                               {paperPreparationBlocks[s.id]}
@@ -2677,7 +2889,6 @@ export function ResultsWorkbench({isolatedDetailed=false}:{isolatedDetailed?:boo
                           ) : null}
                           </div>
                         </div>
-                      </div>
                       {runsPanelStrategyId === s.id ? (
                         <div
                           className="mt-3 rounded-lg border border-slate-800 bg-slate-950/40 p-3"
@@ -2791,7 +3002,18 @@ export function ResultsWorkbench({isolatedDetailed=false}:{isolatedDetailed?:boo
                       <small>선택 연구의 개별 성과 · 위 지표는 최근 백테스트 기준입니다.</small>
                       <ResultsPerformanceChart active={savedCurve} cards={[savedCurve]}/>
                     </> : <V6EmptyAnalysis title="성과 및 낙폭 추이"><small>최근 백테스트 요약에는 시계열이 없습니다.</small></V6EmptyAnalysis>}
-                    <Link href={buildHighlightBacktestHref(item, null)}>백테스트 화면 열기</Link>
+                    {!readOnlyVerification ? (
+                      <div className="flex flex-wrap gap-3">
+                        <Link href={buildHighlightBacktestHref(item, null)}>백테스트 화면 열기</Link>
+                        <Link
+                          href={`/strategies?expert=1&strategyId=${encodeURIComponent(item.id)}`}
+                          data-testid="library-inspector-builder-link"
+                          data-strategy-id={item.id}
+                        >
+                          전략 빌더에서 편집
+                        </Link>
+                      </div>
+                    ) : null}
                   </aside>;
                 })()}
                 </div>
@@ -2803,7 +3025,7 @@ export function ResultsWorkbench({isolatedDetailed=false}:{isolatedDetailed?:boo
 
       <div className="v3-res-pane" hidden={resultsTab !== "advanced"}>
       <section id="results-section-raw-mgmt" data-testid="results-raw-trial-mgmt">
-        <details className="rx-maintain"><summary>과거 탐색 데이터 정리</summary>
+        {!readOnlyVerification ? <details className="rx-maintain"><summary>과거 탐색 데이터 정리</summary>
           <p className="mb-3 text-sm text-slate-400">
             오래된 탐색 기록 중 보호되지 않은 항목만 삭제할 수 있습니다. 먼저 미리보기로
             삭제 대상을 확인하세요. 등록된 전략과 결과 기록은 유지됩니다.
@@ -2864,7 +3086,7 @@ export function ResultsWorkbench({isolatedDetailed=false}:{isolatedDetailed?:boo
           ) : (
             <EmptyState message="연구를 선택한 뒤 원본 후보를 관리하세요." />
           )}
-        </details>
+        </details> : null}
       </section>
       </div>
 
@@ -2935,7 +3157,7 @@ export function ResultsWorkbench({isolatedDetailed=false}:{isolatedDetailed?:boo
               <option value="name">이름</option>
             </select>
           </div>
-          <details
+          {!readOnlyVerification ? <details
             className="v3-res-disclosure v3-res-disclosure-panel v3-res-history-bulk mb-3"
             data-testid="history-bulk-management"
           >
@@ -2999,7 +3221,7 @@ export function ResultsWorkbench({isolatedDetailed=false}:{isolatedDetailed?:boo
                 </div>
               </div>
             </div>
-          </details>
+          </details> : null}
           {jobsLoadState === "loading" ? (
             <div className="space-y-2" aria-busy="true" data-testid="history-loading">
               {[1, 2, 3].map((item) => (
@@ -3093,7 +3315,9 @@ export function ResultsWorkbench({isolatedDetailed=false}:{isolatedDetailed?:boo
                         className="rx-history-record"
                         data-testid={`history-row-${j.id}`}
                       >
-                        <details className="rx-surface">
+                        <details className="rx-surface" onToggle={(event) => {
+                          if (event.currentTarget.open) void loadDeletionImpact(j.id);
+                        }}>
                           <summary>
                             <span className="rx-history-identity"><time>{whenLabel}</time><strong>{title}</strong><span className="rx-history-status" data-status={j.status}>{statusLabel}</span><span className="rx-history-market">{market}</span></span>
                   <span className="rx-pass">기본 통과 {qualifiedLabel} / {evaluatedLabel}
@@ -3153,7 +3377,7 @@ export function ResultsWorkbench({isolatedDetailed=false}:{isolatedDetailed?:boo
                                 <span>{passShare.label}</span>
                               </div>
                             ) : null}
-                            <div className="v3-res-history-nav">
+                            {!readOnlyVerification ? <div className="v3-res-history-nav">
                               <Link
                                 href={`/strategy-search?jobId=${encodeURIComponent(j.id)}`}
                                 data-testid={`open-strategy-search-${j.id}`}
@@ -3162,8 +3386,8 @@ export function ResultsWorkbench({isolatedDetailed=false}:{isolatedDetailed?:boo
                                   전략 탐색 화면
                                 </Button>
                               </Link>
-                            </div>
-                            <footer className="v3-res-history-footer">
+                            </div> : null}
+                            {!readOnlyVerification ? <footer className="v3-res-history-footer">
                               <label className="v3-res-history-select">
                                 <input
                                   type="checkbox"
@@ -3212,7 +3436,7 @@ export function ResultsWorkbench({isolatedDetailed=false}:{isolatedDetailed?:boo
                                   </>
                                 )}
                               </div>
-                            </footer>
+                            </footer> : null}
                           </div>
                         </details>
                         {historyDeleteBlockedMessage(impact?.classification) ? (
@@ -3238,7 +3462,7 @@ export function ResultsWorkbench({isolatedDetailed=false}:{isolatedDetailed?:boo
               ) : null}
             </>
           )}
-          <div className="mt-3 flex flex-wrap gap-2">
+          {!readOnlyVerification ? <div className="mt-3 flex flex-wrap gap-2">
             <Link href="/strategy-search">
               <Button size="sm">새 탐색 시작</Button>
             </Link>
@@ -3250,9 +3474,23 @@ export function ResultsWorkbench({isolatedDetailed=false}:{isolatedDetailed?:boo
             >
               저장 데이터 정리
             </Button>
-          </div>
+          </div> : null}
       </section>
       </div>
+
+      {boundedReadPath && resultsTab !== "advanced" && readOnlyNextCursor ? (
+        <div className="v3-res-read-only-pagination">
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={readOnlyPageLoading}
+            onClick={() => void refreshReadOnlyPage(readOnlyNextCursor, true)}
+            data-testid="read-only-load-more"
+          >
+            {readOnlyPageLoading ? "제한 목록을 불러오는 중" : "다음 제한 페이지"}
+          </Button>
+        </div>
+      ) : null}
 
       {/* ── Confirm dialog (generic) ───────────────────────────────────── */}
       <ConfirmDialog

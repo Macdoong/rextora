@@ -3,6 +3,7 @@
  */
 
 import { getProviderConfig, getProviderKey } from "../../providerConfig";
+import { evaluateExternalSideEffectPolicy, recordActualOutboundTransportInvocation } from "../../../storage/externalSideEffectGuard";
 import type { ProviderSpendBudgetEstimate } from "../../types";
 import type { SessionProviderSelection } from "../providers/providerTypes";
 import {
@@ -174,6 +175,11 @@ async function callOpenAiReasoning(
   });
   let response: Response;
   try {
+    const policy = evaluateExternalSideEffectPolicy("ai_provider");
+    if (!policy.allowed) {
+      return { ok: false, raw: null, provider: "openai", model, errorKo: policy.messageKo, httpStatus: 403, latencyMs: 0 };
+    }
+    recordActualOutboundTransportInvocation("ai_provider");
     response = await fetch(OPENAI_URL, {
       method: "POST",
       headers: {
@@ -338,6 +344,11 @@ async function callGeminiReasoning(
   const start = Date.now();
   let response: Response;
   try {
+    const policy = evaluateExternalSideEffectPolicy("ai_provider");
+    if (!policy.allowed) {
+      return { ok: false, raw: null, provider: "gemini", model, errorKo: policy.messageKo, httpStatus: 403, latencyMs: 0 };
+    }
+    recordActualOutboundTransportInvocation("ai_provider");
     response = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },

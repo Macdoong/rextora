@@ -5,6 +5,7 @@ import { LifecycleSettingsShell } from "@/components/rextora/settings/LifecycleS
 import { useAuth } from "@/components/rextora/auth/AuthSessionProvider";
 import { V3Card } from "@/components/rextora/v3/V3Card";
 import { Button } from "@/components/ui/primitives";
+import "./exchange-section.css";
 
 type SettingsBootstrapPayload = {
   apiConfigured: {

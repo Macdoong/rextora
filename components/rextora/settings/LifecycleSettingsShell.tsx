@@ -94,6 +94,11 @@ export function LifecycleSettingsShell(props: {
       const raw = window.location.hash.replace(/^#/, "");
       if (TABS.some((item) => item.id === raw)) {
         setTab(raw as LifecycleSettingsTabId);
+        if (raw === "exchange") {
+          window.requestAnimationFrame(() => {
+            document.getElementById("exchange")?.scrollIntoView({ behavior: "auto", block: "start" });
+          });
+        }
       }
     };
     applyHash();
@@ -208,6 +213,11 @@ export function LifecycleSettingsShell(props: {
         </V3Card>
       ),
       exchange: (
+        <div
+          id="exchange"
+          data-active={tab === "exchange" ? "true" : "false"}
+          data-testid="settings-exchange-anchor"
+        >
         <V3Card
           className="v3-st-panel"
           title="거래소 연결"
@@ -302,6 +312,7 @@ export function LifecycleSettingsShell(props: {
             </p>
           </details>
         </V3Card>
+        </div>
       ),
       ai: (
         <div className="v3-st-panel" data-testid="settings-tab-ai">

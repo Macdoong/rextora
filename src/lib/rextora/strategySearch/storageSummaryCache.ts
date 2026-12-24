@@ -29,6 +29,7 @@ export type CachedStorageSummary = {
 
 const MAX_CACHE_BYTES = 8 * 1024 * 1024;
 const FRESH_MS = 60_000;
+const MAX_CLOCK_ROUNDING_MS = 5;
 const count = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
 
 function validSnapshot(value: unknown): value is StorageSummarySnapshot {
@@ -83,7 +84,7 @@ export function readStorageSummaryCacheOnly(options?: { rootDir?: string }): Cac
     const snapshot = validSnapshot(cache.snapshot) ? cache.snapshot : null;
     const asOf = snapshot?.capturedAt ?? stat.mtime.toISOString();
     const age = Date.now() - Date.parse(asOf);
-    const stale = age < 0 || age > FRESH_MS;
+    const stale = age < -MAX_CLOCK_ROUNDING_MS || age > FRESH_MS;
     const complete = !!snapshot && snapshot.summary.inventoryComplete &&
       snapshot.summary.totalTrialFiles !== null && snapshot.summary.top10Files !== null &&
       snapshot.summary.totalBytes !== null;

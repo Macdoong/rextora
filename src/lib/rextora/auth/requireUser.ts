@@ -9,7 +9,7 @@ import {
 } from "./authPresentation";
 import { roleHasPermission } from "./permissions";
 import { hasClientActorFields, isSameOriginMutation, readSessionCookie } from "./requestSecurity";
-import { resolveSessionToken } from "./sessionStore";
+import { resolveSessionToken, resolveSessionTokenReadOnly } from "./sessionStore";
 import { buildApiMeta } from "../apiResponse";
 
 export type AuthGateFailure = NextResponse<{
@@ -61,6 +61,15 @@ export function requireAuthenticatedUser(
   return { ok: true, user };
 }
 
+/** Authenticates an existing cookie without locks, recovery, or store writes. */
+export function requireAuthenticatedUserReadOnly(
+  request: Request,
+): { ok: true; user: AuthenticatedUser } | { ok: false; response: AuthGateFailure } {
+  const user = resolveSessionTokenReadOnly(readSessionCookie(request));
+  if (!user) return { ok: false, response: unauthenticatedResponse() };
+  return { ok: true, user };
+}
+
 /**
  * CEO-only role gate. Uses requireAuthenticatedUser(); does not parse cookies
  * itself and does not apply mutation-origin checks. CEO means role === "ceo".
@@ -85,6 +94,18 @@ export function requireAdmin(
   request: Request,
 ): { ok: true; user: AuthenticatedUser } | { ok: false; response: AuthGateFailure } {
   const auth = requireAuthenticatedUser(request);
+  if (!auth.ok) return auth;
+  if (auth.user.role !== "ceo" && auth.user.role !== "admin") {
+    return { ok: false, response: forbiddenResponse() };
+  }
+  return auth;
+}
+
+/** CEO/admin gate for cache-only reads; uses the same roles and cookie policy. */
+export function requireAdminReadOnly(
+  request: Request,
+): { ok: true; user: AuthenticatedUser } | { ok: false; response: AuthGateFailure } {
+  const auth = requireAuthenticatedUserReadOnly(request);
   if (!auth.ok) return auth;
   if (auth.user.role !== "ceo" && auth.user.role !== "admin") {
     return { ok: false, response: forbiddenResponse() };

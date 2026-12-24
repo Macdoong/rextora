@@ -632,6 +632,7 @@ export function buildAndPersistResearchTop10(input: {
   previousSameScope?: ResearchTop10Snapshot | null;
   options?: StrategySearchStoreOptions;
   champAHashes?: readonly string[];
+  persist?: boolean;
 }): ResearchTop10Snapshot {
   const now = new Date().toISOString();
   const existing = getResearchTop10(input.jobId, input.options);
@@ -675,7 +676,7 @@ export function buildAndPersistResearchTop10(input: {
     previousEntries,
     rankChanges,
   };
-  return saveResearchTop10(snapshot, input.options);
+  return input.persist === false ? snapshot : saveResearchTop10(snapshot, input.options);
 }
 
 /**

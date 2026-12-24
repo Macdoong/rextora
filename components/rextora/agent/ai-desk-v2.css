@@ -1328,7 +1328,10 @@
   .rextora-ai-desk-page .rx-pipeline-svg-track { display: none; }
   .rextora-ai-desk-page .rx-desk-bar h1 { font-size: 22px; }
   .rextora-ai-desk-page .rextora-agent-empty-title { font-size: 24px; }
-  .rextora-ai-desk-page .rx-composer-ta { font-size: 14px; }
+  .rextora-ai-desk-page .rx-chat-scroll { padding-bottom: 32px; }
+  .rextora-ai-desk-page .rx-command-rows { margin-bottom: 20px; }
+  .rextora-ai-desk-page .rextora-ai-desk-workspace .rextora-agent-panel--workspace .rextora-agent-composer { padding-top: 16px !important; border-top: 1px solid var(--rx-hairline-subtle); }
+  .rextora-ai-desk-page .rx-composer-ta { font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .rextora-ai-desk-page .rx-orb-badge,
   .rextora-ai-desk-page .rx-composer-context-top,
   .rextora-ai-desk-page .rx-composer-foot-hint { display: none; }

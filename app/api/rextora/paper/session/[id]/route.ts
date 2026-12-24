@@ -1,5 +1,6 @@
 import { apiErrorResponse, apiJsonResponse } from "@/src/lib/rextora/apiResponse";
 import { requireAuthenticatedUser, requirePermission } from "@/src/lib/rextora/auth/requireUser";
+import { admitAndTrackExecution, trackMaintenanceSafeWork } from "@/src/lib/rextora/runtimeMaintenanceGate";
 import {
   PaperSessionError,
   approveAndStartPaperSession,
@@ -105,7 +106,7 @@ export async function POST(request: Request, ctx: Params) {
       request.headers.get("Idempotency-Key")?.trim();
     if (!idempotencyKey) {
       throw new PaperSessionError(
-        "Paper lifecycle өөрчлөлтөд дахин оролдохыг хамгаалах idempotency key шаардлагатай.",
+        "Paper 상태 변경 요청에는 재시도 보호 idempotency key가 필요합니다.",
         "IDEMPOTENCY_KEY_REQUIRED",
       );
     }
@@ -119,7 +120,20 @@ export async function POST(request: Request, ctx: Params) {
       paperSessionId: id,
     });
 
-    const session =
+    let finishWork: () => void;
+    if (action === "resume" || action === "approve") {
+      const admitted = admitAndTrackExecution(`paper-${action}`, id);
+      if (!admitted.allowed) {
+        discardDefinitelyRejectedPaperActivity(activityOutbox, admitted.code);
+        return apiErrorResponse(admitted.message, Date.now() - start, 503);
+      }
+      finishWork = admitted.finish;
+    } else {
+      finishWork = trackMaintenanceSafeWork(`paper-${action}`, id).finish;
+    }
+    let session;
+    try {
+      session =
       action === "pause"
         ? await pausePaperSessionService({
             sessionId: id,
@@ -144,6 +158,9 @@ export async function POST(request: Request, ctx: Params) {
                 stopReason: body?.stopReason,
                 idempotencyKey,
               }, access);
+    } finally {
+      finishWork();
+    }
 
     const activityEventStatus = recordPaperOperatorActivityResult({
       outboxRecord: activityOutbox,

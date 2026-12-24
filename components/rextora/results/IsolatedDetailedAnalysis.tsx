@@ -9,22 +9,31 @@ const money=(n:number|undefined)=>n==null?"미확인":n.toLocaleString("ko-KR",{
 const time=(n:number|undefined)=>n==null?"미확인":new Date(n).toISOString();
 
 export function IsolatedDetailedAnalysis({card}:{card:ResearchResultCardView}){
-  const [state,setState]=useState<"idle"|"loading"|"ready"|"error">("idle");
-  const [artifact,setArtifact]=useState<DetailedArtifactView|null>(null);
+  const identityKey=`${card.sourceResearchJobId}:${card.iteration}:${card.paramsHash}`;
+  const [statusByKey,setStatusByKey]=useState<{key:string;state:"idle"|"loading"|"ready"|"error"}>({key:identityKey,state:"idle"});
+  const [artifactByKey,setArtifactByKey]=useState<{key:string;artifact:DetailedArtifactView|null}>({key:identityKey,artifact:null});
+  const state=statusByKey.key===identityKey?statusByKey.state:"idle";
+  const artifact=artifactByKey.key===identityKey?artifactByKey.artifact:null;
   const controller=useRef<AbortController|null>(null);
-  useEffect(()=>()=>controller.current?.abort(),[]);
+  useEffect(()=>{
+    return ()=>{
+      controller.current?.abort();
+      controller.current=null;
+    };
+  },[identityKey]);
   async function load(){
     if(controller.current)return;
+    const reqKey=identityKey;
     const c=new AbortController();
     controller.current=c;
-    setState("loading");
+    setStatusByKey({key:reqKey,state:"loading"});
     try{
       const response=await fetch(`/api/rextora/strategy-search/${encodeURIComponent(card.sourceResearchJobId)}/detailed-artifact?iteration=${card.iteration}`,{cache:"no-store",signal:c.signal});
       const body=await response.json();
       const a=body.data as DetailedArtifactView|null;
       if(!response.ok||!a||a.version!==1||a.kind!=="isolated-reevaluation"||a.jobId!==card.sourceResearchJobId||a.candidateId!==card.candidateId||a.paramsHash!==card.paramsHash||a.iteration!==card.iteration)throw new Error("unavailable");
-      if(!c.signal.aborted){setArtifact(a);setState("ready");}
-    }catch{if(!c.signal.aborted)setState("error");}
+      if(!c.signal.aborted){setArtifactByKey({key:reqKey,artifact:a});setStatusByKey({key:reqKey,state:"ready"});}
+    }catch{if(!c.signal.aborted)setStatusByKey({key:reqKey,state:"error"});}
     finally{if(controller.current===c)controller.current=null;}
   }
   if(!artifact)return <section className="rx-surface"><p className="rx-series-note">격리 실험용 재평가 기록 · 원본 성과가 아닙니다.</p><button className="rx-isolated-load" type="button" data-testid="isolated-artifact-load" disabled={state==="loading"} onClick={()=>void load()}>{state==="loading"?"기록 확인 중":"격리 재평가 상세 조회"}</button>{state==="error"&&<p role="status">확인 가능한 격리 상세 기록이 없습니다.</p>}</section>;

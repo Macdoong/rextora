@@ -1,5 +1,6 @@
 import { apiErrorResponse, apiJsonResponse } from "@/src/lib/rextora/apiResponse";
 import { requireAuthenticatedUser, requirePermission } from "@/src/lib/rextora/auth/requireUser";
+import { admitAndTrackExecution } from "@/src/lib/rextora/runtimeMaintenanceGate";
 import {
   PaperSessionError,
   getActivePaperSessionService,
@@ -180,12 +181,20 @@ export async function POST(request: Request) {
       requireApproval: body.requireApproval === true,
     };
 
-    const session = wantStart
-      ? await startPaperSessionFromStrategy({
-          ...prepareInput,
-          idempotencyKey,
-        }, access)
-      : preparePaperSessionService(prepareInput, access);
+    const admitted = admitAndTrackExecution(wantStart ? "paper-start" : "paper-prepare", idempotencyKey);
+    if (!admitted.allowed) {
+      discardDefinitelyRejectedPaperActivity(activityOutbox, admitted.code);
+      return apiErrorResponse(admitted.message, Date.now() - start, 503);
+    }
+    const session = await (async () => {
+      try {
+        return wantStart
+          ? await startPaperSessionFromStrategy({ ...prepareInput, idempotencyKey }, access)
+          : preparePaperSessionService(prepareInput, access);
+      } finally {
+        admitted.finish();
+      }
+    })();
 
     const activityEventStatus = recordPaperOperatorActivityResult({
       outboxRecord: activityOutbox,

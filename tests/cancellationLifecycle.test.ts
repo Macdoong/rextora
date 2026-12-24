@@ -38,6 +38,7 @@ import {
   buildAndPersistResearchTop10,
   getResearchTop10,
 } from "@/src/lib/rextora/strategySearch/researchTop10";
+import { readResearchResultsProjectionReadOnly } from "@/src/lib/rextora/strategySearch/resultsProjectionStore";
 import {
   cancelStrategySearchJobApi,
   createStrategySearchJobApi,
@@ -348,6 +349,7 @@ describe("cancellation lifecycle", () => {
     const result = requestCancelWithFinalization(job.id, store);
     expect(result.finalized).toBe(true);
     expect(getResearchTop10(job.id, store)?.entries.length).toBe(1);
+    expect(readResearchResultsProjectionReadOnly(job.id, store)?.projection.completeness).toBe("partial");
   });
 
   it("finalizeCancellation is a no-op for non-pending statuses", () => {

@@ -1,3 +1,4 @@
+import "./cost-analysis.css";
 import { CostAnalysisPanel } from "@/components/rextora/CostAnalysisPanel";
 import { PageHeader } from "@/components/rextora/StatusCards";
 import { calculateCostBreakdown } from "@/src/lib/rextora/costEngine";
@@ -17,7 +18,7 @@ export default function CostAnalysisPage() {
     : costBreakdownSeed;
 
   return (
-    <>
+    <div className="rextora-page rx-cost-page" data-testid="cost-analysis-page">
       <PageHeader title="비용 분석" description="수수료, 슬리피지, 펀딩비, 안전마진을 반영한 모델 추정치입니다. 실체결 비용이나 검증된 수익이 아닙니다." />
       <div className="v5-inspection">
       <div>{!top && <p role="note">후보 없음 · 아래 비용은 설명용 예시입니다.</p>}
@@ -41,6 +42,6 @@ export default function CostAnalysisPage() {
         </div>
       </Card>
       </div>
-    </>
+    </div>
   );
 }

@@ -38,7 +38,11 @@ export default async function BacktestPage({
   }
 
   return (
-    <div className="rextora-page v3 v3-backtest" data-testid="backtest-page">
+    <div
+      className="rextora-page v3 v3-backtest"
+      data-testid="backtest-page"
+      style={{ paddingBottom: 152 }}
+    >
       <div className="v3-bt-pagehead">
         <PageHeader
           compact

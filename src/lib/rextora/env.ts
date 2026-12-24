@@ -98,12 +98,16 @@ export function getEnv(): RextoraEnv {
   };
 }
 
+import { isExternalSideEffectBlocked } from "./storage/externalSideEffectGuard";
+
 export function hasBinanceCredentials(): boolean {
+  if (isExternalSideEffectBlocked("exchange_api")) return false;
   const env = getEnv();
   return Boolean(env.BINANCE_API_KEY && env.BINANCE_API_SECRET);
 }
 
 export function hasTelegramCredentials(): boolean {
+  if (isExternalSideEffectBlocked("telegram")) return false;
   const env = getEnv();
   return Boolean(env.TG_TOKEN && env.TG_CHAT_ID);
 }

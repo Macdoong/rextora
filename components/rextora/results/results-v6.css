@@ -294,7 +294,8 @@ body:has(.v3-results .rx-drawer[data-open="true"]) .rextora-agent-fab{visibility
  .v3-results .rx-titlebar{gap:7px}
  .v3-results .rx-titlebar label{max-width:100%}
  .v3-results .v3-res-workbench .rx-keys select{max-width:120px}
+ .v3-results .v3-res-workbench{padding-bottom:calc(84px + env(safe-area-inset-bottom))}
 }
 @media(max-width:480px){.v3-results .rx-profile div :is(dd,strong),.v3-results .rx-profile div:first-child :is(dd,strong){font-size:clamp(18px,5.6vw,23px)}}
-@media(prefers-reduced-motion:reduce){.v3-results .v3-drawer.rx-drawer,.v3-results .v3-tab{transition:none;animation:none}}
+@media(prefers-reduced-motion:reduce){.v3-results .v3-drawer.rx-drawer,.v3-results .v3-tab,.v3-results .rx-tab-rail,.v3-results .rx-series{transition:none;animation:none}}
 

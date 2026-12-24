@@ -168,6 +168,13 @@ import {
   type ConversationTopic,
   type SelectedUiObject,
 } from "@/src/lib/rextora/agent/v2/conversation";
+import {
+  createIsolatedDeterministicTestModel,
+  isIsolatedDeterministicSdkEnabled,
+} from "@/src/lib/rextora/agent/sdk/isolatedDeterministicModel";
+import { dispatchReadOnlyAiSdkWithProvider } from "@/src/lib/rextora/agent/sdk/normalProviderBridge";
+
+const ACTIVE_SDK_ATTEMPTS = new Map<string, number>();
 
 const ABSENT_ID_SENTINELS = new Set([
   "없음",
@@ -815,6 +822,104 @@ export async function POST(request: Request) {
           ),
         );
       }
+    }
+  }
+
+  // Canonical read-only Vercel AI SDK (ai@7.1.18) execution bridge (PHASE 16-D).
+  // In operating runtime `createIsolatedDeterministicTestModel` unconditionally returns null,
+  // ensuring the deterministic test model is never selectable or reachable by client input.
+  if (
+    isIsolatedDeterministicSdkEnabled() &&
+    conversationRoute.mode !== "APPROVAL_CONTROL" &&
+    !approvalReplayIntent
+  ) {
+    const attemptKey = clientRequestAttemptId ? `${auth.user.userId}:${clientRequestAttemptId}` : null;
+    if (attemptKey && ACTIVE_SDK_ATTEMPTS.has(attemptKey)) {
+      const err: AgentErrorResponse = {
+        error: true,
+        messageKo: "동일한 요청이 이미 처리 중입니다. 중복 실행이 차단되었습니다.",
+      };
+      return NextResponse.json(err, { status: 409 });
+    }
+    if (attemptKey) ACTIVE_SDK_ATTEMPTS.set(attemptKey, Date.now());
+    const correlationId = crypto.randomUUID();
+    try {
+      const localTestModel = createIsolatedDeterministicTestModel(query);
+      const sdkRes = await dispatchReadOnlyAiSdkWithProvider({
+        correlationId,
+        actor: auth.user,
+        prompt: query,
+        sessionSelection,
+        isolatedTestModel: localTestModel ?? undefined,
+        signal: request.signal,
+      });
+      const toolsSummary = sdkRes.auditLog.map((rec) => ({
+        toolId: rec.toolId,
+        status: rec.status,
+        provenance: rec.provenance ?? null,
+        durationMs: rec.durationMs,
+      }));
+      const anyDenied = sdkRes.auditLog.some((rec) => rec.status === "denied");
+      const nowIso = new Date().toISOString();
+      const lines = sdkRes.ok ? sdkRes.text.split("\n").map((l) => l.trim()).filter(Boolean) : [];
+      const conclusionKo = sdkRes.ok
+        ? (lines[0] ?? sdkRes.text)
+        : sdkRes.errorKo;
+      const explanationKo = sdkRes.ok
+        ? (lines.slice(1).join(" · ") || "허용된 읽기 전용 로컬 도구 검증을 마쳤습니다.")
+        : `외부 AI 호출 및 변경 작업은 수행되지 않았습니다. (코드: ${sdkRes.code})`;
+      const facts: FactItem[] = sdkRes.auditLog.map((rec) => ({
+        labelKo: `도구 ${rec.toolId}`,
+        value: `${rec.status}${rec.provenance ? ` · ${rec.provenance}` : ""}${rec.reason ? ` (${rec.reason})` : ""}`,
+        source: "system_status" as const,
+        fetchedAt: rec.timestamp,
+      }));
+      const sdkResponse: AgentResponse = {
+        intentType: conversationRoute.legacyIntent,
+        conclusionKo,
+        explanationKo,
+        facts,
+        interpretationKo: sdkRes.ok ? sdkRes.text : sdkRes.errorKo,
+        interpretationSource: "local",
+        actions: [],
+        proposedAction: null,
+        plan: null,
+        decision: null,
+        entityMemory: entities,
+        safetyBlocked: anyDenied,
+        safetyReasonKo: anyDenied
+          ? "보안 정책에 의해 금지된 작업 시도가 서버 계층에서 차단되었습니다."
+          : undefined,
+        respondedAt: nowIso,
+        sdkTrace: {
+          correlationId: sdkRes.correlationId,
+          sdkInvoked: true,
+          sdkPackage: "ai@7.1.18",
+          mode: sdkRes.ok ? sdkRes.mode : sdkRes.code,
+          sdkSteps: sdkRes.ok ? sdkRes.sdkSteps : 0,
+          toolCallsAttempted: sdkRes.counts.toolCallsAttempted,
+          toolHandlersInvoked: sdkRes.counts.toolHandlersInvoked,
+          deniedBusinessActionCount: sdkRes.counts.deniedBusinessActionCount,
+          externalRequests: 0,
+          auditPersisted: sdkRes.auditPersisted,
+          tools: toolsSummary,
+        },
+      };
+      return NextResponse.json(
+        attachConversationRoute(
+          sdkResponse,
+          conversationRoute,
+          conversationContextView,
+          entities,
+          requestSessionId,
+        ),
+        {
+          status: sdkRes.ok ? 200 : sdkRes.code === "CANCELLED" ? 499 : 503,
+          headers: { "x-rextora-correlation-id": sdkRes.correlationId },
+        },
+      );
+    } finally {
+      if (attemptKey) ACTIVE_SDK_ATTEMPTS.delete(attemptKey);
     }
   }
 

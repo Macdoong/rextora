@@ -190,9 +190,18 @@ export function createBacktestExecutionJob(input: {
     assertTestStoreIsNotProduction(jobsDir(root));
     for (const name of fs.readdirSync(jobsDir(root)).filter((entry) => /^btx_[a-z0-9]+_[a-f0-9]{12}\.json$/.test(entry))) {
       const existing = readJobFile(root, name.slice(0, -5));
-      if (existing?.ownerUserId !== ownerUserId || existing.idempotencyRef !== idempotencyRef) continue;
+      if (existing?.ownerUserId !== ownerUserId) continue;
+      const sameIdempotencyKey = existing.idempotencyRef === idempotencyRef;
+      const sameLogicalExecution =
+        Boolean(input.agentExecutionRef) && existing.agentExecutionRef === input.agentExecutionRef;
+      if (!sameIdempotencyKey && !sameLogicalExecution) continue;
       if (existing.requestHash !== requestHash) {
-        throw new BacktestExecutionJobError("IDEMPOTENCY_CONFLICT", "Idempotency key was reused with different Backtest inputs");
+        throw new BacktestExecutionJobError(
+          "IDEMPOTENCY_CONFLICT",
+          sameLogicalExecution && !sameIdempotencyKey
+            ? "Logical Backtest execution reference was reused with different Backtest inputs"
+            : "Idempotency key was reused with different Backtest inputs",
+        );
       }
       return { job: existing, created: false };
     }

@@ -209,12 +209,20 @@ describe("lifecycle navigation", () => {
     expect(src).not.toContain('redirect("/settings#risk")');
   });
 
+  it("trades page is a read-only history workbench, not a silent redirect", () => {
+    const src = fs.readFileSync(
+      path.join(process.cwd(), "app/trades/page.tsx"),
+      "utf8",
+    );
+    expect(src).toContain("TradesHistoryWorkbench");
+    expect(src).not.toContain('redirect("/paper-trading")');
+  });
+
   it("legacy routes redirect to lifecycle pages", () => {
     const checks: Array<[string, string]> = [
       ["app/strategy-performance/page.tsx", "/results"],
       ["app/ai-reports/page.tsx", "/results"],
       ["app/market-watch/page.tsx", "/strategy-search"],
-      ["app/trades/page.tsx", "/paper-trading"],
       ["app/system-status/page.tsx", "/settings#system"],
     ];
     for (const [file, target] of checks) {

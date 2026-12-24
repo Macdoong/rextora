@@ -1,0 +1,219 @@
+.rx-trades-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding-bottom: 96px;
+  color: var(--v3-text-primary, #eef1f6);
+}
+
+.rx-trades-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.rx-trades-head p {
+  margin: 4px 0 0;
+  font-size: 14px;
+  color: var(--v3-text-secondary, #a8b4c4);
+}
+
+.rx-trades-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.rx-trades-btn {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  background: #13161b;
+  color: #eef1f6;
+  font-size: 13px;
+  text-decoration: none;
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.rx-trades-btn:hover {
+  border-color: rgba(100, 228, 188, 0.55);
+  background: #191d24;
+}
+
+.rx-trades-btn:focus-visible,
+.rx-trades-filter:focus-visible {
+  outline: 2px solid #64e4bc;
+  outline-offset: 2px;
+}
+
+.rx-trades-kpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.rx-trades-kpi {
+  background: #13161b;
+  border: 1px solid #252b35;
+  border-radius: 14px;
+  padding: 14px 16px;
+  min-width: 0;
+}
+
+.rx-trades-kpi span {
+  display: block;
+  font-size: 12px;
+  color: #98a2b3;
+  margin-bottom: 4px;
+}
+
+.rx-trades-kpi b {
+  font-size: 20px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.rx-trades-kpi b.pos {
+  color: #64e4bc;
+}
+
+.rx-trades-kpi b.neg {
+  color: #ff7a85;
+}
+
+.rx-trades-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.rx-trades-filter {
+  min-height: 38px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid #252b35;
+  background: #13161b;
+  color: #eef1f6;
+  font-size: 13px;
+}
+
+.rx-trades-filter-search {
+  flex: 1 1 220px;
+  max-width: 340px;
+}
+
+.rx-trades-card {
+  background: #13161b;
+  border: 1px solid #252b35;
+  border-radius: 14px;
+  padding: 16px;
+  overflow: hidden;
+}
+
+.rx-trades-table-wrap {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.rx-trades-table {
+  width: 100%;
+  min-width: 680px;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.rx-trades-table th,
+.rx-trades-table td {
+  padding: 10px 12px;
+  text-align: left;
+  border-bottom: 1px solid #222832;
+  font-size: 13px;
+}
+
+.rx-trades-table th {
+  color: #98a2b3;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.rx-trades-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.rx-trades-status {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  border: 1px solid #2d3542;
+  background: #191d24;
+  color: #cbd5e1;
+}
+
+.rx-trades-status[data-status="active"] {
+  border-color: rgba(100, 228, 188, 0.45);
+  color: #64e4bc;
+}
+
+.rx-trades-status[data-status="failed"],
+.rx-trades-status[data-status="risk_halted"] {
+  border-color: rgba(255, 122, 133, 0.45);
+  color: #ff9aa3;
+}
+
+.rx-trades-empty,
+.rx-trades-error {
+  padding: 20px 12px;
+  font-size: 14px;
+  color: #98a2b3;
+}
+
+.rx-trades-error {
+  color: #ffb4ba;
+  background: rgba(255, 122, 133, 0.08);
+  border: 1px solid rgba(255, 122, 133, 0.3);
+  border-radius: 10px;
+}
+
+.rx-trades-link {
+  color: #64e4bc;
+  text-decoration: none;
+}
+
+.rx-trades-link:hover {
+  text-decoration: underline;
+}
+
+@media (max-width: 900px) {
+  .rx-trades-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 480px) {
+  .rx-trades-kpis {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .rx-trades-filter-search {
+    max-width: 100%;
+  }
+}
+
+@media (max-width: 767px) {
+  .rx-trades-page {
+    padding-bottom: calc(96px + env(safe-area-inset-bottom));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rx-trades-btn {
+    transition: none;
+  }
+}

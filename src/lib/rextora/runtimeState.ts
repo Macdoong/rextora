@@ -1,4 +1,5 @@
 import { getConfig } from "./config";
+import { registerRuntimeObservationReader } from "./runtimeObservability";
 import type { BotRunState, TradingMode } from "./types";
 import type { MarketDataSource } from "./marketDataStore";
 
@@ -49,6 +50,22 @@ function readRuntimeState(): RuntimeState {
   runtimeGlobal.__rextoraRuntimeState ??= initialRuntimeState();
   return runtimeGlobal.__rextoraRuntimeState;
 }
+
+/** Observe the already existing process state without initializing it. */
+export function peekRuntimeState(): Readonly<RuntimeState> | null {
+  return runtimeGlobal.__rextoraRuntimeState ?? null;
+}
+
+registerRuntimeObservationReader("runtime-state", () => {
+  const state = peekRuntimeState();
+  return {
+    initialized: state !== null,
+    running: state?.running ?? null,
+    scanInProgress: state?.scanInProgress ?? null,
+    emergencyStopped: state?.emergencyStopped ?? null,
+    lastHeartbeatAt: state?.lastHeartbeat ?? null,
+  };
+});
 
 export function getRuntimeState(): RuntimeState {
   return readRuntimeState();

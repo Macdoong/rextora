@@ -3,6 +3,8 @@ import { archiveArenaSession, listRunningArenaSessions, readArenaSession, withAr
 import { buildScenarioTradeEvent, ARENA_SYNTHETIC_EVENT_INTERVAL_MS } from "./virtualMarket";
 import type { ArenaSession } from "./types";
 import type { ArenaTradeEvent } from "./arenaCandleAggregation";
+import { registerRuntimeObservationReader } from "../runtimeObservability";
+import { trackMaintenanceSafeWork } from "../runtimeMaintenanceGate";
 
 // Next development recompilation creates new module instances in the same process.
 // Retain one timer and replace its handler instead of retaining old execution code.
@@ -21,6 +23,16 @@ type Supervisor = {
   channels: Map<string, SyntheticChannel>;
 };
 const processScope = globalThis as typeof globalThis & { __rextoraArenaSupervisor?: Supervisor };
+
+registerRuntimeObservationReader("arena-supervisor", () => {
+  const state = processScope.__rextoraArenaSupervisor;
+  return {
+    supervisorInitialized: Boolean(state),
+    maintenanceBusy: state?.busy ?? null,
+    timerActive: state?.timer != null,
+    syntheticChannelCount: state?.channels?.size ?? null,
+  };
+});
 
 const channelKey = (session: ArenaSession, symbol: string) => `${session.ownerUserId}:${session.id}:${symbol}`;
 const arenaSessionEnded = (session: ArenaSession): boolean => session.status === "ended";
@@ -73,6 +85,10 @@ export function subscribeArenaVirtualTradeEvents(
 }
 
 export async function runArenaMaintenanceOnce(now?: number): Promise<{ scanned: number; closed: number }> {
+  // D5 fix: Existing running sessions continue to be marked/managed during maintenance;
+  // only NEW session starts/entries are blocked by admitAndTrackExecution at the route boundary.
+  const safeSweep = trackMaintenanceSafeWork("arena-supervisor", "existing-session-sweep");
+  try {
   const sessions = listRunningArenaSessions();
   const active = new Map(sessions.map((session) => [channelKey(session, ""), session]));
   const supervisor = processScope.__rextoraArenaSupervisor;
@@ -101,6 +117,9 @@ export async function runArenaMaintenanceOnce(now?: number): Promise<{ scanned: 
     });
   }
   return { scanned: sessions.length, closed };
+  } finally {
+    safeSweep.finish();
+  }
 }
 
 export function startArenaSupervisor(): void {

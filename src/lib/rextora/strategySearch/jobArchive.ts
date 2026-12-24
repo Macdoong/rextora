@@ -76,6 +76,43 @@ export function getJobArchiveRecord(
   return readArchiveRecord(archivePath(resolveRoot(options), jobId), jobId);
 }
 
+/** Strict O_RDONLY archive metadata read for safe verification routes. */
+export function getJobArchiveRecordReadOnly(
+  jobId: string,
+  options?: StrategySearchStoreOptions,
+): JobArchiveRecord | null {
+  const filePath = archivePath(resolveRoot(options), jobId);
+  let fd: number | undefined;
+  try {
+    fd = fs.openSync(filePath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile() || stat.size > 64 * 1024) {
+      throw new Error(`archive record is invalid: ${jobId}`);
+    }
+    const buffer = Buffer.alloc(stat.size);
+    let offset = 0;
+    while (offset < buffer.length) {
+      const read = fs.readSync(fd, buffer, offset, buffer.length - offset, null);
+      if (read <= 0) throw new Error(`archive record is unreadable: ${jobId}`);
+      offset += read;
+    }
+    const value: unknown = JSON.parse(buffer.toString("utf8"));
+    if (
+      !value || typeof value !== "object" || Array.isArray(value) ||
+      (value as JobArchiveRecord).jobId !== jobId ||
+      typeof (value as JobArchiveRecord).archivedAt !== "string" ||
+      typeof (value as JobArchiveRecord).reason !== "string" ||
+      typeof (value as JobArchiveRecord).previousStatus !== "string"
+    ) throw new Error(`archive record is invalid: ${jobId}`);
+    return value as JobArchiveRecord;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
+
 export function isJobArchived(
   jobId: string,
   options?: StrategySearchStoreOptions,

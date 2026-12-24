@@ -16,7 +16,10 @@ export default function ResultsPage() {
             <p className="text-sm text-slate-400">탐색 결과 화면을 준비합니다…</p>
           }
         >
-          <ResultsWorkbench isolatedDetailed={isolatedDetailedAccessEnabled()} />
+          <ResultsWorkbench
+            isolatedDetailed={isolatedDetailedAccessEnabled()}
+            safeReadData
+          />
         </Suspense>
       </ClientHydrated>
     </div>

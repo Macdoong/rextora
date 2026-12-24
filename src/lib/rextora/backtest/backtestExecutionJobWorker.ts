@@ -1,4 +1,5 @@
 import { runBacktestExecutionJob } from "./backtestExecutionJobRunner";
+import { admitAndTrackExecution } from "../runtimeMaintenanceGate";
 import { listBacktestExecutionJobsForWorker } from "./backtestExecutionJobStore";
 
 export interface BacktestExecutionJobWorkerTickResult {
@@ -17,7 +18,12 @@ export interface BacktestExecutionJobWorkerTickResult {
 export async function runBacktestExecutionJobWorkerTick(options: {
   maxJobs?: number;
   execute?: typeof runBacktestExecutionJob;
-} = {}): Promise<BacktestExecutionJobWorkerTickResult> {
+} = {}): Promise<BacktestExecutionJobWorkerTickResult & { skippedForMaintenance?: boolean; gateCode?: string }> {
+  const admitted = admitAndTrackExecution("backtest-worker", "tick");
+  if (!admitted.allowed) {
+    return { scanned: 0, attempted: [], completed: [], skipped: [], failed: [], unreadableCount: 0, skippedForMaintenance: true, gateCode: admitted.code };
+  }
+  try {
   const maxJobs = Math.max(1, Math.min(2, Math.floor(options.maxJobs ?? 1)));
   const inventory = listBacktestExecutionJobsForWorker(100);
   const result: BacktestExecutionJobWorkerTickResult = {
@@ -50,6 +56,9 @@ export async function runBacktestExecutionJobWorkerTick(options: {
     }
   }
   return result;
+  } finally {
+    admitted.finish();
+  }
 }
 
 type WorkerGlobal = typeof globalThis & {

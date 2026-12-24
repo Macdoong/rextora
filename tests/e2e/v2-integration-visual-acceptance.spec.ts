@@ -76,7 +76,6 @@ const canonicalRouteRedirects: Record<string, string> = {
   "/strategy-search/advanced": "/strategy-search",
   "/system-status": "/settings",
   "/system/api-status": "/settings",
-  "/trades": "/paper-trading",
   "/trading": "/paper-trading",
   "/trading/bot": "/paper-trading",
   "/trading/orders": "/paper-trading",

@@ -11,6 +11,7 @@ import type {
   StrategySearchCheckpoint,
   StrategySearchConfig,
   StrategySearchJob,
+  StrategySearchJobIndexEntry,
   StrategySearchJobIndex,
   StrategySearchJobStatus,
   StrategySearchTrial,
@@ -27,6 +28,7 @@ import {
   isRextoraTestRuntime,
 } from "../storage/testStoreGuard";
 import { withSearchExecutionOwnershipFence } from "./executionOwnershipFence";
+import { ReadOnlyArrayPageError, readOnlyJsonArrayPage } from "../storage/readOnlyJsonArrayPage";
 
 export { projectSearchJobIndexEntry } from "./indexProjection";
 export { writeDurableJsonPayload } from "./durableJsonWrite";
@@ -36,6 +38,8 @@ export interface StrategySearchStoreOptions {
   rootDir?: string;
   /** Internal runner fence; ordinary API/service writes must not set this. */
   executionOwnerId?: string;
+  /** Internal server-only read path: never create locks or recover files. */
+  readOnly?: boolean;
 }
 
 export interface LegacySearchJobDeletionManifest {
@@ -407,6 +411,17 @@ function withJobWriteLock<T>(root: string, jobId: string, work: () => T): T {
   return withFileWriteLock(root, jobFilePath(root, jobId), work);
 }
 
+/** Serialize an additional job-owned sidecar write with lifecycle/checkpoint writes. */
+export function withSearchJobWriteLock<T>(
+  jobId: string,
+  options: StrategySearchStoreOptions | undefined,
+  work: (rootDir: string) => T,
+): T {
+  assertStrategySearchJobId(jobId);
+  const root = resolveRoot(options);
+  return withJobWriteLock(root, jobId, () => work(root));
+}
+
 /**
  * Read JSON with interrupted-write recovery from `.bak` / `.tmp` siblings.
  */
@@ -670,6 +685,48 @@ function readJobFile(
   });
 }
 
+const MAX_READ_ONLY_JOB_FILE_BYTES = 1024 * 1024;
+
+function readJsonWithoutRecovery<T>(
+  filePath: string,
+  allowMissing: boolean,
+  maxBytes = 64 * 1024 * 1024,
+): T | null {
+  let fd: number | undefined;
+  try {
+    fd = fs.openSync(filePath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile() || stat.size > maxBytes) {
+      throw new StrategySearchPersistenceError("CORRUPTED", "strategy-search persisted file is not a bounded regular file", filePath);
+    }
+    const buffer = Buffer.alloc(stat.size);
+    let offset = 0;
+    while (offset < buffer.length) {
+      const read = fs.readSync(fd, buffer, offset, buffer.length - offset, null);
+      if (read <= 0) throw new StrategySearchPersistenceError("CORRUPTED", "strategy-search persisted file changed during read", filePath);
+      offset += read;
+    }
+    return JSON.parse(buffer.toString("utf8")) as T;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT" && allowMissing) return null;
+    if (error instanceof StrategySearchPersistenceError) throw error;
+    throw new StrategySearchPersistenceError("CORRUPTED", "strategy-search persisted file is unreadable in read-only mode", filePath);
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
+
+function readJobFileReadOnly(root: string, jobId: string): StrategySearchJob | null {
+  assertStrategySearchJobId(jobId);
+  const fp = jobFilePath(root, jobId);
+  const job = readJsonWithoutRecovery<StrategySearchJob>(fp, true, MAX_READ_ONLY_JOB_FILE_BYTES);
+  if (job == null) return null;
+  if (!job || typeof job !== "object" || Array.isArray(job) || job.id !== jobId) {
+    throw new StrategySearchPersistenceError("CORRUPTED", "strategy-search job identity does not match its file", fp);
+  }
+  return job;
+}
+
 function loadJobOrThrow(root: string, jobId: string): StrategySearchJob {
   const fp = jobFilePath(root, jobId);
   const job = readJobFile(root, jobId, true);
@@ -915,7 +972,43 @@ export function getSearchJob(
 ): StrategySearchJob | null {
   assertStrategySearchJobId(jobId);
   const root = resolveRoot(options);
+  if (options?.readOnly) return readJobFileReadOnly(root, jobId);
   return readJobFile(root, jobId, true);
+}
+
+/** Bounded, cursor-based read of the existing index without recovery or writes. */
+export function listSearchJobIndexReadOnlyPage(input: {
+  rootDir?: string;
+  limit: number;
+  cursor?: string | null;
+}): {
+  entries: Array<{ row: StrategySearchJobIndexEntry; cursorAfter: string }>;
+  nextCursor: string | null;
+  hasMore: boolean;
+  bytesRead: number;
+  readOperations: number;
+  recordsInspected: number;
+} {
+  const root = resolveRoot(input.rootDir ? { rootDir: input.rootDir } : undefined);
+  const fp = indexPath(root);
+  if (!fs.existsSync(fp)) {
+    throw new ReadOnlyArrayPageError("탐색 인덱스를 읽을 수 없습니다. 자동 복구는 수행하지 않았습니다.", 422);
+  }
+  const page = readOnlyJsonArrayPage<StrategySearchJobIndexEntry>({
+    filePath: fp,
+    arrayKey: "jobs",
+    cursor: input.cursor,
+    maxItems: input.limit,
+    expectedVersion: 1,
+  });
+  return {
+    entries: page.entries.map(({ value, cursorAfter }) => ({ row: value, cursorAfter })),
+    nextCursor: page.nextCursor,
+    hasMore: page.hasMore,
+    bytesRead: page.bytesRead,
+    readOperations: page.readOperations,
+    recordsInspected: page.recordsInspected,
+  };
 }
 
 export function listSearchJobs(
@@ -1193,7 +1286,9 @@ export function getSearchTrial(
   assertStrategySearchIteration(iteration);
   const root = resolveRoot(options);
   const fp = trialFilePath(root, jobId, iteration);
-  const trial = recoverReadJson<StrategySearchTrial>(fp, { allowMissing: true });
+  const trial = options?.readOnly
+    ? readJsonWithoutRecovery<StrategySearchTrial>(fp, true)
+    : recoverReadJson<StrategySearchTrial>(fp, { allowMissing: true });
   return trial?.jobId === jobId && trial.iteration === iteration ? trial : null;
 }
 
@@ -1212,9 +1307,9 @@ export function listSearchTrials(
   const out: StrategySearchTrial[] = [];
   for (const name of files) {
     const expectedIteration = Number(name.slice(0, 8));
-    const trial = recoverReadJson<StrategySearchTrial>(path.join(dir, name), {
-      allowMissing: true,
-    });
+    const trial = options?.readOnly
+      ? readJsonWithoutRecovery<StrategySearchTrial>(path.join(dir, name), true)
+      : recoverReadJson<StrategySearchTrial>(path.join(dir, name), { allowMissing: true });
     if (
       trial?.jobId === jobId &&
       trial.iteration === expectedIteration

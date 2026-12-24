@@ -1,4 +1,9 @@
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
 import { NextResponse } from "next/server";
+import { admitAndTrackExecution } from "@/src/lib/rextora/runtimeMaintenanceGate";
+import { rextoraDataRoot } from "@/src/lib/rextora/storage/runtimePaths";
 import {
   BacktestPipelineError,
   runAndSaveBacktest,
@@ -512,6 +517,10 @@ export async function POST(request: Request) {
         strategy.strategyHash && /^[a-f0-9]{64}$/.test(strategy.strategyHash)
           ? strategy.strategyHash
           : computeStrategyHash(storedToDefinition(strategy as StoredStrategyV1));
+      const queueAdmitted = admitAndTrackExecution("backtest-enqueue", body.idempotencyKey ?? "enqueue");
+      if (!queueAdmitted.allowed) {
+        return NextResponse.json({ ok: false, error: queueAdmitted.message, code: queueAdmitted.code }, { status: 503 });
+      }
       let created: ReturnType<typeof createBacktestExecutionJob>;
       try {
         created = createBacktestExecutionJob({
@@ -526,6 +535,8 @@ export async function POST(request: Request) {
           { ok: false, error: error instanceof Error ? error.message : "백테스트 작업을 만들지 못했습니다.", code },
           { status: code === "IDEMPOTENCY_CONFLICT" ? 409 : code === "OWNER_PENDING_LIMIT" ? 429 : 400 },
         );
+      } finally {
+        queueAdmitted.finish();
       }
       // Default mode preserves the existing inline execution behavior. A
       // dedicated worker deployment can set this route to external_worker and
@@ -544,36 +555,275 @@ export async function POST(request: Request) {
       }, { status: 202 });
     }
 
-    const result = body.save
-      ? await runAndSaveBacktest(config, { ownerUserId: auth.user.userId })
-      : await runConfiguredBacktest(config);
+    const explicitIdempotencyKey =
+      body.idempotencyKey?.trim() || request.headers.get("Idempotency-Key")?.trim() || "";
+    // D3: Durable idempotency replay requires persisted Backtest results (matching asyncJob contract).
+    if (explicitIdempotencyKey && body.save !== true) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: "멱등 재실행 보호(idempotencyKey)는 저장 실행(save=true)에서만 지원됩니다.",
+          code: "DIRECT_BACKTEST_IDEMPOTENCY_REQUIRES_SAVE",
+        },
+        { status: 400 },
+      );
+    }
+
+    const directAdmitted = admitAndTrackExecution("backtest-direct", explicitIdempotencyKey || "inline");
+    if (!directAdmitted.allowed) {
+      return NextResponse.json({ ok: false, error: directAdmitted.message, code: directAdmitted.code }, { status: 503 });
+    }
+
+    const MAX_RECEIPT_BYTES = 16 * 1024;
+    const stableJson = (value: unknown): string => {
+      if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
+      if (value && typeof value === "object") {
+        const record = value as Record<string, unknown>;
+        return `{${Object.keys(record).sort().map((k) => `${JSON.stringify(k)}:${stableJson(record[k])}`).join(",")}}`;
+      }
+      return JSON.stringify(value) ?? "null";
+    };
+    const isPidAlive = (pid: number): boolean => {
+      if (!Number.isSafeInteger(pid) || pid <= 0) return false;
+      try { process.kill(pid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException).code === "EPERM"; }
+    };
+
+    type DirectReceipt = {
+      version: 1;
+      ownerUserId: string;
+      requestHash: string;
+      status: "active" | "completed" | "failed" | "interrupted";
+      pid: number;
+      savedRunId: string | null;
+      startedAt: string;
+      finishedAt: string | null;
+    };
+
+    const readReceiptBounded = (fp: string): DirectReceipt | null => {
+      let rfd: number | undefined;
+      try {
+        const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0);
+        rfd = fs.openSync(fp, flags);
+        const st = fs.fstatSync(rfd);
+        if (!st.isFile() || st.size > MAX_RECEIPT_BYTES) return null;
+        const parsed = JSON.parse(fs.readFileSync(rfd, "utf8")) as DirectReceipt;
+        if (parsed.version !== 1 || !parsed.ownerUserId || !parsed.requestHash || !parsed.status) return null;
+        return parsed;
+      } catch {
+        return null;
+      } finally {
+        if (rfd !== undefined) { try { fs.closeSync(rfd); } catch {} }
+      }
+    };
+
+    const writeReceiptAtomic = (fp: string, rec: DirectReceipt) => {
+      fs.mkdirSync(path.dirname(fp), { recursive: true, mode: 0o700 });
+      const tmp = `${fp}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
+      try {
+        fs.writeFileSync(tmp, JSON.stringify(rec, null, 2) + "\n", { mode: 0o600 });
+        fs.renameSync(tmp, fp);
+      } catch (err) {
+        try { fs.unlinkSync(tmp); } catch {}
+        throw err;
+      }
+    };
+
+    let shouldReleaseLease = true;
+    let receiptPath: string | null = null;
+    let receiptClaimed = false;
+    let requestHash: string | null = null;
+
+    const result = await (async () => {
+      try {
+        if (explicitIdempotencyKey) {
+          const canonicalStrategyHash =
+            strategy.strategyHash && /^[a-f0-9]{64}$/.test(strategy.strategyHash)
+              ? strategy.strategyHash
+              : computeStrategyHash(storedToDefinition(strategy as StoredStrategyV1));
+          const keyDigest = crypto.createHash("sha256").update(JSON.stringify([auth.user.userId, explicitIdempotencyKey])).digest("hex");
+          requestHash = crypto.createHash("sha256").update(stableJson({ strategyHash: canonicalStrategyHash, config, save: true })).digest("hex");
+          receiptPath = path.join(rextoraDataRoot(), "backtests", "direct-idempotency", `${keyDigest}.json`);
+          fs.mkdirSync(path.dirname(receiptPath), { recursive: true, mode: 0o700 });
+          let fd: number | undefined;
+          let fileCreatedByUs = false;
+          try {
+            fd = fs.openSync(receiptPath, fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY, 0o600);
+            fileCreatedByUs = true;
+            const initial: DirectReceipt = {
+              version: 1,
+              ownerUserId: auth.user.userId,
+              requestHash,
+              status: "active",
+              pid: process.pid,
+              savedRunId: null,
+              startedAt: new Date().toISOString(),
+              finishedAt: null,
+            };
+            fs.writeFileSync(fd, JSON.stringify(initial, null, 2) + "\n", "utf8");
+            receiptClaimed = true;
+          } catch (err) {
+            const code = (err as NodeJS.ErrnoException).code;
+            if (fileCreatedByUs) {
+              // Partial write before business execution started: remove corrupt stub so lease releases cleanly.
+              try { fs.closeSync(fd!); fd = undefined; } catch {}
+              try { fs.unlinkSync(receiptPath); } catch {}
+              throw err;
+            }
+            if (code !== "EEXIST") {
+              throw err;
+            }
+            const existing = readReceiptBounded(receiptPath);
+            if (!existing || existing.ownerUserId !== auth.user.userId) {
+              return { earlyResponse: NextResponse.json({ ok: false, error: "이전 직접 백테스트 실행 상태를 확인할 수 없습니다.", code: "DIRECT_BACKTEST_OUTCOME_UNKNOWN" }, { status: 409 }) };
+            }
+            if (existing.requestHash !== requestHash) {
+              return { earlyResponse: NextResponse.json({ ok: false, error: "동일한 idempotency 키가 다른 백테스트 입력으로 재사용되었습니다.", code: "IDEMPOTENCY_CONFLICT" }, { status: 409 }) };
+            }
+            if (existing.status === "completed" && existing.savedRunId) {
+              let priorSaved: SavedBacktestResult | null = null;
+              try {
+                priorSaved = getSavedBacktest(existing.savedRunId);
+              } catch {
+                priorSaved = null;
+              }
+              if (priorSaved && canReadOwnedResource(auth.user, priorSaved)) {
+                return {
+                  earlyResponse: NextResponse.json({
+                    ok: true,
+                    idempotentReplay: true,
+                    data: {
+                      report: priorSaved.report,
+                      trades: priorSaved.trades ?? [],
+                      tradesReturned: priorSaved.trades?.length ?? 0,
+                      equityCurve: sampleEquityCurve(
+                        resolveChartEvidence({ runId: priorSaved.id, chartEvidenceRef: priorSaved.chartEvidenceRef })?.equityCurve ?? [],
+                      ),
+                      saved: customerBacktestRecord(priorSaved),
+                      note: "No live orders are placed by backtest.",
+                      dataSource: priorSaved.report.dataSource,
+                    },
+                    meta: {
+                      source: priorSaved.report.dataSource,
+                      durationMs: Date.now() - started,
+                      cached: true,
+                      updatedAt: new Date().toISOString(),
+                    },
+                  }),
+                };
+              }
+              return { earlyResponse: NextResponse.json({ ok: false, error: "완료된 직접 백테스트 저장 결과를 확인할 수 없습니다.", code: "DIRECT_BACKTEST_OUTCOME_UNKNOWN" }, { status: 409 }) };
+            }
+            if (existing.status === "active" && isPidAlive(existing.pid)) {
+              return { earlyResponse: NextResponse.json({ ok: false, error: "동일한 직접 백테스트가 이미 실행 중입니다.", code: "DIRECT_BACKTEST_IN_PROGRESS" }, { status: 409 }) };
+            }
+            if (existing.status === "active" && !isPidAlive(existing.pid)) {
+              try {
+                writeReceiptAtomic(receiptPath, { ...existing, status: "interrupted", finishedAt: new Date().toISOString() });
+              } catch {
+                // Keep outcome explicitly unknown even if interrupted marker update fails.
+              }
+            }
+            return { earlyResponse: NextResponse.json({ ok: false, error: "이전 직접 백테스트 실행이 중단되었거나 실패했습니다.", code: "DIRECT_BACKTEST_OUTCOME_UNKNOWN" }, { status: 409 }) };
+          } finally {
+            if (fd !== undefined) { try { fs.closeSync(fd); } catch {} }
+          }
+        }
+
+        let engineRes: Awaited<ReturnType<typeof runAndSaveBacktest>> | Awaited<ReturnType<typeof runConfiguredBacktest>>;
+        try {
+          engineRes = body.save
+            ? await runAndSaveBacktest(config, { ownerUserId: auth.user.userId })
+            : await runConfiguredBacktest(config);
+        } catch (err) {
+          if (receiptClaimed && receiptPath && requestHash) {
+            try {
+              writeReceiptAtomic(receiptPath, {
+                version: 1,
+                ownerUserId: auth.user.userId,
+                requestHash,
+                status: "failed",
+                pid: process.pid,
+                savedRunId: null,
+                startedAt: new Date(started).toISOString(),
+                finishedAt: new Date().toISOString(),
+              });
+            } catch {
+              // Unknown terminal receipt state: retain lease so drain never reports false quiescence.
+              shouldReleaseLease = false;
+            }
+          }
+          throw err;
+        }
+
+        if (receiptClaimed && receiptPath && requestHash) {
+          const saved = (engineRes as Awaited<ReturnType<typeof runAndSaveBacktest>>).saved;
+          try {
+            writeReceiptAtomic(receiptPath, {
+              version: 1,
+              ownerUserId: auth.user.userId,
+              requestHash,
+              status: "completed",
+              pid: process.pid,
+              savedRunId: saved.id,
+              startedAt: new Date(started).toISOString(),
+              finishedAt: new Date().toISOString(),
+            });
+          } catch {
+            // D2: Business result was persisted, receipt publication failed — do NOT mark failed and do NOT release lease!
+            shouldReleaseLease = false;
+            return {
+              earlyResponse: NextResponse.json(
+                {
+                  ok: false,
+                  error: "백테스트 결과는 저장되었으나 멱등 영수증 발행에 실패하여 상태가 미확정입니다.",
+                  code: "DIRECT_BACKTEST_RECEIPT_PUBLICATION_FAILED",
+                  savedRunId: saved.id,
+                },
+                { status: 500 },
+              ),
+            };
+          }
+        }
+
+        return { engineRes };
+      } finally {
+        if (shouldReleaseLease) {
+          directAdmitted.finish();
+        }
+      }
+    })();
+
+    if ("earlyResponse" in result) {
+      return result.earlyResponse;
+    }
+    const execResult = result.engineRes;
     const savedRun = body.save
-      ? (result as Awaited<ReturnType<typeof runAndSaveBacktest>>).saved
+      ? (execResult as Awaited<ReturnType<typeof runAndSaveBacktest>>).saved
       : null;
 
     return NextResponse.json({
       ok: true,
       data: {
-        report: result.report,
+        report: execResult.report,
         /** Full canonical ledger — never truncated (fixes May timeline cutoff). */
-        trades: result.trades,
-        tradesReturned: result.trades.length,
-        equityCurve: sampleEquityCurve(result.equityCurve),
-        candles: result.chartCandles,
-        processedCandleCount: result.processedCandleCount,
-        chartSamplingApplied: result.chartSamplingApplied,
-        chartCandles: result.chartCandles,
-        symbolResults: result.symbolResults.map(serializeSymbolResult),
-        combinedReport: result.combinedReport,
-        requestedSymbols: result.requestedSymbols,
-        successSymbols: result.successSymbols,
-        failedSymbols: result.failedSymbols,
+        trades: execResult.trades,
+        tradesReturned: execResult.trades.length,
+        equityCurve: sampleEquityCurve(execResult.equityCurve),
+        candles: execResult.chartCandles,
+        processedCandleCount: execResult.processedCandleCount,
+        chartSamplingApplied: execResult.chartSamplingApplied,
+        chartCandles: execResult.chartCandles,
+        symbolResults: execResult.symbolResults.map(serializeSymbolResult),
+        combinedReport: execResult.combinedReport,
+        requestedSymbols: execResult.requestedSymbols,
+        successSymbols: execResult.successSymbols,
+        failedSymbols: execResult.failedSymbols,
         saved: savedRun ? customerBacktestRecord(savedRun) : null,
         note: "No live orders are placed by backtest.",
-        dataSource: result.report.dataSource,
+        dataSource: execResult.report.dataSource,
       },
       meta: {
-        source: result.report.dataSource,
+        source: execResult.report.dataSource,
         durationMs: Date.now() - started,
         cached: false,
         updatedAt: new Date().toISOString(),

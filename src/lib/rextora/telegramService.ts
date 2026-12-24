@@ -1,5 +1,10 @@
 import { getEnv, hasTelegramCredentials } from "./env";
 import { TELEGRAM_TEST_MESSAGE, buildRiskBlockMessage } from "./telegram/telegramMessages";
+import {
+  evaluateExternalSideEffectPolicy,
+  isExternalSideEffectBlocked,
+  recordActualOutboundTransportInvocation,
+} from "./storage/externalSideEffectGuard";
 
 const RATE_LIMIT_MS = 3000;
 let lastSendAt = 0;
@@ -14,6 +19,13 @@ function configured() {
 }
 
 export function getTelegramStatus() {
+  if (isExternalSideEffectBlocked("telegram")) {
+    return {
+      configured: false,
+      serviceState: "isolated-blocked" as const,
+      message: "격리 환경에서는 외부 Telegram 전송이 차단됩니다. (자격 증명 상속 무시)",
+    };
+  }
   return {
     configured: configured(),
     serviceState: configured() ? ("read-only" as const) : ("mock" as const),
@@ -22,10 +34,21 @@ export function getTelegramStatus() {
 }
 
 async function postTelegram(text: string) {
+  const policy = evaluateExternalSideEffectPolicy("telegram");
+  if (!policy.allowed) {
+    return {
+      ok: false,
+      blocked: true as const,
+      code: policy.code,
+      serviceState: "isolated-blocked" as const,
+      message: policy.messageKo,
+    };
+  }
   const env = getTelegramEnv();
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 5000);
   try {
+    recordActualOutboundTransportInvocation("telegram");
     const response = await fetch(`https://api.telegram.org/bot${env.token}/sendMessage`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -45,6 +68,16 @@ async function postTelegram(text: string) {
 }
 
 export async function sendTelegramMessage(text: string, options?: { liveMode?: boolean }) {
+  const policy = evaluateExternalSideEffectPolicy("telegram");
+  if (!policy.allowed) {
+    return {
+      ok: false,
+      blocked: true as const,
+      code: policy.code,
+      serviceState: "isolated-blocked" as const,
+      message: policy.messageKo,
+    };
+  }
   const status = getTelegramStatus();
   if (!status.configured) {
     return { ok: true, serviceState: "mock" as const, message: `Telegram mock 기록: ${text.slice(0, 40)}...` };
@@ -63,6 +96,16 @@ export async function sendTelegramMessage(text: string, options?: { liveMode?: b
 }
 
 export async function sendTestMessage(message = TELEGRAM_TEST_MESSAGE) {
+  const policy = evaluateExternalSideEffectPolicy("telegram");
+  if (!policy.allowed) {
+    return {
+      ok: false,
+      blocked: true as const,
+      code: policy.code,
+      serviceState: "isolated-blocked" as const,
+      message: policy.messageKo,
+    };
+  }
   const status = getTelegramStatus();
   if (!status.configured) {
     return { ok: true, serviceState: "mock" as const, message: "Telegram mock 테스트 메시지가 기록되었습니다." };

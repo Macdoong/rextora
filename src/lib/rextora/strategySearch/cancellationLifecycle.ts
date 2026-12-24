@@ -24,7 +24,10 @@ import {
 import { getSearchPlan, saveSearchPlan } from "./searchPlan";
 import { appendRecoveryAudit } from "./recoveryAudit";
 import { getResearchTop10, finalizeResearchTop10 } from "./researchTop10";
-import { buildResearchResultsSummary } from "./researchResultsSummary";
+import {
+  buildAndPersistResearchResultsProjection,
+  buildResearchResultsSummary,
+} from "./researchResultsSummary";
 import type { StrategySearchJob } from "./types";
 
 /** Default acknowledgement timeout before stale cancel recovery may finalize. */
@@ -288,6 +291,13 @@ export function finalizeCancellation(
     }),
     options,
   );
+  if (trials.length <= 2_000) {
+    try {
+      buildAndPersistResearchResultsProjection(jobId, options, "partial");
+    } catch {
+      /* cancellation and preserved trials remain authoritative if projection generation fails */
+    }
+  }
 
   appendRecoveryAudit(
     {

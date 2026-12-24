@@ -15,12 +15,20 @@ type FirstRunPayload = {
   status?: { mode?: string; demoInitialized?: boolean };
 };
 
-export function ModeBadge() {
+export function ModeBadge({
+  readOnlyMode = false,
+  suppressRefresh = false,
+}: {
+  readOnlyMode?: boolean;
+  /** Avoid unrelated shell reads while a Results page uses the safe read path. */
+  suppressRefresh?: boolean;
+}) {
   const { user } = useAuth();
   const [modeLabel, setModeLabel] = useState<"모의 거래" | "실전 거래">("모의 거래");
   const [demoActive, setDemoActive] = useState(false);
 
   useEffect(() => {
+    if (readOnlyMode || suppressRefresh) return;
     let active = true;
     (async () => {
       try {
@@ -47,7 +55,23 @@ export function ModeBadge() {
     return () => {
       active = false;
     };
-  }, [user?.userId]);
+  }, [readOnlyMode, suppressRefresh, user?.userId]);
+
+  if (readOnlyMode) {
+    return (
+      <span className="inline-flex flex-wrap items-center gap-1.5" data-testid="read-only-mode-badge">
+        <Badge tone="info">읽기 전용 확인</Badge>
+      </span>
+    );
+  }
+
+  if (suppressRefresh) {
+    return (
+      <span className="inline-flex flex-wrap items-center gap-1.5" data-testid="results-mode-not-loaded">
+        <Badge tone="muted">모드 상태 미조회</Badge>
+      </span>
+    );
+  }
 
   const isLive = modeLabel === "실전 거래";
 

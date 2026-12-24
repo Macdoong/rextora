@@ -29,9 +29,11 @@ test("Results Phase 07-A aggregate, Vault name, and authorized archive count", a
       data: [{
         id: "phase07a-verify-unknown",
         name: "VERIFY_PATTERN_CANONICAL1_1785",
+        type: "사용자",
         paramsHash: "phase07a-hash",
         symbols: ["BTCUSDT"],
         timeframe: "15m",
+        sourceStatus: "user_created",
         description: "",
         params: {},
         createdAt: "2026-12-21T18:00:00.000Z",
@@ -76,7 +78,7 @@ test("Results Phase 07-A aggregate, Vault name, and authorized archive count", a
 
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/results?tab=advanced");
-  await expect(page.getByTestId("storage-aggregate-status")).toHaveAttribute("data-state", "last_complete");
+  await expect(page.getByTestId("storage-aggregate-status")).toHaveAttribute("data-state", "historical_complete");
   await expect(page.getByTestId("storage-aggregate-status")).toContainText("마지막 검증 완료 집계 · 오래됨 · 현재 값 아님");
   await expect(page.getByTestId("storage-aggregate-status")).toContainText("2026");
   await expect(page.getByTestId("results-storage-summary")).toBeVisible();
@@ -86,6 +88,7 @@ test("Results Phase 07-A aggregate, Vault name, and authorized archive count", a
   await expect(card).toBeVisible();
   await page.getByText("전략 설정과 연구 출처").click();
   await expect(page.getByTestId("library-original-name")).toContainText("VERIFY_PATTERN_CANONICAL1_1785");
+  await expect(page.getByTestId("library-metadata-phase07a-verify-unknown")).toContainText("유형 사용자 · 시장 BTCUSDT · 시간봉 15분봉 · 출처 사용자 전략");
   await expect(page.getByText("검증 전용", { exact: false })).toHaveCount(0);
   await card.getByRole("button", { name: "더보기" }).click();
   await expect(page.getByTestId("library-rename-phase07a-verify-unknown")).toBeVisible();
@@ -96,6 +99,14 @@ test("Results Phase 07-A aggregate, Vault name, and authorized archive count", a
   await expect(page.getByTestId("history-view-archived")).toContainText("보관됨 (3)");
   await expect(page.getByTestId("history-archived-count-status")).toContainText("권한 적용된 보관 이력 3건");
   await page.getByTestId("history-view-default").click();
+  await page.getByTestId("history-view-archived").click();
+  await expect(page.getByTestId("history-view-archived")).toContainText("보관됨 (3)");
+  expect(archiveReads).toBe(1);
+
+  // Reload clears the short-lived client response cache so the limited fixture
+  // is a new authoritative request rather than the prior confirmed count.
+  await page.reload();
+  await page.getByTestId("nav-results-section-history").click();
   await page.getByTestId("history-view-archived").click();
   await expect(page.getByTestId("history-view-archived")).toContainText("보관됨 (확인 불가)");
   await expect(page.getByTestId("history-archived-count-status")).toContainText("한 번에 40건까지만 조회");

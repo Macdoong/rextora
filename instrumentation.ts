@@ -36,6 +36,8 @@ export async function register() {
   // Explicit local UI verification mode: do not scan or recover operating
   // stores on startup. The default production behavior is unchanged.
   if (process.env.REXTORA_SKIP_STARTUP_RECOVERY === "1") return;
+  const { checkNewExecutionAdmission } = await import("@/src/lib/rextora/runtimeMaintenanceGate");
+  if (!checkNewExecutionAdmission("instrumentation:boot-recovery").allowed) return;
   // A dedicated Backtest worker must not also recover Search jobs or Paper
   // runtimes when it starts its private Next server instance.
   if (process.env.REXTORA_BACKTEST_WORKER_ONLY === "1") {

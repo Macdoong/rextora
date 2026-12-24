@@ -29,6 +29,15 @@ import { getRuntimeState } from "../runtimeState";
 import { isLiveStartMutationReserved } from "../live/liveStartMutationGuard";
 import { applyLibraryArchiveTag, descriptionHasLibraryArchive } from "./libraryArchive";
 import { buildComboAwareStrategyName } from "../strategySearch/readableStrategyName";
+import {
+  ReadOnlyArrayPageError,
+  readOnlyJsonArrayPage,
+} from "../storage/readOnlyJsonArrayPage";
+import { strategiesRootDefault } from "../storage/runtimePaths";
+import {
+  assertIsolatedPathSafe,
+  assertIsolatedStorageConfig,
+} from "../storage/isolationGuard";
 
 export const UNSAFE_TEST_STRATEGY_STORE =
   "UNSAFE_TEST_STRATEGY_STORE: Test strategy storage must use an isolated REXTORA_STRATEGIES_DIR.";
@@ -83,19 +92,37 @@ function assertIsolatedRootNotProduction(resolvedRoot: string): void {
 
 /**
  * Optional test/isolation override via REXTORA_STRATEGIES_DIR.
- * Under Vitest / NODE_ENV=test the override is mandatory (fail-closed).
+ * Under explicit isolated runtime (REXTORA_ISOLATED_RUNTIME=1), preflight
+ * validation runs and missing override derives from REXTORA_DATA_DIR.
+ * Under Vitest / NODE_ENV=test, explicit REXTORA_STRATEGIES_DIR stays mandatory.
+ * When only REXTORA_DATA_DIR is set (non-test), derive strategies under
+ * REXTORA_DATA_DIR instead of silently falling back to productionStrategiesRoot().
  */
 const ROOT = () => {
   const override = process.env.REXTORA_STRATEGIES_DIR?.trim();
+  const explicitIsolated = process.env.REXTORA_ISOLATED_RUNTIME === "1";
+  const hasDataDir = Boolean(process.env.REXTORA_DATA_DIR?.trim());
+
+  if (explicitIsolated) {
+    const preflight = assertIsolatedStorageConfig();
+    if (preflight.isolated) return preflight.strategiesDir;
+    throw new StrategyValidationError(UNSAFE_TEST_STRATEGY_STORE);
+  }
   if (isStrategyStoreTestRuntime()) {
     if (!override) {
       throw new StrategyValidationError(UNSAFE_TEST_STRATEGY_STORE);
     }
     const resolved = strategyRuntimeIo.absolutePath(override);
     assertIsolatedRootNotProduction(resolved);
-    return resolved;
+    return assertIsolatedPathSafe(resolved, "REXTORA_STRATEGIES_DIR");
   }
-  if (override) return strategyRuntimeIo.absolutePath(override);
+  if (override) {
+    const resolved = strategyRuntimeIo.absolutePath(override);
+    return hasDataDir ? assertIsolatedPathSafe(resolved, "REXTORA_STRATEGIES_DIR") : resolved;
+  }
+  if (hasDataDir) {
+    return assertIsolatedPathSafe(strategiesRootDefault(), "REXTORA_STRATEGIES_DIR");
+  }
   return productionStrategiesRoot();
 };
 
@@ -942,6 +969,110 @@ export function listStrategies(): StoredStrategy[] {
     }
     return strategies;
   });
+}
+
+/**
+ * Read one bounded page from the existing strategy index without invoking
+ * store reconciliation, migration, recovery, or writes. Cursor positions are
+ * tied to the current index file identity and become stale if it changes.
+ */
+export function listStrategiesReadOnlyPage(input: {
+  maxIndexRows: number;
+  cursor?: string | null;
+}): {
+  items: StoredStrategyV1[];
+  nextCursor: string | null;
+  scanned: number;
+  bytesRead: number;
+  indexReadOperations: number;
+  strategyFilesRead: number;
+  strategyBytesRead: number;
+  strategyReadOperations: number;
+} {
+  const MAX_ROWS_PER_PAGE = 40;
+  const MAX_STRATEGY_FILE_BYTES = 1024 * 1024;
+  const MAX_STRATEGY_BYTES_PER_PAGE = 8 * 1024 * 1024;
+  if (!Number.isInteger(input.maxIndexRows) || input.maxIndexRows < 1 || input.maxIndexRows > MAX_ROWS_PER_PAGE) {
+    throw new ReadOnlyArrayPageError("전략 페이지 크기가 허용 범위를 벗어났습니다.", 400);
+  }
+  const indexFile = INDEX();
+  if (!strategyRuntimeIo.hasPath(indexFile)) {
+    throw new ReadOnlyArrayPageError("전략 인덱스를 읽을 수 없습니다. 자동 복구는 수행하지 않았습니다.", 422);
+  }
+  const page = readOnlyJsonArrayPage<StrategyIndexFile["strategies"][number]>({
+    filePath: indexFile,
+    arrayKey: "strategies",
+    cursor: input.cursor,
+    maxItems: input.maxIndexRows,
+    expectedVersion: 1,
+  });
+  const items: StoredStrategyV1[] = [];
+  let strategyFilesRead = 0;
+  let strategyBytesRead = 0;
+  let strategyReadOperations = 0;
+  for (const { value: row } of page.entries) {
+    if (!row || typeof row.id !== "string") {
+      throw new ReadOnlyArrayPageError("전략 인덱스 항목이 손상되었습니다.");
+    }
+    try {
+      assertSafeStrategyId(row.id);
+    } catch {
+      throw new ReadOnlyArrayPageError("전략 인덱스 ID가 올바르지 않습니다.");
+    }
+    // Retired artifacts are excluded but deliberately left untouched.
+    if (isRetiredSafeId(row.id) || isRetiredSafeFileName(`${row.id}.json`)) continue;
+    const file = strategyFilePath(row.id);
+    if (!strategyRuntimeIo.hasPath(file)) {
+      throw new ReadOnlyArrayPageError("인덱스가 가리키는 전략 파일을 찾을 수 없습니다.");
+    }
+    let strategy: unknown;
+    try {
+      const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+      try {
+        const before = fs.fstatSync(fd);
+        if (!before.isFile() || before.size > MAX_STRATEGY_FILE_BYTES ||
+            strategyBytesRead + before.size > MAX_STRATEGY_BYTES_PER_PAGE) {
+          throw new ReadOnlyArrayPageError("전략 파일 읽기 예산을 초과했습니다. 더 작은 페이지로 다시 조회하세요.", 413);
+        }
+        strategyFilesRead += 1;
+        strategyBytesRead += before.size;
+        const buffer = Buffer.alloc(before.size);
+        let offset = 0;
+        while (offset < buffer.length) {
+          const read = fs.readSync(fd, buffer, offset, buffer.length - offset, null);
+          if (read <= 0) throw new StrategyValidationError("전략 파일이 조회 중 변경되었습니다.");
+          offset += read;
+          strategyReadOperations += 1;
+        }
+        const after = fs.fstatSync(fd);
+        if (after.size !== before.size || after.mtimeMs !== before.mtimeMs) {
+          throw new StrategyValidationError("전략 파일이 조회 중 변경되었습니다.");
+        }
+        strategy = JSON.parse(buffer.toString("utf8")) as unknown;
+      } finally {
+        fs.closeSync(fd);
+      }
+    } catch (error) {
+      if (error instanceof ReadOnlyArrayPageError) throw error;
+      if (error instanceof StrategyValidationError) throw error;
+      throw new StrategyValidationError("전략 저장 파일을 읽기 전용으로 확인할 수 없습니다.");
+    }
+    if (!strategy || typeof strategy !== "object" || Array.isArray(strategy) ||
+        (strategy as { id?: unknown }).id !== row.id) {
+      throw new StrategyValidationError("전략 파일 고유번호가 인덱스와 일치하지 않습니다.");
+    }
+    items.push(hydrateStrategyIdentity(strategy as StoredStrategyV1));
+  }
+  return {
+    items,
+    nextCursor: page.nextCursor,
+    scanned: page.entries.length,
+    bytesRead: page.bytesRead,
+    indexReadOperations: page.readOperations,
+    strategyFilesRead,
+    strategyBytesRead,
+    strategyReadOperations,
+  };
 }
 
 export function getStrategyById(id: string): StoredStrategyV1 | undefined {

@@ -1,4 +1,5 @@
 import { apiErrorResponse, apiJsonResponse } from "@/src/lib/rextora/apiResponse";
+import { admitAndTrackExecution, trackMaintenanceSafeWork } from "@/src/lib/rextora/runtimeMaintenanceGate";
 import { requireAuthenticatedUser, requirePermission } from "@/src/lib/rextora/auth/requireUser";
 import { getConfig } from "@/src/lib/rextora/config";
 import { evaluateLiveSafetyGate } from "@/src/lib/rextora/liveSafetyGate";
@@ -297,6 +298,15 @@ export async function POST(request: Request) {
   if (!/^[A-Za-z0-9_-]{8,96}$/.test(actionId)) return apiErrorResponse("중복 실행 방지용 actionId가 필요합니다.", Date.now() - startedAt, 400);
   const ownerUserId = auth.user.userId;
 
+  let finishLiveWork: () => void;
+  if (action === "start" || action === "reauthorize" || action === "long" || action === "short" || action === "change-margin-type" || action === "change-leverage") {
+    const admitted = admitAndTrackExecution(`arena-live-${String(action)}`, actionId);
+    if (!admitted.allowed) return apiErrorResponse(admitted.message, Date.now() - startedAt, 503);
+    finishLiveWork = admitted.finish;
+  } else {
+    finishLiveWork = trackMaintenanceSafeWork(`arena-live-${String(action)}`, actionId).finish;
+  }
+  try {
   if (action === "change-margin-type") {
     const symbol = typeof body.symbol === "string" ? body.symbol.toUpperCase() : "";
     const marginType = body.marginType === "ISOLATED" || body.marginType === "CROSSED" ? body.marginType : null;
@@ -671,4 +681,7 @@ export async function POST(request: Request) {
   }
 
   return apiErrorResponse("지원하지 않는 Live 세션 작업입니다.", Date.now() - startedAt, 400);
+  } finally {
+    finishLiveWork();
+  }
 }

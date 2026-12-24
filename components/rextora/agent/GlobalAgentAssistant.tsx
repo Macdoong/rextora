@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { BrainCircuit, X, Play } from "lucide-react";
 import { usePathname } from "next/navigation";
-import { useSharedAgentSession } from "./AgentSessionProvider";
+import { useActivateAgentSession, useSharedAgentSession } from "./AgentSessionProvider";
 import { useGlobalAgentPresentation } from "./GlobalAgentPresentationContext";
 import { AgentPanel, type AgentPanelVariant } from "./AgentPanel";
 import { OPEN_EVENT } from "./agentPersistence";
@@ -28,6 +28,7 @@ function panelVariantForSurface(
  */
 export function GlobalAgentAssistant() {
   const session = useSharedAgentSession();
+  const agentSessionActivation = useActivateAgentSession();
   const pathname = usePathname() ?? "";
   const surface = useAgentPresentationSurface();
   const { open, setOpen } = useGlobalAgentPresentation();
@@ -35,6 +36,11 @@ export function GlobalAgentAssistant() {
   const fabRef = useRef<HTMLButtonElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
+  const pendingOpenDetailRef = useRef<{
+    resume?: boolean;
+    query?: string | null;
+    context?: Parameters<typeof session.sendQuery>[1];
+  } | null>(null);
   const pendingCount = session.missionTimeline.pendingApprovals.length;
   const showResume =
     session.canResume && session.turns.length > 0 && !session.isThinking;
@@ -52,6 +58,11 @@ export function GlobalAgentAssistant() {
     });
   };
 
+  const openAgent = () => {
+    agentSessionActivation.activate();
+    setOpen(true);
+  };
+
   useEffect(() => {
     const onOpen = (event: Event) => {
       const detail = (
@@ -62,6 +73,12 @@ export function GlobalAgentAssistant() {
         }>
       ).detail;
       setOpen(true);
+      if (!agentSessionActivation.active) {
+        pendingOpenDetailRef.current = detail ?? {};
+        agentSessionActivation.activate();
+        return;
+      }
+      agentSessionActivation.activate();
       if (detail?.resume) {
         void session.resumeWhereLeftOff();
       } else if (detail?.query) {
@@ -70,8 +87,19 @@ export function GlobalAgentAssistant() {
     };
     window.addEventListener(OPEN_EVENT, onOpen as EventListener);
     return () => window.removeEventListener(OPEN_EVENT, onOpen as EventListener);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [agentSessionActivation, session, setOpen]);
+
+  useEffect(() => {
+    if (open) agentSessionActivation.activate();
+  }, [agentSessionActivation, open]);
+
+  useEffect(() => {
+    if (!agentSessionActivation.active || !pendingOpenDetailRef.current) return;
+    const detail = pendingOpenDetailRef.current;
+    pendingOpenDetailRef.current = null;
+    if (detail.resume) void session.resumeWhereLeftOff();
+    else if (detail.query) void session.sendQuery(detail.query, detail.context ?? undefined);
+  }, [agentSessionActivation.active, session]);
 
   useEffect(() => {
     if (!open) return;
@@ -152,7 +180,7 @@ export function GlobalAgentAssistant() {
         <button
           ref={fabRef}
           type="button"
-          onClick={() => setOpen(true)}
+          onClick={openAgent}
           className={`rextora-agent-fab rextora-agent-fab--${fabMode}${session.isThinking ? " is-working" : ""}`}
           style={
             hasStickyPrimary

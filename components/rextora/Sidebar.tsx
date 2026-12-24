@@ -123,11 +123,13 @@ const shortcuts = [
 
 export function Sidebar() {
   const pathname = usePathname();
+  const resultsPath = pathname === "/results" || pathname.startsWith("/results/");
   const router = useRouter();
   const { role } = useAuth();
   useEffect(() => {
+    if (pathname === "/results" || pathname.startsWith("/results/")) return;
     router.prefetch("/settings");
-  }, [router]);
+  }, [router, pathname]);
   const [menuOpen, setMenuOpen] = useState(false);
   const mobileDrawerRef = useRef<HTMLElement>(null);
   const fullMenuTriggerRef = useRef<HTMLButtonElement>(null);
@@ -352,7 +354,7 @@ export function Sidebar() {
           </Link>
           <button className="studio-search" aria-label="메뉴 검색" onClick={()=>palette.current?.showModal()}><Search size={18}/></button>
           <div className="v3-shell-compact-mode">
-            <ModeBadge />
+            <ModeBadge readOnlyMode={pathname === "/results/safe-read"} suppressRefresh={resultsPath} />
           </div>
         </div>
       </div>
@@ -399,7 +401,7 @@ export function Sidebar() {
         <section className="v3-shell-mode-card v3-shell-mobile-drawer-mode" aria-label="현재 거래 모드">
           <div className="rextora-sidebar-mode-row">
             <span className="rextora-sidebar-mode-label">{OPERATOR_LABEL.currentMode}</span>
-            <ModeBadge />
+            <ModeBadge readOnlyMode={pathname === "/results/safe-read"} suppressRefresh={resultsPath} />
           </div>
         </section>
         <nav aria-label="전체 메뉴">

@@ -488,6 +488,10 @@ export function CurrentResearchResultsPanel(props: {
 }) {
   const router = useRouter();
   const [summary, setSummary] = useState<ResearchResultsSummary | null>(null);
+  const [projectionStatus, setProjectionStatus] = useState<{
+    status: "complete" | "partial" | "stale" | "unavailable";
+    reason: string | null;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const committedSummaryRef = useRef<ResearchResultsSummary | null>(null);
@@ -584,6 +588,7 @@ export function CurrentResearchResultsPanel(props: {
     if (previousJob !== undefined && previousJob !== props.jobId) {
       committedSummaryRef.current = null;
       setSummary(null);
+      setProjectionStatus(null);
       setError(null);
       refreshErrorRef.current?.(null);
     }
@@ -612,6 +617,7 @@ export function CurrentResearchResultsPanel(props: {
     if (!props.jobId) {
       committedSummaryRef.current = null;
       setSummary(null);
+      setProjectionStatus(null);
       setError(null);
       setLoading(false);
       refreshErrorRef.current?.(null);
@@ -640,7 +646,39 @@ export function CurrentResearchResultsPanel(props: {
       if (!json.ok) {
         throw new Error(json.error ?? "탐색 결과 요약을 불러오지 못했습니다.");
       }
-      const nextSummary = json.data as ResearchResultsSummary;
+      const payload = json.data as
+        | (Partial<ResearchResultsSummary> & {
+            summary?: ResearchResultsSummary | null;
+            resultsProjection?: {
+              status?: "complete" | "partial" | "stale" | "unavailable";
+              reason?: string | null;
+            };
+          })
+        | null;
+      const projectedSummary = payload && "summary" in payload
+        ? payload.summary ?? null
+        : payload as ResearchResultsSummary | null;
+      const nextProjection = payload?.resultsProjection;
+      if (nextProjection?.status) {
+        setProjectionStatus({
+          status: nextProjection.status,
+          reason: nextProjection.reason ?? null,
+        });
+      } else {
+        setProjectionStatus(null);
+      }
+      if (!projectedSummary) {
+        committedSummaryRef.current = null;
+        setSummary(null);
+        setError(nextProjection?.status === "partial"
+          ? "저장된 상세 결과 projection이 부분 상태여서 완전한 요약으로 표시하지 않았습니다."
+          : "이 탐색 기록에는 상세 결과 projection이 없습니다. 과거 데이터는 자동 조회하거나 보완하지 않았습니다.");
+        refreshErrorRef.current?.(nextProjection?.status === "partial"
+          ? "저장된 상세 결과 projection이 부분 상태여서 완전한 요약으로 표시하지 않았습니다."
+          : "이 탐색 기록에는 상세 결과 projection이 없습니다. 과거 데이터는 자동 조회하거나 보완하지 않았습니다.");
+        return;
+      }
+      const nextSummary = projectedSummary as ResearchResultsSummary;
       committedSummaryRef.current = nextSummary;
       setSummary(nextSummary);
       setError(null);
@@ -1019,6 +1057,15 @@ export function CurrentResearchResultsPanel(props: {
                   c.stageFinalRecommendable > 0 ? "최종 검토 후보 발견" : "추천 보류"
               }</h2>
               <small>{marketIdentity} · 연구 결과이며 실전 승인이 아닙니다.</small>
+        {projectionStatus && projectionStatus.status !== "complete" ? (
+          <p className="v3-res-maintenance-note" data-testid="results-projection-status" role="status">
+            {projectionStatus.status === "partial"
+              ? "부분 결과 projection · 탐색 기록이 더 저장되면 갱신됩니다."
+              : projectionStatus.status === "stale"
+                ? "저장된 상세 결과가 현재 탐색 기록보다 오래되었습니다. 최신 값으로 확인하지 않았습니다."
+                : "상세 결과 projection을 사용할 수 없습니다."}
+          </p>
+        ) : null}
             </div>
           {props.summaryRefresh ? (
             <button
@@ -1957,25 +2004,30 @@ export function CurrentResearchResultsPanel(props: {
         className={closing ? "rx-drawer rx-exit" : "rx-drawer"}
         onClose={() => {
           if (closing) return;
-          setClosing(true);
-          window.setTimeout(() => {
+          const finishClose = () => {
             setClosing(false);
-          setExpandedRow(null);
-          setRecDetail(null);
-          if ((props.candidateIteration != null || props.candidateReviewToken != null) && typeof window !== "undefined") {
-            const url = new URL(window.location.href);
-            url.searchParams.delete("candidateIteration");
-            url.searchParams.delete("candidateReviewToken");
-            router.replace(`${url.pathname}${url.search}`, { scroll: false });
+            setExpandedRow(null);
+            setRecDetail(null);
+            if ((props.candidateIteration != null || props.candidateReviewToken != null) && typeof window !== "undefined") {
+              const url = new URL(window.location.href);
+              url.searchParams.delete("candidateIteration");
+              url.searchParams.delete("candidateReviewToken");
+              router.replace(`${url.pathname}${url.search}`, { scroll: false });
+            }
+          };
+          if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+            finishClose();
+            return;
           }
-          }, window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? 0 : 220);
+          setClosing(true);
+          window.setTimeout(finishClose, 220);
         }}
         title={drawerCard ? aliasOf(drawerCard) : "후보 상세"}
         wide
       >
         {drawerCard ? (
           <><ResultsPerformanceChart metrics={profile(drawerCard)} cards={[drawerCard]} active={drawerCard}/>
-          {props.isolatedDetailed && <IsolatedDetailedAnalysis key={drawerCard.candidateId} card={drawerCard}/>}
+          {props.isolatedDetailed && <IsolatedDetailedAnalysis key={`${drawerCard.sourceResearchJobId}:${drawerCard.iteration}:${drawerCard.candidateId}`} card={drawerCard}/>}
           <h3>개별 검증 근거</h3>
           <RowDetail card={drawerCard}/>
           <div className="rx-line">

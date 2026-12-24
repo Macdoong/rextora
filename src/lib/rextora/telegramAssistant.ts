@@ -88,7 +88,15 @@ export async function sendRiskAlertIfNeeded(message: string, fingerprint = messa
   });
   const text = buildRiskBlockMessage(message);
   const result = await sendTelegramMessage(text);
-  appendAlert({ id: `risk-${Date.now()}`, time: new Date().toLocaleString("ko-KR"), symbol: "SYSTEM", content: text, riskLevel: "위험", status: result.ok ? "전송됨" : "mock", serviceState: result.serviceState });
+  appendAlert({
+    id: `risk-${Date.now()}`,
+    time: new Date().toLocaleString("ko-KR"),
+    symbol: "SYSTEM",
+    content: text,
+    riskLevel: "위험",
+    status: result.ok ? "전송됨" : result.serviceState === "isolated-blocked" ? "실패" : "mock",
+    serviceState: result.serviceState === "isolated-blocked" ? "live-blocked" : result.serviceState,
+  });
 }
 
 export async function notifyEmergency(mode: TradingMode = getRuntimeState().mode ?? "PAPER"): Promise<void> {

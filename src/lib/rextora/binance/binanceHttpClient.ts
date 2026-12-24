@@ -1,5 +1,9 @@
 import { getConfig } from "../config";
 import { getEnv } from "../env";
+import {
+  evaluateExternalSideEffectPolicy,
+  recordActualOutboundTransportInvocation,
+} from "../storage/externalSideEffectGuard";
 import { noteExchangeOrderAttempt } from "./exchangeOrderAttemptLedger";
 import { buildQueryString, buildSignedQuery } from "./binanceSigner";
 
@@ -16,6 +20,10 @@ export class BinanceHttpError extends Error {
 }
 
 function requireCredentials(): { apiKey: string; apiSecret: string } {
+  const policy = evaluateExternalSideEffectPolicy("exchange_api");
+  if (!policy.allowed) {
+    throw new BinanceHttpError(`${policy.code}: ${policy.messageKo}`, 403);
+  }
   const env = getEnv();
   if (!env.BINANCE_API_KEY || !env.BINANCE_API_SECRET) {
     throw new BinanceHttpError("Binance API credentials are not configured");
@@ -29,12 +37,17 @@ async function fetchWithTimeout(
   timeoutMs: number,
   externalSignal?: AbortSignal,
 ): Promise<Response> {
+  const policy = evaluateExternalSideEffectPolicy("exchange_api");
+  if (!policy.allowed) {
+    throw new BinanceHttpError(`${policy.code}: ${policy.messageKo}`, 403);
+  }
   const controller = new AbortController();
   const abortFromExternal = () => controller.abort(externalSignal?.reason);
   if (externalSignal?.aborted) abortFromExternal();
   else externalSignal?.addEventListener("abort", abortFromExternal, { once: true });
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
+    recordActualOutboundTransportInvocation("exchange_api");
     return await fetch(url, { ...init, signal: controller.signal, cache: "no-store" });
   } finally {
     clearTimeout(timer);

@@ -1,6 +1,7 @@
 import type { AuthenticatedUser, RextoraPermission } from "./authTypes";
 import {
   requireAuthenticatedUser,
+  requireAuthenticatedUserReadOnly,
   requirePermission,
   type AuthGateFailure,
 } from "./requireUser";
@@ -17,6 +18,7 @@ import {
 } from "../strategySearch/jobApiService";
 import { strategySearchError } from "../strategySearch/jobApiHttp";
 import { NextResponse } from "next/server";
+import type { StrategySearchJob } from "../strategySearch/types";
 
 const HIDDEN = new StrategySearchApiError(
   "JOB_NOT_FOUND",
@@ -48,6 +50,27 @@ export function requireSearchJobAccess(
     return { ok: false, response: strategySearchError(HIDDEN, 0) };
   }
   return { ok: true, user: auth.user };
+}
+
+/** Read-only job access for projection-backed Results endpoints. */
+export function requireSearchJobAccessReadOnly(
+  request: Request,
+  jobId: string,
+):
+  | { ok: true; user: AuthenticatedUser; job: StrategySearchJob }
+  | { ok: false; response: AuthGateFailure | ReturnType<typeof strategySearchError> } {
+  const auth = requireAuthenticatedUserReadOnly(request);
+  if (!auth.ok) return auth;
+  let job: StrategySearchJob | null;
+  try {
+    job = getSearchJobForApi(jobId, { readOnly: true });
+  } catch {
+    return { ok: false, response: strategySearchError(HIDDEN, 0) };
+  }
+  if (!job || !canReadStrategySearchResource(auth.user, job)) {
+    return { ok: false, response: strategySearchError(HIDDEN, 0) };
+  }
+  return { ok: true, user: auth.user, job };
 }
 
 /**

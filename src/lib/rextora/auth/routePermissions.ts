@@ -106,6 +106,7 @@ export type GetRoutePermission = {
 export const PUBLIC_GET_EXCEPTIONS: readonly string[] = [];
 
 export const GET_ROUTE_ACCESS: GetRoutePermission[] = [
+  { method: "GET", path: "/api/rextora/runtime/observability", access: "AUTH_REQUIRED", sourceFile: "app/api/rextora/runtime/observability/route.ts" },
   { method: "GET", path: "/api/alerts/history", access: "AUTH_REQUIRED", sourceFile: "app/api/alerts/history/route.ts" },
   { method: "GET", path: "/api/alerts/rules", access: "AUTH_REQUIRED", sourceFile: "app/api/alerts/rules/route.ts" },
   { method: "GET", path: "/api/backtests/validation", access: "AUTH_REQUIRED", sourceFile: "app/api/backtests/validation/route.ts" },

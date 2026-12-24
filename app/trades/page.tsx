@@ -1,6 +1,6 @@
-import { redirect } from "next/navigation";
+import "./trades-workbench.css";
+import { TradesHistoryWorkbench } from "@/components/rextora/trades/TradesHistoryWorkbench";
 
-/** Trade history shown under paper trading details. */
-export default function TradesRedirect() {
-  redirect("/paper-trading");
+export default function TradesPage() {
+  return <TradesHistoryWorkbench />;
 }

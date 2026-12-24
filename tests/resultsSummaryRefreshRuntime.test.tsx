@@ -105,6 +105,48 @@ describe("retainSelectedResearchJobId", () => {
   });
 });
 
+describe("partial Results projection messaging", () => {
+  beforeEach(() => {
+    searchState.params = new URLSearchParams("");
+    class Observer {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+      takeRecords() { return []; }
+    }
+    vi.stubGlobal("IntersectionObserver", Observer);
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  it("does not claim a partial projection is still generating", async () => {
+    searchState.params = new URLSearchParams(`jobId=${JOB_A}`);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/results-summary")) {
+          return Response.json({ ok: true, data: { summary: null, resultsProjection: { status: "partial" } } });
+        }
+        if (url.includes("/api/rextora/strategies")) return Response.json({ ok: true, data: [] });
+        if (url.includes("/api/rextora/strategy-search")) return Response.json(jobList(JOB_A, JOB_B));
+        return Response.json({ ok: true, data: [] });
+      }),
+    );
+
+    render(<ResultsWorkbench />);
+    await waitFor(() => {
+      const error = screen.getByTestId("current-research-error");
+      expect(error.textContent).toContain("부분 상태");
+      expect(error.textContent).toContain("완전한 요약으로 표시하지 않았습니다");
+    });
+    expect(screen.getByTestId("current-research-error").textContent).not.toContain("생성하는 중입니다");
+  });
+});
+
 describe("results workbench manual refresh", () => {
   beforeEach(() => {
     searchState.params = new URLSearchParams("");

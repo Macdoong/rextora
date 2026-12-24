@@ -20,6 +20,7 @@ import { buildPaperFeeAssumption } from "@/src/lib/rextora/scalpArena/paperFeeAs
 import { arenaRequestOwner, canStartArenaSyntheticSession } from "@/src/lib/rextora/scalpArena/requestScope";
 import { syncArenaSession } from "@/src/lib/rextora/scalpArena/sync";
 import { startArenaSupervisor } from "@/src/lib/rextora/scalpArena/supervisor";
+import { admitAndTrackExecution, trackMaintenanceSafeWork } from "@/src/lib/rextora/runtimeMaintenanceGate";
 import { arenaSessionEndBlockReason } from "@/src/lib/rextora/scalpArena/sessionEndGuard";
 import { arenaConfigurationFromSession, mergeArenaTradeConfiguration, validateArenaTradeConfiguration } from "@/src/lib/rextora/scalpArena/arenaSettings";
 import {
@@ -191,6 +192,14 @@ export async function POST(request: Request) {
   if (["enter", "skip", "close", "cancel-paper-order"].includes(body.action) &&
     (typeof body.actionId !== "string" || !/^[a-zA-Z0-9_-]{1,120}$/.test(body.actionId) || body.actionId === "__proto__")) {
     return apiErrorResponse("모의 조작 요청 식별자가 필요합니다.", Date.now() - started, 400);
+  }
+  let finishArenaWork: () => void;
+  if (["start", "enter", "fixture", "apply-paper-fee-assumption"].includes(body.action)) {
+    const admitted = admitAndTrackExecution(`arena-paper-${body.action}`, body.actionId ?? body.sessionId ?? "op");
+    if (!admitted.allowed) return apiErrorResponse(admitted.message, Date.now() - started, 503);
+    finishArenaWork = admitted.finish;
+  } else {
+    finishArenaWork = trackMaintenanceSafeWork(`arena-paper-${body.action}`, body.actionId ?? body.sessionId ?? "op").finish;
   }
   const ownerUserId = arenaRequestOwner(auth.user.userId, body.isolation);
   try {
@@ -386,5 +395,7 @@ export async function POST(request: Request) {
     return apiJsonResponse(payload, { source: "scalp-arena", cached: false, durationMs: Date.now() - started });
   } catch (error) {
     return apiErrorResponse(error instanceof Error ? error.message : "스캘핑 아레나 요청에 실패했습니다.", Date.now() - started);
+  } finally {
+    finishArenaWork();
   }
 }

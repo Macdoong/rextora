@@ -3,6 +3,7 @@
  */
 
 import { resolveProviderApiKey } from "./providerCredentialStore";
+import { evaluateExternalSideEffectPolicy, recordActualOutboundTransportInvocation } from "../../../storage/externalSideEffectGuard";
 import type { AiProviderId, ProviderModelInfo } from "./providerTypes";
 import {
   OPENAI_DEPRECATED_MODEL_SHUTDOWN_DATE,
@@ -45,6 +46,9 @@ function geminiLabel(id: string): string {
 }
 
 async function listOpenAiModels(apiKey: string): Promise<ProviderModelInfo[]> {
+  const policy = evaluateExternalSideEffectPolicy("ai_provider");
+  if (!policy.allowed) throw new Error(policy.messageKo);
+  recordActualOutboundTransportInvocation("ai_provider");
   const response = await fetch("https://api.openai.com/v1/models", {
     headers: { Authorization: `Bearer ${apiKey}` },
     signal: AbortSignal.timeout(15_000),
@@ -79,6 +83,9 @@ async function listOpenAiModels(apiKey: string): Promise<ProviderModelInfo[]> {
 }
 
 async function listGeminiModels(apiKey: string): Promise<ProviderModelInfo[]> {
+  const policy = evaluateExternalSideEffectPolicy("ai_provider");
+  if (!policy.allowed) throw new Error(policy.messageKo);
+  recordActualOutboundTransportInvocation("ai_provider");
   const url = `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`;
   const response = await fetch(url, { signal: AbortSignal.timeout(15_000) });
   if (!response.ok) {

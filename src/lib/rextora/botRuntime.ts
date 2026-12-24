@@ -51,6 +51,9 @@ import { isEmergencyActive } from "./emergencyControls";
 import { getExecutablePaperSession } from "./paper/paperSessionStore";
 import { reserveLiveStartMutation } from "./live/liveStartMutationGuard";
 import type { EngineResult, TradingMode } from "./types";
+import { registerRuntimeObservationReader } from "./runtimeObservability";
+import { admitAndTrackExecution, checkNewExecutionAdmission } from "./runtimeMaintenanceGate";
+import { claimBusinessExecutionIdentity } from "./runtimeBusinessDedup";
 
 export { PAPER_SCAN_TASK_ID };
 const SCAN_TASK_ID = PAPER_SCAN_TASK_ID;
@@ -59,6 +62,11 @@ const HEARTBEAT_TASK_ID = "rextora-heartbeat";
 let scanLock = false;
 let liveEntryInProgress = false;
 let paperRuntimeEpoch = 0;
+
+registerRuntimeObservationReader("bot-runtime", () => ({
+  scanLocked: scanLock,
+  liveEntryInProgress,
+}));
 
 async function runSafeLiveEntries(_maxEntries = 1): Promise<number> {
   return 0;
@@ -262,7 +270,28 @@ function startHeartbeat(): void {
   });
 }
 
-export async function startBotRuntime(options?: { resetPaperRiskState?: boolean }): Promise<EngineResult> {
+export async function startBotRuntime(options?: { resetPaperRiskState?: boolean; intentKey?: string; ownerScope?: string }): Promise<EngineResult> {
+  const admitted = admitAndTrackExecution("bot-runtime", "start-paper");
+  if (!admitted.allowed) {
+    return { ok: false, mode: "PAPER", serviceState: "paper", message: admitted.message, blockedReasons: [admitted.code] };
+  }
+  const intentClaim = claimBusinessExecutionIdentity({
+    domain: "bot-start",
+    ownerScope: options?.ownerScope ?? "paper-runtime",
+    businessKey: options?.intentKey ?? "start-paper",
+    releaseOnComplete: true,
+  });
+  if (!intentClaim.allowed) {
+    admitted.finish();
+    return {
+      ok: false,
+      mode: "PAPER",
+      serviceState: "paper",
+      message: "다른 봇 시작 요청이 이미 진행 중이거나 이전 시작이 중단되었습니다.",
+      blockedReasons: [intentClaim.reason === "PREVIOUS_INTERRUPTED" ? "BOT_START_PREVIOUS_INTERRUPTED" : "BOT_START_ALREADY_ACTIVE"],
+    };
+  }
+  try {
   const runtimeEpochAtStart = paperRuntimeEpoch;
   const currentRuntime = getRuntimeState();
   if (currentRuntime.running && currentRuntime.mode === "LIVE") {
@@ -396,9 +425,34 @@ export async function startBotRuntime(options?: { resetPaperRiskState?: boolean 
   logSystemEvent({ eventType: "자동매매 시작", message: "모의 자동매매가 시작되었습니다.", mode: "PAPER" });
   await notifyBotStarted("PAPER");
   return result;
+  } finally {
+    intentClaim.finish("completed");
+    admitted.finish();
+  }
 }
 
-export async function startLiveBotRuntime(): Promise<EngineResult> {
+export async function startLiveBotRuntime(options?: { intentKey?: string; ownerScope?: string }): Promise<EngineResult> {
+  const admitted = admitAndTrackExecution("bot-runtime", "start-live");
+  if (!admitted.allowed) {
+    return { ok: false, mode: "LIVE", serviceState: "live-blocked", message: admitted.message, blockedReasons: [admitted.code] };
+  }
+  const intentClaim = claimBusinessExecutionIdentity({
+    domain: "bot-start",
+    ownerScope: options?.ownerScope ?? "live-runtime",
+    businessKey: options?.intentKey ?? "start-live",
+    releaseOnComplete: true,
+  });
+  if (!intentClaim.allowed) {
+    admitted.finish();
+    return {
+      ok: false,
+      mode: "LIVE",
+      serviceState: "live-blocked",
+      message: "다른 실전 봇 시작 요청이 이미 진행 중이거나 이전 시작이 중단되었습니다.",
+      blockedReasons: [intentClaim.reason === "PREVIOUS_INTERRUPTED" ? "BOT_START_PREVIOUS_INTERRUPTED" : "BOT_START_ALREADY_ACTIVE"],
+    };
+  }
+  try {
   const preflight = preflightLiveExecution();
   if (!preflight.ok) {
     return preflight;
@@ -486,6 +540,10 @@ export async function startLiveBotRuntime(): Promise<EngineResult> {
   } finally {
     releaseLiveStartMutation();
   }
+  } finally {
+    intentClaim.finish("completed");
+    admitted.finish();
+  }
 }
 
 export async function stopBotRuntime(): Promise<EngineResult> {
@@ -535,6 +593,10 @@ export async function stopPaperBotRuntime(): Promise<EngineResult> {
 
 export async function restartBotRuntime(): Promise<EngineResult> {
   const mode = getRuntimeState().mode;
+  const gate = checkNewExecutionAdmission("bot-runtime:restart");
+  if (!gate.allowed) {
+    return { ok: false, mode, serviceState: mode === "LIVE" ? "live-blocked" : "paper", message: gate.message, blockedReasons: [gate.code] };
+  }
   await stopBotRuntime();
   return mode === "LIVE" ? startLiveBotRuntime() : startBotRuntime();
 }

@@ -201,6 +201,7 @@ export function AlertPanel({
 }) {
   const [testResult, setTestResult] = useState("");
   const [testPending, setTestPending] = useState(false);
+  const [severityFilter, setSeverityFilter] = useState<"all" | "높음" | "중간" | "낮음">("all");
 
   async function sendTest() {
     if (testPending) return;
@@ -229,11 +230,41 @@ export function AlertPanel({
   const hasMockAlerts = alerts.some((alert) =>
     alert.status === "mock" || alert.serviceState === "mock",
   );
+  const filteredAlerts =
+    severityFilter === "all"
+      ? alerts
+      : alerts.filter((alert) => alert.riskLevel === severityFilter);
 
   return (
     <div className="v5-inspection">
       <div className="space-y-3">
       <Card title="최근 알림">
+        <div
+          className="rx-alerts-filter-row"
+          role="group"
+          aria-label="알림 위험도 필터"
+          data-testid="alerts-severity-filter"
+        >
+          {(
+            [
+              ["all", "전체"],
+              ["높음", "높음"],
+              ["중간", "중간"],
+              ["낮음", "낮음"],
+            ] as const
+          ).map(([value, label]) => (
+            <button
+              key={value}
+              type="button"
+              className="rx-alerts-chip"
+              aria-pressed={severityFilter === value}
+              data-testid={`alerts-filter-${value}`}
+              onClick={() => setSeverityFilter(value)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
         {hasMockAlerts ? (
           <p className="mb-3 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-100" role="note">
             모의 예시 기록은 실제로 감지되거나 Telegram으로 전송된 알림이 아닙니다.
@@ -251,13 +282,13 @@ export function AlertPanel({
               </tr>
             </thead>
             <tbody>
-              {alerts.length === 0 ? (
+              {filteredAlerts.length === 0 ? (
                 <tr>
-                  <td className="px-2 py-4 text-center text-slate-400" colSpan={5}>
-                    실제 알림 기록이 없습니다.
+                  <td className="px-2 py-4 text-center text-slate-400" colSpan={5} data-testid="alerts-empty-state">
+                    {alerts.length === 0 ? "실제 알림 기록이 없습니다." : "선택한 위험도에 해당하는 알림이 없습니다."}
                   </td>
                 </tr>
-              ) : alerts.map((a) => (
+              ) : filteredAlerts.map((a) => (
                 <tr key={a.id} className="border-b border-slate-800/60">
                   <td className="px-2 py-2">{a.time}</td>
                   <td className="px-2 py-2">{a.symbol}</td>

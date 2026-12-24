@@ -108,6 +108,7 @@ function ContextField({
  */
 export function ContextBar() {
   const pathname = usePathname() ?? "";
+  const resultsPath = pathname === "/results" || pathname.startsWith("/results/");
   const routeLifecycle = resolveRouteLifecycle(pathname);
   const session = useSharedAgentSession();
   const memory = session.entityMemory;
@@ -239,7 +240,7 @@ export function ContextBar() {
           <strong>{pathname==="/dashboard"?"워크스페이스":pageLocationLabel}</strong>
         </div>
 
-      <div className="v5-account-mode"><ModeBadge /></div>
+      <div className="v5-account-mode"><ModeBadge readOnlyMode={pathname === "/results/safe-read"} suppressRefresh={resultsPath} /></div>
       <details className="v5-context">
         <summary title="거래 모드와 작업 상태 확인">작업 상태</summary>
       <div className="rextora-context-primary v3-shell-top-actions" aria-label={OPERATOR_LABEL.currentWork}>

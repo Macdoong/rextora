@@ -348,6 +348,25 @@ export interface AgentResponse {
     /** Fixed allowlisted parser codes only; never raw provider output. */
     schemaIssueCodes?: string[];
   } | null;
+  /** Canonical Vercel AI SDK (ai@7.1.18) read-only trace metadata (PHASE 16-D). */
+  sdkTrace?: {
+    correlationId: string;
+    sdkInvoked: boolean;
+    sdkPackage: string;
+    mode: string;
+    sdkSteps: number;
+    toolCallsAttempted: number;
+    toolHandlersInvoked: number;
+    deniedBusinessActionCount: number;
+    externalRequests: 0;
+    auditPersisted: boolean;
+    tools: Array<{
+      toolId: string;
+      status: string;
+      provenance: string | null;
+      durationMs: number;
+    }>;
+  } | null;
   /** Conversation-first route evidence; developer/evidence surfaces only. */
   conversationRoute?: {
     mode:

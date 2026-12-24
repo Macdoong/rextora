@@ -22,3 +22,9 @@
   .v5-paper-ledger {display:contents}
   .v5-paper-ledger > .v3-pp-full {order:3}
 }
+@media(max-width:767px) {
+  .v3-paper {padding-bottom:calc(84px + env(safe-area-inset-bottom))}
+}
+@media(prefers-reduced-motion:reduce) {
+  .v3-paper *, .v3-paper *::before, .v3-paper *::after {transition:none!important;animation:none!important}
+}
