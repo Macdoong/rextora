@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 300" role="img" aria-label="REXTORA">
+  <rect x="-100" y="-100" width="500" height="500" fill="#0a0f16"/>
+  <defs>
+    <linearGradient id="mint" gradientUnits="userSpaceOnUse" x1="105.5" y1="42" x2="273.5" y2="256">
+      <stop stop-color="#a0f6d7"/>
+      <stop offset=".574" stop-color="#5ce7b5"/>
+      <stop offset="1" stop-color="#318d87"/>
+    </linearGradient>
+  </defs>
+  <path id="symbol" transform="translate(-66 21.6)" fill="url(#mint)" d="M105.5 42H244L318.5 108.4 255.2 162.6 326.5 214.8H259.9L177.7 143H211.4L190.3 124.3H233.7L260 103.1 222.6 79.1H105.5ZM105.5 97.8H148.3V214.8H105.5Z"/>
+</svg>

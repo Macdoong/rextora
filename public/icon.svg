@@ -1,4 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 300" role="img" aria-label="REXTORA">
+  <rect x="-100" y="-100" width="500" height="500" fill="#0a0f16"/>
   <defs>
     <linearGradient id="mint" gradientUnits="userSpaceOnUse" x1="105.5" y1="42" x2="273.5" y2="256">
       <stop stop-color="#a0f6d7"/>

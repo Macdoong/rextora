@@ -13,7 +13,7 @@ const sans = Plus_Jakarta_Sans({
 });
 
 const SOCIAL_PREVIEW = "/brand/rextora-share-1200x630-v2.png";
-const FULL_LOGO = "/brand/rextora-v2-horizontal.svg";
+const FULL_LOGO = "/brand/rextora-v2-horizontal-v5.svg";
 const PRODUCT_TITLE = "Rextora — AI Quant Research Lab";
 const PRODUCT_DESCRIPTION =
   "AI Trading Employee가 실제 저장된 탐색·백테스트 근거를 정리합니다. 추천 검토와 모의매매 시작은 사용자 승인 후 진행됩니다.";
@@ -23,6 +23,19 @@ export const metadata: Metadata = {
   title: PRODUCT_TITLE,
   description: PRODUCT_DESCRIPTION,
   applicationName: "Rextora",
+  icons: {
+    icon: [
+      { url: "/icons/favicon-v5.ico", sizes: "any", type: "image/x-icon" },
+      { url: "/icons/favicon-16-v5.png", sizes: "16x16", type: "image/png" },
+      { url: "/icons/favicon-32-v5.png", sizes: "32x32", type: "image/png" },
+      { url: "/icons/icon-192-v5.png", sizes: "192x192", type: "image/png" },
+      { url: "/brand/rextora-v2-mark-v5.svg", type: "image/svg+xml" },
+    ],
+    shortcut: [{ url: "/icons/favicon-v5.ico", type: "image/x-icon" }],
+    apple: [
+      { url: "/icons/apple-touch-icon-180-v5.png", sizes: "180x180", type: "image/png" },
+    ],
+  },
   appleWebApp: {
     capable: true,
     title: "Rextora",
@@ -84,8 +97,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
               <Image
                 src={FULL_LOGO}
                 alt="Rextora"
-                width={460}
-                height={128}
+                width={397}
+                height={64}
                 unoptimized
               />
             </div>

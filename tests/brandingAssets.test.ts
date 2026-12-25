@@ -7,8 +7,10 @@ import { isPublicPath } from "../proxy";
 
 const root = path.join(process.cwd());
 const SOCIAL_PREVIEW = "public/brand/rextora-share-1200x630-v2.png";
-const FULL_LOGO = "/brand/rextora-v2-horizontal.svg";
+const FULL_LOGO_V2 = "/brand/rextora-v2-horizontal.svg";
+const FULL_LOGO_V5 = "/brand/rextora-v2-horizontal-v5.svg";
 const MARK = "/brand/rextora-v2-mark.svg";
+const MARK_V5 = "/brand/rextora-v2-mark-v5.svg";
 const LAUNCHER_ASSETS = [
   "/icons/icon-192.png",
   "/icons/icon-512.png",
@@ -16,6 +18,8 @@ const LAUNCHER_ASSETS = [
   "/icons/icon-512-v2.png",
   "/icons/icon-192-v3.png",
   "/icons/icon-512-v3.png",
+  "/icons/icon-192-v4.png",
+  "/icons/icon-512-v4.png",
   "/icon.png",
 ];
 
@@ -118,6 +122,43 @@ function topRowsAreNavy(relative: string, rows = 8) {
   return true;
 }
 
+function maxRadiusFromCenter(relative: string, bg: [number, number, number]) {
+  const png = decodePng(relative);
+  const cx = png.width / 2;
+  const cy = png.height / 2;
+  let maxR = 0;
+  for (let y = 0; y < png.height; y += 1) {
+    for (let x = 0; x < png.width; x += 1) {
+      const i = (y * png.width + x) * png.bytesPerPixel;
+      const diff =
+        Math.abs(png.data[i] - bg[0]) +
+        Math.abs(png.data[i + 1] - bg[1]) +
+        Math.abs(png.data[i + 2] - bg[2]);
+      if (diff > 12) {
+        const r = Math.hypot(x + 0.5 - cx, y + 0.5 - cy);
+        if (r > maxR) maxR = r;
+      }
+    }
+  }
+  return maxR / png.width;
+}
+
+function parseIcoSizes(relative: string): number[] {
+  const buf = fs.readFileSync(path.join(root, relative));
+  expect(buf.readUInt16LE(0)).toBe(0);
+  expect(buf.readUInt16LE(2)).toBe(1);
+  const count = buf.readUInt16LE(4);
+  const sizes: number[] = [];
+  for (let i = 0; i < count; i += 1) {
+    const off = 6 + i * 16;
+    const w = buf.readUInt8(off) || 256;
+    const h = buf.readUInt8(off + 1) || 256;
+    expect(w).toBe(h);
+    sizes.push(w);
+  }
+  return sizes;
+}
+
 function read(relative: string) {
   return fs.readFileSync(path.join(root, relative), "utf8");
 }
@@ -135,68 +176,95 @@ describe("approved Rextora brand assets", () => {
     expect(fs.statSync(icon).size).toBeGreaterThan(500);
   });
 
-  it("exposes V3 favicon and app icons with valid dimensions", () => {
-    for (const relative of [
-      "app/icon.png",
-      "app/apple-icon.png",
-      "public/icons/icon-192-v3.png",
-      "public/icons/icon-512-v3.png",
-      "public/icons/icon-512-maskable-v3.png",
-      "public/brand/rextora-mark-v3.png",
-    ]) {
-      const file = path.join(root, relative);
-      expect(fs.existsSync(file), relative).toBe(true);
-      expect(fs.statSync(file).size).toBeGreaterThan(400);
-    }
-    expect(pngSize("public/icons/icon-192-v3.png")).toMatchObject({ width: 192, height: 192 });
-    expect(pngSize("public/icons/icon-512-v3.png")).toMatchObject({ width: 512, height: 512 });
-    expect(pngSize("public/icons/icon-512-maskable-v3.png")).toMatchObject({ width: 512, height: 512 });
-    expect(pngSize("app/icon.png")).toMatchObject({ width: 192, height: 192 });
-    expect(pngSize("app/apple-icon.png")).toMatchObject({ width: 180, height: 180 });
-    expect(pngSize("public/brand/rextora-mark-v3.png").colorType).toBe(6);
+  it("exposes V5 vector-derived icons with exact square dimensions, opaque #0a0f16 background, and multi-res ICO", () => {
+    expect(pngSize("public/icons/favicon-16-v5.png")).toMatchObject({ width: 16, height: 16 });
+    expect(pngSize("public/icons/favicon-32-v5.png")).toMatchObject({ width: 32, height: 32 });
+    expect(pngSize("public/icons/apple-touch-icon-180-v5.png")).toMatchObject({ width: 180, height: 180 });
+    expect(pngSize("public/icons/icon-192-v5.png")).toMatchObject({ width: 192, height: 192 });
+    expect(pngSize("public/icons/icon-512-v5.png")).toMatchObject({ width: 512, height: 512 });
+    expect(pngSize("public/icons/icon-1024-v5.png")).toMatchObject({ width: 1024, height: 1024 });
+    expect(pngSize("public/icons/icon-512-maskable-v5.png")).toMatchObject({ width: 512, height: 512 });
+
+    expect(topRowsAreNavy("public/icons/icon-192-v5.png")).toBe(true);
+    expect(topRowsAreNavy("public/icons/icon-512-v5.png")).toBe(true);
+    expect(topRowsAreNavy("public/icons/icon-1024-v5.png")).toBe(true);
+    expect(topRowsAreNavy("public/icons/icon-512-maskable-v5.png")).toBe(true);
+    expect(topRowsAreNavy("public/icons/apple-touch-icon-180-v5.png")).toBe(true);
+
+    // W3C maskable safe-zone: all mark pixels within central 40% radius circle.
+    expect(maxRadiusFromCenter("public/icons/icon-512-maskable-v5.png", [10, 15, 22])).toBeLessThanOrEqual(0.4);
+
+    // Valid multi-resolution ICO (16x16, 32x32, 48x48) at both versioned and root paths.
+    expect(parseIcoSizes("public/icons/favicon-v5.ico")).toEqual([16, 32, 48]);
+    expect(parseIcoSizes("public/favicon.ico")).toEqual([16, 32, 48]);
+    expect(fs.readFileSync(path.join(root, "public/favicon.ico")).equals(
+      fs.readFileSync(path.join(root, "public/icons/favicon-v5.ico")),
+    )).toBe(true);
+
+    // Backward-compatible root static copies match V5 assets.
+    expect(fs.readFileSync(path.join(root, "public/icon.png")).equals(
+      fs.readFileSync(path.join(root, "public/icons/icon-192-v5.png")),
+    )).toBe(true);
+    expect(fs.readFileSync(path.join(root, "public/apple-icon.png")).equals(
+      fs.readFileSync(path.join(root, "public/icons/apple-touch-icon-180-v5.png")),
+    )).toBe(true);
+    expect(fs.readFileSync(path.join(root, "public/icon.svg")).equals(
+      fs.readFileSync(path.join(root, "public/brand/rextora-v2-mark-v5.svg")),
+    )).toBe(true);
+
+    // No conflicting Next.js file-based icon duplicates inside app/.
+    expect(fs.existsSync(path.join(root, "app/icon.png"))).toBe(false);
+    expect(fs.existsSync(path.join(root, "app/icon.svg"))).toBe(false);
+    expect(fs.existsSync(path.join(root, "app/apple-icon.png"))).toBe(false);
   });
 
-  it("manifest exists, parses, and points at real V4 icon files", () => {
+  it("manifest preserves PWA identity and references only V5 icon assets", () => {
     const data = manifest();
     expect(data.name).toBe("Rextora");
     expect(data.short_name).toBe("Rextora");
     expect(data.display).toBe("standalone");
     expect(data.start_url).toBe("/");
+    expect(data.background_color).toBe("#0a0f16");
+    expect(data.theme_color).toBe("#0a0f16");
+
     const icons = data.icons ?? [];
     const srcs = icons.map((icon) => icon.src);
-    expect(srcs).toContain("/icons/icon-192-v4.png");
-    expect(srcs).toContain("/icons/icon-512-v4.png");
-    expect(srcs).toContain("/icons/icon-512-maskable-v4.png");
-    expect(srcs).not.toContain("/icons/icon-192-v2.png");
-    expect(srcs).not.toContain("/icons/icon-512-v2.png");
-    expect(srcs).not.toContain("/icons/icon-512-maskable-v2.png");
+    expect(srcs).toEqual([
+      "/icons/icon-192-v5.png",
+      "/icons/icon-512-v5.png",
+      "/icons/icon-1024-v5.png",
+      "/icons/icon-512-maskable-v5.png",
+    ]);
+    for (const obsolete of ["-v2", "-v3", "-v4"]) {
+      expect(srcs.some((s) => s.includes(obsolete))).toBe(false);
+    }
     for (const icon of icons) {
       const file = path.join(root, "public", icon.src.replace(/^\//, ""));
       expect(fs.existsSync(file), icon.src).toBe(true);
       expect(fs.statSync(file).size).toBeGreaterThan(400);
     }
-    const maskable = icons.find((icon) => icon.purpose === "maskable");
-    expect(maskable?.src).toBe("/icons/icon-512-maskable-v4.png");
-    expect(maskable?.sizes).toBe("512x512");
+    const maskable = icons.filter((icon) => icon.purpose === "maskable");
+    expect(maskable).toHaveLength(1);
+    expect(maskable[0]?.src).toBe("/icons/icon-512-maskable-v5.png");
+    expect(maskable[0]?.sizes).toBe("512x512");
+    expect(icons.filter((icon) => icon.purpose === "any")).toHaveLength(3);
   });
 
-  it("V3 R occupancy is smaller than V2 and top rows stay uniform navy", () => {
+  it("retains historical V2/V3/V4 icon files for backward compatibility", () => {
+    for (const relative of [
+      "public/icons/icon-192-v3.png",
+      "public/icons/icon-512-v3.png",
+      "public/icons/icon-512-maskable-v3.png",
+      "public/icons/icon-192-v4.png",
+      "public/icons/icon-512-v4.png",
+      "public/icons/icon-512-maskable-v4.png",
+      "public/brand/rextora-mark-v3.png",
+    ]) {
+      expect(fs.existsSync(path.join(root, relative)), relative).toBe(true);
+    }
     const v2 = occupancy("public/icons/icon-512-v2.png");
     const v3 = occupancy("public/icons/icon-512-v3.png");
-    const mask = occupancy("public/icons/icon-512-maskable-v3.png");
-    expect(v2.widthRatio).toBeGreaterThan(0.76);
     expect(v3.widthRatio).toBeLessThan(v2.widthRatio);
-    expect(v3.heightRatio).toBeLessThan(v2.heightRatio);
-    expect(v3.widthRatio).toBeGreaterThan(0.71);
-    expect(v3.widthRatio).toBeLessThan(0.76);
-    expect(v3.heightRatio).toBeGreaterThan(0.64);
-    expect(v3.heightRatio).toBeLessThan(0.71);
-    expect(mask.widthRatio).toBeGreaterThan(0.63);
-    expect(mask.widthRatio).toBeLessThanOrEqual(0.7);
-    expect(mask.widthRatio).toBeLessThan(v3.widthRatio);
-    expect(topRowsAreNavy("public/icons/icon-512-v3.png")).toBe(true);
-    expect(topRowsAreNavy("public/icons/icon-512-maskable-v3.png")).toBe(true);
-    expect(topRowsAreNavy("public/icons/icon-192-v3.png")).toBe(true);
   });
 
   it("brand assets and app icons are public without changing page auth", () => {
@@ -205,37 +273,50 @@ describe("approved Rextora brand assets", () => {
     expect(isPublicPath("/brand/rextora-icon-main.png")).toBe(true);
     expect(isPublicPath("/brand/rextora-mark-v3.png")).toBe(true);
     expect(isPublicPath("/brand/rextora-share-1200x630-v2.png")).toBe(true);
-    expect(isPublicPath("/icons/icon-192-v3.png")).toBe(true);
-    expect(isPublicPath("/icons/icon-512-v3.png")).toBe(true);
-    expect(isPublicPath("/icons/icon-512-maskable-v3.png")).toBe(true);
+    expect(isPublicPath(FULL_LOGO_V5)).toBe(true);
+    expect(isPublicPath(MARK_V5)).toBe(true);
+    expect(isPublicPath("/icons/icon-192-v5.png")).toBe(true);
+    expect(isPublicPath("/icons/icon-512-v5.png")).toBe(true);
+    expect(isPublicPath("/icons/icon-1024-v5.png")).toBe(true);
+    expect(isPublicPath("/icons/icon-512-maskable-v5.png")).toBe(true);
+    expect(isPublicPath("/icons/apple-touch-icon-180-v5.png")).toBe(true);
+    expect(isPublicPath("/icons/favicon-16-v5.png")).toBe(true);
+    expect(isPublicPath("/icons/favicon-32-v5.png")).toBe(true);
+    expect(isPublicPath("/icons/favicon-v5.ico")).toBe(true);
+    expect(isPublicPath("/favicon.ico")).toBe(true);
     expect(isPublicPath("/icon.png")).toBe(true);
     expect(isPublicPath("/apple-icon.png")).toBe(true);
+    expect(isPublicPath("/icon.svg")).toBe(true);
     expect(isPublicPath("/manifest.webmanifest")).toBe(true);
     expect(isPublicPath("/dashboard")).toBe(false);
     expect(isPublicPath("/settings")).toBe(false);
     expect(isPublicPath("/paper-trading")).toBe(false);
   });
 
-  it("transparent full logo is RGBA and login/sidebar keep it for full-lockup use", () => {
+  it("transparent full logo is RGBA and V5 SVGs preserve exact approved silhouette", () => {
     const transparent = path.join(root, "public/brand/rextora-logo-main-transparent.png");
     const buf = fs.readFileSync(transparent);
     expect(buf.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))).toBe(true);
     expect(buf.readUInt32BE(16)).toBe(460);
     expect(buf.readUInt32BE(20)).toBe(128);
     expect(buf[25]).toBe(6);
-    const login = read("app/login/page.tsx");
-    const sidebar = read("components/rextora/Sidebar.tsx");
-    expect(login).toContain("/brand/rextora-v2.svg");
+
     const master = read("public/brand/rextora-v2.svg");
     expect(master).not.toMatch(/<text|<image/);
     const silhouette = master.match(/id="symbol"[^>]* d="([^"]+)"/)?.[1];
     expect(silhouette).toBeTruthy();
-    for (const file of ["public"+FULL_LOGO, "public"+MARK, "app/icon.svg"]) {
+
+    // Versioned horizontal SVG is byte-identical to approved original.
+    expect(read("public" + FULL_LOGO_V5)).toBe(read("public" + FULL_LOGO_V2));
+    for (const file of ["public" + FULL_LOGO_V2, "public" + FULL_LOGO_V5, "public" + MARK, "public" + MARK_V5]) {
       expect(read(file)).toContain(silhouette!);
     }
-    expect(isPublicPath("/icon.svg")).toBe(true);
+
+    const login = read("app/login/page.tsx");
+    const sidebar = read("components/rextora/Sidebar.tsx");
+    expect(login).toContain("/brand/rextora-v2.svg");
     expect(login).not.toContain('src="/brand/rextora-logo-main.png"');
-    expect(sidebar).toContain(FULL_LOGO);
+    expect(sidebar).toContain(FULL_LOGO_V2);
     expect(sidebar.split(MARK)).toHaveLength(3);
   });
 
@@ -244,21 +325,32 @@ describe("approved Rextora brand assets", () => {
     expect(sidebar).toContain(MARK);
     expect(sidebar).toContain('className="rextora-mobile-brand-mark"');
     expect(sidebar).toContain('className="v3-shell-mobile-drawer-logo"');
-    expect(sidebar).toContain(FULL_LOGO);
+    expect(sidebar).toContain(FULL_LOGO_V2);
     for (const launcher of LAUNCHER_ASSETS) {
       expect(sidebar).not.toContain(`src="${launcher}"`);
     }
     expect(sidebar).not.toMatch(/rextora-mobile-header[\s\S]*rextora-icon-main\.png/);
   });
 
-  it("launch and route loading screens use the full horizontal logo, not the symbol-only asset", () => {
+  it("launch and route loading screens use versioned V5 horizontal SVG with intrinsic aspect ratio and authoritative icon metadata", () => {
     const layout = read("app/layout.tsx");
     const loading = read("app/loading.tsx");
     expect(layout).toContain('data-testid="rextora-launch-branding"');
-    expect(layout).toContain(FULL_LOGO);
-    expect(loading).toContain('data-testid="rextora-route-loading-branding"');
-    expect(loading).toContain(FULL_LOGO);
+    expect(layout).toContain(FULL_LOGO_V5);
+    expect(layout).toContain("width={397}");
+    expect(layout).toContain("height={64}");
+    expect(layout).toContain("/icons/favicon-v5.ico");
+    expect(layout).toContain("/icons/favicon-16-v5.png");
+    expect(layout).toContain("/icons/favicon-32-v5.png");
+    expect(layout).toContain("/icons/icon-192-v5.png");
+    expect(layout).toContain("/icons/apple-touch-icon-180-v5.png");
+    expect(layout).toContain(MARK_V5);
     expect(layout).toContain("object-fit:contain");
+
+    expect(loading).toContain('data-testid="rextora-route-loading-branding"');
+    expect(loading).toContain(FULL_LOGO_V5);
+    expect(loading).toContain("width={397}");
+    expect(loading).toContain("height={64}");
     expect(loading).not.toContain("rextora-icon-main");
   });
 

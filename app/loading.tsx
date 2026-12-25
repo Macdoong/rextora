@@ -10,10 +10,10 @@ export default function Loading() {
   return (
     <div className="rextora-launch-screen" data-testid="rextora-route-loading-branding">
       <Image
-        src="/brand/rextora-v2-horizontal.svg"
+        src="/brand/rextora-v2-horizontal-v5.svg"
         alt="Rextora"
-        width={460}
-        height={128}
+        width={397}
+        height={64}
         unoptimized
       />
     </div>
