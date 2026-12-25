@@ -1,10 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import {
   productionRextoraDataRootCanonical,
   productionStrategiesRootCanonical,
 } from "./runtimePaths";
+
+const INITIAL_CHECKOUT_DATA_ROOT = path.resolve(process.cwd(), "data/rextora");
 
 export class StorageIsolationError extends Error {
   readonly code:
@@ -68,11 +69,9 @@ export function isExplicitIsolatedRuntime(): boolean {
 }
 
 function checkoutProductionDataRoot(): string {
-  const currentDir =
-    typeof __dirname === "string"
-      ? __dirname
-      : path.dirname(fileURLToPath(import.meta.url));
-  return path.resolve(currentDir, "../../../../data/rextora");
+  return typeof __dirname === "string"
+    ? path.resolve(__dirname, "../../../../data/rextora")
+    : INITIAL_CHECKOUT_DATA_ROOT;
 }
 
 function protectedOperatingRoots(): string[] {

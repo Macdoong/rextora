@@ -6,8 +6,9 @@
  */
 
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { productionRextoraDataRootCanonical } from "./runtimePaths";
+
+const INITIAL_CHECKOUT_DATA_ROOT = path.resolve(process.cwd(), "data/rextora");
 import {
   assertIsolatedPathSafe,
   isExplicitIsolatedRuntime,
@@ -26,12 +27,10 @@ export function isRextoraTestRuntime(): boolean {
 }
 
 function checkoutProductionRextoraDataRoot(): string {
-  // Stable against process.chdir() during tests; compatible with both CJS and ESM (e.g. Vite SSR auth:bootstrap).
-  const currentDir =
-    typeof __dirname === "string"
-      ? __dirname
-      : path.dirname(fileURLToPath(import.meta.url));
-  return path.resolve(currentDir, "../../../../data/rextora");
+  // Stable against process.chdir() during tests and compatible with CJS/ESM/Vite SSR/Playwright.
+  return typeof __dirname === "string"
+    ? path.resolve(__dirname, "../../../../data/rextora")
+    : INITIAL_CHECKOUT_DATA_ROOT;
 }
 
 function productionRoots(): string[] {
