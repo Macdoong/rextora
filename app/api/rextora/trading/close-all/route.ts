@@ -11,7 +11,11 @@ export async function POST(request: Request) {
   const mode = (body.mode ?? "PAPER") as TradingMode;
   try {
     const result = await closeAllLivePositions(mode);
-    return apiJsonResponse(result, { source: "close-all", cached: false, durationMs: Date.now() - start });
+    return apiJsonResponse(
+      result,
+      { source: "close-all", cached: false, durationMs: Date.now() - start },
+      mode === "LIVE" && !result.ok ? { status: 403 } : undefined,
+    );
   } catch (error) {
     return apiErrorResponse(error instanceof Error ? error.message : "close all failed", Date.now() - start);
   }

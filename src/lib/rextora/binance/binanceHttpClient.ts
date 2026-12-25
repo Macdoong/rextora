@@ -31,13 +31,62 @@ function requireCredentials(): { apiKey: string; apiSecret: string } {
   return { apiKey: env.BINANCE_API_KEY, apiSecret: env.BINANCE_API_SECRET };
 }
 
+const PUBLIC_FUTURES_MARKET_PATHS = new Set<string>([
+  "/fapi/v1/time",
+  "/fapi/v1/ping",
+  "/fapi/v1/exchangeInfo",
+  "/fapi/v1/ticker/24hr",
+  "/fapi/v1/ticker/bookTicker",
+  "/fapi/v1/ticker/price",
+  "/fapi/v1/klines",
+  "/fapi/v1/continuousKlines",
+  "/fapi/v1/premiumIndex",
+  "/fapi/v1/fundingRate",
+  "/fapi/v1/aggTrades",
+  "/fapi/v1/depth",
+]);
+
+const PUBLIC_SPOT_MARKET_PATHS = new Set<string>([
+  "/api/v3/aggTrades",
+  "/api/v3/ticker/price",
+]);
+
+function isNextBuildPhase(): boolean {
+  return (
+    process.env.NEXT_PHASE === "phase-production-build" ||
+    process.env.npm_lifecycle_event === "build"
+  );
+}
+
+function hasApiKeyHeader(headers?: HeadersInit): boolean {
+  if (!headers) return false;
+  const normalized = new Headers(headers);
+  return normalized.has("x-mbx-apikey");
+}
+
 async function fetchWithTimeout(
   url: string,
   init: RequestInit,
   timeoutMs: number,
   externalSignal?: AbortSignal,
+  transport: "exchange_api" | "public_market_data" = "exchange_api",
 ): Promise<Response> {
-  const policy = evaluateExternalSideEffectPolicy("exchange_api");
+  if (isNextBuildPhase()) {
+    throw new BinanceHttpError(
+      "EXTERNAL_SIDE_EFFECT_BLOCKED_IN_BUILD: Next.js 빌드 단계에서는 외부 요청이 차단됩니다.",
+      403,
+    );
+  }
+  if (transport === "public_market_data") {
+    const method = (init.method ?? "GET").toUpperCase();
+    if (method !== "GET" || hasApiKeyHeader(init.headers)) {
+      throw new BinanceHttpError(
+        "PUBLIC_MARKET_READ_ONLY_VIOLATION: 공개 시세 경로는 비인증 GET 요청만 허용됩니다.",
+        403,
+      );
+    }
+  }
+  const policy = evaluateExternalSideEffectPolicy(transport);
   if (!policy.allowed) {
     throw new BinanceHttpError(`${policy.code}: ${policy.messageKo}`, 403);
   }
@@ -47,7 +96,7 @@ async function fetchWithTimeout(
   else externalSignal?.addEventListener("abort", abortFromExternal, { once: true });
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    recordActualOutboundTransportInvocation("exchange_api");
+    recordActualOutboundTransportInvocation(transport);
     return await fetch(url, { ...init, signal: controller.signal, cache: "no-store" });
   } finally {
     clearTimeout(timer);
@@ -88,21 +137,26 @@ export async function publicGet<T>(
   params: Record<string, string | number | boolean | undefined> = {},
   signal?: AbortSignal,
 ): Promise<T> {
+  if (!PUBLIC_FUTURES_MARKET_PATHS.has(path)) {
+    throw new BinanceHttpError(`PUBLIC_MARKET_PATH_NOT_ALLOWED: 허용되지 않은 공개 시세 경로입니다 (${path}).`, 403);
+  }
   const config = getConfig();
   const query = buildQueryString(params);
-  const url = `${config.binance.futuresBaseUrl}${path}${query ? `?${query}` : ""}`;
+  const url = `${config.binance.publicMarketBaseUrl}${path}${query ? `?${query}` : ""}`;
 
   let lastError: unknown;
   for (let attempt = 0; attempt <= config.binance.maxRetries; attempt += 1) {
     try {
-      const response = await fetchWithTimeout(url, { method: "GET" }, config.binance.timeoutMs, signal);
+      const response = await fetchWithTimeout(url, { method: "GET" }, config.binance.timeoutMs, signal, "public_market_data");
       return await parseJson<T>(response);
     } catch (error) {
       lastError = error;
       if (signal?.aborted) throw error;
-      // Binance 418/429 responses carry an exchange-enforced cooldown. Do not
-      // hide it behind generic retries; callers must persist and respect it.
-      if (error instanceof BinanceHttpError && (error.status === 418 || error.status === 429)) throw error;
+      // Do not retry policy/build/path blocks or exchange-enforced 418/429 cooldowns.
+      if (
+        error instanceof BinanceHttpError &&
+        (error.status === 403 || error.status === 418 || error.status === 429)
+      ) throw error;
       if (attempt < config.binance.maxRetries) await sleep(250 * (attempt + 1));
     }
   }
@@ -114,9 +168,13 @@ export async function publicSpotGet<T>(
   path: "/api/v3/aggTrades" | "/api/v3/ticker/price",
   params: Record<string, string | number | boolean | undefined> = {},
 ): Promise<T> {
+  if (!PUBLIC_SPOT_MARKET_PATHS.has(path)) {
+    throw new BinanceHttpError(`PUBLIC_MARKET_PATH_NOT_ALLOWED: 허용되지 않은 공개 현물 시세 경로입니다 (${path}).`, 403);
+  }
+  const config = getConfig();
   const query = buildQueryString(params);
-  const url = `https://api.binance.com${path}${query ? `?${query}` : ""}`;
-  const response = await fetchWithTimeout(url, { method: "GET" }, 7_000);
+  const url = `${config.binance.publicSpotBaseUrl}${path}${query ? `?${query}` : ""}`;
+  const response = await fetchWithTimeout(url, { method: "GET" }, 7_000, undefined, "public_market_data");
   return parseJson<T>(response);
 }
 

@@ -40,6 +40,8 @@ export interface RextoraEnv {
   BINANCE_TESTNET: boolean;
   BINANCE_BASE_URL: string;
   BINANCE_FUTURES_BASE_URL: string;
+  BINANCE_PUBLIC_MARKET_BASE_URL?: string;
+  BINANCE_PUBLIC_SPOT_BASE_URL?: string;
 
   TG_TOKEN?: string;
   TG_CHAT_ID?: string;
@@ -62,6 +64,23 @@ export interface RextoraEnv {
 const DEFAULT_MAINNET_BASE_URL = "https://fapi.binance.com";
 const DEFAULT_TESTNET_BASE_URL = "https://testnet.binancefuture.com";
 
+export function resolvePublicMarketBaseUrl(raw: string | undefined, fallback: string): string {
+  const candidate = raw?.trim();
+  if (!candidate) return fallback.replace(/\/+$/, "");
+  try {
+    const parsed = new URL(candidate);
+    const isHttps = parsed.protocol === "https:";
+    const isLoopbackHttp =
+      parsed.protocol === "http:" &&
+      (parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost" || parsed.hostname === "::1");
+    if (!isHttps && !isLoopbackHttp) return fallback.replace(/\/+$/, "");
+    if (parsed.username || parsed.password) return fallback.replace(/\/+$/, "");
+    return parsed.origin + parsed.pathname.replace(/\/+$/, "");
+  } catch {
+    return fallback.replace(/\/+$/, "");
+  }
+}
+
 function resolveDefaultMode(): "PAPER" | "LIVE" {
   const raw = readString("REXTORA_DEFAULT_MODE");
   return raw?.toUpperCase() === "LIVE" ? "LIVE" : "PAPER";
@@ -77,6 +96,8 @@ export function getEnv(): RextoraEnv {
     BINANCE_TESTNET: testnet,
     BINANCE_BASE_URL: readString("BINANCE_BASE_URL") ?? (testnet ? DEFAULT_TESTNET_BASE_URL : DEFAULT_MAINNET_BASE_URL),
     BINANCE_FUTURES_BASE_URL: readString("BINANCE_FUTURES_BASE_URL") ?? (testnet ? DEFAULT_TESTNET_BASE_URL : DEFAULT_MAINNET_BASE_URL),
+    BINANCE_PUBLIC_MARKET_BASE_URL: readString("BINANCE_PUBLIC_MARKET_BASE_URL"),
+    BINANCE_PUBLIC_SPOT_BASE_URL: readString("BINANCE_PUBLIC_SPOT_BASE_URL"),
 
     TG_TOKEN: readString("TG_TOKEN"),
     TG_CHAT_ID: readString("TG_CHAT_ID"),

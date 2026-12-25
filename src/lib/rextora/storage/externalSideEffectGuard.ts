@@ -15,6 +15,7 @@ export type ExternalTransportKind =
   | "webhook"
   | "ai_provider"
   | "exchange_api"
+  | "public_market_data"
   | "agent_external_tool";
 
 export type ExternalSideEffectBlockCode =
@@ -136,7 +137,22 @@ export function evaluateExternalSideEffectPolicy(
     );
   }
 
-  if (rawPolicy === "deny" || explicitBlock === "1" || explicitBlock === "true") {
+  if (rawPolicy === "deny") {
+    return block(
+      "EXTERNAL_SIDE_EFFECT_POLICY_DENIED",
+      "외부 전송 정책에 의해 요청이 차단되었습니다.",
+    );
+  }
+
+  if (explicitBlock === "1" || explicitBlock === "true") {
+    const allowPublicMarketData =
+      process.env.REXTORA_ALLOW_PUBLIC_MARKET_DATA?.trim().toLowerCase();
+    if (
+      transport === "public_market_data" &&
+      (allowPublicMarketData === "1" || allowPublicMarketData === "true")
+    ) {
+      return { allowed: true };
+    }
     return block(
       "EXTERNAL_SIDE_EFFECT_POLICY_DENIED",
       "외부 전송 정책에 의해 요청이 차단되었습니다.",

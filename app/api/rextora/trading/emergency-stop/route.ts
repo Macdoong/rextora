@@ -11,7 +11,11 @@ export async function POST(request: Request) {
   const mode = (body.mode ?? "PAPER") as TradingMode;
   try {
     const result = await emergencyStopLive(mode);
-    return apiJsonResponse(result, { source: "emergency-stop", cached: false, durationMs: Date.now() - start });
+    return apiJsonResponse(
+      result,
+      { source: "emergency-stop", cached: false, durationMs: Date.now() - start },
+      mode === "LIVE" && !result.ok ? { status: 403 } : undefined,
+    );
   } catch (error) {
     return apiErrorResponse(error instanceof Error ? error.message : "emergency stop failed", Date.now() - start);
   }

@@ -1,4 +1,8 @@
 import { BinanceHttpError, publicGet } from "../binance/binanceHttpClient";
+import {
+  evaluateExternalSideEffectPolicy,
+  recordActualOutboundTransportInvocation,
+} from "../storage/externalSideEffectGuard";
 import type { BinanceFundingRateHistory, BinanceKline, BinancePremiumIndex } from "../binance/binanceTypes";
 import { assessBook } from "./book";
 import { ARENA_STALE_MS } from "./constants";
@@ -220,7 +224,8 @@ let droppedBookUpdates = 0;
 let appliedTrades = 0;
 let droppedTrades = 0;
 let lastError: string | null = null;
-let socketFactory: (url: string) => SocketLike = (url) => new WebSocket(url) as unknown as SocketLike;
+const defaultSocketFactory: (url: string) => SocketLike = (url) => new WebSocket(url) as unknown as SocketLike;
+let socketFactory: (url: string) => SocketLike = defaultSocketFactory;
 const rawListeners = new Set<(raw: string, receivedAt: number) => void>();
 const tradeListeners = new Set<(event: ArenaTradeEvent) => void>();
 export interface ArenaKlineEvent {
@@ -1158,8 +1163,22 @@ function schedule(kind: "public" | "market", delayOverride?: number): void {
 
 function openSocket(kind: "public" | "market"): void {
   if (wanted.length === 0) return;
+  if (
+    process.env.NEXT_PHASE === "phase-production-build" ||
+    process.env.npm_lifecycle_event === "build"
+  ) {
+    return;
+  }
   const current = kind === "public" ? publicSocket : marketSocket;
   if (current) return;
+  if (socketFactory === defaultSocketFactory) {
+    const policy = evaluateExternalSideEffectPolicy("public_market_data");
+    if (!policy.allowed) {
+      lastError = `${policy.code}: ${policy.messageKo}`;
+      return;
+    }
+    recordActualOutboundTransportInvocation("public_market_data");
+  }
   const pair = urls(wanted);
   const socket = socketFactory(kind === "public" ? pair.publicUrl : pair.marketUrl);
   if (kind === "public") {
@@ -1673,7 +1692,7 @@ export function arenaMarketHubDebug(): {
 }
 
 export function __setArenaSocketFactoryForTests(factory: ((url: string) => SocketLike) | null): void {
-  socketFactory = factory ?? ((url) => new WebSocket(url) as unknown as SocketLike);
+  socketFactory = factory ?? defaultSocketFactory;
 }
 
 export function __setArenaReconnectDelayForTests(delayMs: number): void {

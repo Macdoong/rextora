@@ -156,14 +156,16 @@ describe("PHASE 14-D External Side-Effect Isolation Guard (12 scenarios)", () =>
     expect(res.message).not.toContain("mock 테스트 메시지가 기록되었습니다");
   });
 
-  it("10. Binance outbound HTTP client blocks publicGet in isolation with zero fetch calls", async () => {
+  it("10. Binance outbound HTTP client blocks publicGet and signedGet in isolation with zero fetch calls", async () => {
     process.env.BINANCE_API_KEY = "synthetic-binance-key";
     process.env.BINANCE_API_SECRET = "synthetic-binance-secret";
     const fetchSpy = vi.spyOn(globalThis, "fetch");
-    const { publicGet } = await import("../src/lib/rextora/binance/binanceHttpClient");
+    const { publicGet, signedGet } = await import("../src/lib/rextora/binance/binanceHttpClient");
     await expect(publicGet("/fapi/v1/time")).rejects.toThrow(/EXTERNAL_SIDE_EFFECT_BLOCKED_IN_ISOLATION/);
+    await expect(signedGet("/fapi/v2/account")).rejects.toThrow(/EXTERNAL_SIDE_EFFECT_BLOCKED_IN_ISOLATION/);
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(getExternalIsolationTelemetry().actualOutboundTransportInvocations).toBe(0);
+    expect(getExternalIsolationTelemetry().byTransportBlocked.public_market_data).toBeGreaterThanOrEqual(1);
     expect(getExternalIsolationTelemetry().byTransportBlocked.exchange_api).toBeGreaterThanOrEqual(1);
   });
 });

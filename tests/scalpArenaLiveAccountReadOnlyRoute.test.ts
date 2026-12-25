@@ -22,6 +22,8 @@ const mocked = vi.hoisted(() => ({
   getSession: vi.fn(),
   reconcileSession: vi.fn(),
   recoverProtection: vi.fn(),
+  externalBlocked: vi.fn(),
+  liveApproved: vi.fn(),
 }));
 
 vi.mock("../src/lib/rextora/auth/requireUser", () => ({ requireAuthenticatedUser: mocked.authenticated }));
@@ -44,7 +46,8 @@ vi.mock("../src/lib/rextora/serverTpSlReadiness", () => ({
   getServerTpSlReadiness: mocked.readiness,
 }));
 vi.mock("../src/lib/rextora/auth/permissions", () => ({ roleHasPermission: mocked.permissions }));
-vi.mock("../src/lib/rextora/config", () => ({ getConfig: () => ({ binance: { testnet: false } }) }));
+vi.mock("../src/lib/rextora/config", () => ({ getConfig: () => ({ binance: { testnet: false }, live: { approved: mocked.liveApproved() } }) }));
+vi.mock("../src/lib/rextora/storage/externalSideEffectGuard", () => ({ isExternalSideEffectBlocked: mocked.externalBlocked }));
 vi.mock("../src/lib/rextora/liveSafetyGate", () => ({ evaluateLiveSafetyGate: mocked.liveGate }));
 vi.mock("../src/lib/rextora/settings/settingsService", () => ({ getRextoraSettings: mocked.settings }));
 vi.mock("../src/lib/rextora/settings/settingsValidation", () => ({ validateSettings: () => ({ ok: true }) }));
@@ -69,6 +72,8 @@ describe("Arena Live account read-only route", () => {
     mocked.authenticated.mockReturnValue({ ok: true, user: { userId: "isolated-user", username: "isolated", role: "ceo" } });
     mocked.hasCredentials.mockReturnValue(false);
     mocked.permissions.mockReturnValue(true);
+    mocked.liveApproved.mockReturnValue(true);
+    mocked.externalBlocked.mockReturnValue(false);
     mocked.settings.mockReturnValue({
       trading: { allowLiveTrading: false, liveTradingEnabled: false, maxLeverage: 2.5 },
       risk: { riskSettingsConfirmed: false, maxPositionNotionalUsdt: 500, maxPositionSizePct: 3, maxDailyLossPct: -5, maxTotalLossPct: -10 },
@@ -292,6 +297,27 @@ describe("Arena Live account read-only route", () => {
     expect(body.data.sessionRecoveryStatus).toBe("verified");
     expect(body.data.liveSessionAuthorized).toBe(false);
     expect(mocked.recoverProtection).not.toHaveBeenCalled();
+  });
+
+  it("blocks automatic Live session reconciliation when REXTORA_LIVE_APPROVED=false or external side effects are blocked", async () => {
+    primeLiveEntryReadiness(2);
+    const persisted = {
+      id: "restart-session", status: "recovery_required", recoveryStatus: "recovery_required",
+      recoveryMessage: "runtime changed", executionState: "idle", trackedPositions: [], pendingOrderIdentifiers: [],
+      protectionIntents: [], accountOwnership: { credentialBindingHash: "isolated-binding" }, authorizationScope: "close_only",
+      startedAt: new Date().toISOString(), authorizedBy: "isolated-user", approvedRiskConfiguration: {},
+    };
+    mocked.getSession.mockReturnValue(persisted);
+
+    mocked.liveApproved.mockReturnValue(false);
+    mocked.externalBlocked.mockReturnValue(false);
+    await GET(new Request("http://localhost/api/rextora/scalp-arena/live-account?symbol=BTCUSDT"));
+    expect(mocked.reconcileSession).not.toHaveBeenCalled();
+
+    mocked.liveApproved.mockReturnValue(true);
+    mocked.externalBlocked.mockReturnValue(true);
+    await GET(new Request("http://localhost/api/rextora/scalp-arena/live-account?symbol=BTCUSDT"));
+    expect(mocked.reconcileSession).not.toHaveBeenCalled();
   });
 
   it("distinguishes verified zero USDT values from an absent USDT row and tolerates unavailable optional BNB status", async () => {

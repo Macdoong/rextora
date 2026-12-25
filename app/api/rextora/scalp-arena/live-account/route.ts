@@ -2,6 +2,7 @@ import { apiErrorResponse, apiJsonResponse } from "@/src/lib/rextora/apiResponse
 import { requireAuthenticatedUser } from "@/src/lib/rextora/auth/requireUser";
 import { roleHasPermission } from "@/src/lib/rextora/auth/permissions";
 import { getConfig } from "@/src/lib/rextora/config";
+import { isExternalSideEffectBlocked } from "@/src/lib/rextora/storage/externalSideEffectGuard";
 import { evaluateLiveSafetyGate } from "@/src/lib/rextora/liveSafetyGate";
 import { getRextoraSettings } from "@/src/lib/rextora/settings/settingsService";
 import { applyArenaLivePreferences } from "@/src/lib/rextora/scalpArena/arenaSettings";
@@ -53,7 +54,14 @@ export async function GET(request: Request) {
     && snapshot.sources?.positions === "available" && snapshot.sources.openOrders === "available"
     && snapshot.sources.protectiveOrders === "available"
     && Boolean(session && recoveryBindingHash && session.accountOwnership.credentialBindingHash === recoveryBindingHash);
-  if (!readOnly && session?.status === "recovery_required" && recoverySnapshotComplete) {
+  if (
+    !readOnly &&
+    session?.status === "recovery_required" &&
+    recoverySnapshotComplete &&
+    config.live?.approved === true &&
+    !config.binance.testnet &&
+    !isExternalSideEffectBlocked("exchange_api")
+  ) {
     const [openOrders, pendingOrderResults] = await Promise.all([
       session.pendingOrderIdentifiers.length ? getOpenOrders() : Promise.resolve(null),
       Promise.all(session.pendingOrderIdentifiers.map(async (pending) => {

@@ -129,6 +129,22 @@ export async function register() {
                 err instanceof Error ? err.message : String(err),
               );
             }
+            if (
+              process.env.NODE_ENV === "production" &&
+              process.env.REXTORA_BACKTEST_WORKER_ENABLED === "1"
+            ) {
+              try {
+                const { startBacktestExecutionJobWorker } = await import(
+                  "@/src/lib/rextora/backtest/backtestExecutionJobWorker"
+                );
+                startBacktestExecutionJobWorker();
+              } catch (err) {
+                console.warn(
+                  "[rextora] Backtest worker startup skipped",
+                  err instanceof Error ? err.message : String(err),
+                );
+              }
+            }
           })();
         }, 4_000);
       }

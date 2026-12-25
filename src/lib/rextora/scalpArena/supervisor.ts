@@ -123,7 +123,15 @@ export async function runArenaMaintenanceOnce(now?: number): Promise<{ scanned: 
 }
 
 export function startArenaSupervisor(): void {
-  if (process.env.VITEST || process.env.REXTORA_ARENA_SUPERVISOR === "0") return;
+  if (
+    process.env.VITEST ||
+    process.env.NODE_ENV === "test" ||
+    process.env.NEXT_PHASE === "phase-production-build" ||
+    process.env.npm_lifecycle_event === "build" ||
+    process.env.REXTORA_ARENA_SUPERVISOR === "0"
+  ) {
+    return;
+  }
   const existing = processScope.__rextoraArenaSupervisor as Partial<Supervisor> | undefined;
   const state: Supervisor = existing
     ? existing as Supervisor

@@ -1,4 +1,4 @@
-import { getEnv } from "./env";
+import { getEnv, resolvePublicMarketBaseUrl } from "./env";
 import type { RiskSettings } from "./types";
 
 export type EffectiveTradingMode = "PAPER" | "LIVE";
@@ -22,6 +22,8 @@ export interface RextoraConfig {
     testnet: boolean;
     baseUrl: string;
     futuresBaseUrl: string;
+    publicMarketBaseUrl: string;
+    publicSpotBaseUrl: string;
     configured: boolean;
     recvWindowMs: number;
     timeoutMs: number;
@@ -62,6 +64,14 @@ export function getConfig(): RextoraConfig {
       testnet: env.BINANCE_TESTNET,
       baseUrl: env.BINANCE_BASE_URL,
       futuresBaseUrl: env.BINANCE_FUTURES_BASE_URL,
+      publicMarketBaseUrl: resolvePublicMarketBaseUrl(
+        env.BINANCE_PUBLIC_MARKET_BASE_URL,
+        env.BINANCE_FUTURES_BASE_URL,
+      ),
+      publicSpotBaseUrl: resolvePublicMarketBaseUrl(
+        env.BINANCE_PUBLIC_SPOT_BASE_URL,
+        "https://api.binance.com",
+      ),
       configured: Boolean(env.BINANCE_API_KEY && env.BINANCE_API_SECRET),
       recvWindowMs: 5000,
       timeoutMs: 7000,

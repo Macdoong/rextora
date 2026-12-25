@@ -70,7 +70,12 @@ export function startBacktestExecutionJobWorker(options: {
   pollIntervalMs?: number;
   tick?: typeof runBacktestExecutionJobWorkerTick;
 } = {}): boolean {
-  if (process.env.NODE_ENV === "test" || process.env.REXTORA_BACKTEST_WORKER_ENABLED !== "1") {
+  if (
+    process.env.NODE_ENV === "test" ||
+    process.env.NEXT_PHASE === "phase-production-build" ||
+    process.env.npm_lifecycle_event === "build" ||
+    process.env.REXTORA_BACKTEST_WORKER_ENABLED !== "1"
+  ) {
     return false;
   }
   const workerGlobal = globalThis as WorkerGlobal;
