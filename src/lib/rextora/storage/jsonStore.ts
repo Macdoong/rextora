@@ -46,7 +46,6 @@ export function invalidateJsonStoreCache(filename?: string): void {
 }
 
 export function readJsonStore<T>(filename: string, fallback: T, options?: { ttlMs?: number }): T {
-  ensureDir();
   const ttlMs = options?.ttlMs ?? DEFAULT_TTL_MS;
   const fp = filePath(filename);
   const mtimeMs = getFileMtimeMs(filename);

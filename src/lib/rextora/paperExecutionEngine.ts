@@ -115,7 +115,7 @@ function resolveFreshPaperMarketPrice(symbol: string): number | null {
 }
 
 let botStatus: BotStatus = { ...botStatusSeed };
-let orders: OrderRecord[] = getPaperOrderHistory();
+let orders: OrderRecord[] = [];
 
 export function getPaperBotStatus(): BotStatus {
   return botStatus;

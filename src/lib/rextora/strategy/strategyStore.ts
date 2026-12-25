@@ -37,6 +37,7 @@ import { strategiesRootDefault } from "../storage/runtimePaths";
 import {
   assertIsolatedPathSafe,
   assertIsolatedStorageConfig,
+  isExplicitIsolatedRuntime,
 } from "../storage/isolationGuard";
 
 export const UNSAFE_TEST_STRATEGY_STORE =
@@ -101,7 +102,7 @@ function assertIsolatedRootNotProduction(resolvedRoot: string): void {
 const ROOT = () => {
   const override = process.env.REXTORA_STRATEGIES_DIR?.trim();
   const explicitIsolated = process.env.REXTORA_ISOLATED_RUNTIME === "1";
-  const hasDataDir = Boolean(process.env.REXTORA_DATA_DIR?.trim());
+  const isolatedDataDir = isExplicitIsolatedRuntime();
 
   if (explicitIsolated) {
     const preflight = assertIsolatedStorageConfig();
@@ -118,9 +119,9 @@ const ROOT = () => {
   }
   if (override) {
     const resolved = strategyRuntimeIo.absolutePath(override);
-    return hasDataDir ? assertIsolatedPathSafe(resolved, "REXTORA_STRATEGIES_DIR") : resolved;
+    return isolatedDataDir ? assertIsolatedPathSafe(resolved, "REXTORA_STRATEGIES_DIR") : resolved;
   }
-  if (hasDataDir) {
+  if (isolatedDataDir) {
     return assertIsolatedPathSafe(strategiesRootDefault(), "REXTORA_STRATEGIES_DIR");
   }
   return productionStrategiesRoot();

@@ -35,12 +35,36 @@ export function isTestRuntimeEnv(): boolean {
   return false;
 }
 
+function isDataDirCanonicalProductionRoot(rawDataDir: string): boolean {
+  try {
+    const candidate = resolveRealCanonicalPath(path.resolve(rawDataDir));
+    if (candidate.danglingSymlink) return false;
+    const prodCandidates = [
+      path.resolve(productionRextoraDataRootCanonical()),
+      checkoutProductionDataRoot(),
+    ];
+    return prodCandidates.some((prod) => {
+      try {
+        const prodReal = resolveRealCanonicalPath(prod);
+        return !prodReal.danglingSymlink && candidate.resolved === prodReal.resolved;
+      } catch {
+        return false;
+      }
+    });
+  } catch {
+    return false;
+  }
+}
+
 export function isExplicitIsolatedRuntime(): boolean {
-  return (
-    process.env.REXTORA_ISOLATED_RUNTIME === "1" ||
-    Boolean(process.env.REXTORA_DATA_DIR?.trim()) ||
-    isTestRuntimeEnv()
-  );
+  if (process.env.REXTORA_ISOLATED_RUNTIME === "1") return true;
+  if (isTestRuntimeEnv()) return true;
+  const rawDataDir = process.env.REXTORA_DATA_DIR?.trim();
+  if (!rawDataDir) return false;
+  // An explicit REXTORA_DATA_DIR matching this checkout's own canonical
+  // data/rextora mount (e.g. Render Persistent Disk mounted at
+  // /opt/render/project/src/data/rextora) is production storage, not a test store.
+  return !isDataDirCanonicalProductionRoot(rawDataDir);
 }
 
 function checkoutProductionDataRoot(): string {
