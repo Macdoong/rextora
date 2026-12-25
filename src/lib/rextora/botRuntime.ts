@@ -59,14 +59,26 @@ export { PAPER_SCAN_TASK_ID };
 const SCAN_TASK_ID = PAPER_SCAN_TASK_ID;
 const HEARTBEAT_TASK_ID = "rextora-heartbeat";
 
-let scanLock = false;
-let liveEntryInProgress = false;
-let paperRuntimeEpoch = 0;
+type BotRuntimeState = {
+  scanLock: boolean;
+  liveEntryInProgress: boolean;
+  paperRuntimeEpoch: number;
+};
+type BotRuntimeGlobal = typeof globalThis & {
+  __rextoraBotRuntimeState?: BotRuntimeState;
+};
+
+const botRuntimeGlobal = globalThis as BotRuntimeGlobal;
+const botRuntimeState = (botRuntimeGlobal.__rextoraBotRuntimeState ??= {
+  scanLock: false,
+  liveEntryInProgress: false,
+  paperRuntimeEpoch: 0,
+});
 
 registerRuntimeObservationReader("bot-runtime", () => ({
-  scanLocked: scanLock,
-  liveEntryInProgress,
-}));
+  scanLocked: botRuntimeGlobal.__rextoraBotRuntimeState?.scanLock ?? false,
+  liveEntryInProgress: botRuntimeGlobal.__rextoraBotRuntimeState?.liveEntryInProgress ?? false,
+}), { instanceKey: Symbol.for("rextora.owner.bot-runtime.global") });
 
 async function runSafeLiveEntries(_maxEntries = 1): Promise<number> {
   return 0;
@@ -74,10 +86,10 @@ async function runSafeLiveEntries(_maxEntries = 1): Promise<number> {
 
 async function runExecutionScanLoop(mode: TradingMode): Promise<void> {
   const state = getRuntimeState();
-  if (!state.running || state.emergencyStopped || scanLock || state.scanInProgress || state.mode !== mode) return;
-  if (mode === "LIVE" && (isEmergencyActive() || liveEntryInProgress)) return;
+  if (!state.running || state.emergencyStopped || botRuntimeState.scanLock || state.scanInProgress || state.mode !== mode) return;
+  if (mode === "LIVE" && (isEmergencyActive() || botRuntimeState.liveEntryInProgress)) return;
 
-  const scanPaperEpoch = paperRuntimeEpoch;
+  const scanPaperEpoch = botRuntimeState.paperRuntimeEpoch;
   const scanPaperSessionId = mode === "PAPER"
     ? getExecutablePaperSession()?.id ?? null
     : null;
@@ -85,7 +97,7 @@ async function runExecutionScanLoop(mode: TradingMode): Promise<void> {
     if (mode !== "PAPER" || !scanPaperSessionId) return false;
     const current = getRuntimeState();
     if (
-      paperRuntimeEpoch !== scanPaperEpoch ||
+      botRuntimeState.paperRuntimeEpoch !== scanPaperEpoch ||
       !current.running ||
       current.emergencyStopped ||
       current.mode !== "PAPER"
@@ -98,7 +110,7 @@ async function runExecutionScanLoop(mode: TradingMode): Promise<void> {
   };
   if (mode === "PAPER" && !isPaperExecutionCurrent()) return;
 
-  scanLock = true;
+  botRuntimeState.scanLock = true;
   markScanStarted();
   const started = Date.now();
 
@@ -193,7 +205,7 @@ async function runExecutionScanLoop(mode: TradingMode): Promise<void> {
         runSafe: () => runSafeLiveEntries(1),
         runEventSequence: async () => {
           if (!liveTarget.ok) return 0;
-          liveEntryInProgress = true;
+          botRuntimeState.liveEntryInProgress = true;
           try {
             const result = await runEventSequenceLiveEntries({
               strategyId: liveTarget.strategyId,
@@ -201,7 +213,7 @@ async function runExecutionScanLoop(mode: TradingMode): Promise<void> {
             });
             return result.entered;
           } finally {
-            liveEntryInProgress = false;
+            botRuntimeState.liveEntryInProgress = false;
           }
         },
         failClosed: async (reason) => {
@@ -250,7 +262,7 @@ async function runExecutionScanLoop(mode: TradingMode): Promise<void> {
       scanInProgress: false
     });
   } finally {
-    scanLock = false;
+    botRuntimeState.scanLock = false;
   }
 }
 
@@ -292,7 +304,7 @@ export async function startBotRuntime(options?: { resetPaperRiskState?: boolean;
     };
   }
   try {
-  const runtimeEpochAtStart = paperRuntimeEpoch;
+  const runtimeEpochAtStart = botRuntimeState.paperRuntimeEpoch;
   const currentRuntime = getRuntimeState();
   if (currentRuntime.running && currentRuntime.mode === "LIVE") {
     return {
@@ -389,7 +401,7 @@ export async function startBotRuntime(options?: { resetPaperRiskState?: boolean;
     // Storage uncertainty is not permission to keep an executor running.
   }
   if (
-    paperRuntimeEpoch !== runtimeEpochAtStart ||
+    botRuntimeState.paperRuntimeEpoch !== runtimeEpochAtStart ||
     !paperSessionId ||
     stillAuthorizedSessionId !== paperSessionId
   ) {
@@ -416,7 +428,7 @@ export async function startBotRuntime(options?: { resetPaperRiskState?: boolean;
     };
   }
 
-  paperRuntimeEpoch += 1;
+  botRuntimeState.paperRuntimeEpoch += 1;
   const config = getConfig();
   setRuntimeState({ running: true, mode: "PAPER", state: "감시 중", scanInProgress: false });
   scheduleInterval(SCAN_TASK_ID, config.market.scanIntervalMs, () => void runPaperScanLoop());
@@ -512,8 +524,8 @@ export async function startLiveBotRuntime(options?: { intentKey?: string; ownerS
 
     clearEmergencyStop();
     cancelAllScheduledTasks();
-    scanLock = false;
-    liveEntryInProgress = false;
+    botRuntimeState.scanLock = false;
+    botRuntimeState.liveEntryInProgress = false;
 
     const settings = getRextoraSettings();
     setRuntimeState({ running: true, mode: "LIVE", state: "감시 중", scanInProgress: false });
@@ -550,14 +562,14 @@ export async function stopBotRuntime(): Promise<EngineResult> {
   cancelAllScheduledTasks();
   const mode = getRuntimeState().mode;
   if (mode === "LIVE") {
-    scanLock = false;
-    liveEntryInProgress = false;
+    botRuntimeState.scanLock = false;
+    botRuntimeState.liveEntryInProgress = false;
   }
-  const stoppedPaperEpoch = mode === "PAPER" ? ++paperRuntimeEpoch : null;
+  const stoppedPaperEpoch = mode === "PAPER" ? ++botRuntimeState.paperRuntimeEpoch : null;
   if (mode === "PAPER") {
     // Invalidate scans immediately, before the async stop path can yield.
     // Keep an in-flight scan lock until its cancellation checks release it.
-    if (!getRuntimeState().scanInProgress) scanLock = false;
+    if (!getRuntimeState().scanInProgress) botRuntimeState.scanLock = false;
     setRuntimeState({ running: false, state: "대기", scanInProgress: false });
   }
   const result =
@@ -565,7 +577,7 @@ export async function stopBotRuntime(): Promise<EngineResult> {
       ? { ok: true, mode: "LIVE" as const, serviceState: "live-ready" as const, message: "LIVE bot stopped" }
       : await stopPaperBot();
 
-  if (mode !== "PAPER" || paperRuntimeEpoch === stoppedPaperEpoch) {
+  if (mode !== "PAPER" || botRuntimeState.paperRuntimeEpoch === stoppedPaperEpoch) {
     setRuntimeState({ running: false, state: "대기", scanInProgress: false });
   }
   logSystemEvent({
@@ -605,10 +617,10 @@ export async function emergencyStopRuntime(reason = "긴급 중지"): Promise<En
   cancelAllScheduledTasks();
   const mode = getRuntimeState().mode;
   if (mode === "LIVE") {
-    scanLock = false;
-    liveEntryInProgress = false;
+    botRuntimeState.scanLock = false;
+    botRuntimeState.liveEntryInProgress = false;
   } else if (!getRuntimeState().scanInProgress) {
-    scanLock = false;
+    botRuntimeState.scanLock = false;
   }
   markEmergencyStop(reason);
   logSystemEvent({
@@ -621,7 +633,7 @@ export async function emergencyStopRuntime(reason = "긴급 중지"): Promise<En
     return { ok: true, mode: "LIVE", serviceState: "live-blocked", message: `${reason}. LIVE 신규 진입이 차단되었습니다.` };
   }
 
-  paperRuntimeEpoch += 1;
+  botRuntimeState.paperRuntimeEpoch += 1;
   const result = await emergencyStopPaper();
   return { ...result, message: `${reason}. ${result.message}` };
 }

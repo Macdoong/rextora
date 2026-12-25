@@ -17,9 +17,18 @@ import { BacktestCancellationError, isBacktestCancellationError } from "./backte
 import { registerRuntimeObservationReader } from "../runtimeObservability";
 import { admitAndTrackExecution, MaintenanceGateBlockedError } from "../runtimeMaintenanceGate";
 
-const activeBacktestControllers = new Map<string, AbortController>();
+type BacktestRunnerGlobal = typeof globalThis & {
+  __rextoraBacktestActiveControllers?: Map<string, AbortController>;
+};
 
-registerRuntimeObservationReader("backtest-runner", () => ({ activeControllerCount: activeBacktestControllers.size }));
+const backtestRunnerGlobal = globalThis as BacktestRunnerGlobal;
+const activeBacktestControllers = (backtestRunnerGlobal.__rextoraBacktestActiveControllers ??= new Map<string, AbortController>());
+
+registerRuntimeObservationReader(
+  "backtest-runner",
+  () => ({ activeControllerCount: backtestRunnerGlobal.__rextoraBacktestActiveControllers?.size ?? 0 }),
+  { instanceKey: Symbol.for("rextora.owner.backtest-runner.global") },
+);
 
 export function requestBacktestJobCancellation(
   jobId: string,

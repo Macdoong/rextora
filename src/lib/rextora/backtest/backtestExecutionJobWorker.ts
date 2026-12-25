@@ -131,7 +131,7 @@ registerRuntimeObservationReader("backtest-worker", () => {
     inlineRecoveryCompleted: state ? state.inlineRecoveryCompleted : false,
     initializationFailureReason: state ? state.initializationFailureReason : null,
   };
-});
+}, { instanceKey: Symbol.for("rextora.owner.backtest-worker.global") });
 
 export function markBacktestInlineInitializationStarted(): void {
   const state = ensureWorkerState();

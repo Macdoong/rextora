@@ -62,23 +62,33 @@ export interface ServerTpSlState {
 
 
 
-let serverTpSlState: ServerTpSlState = { active: false, failedCount: 0 };
+type LiveManagerState = {
+  serverTpSlState: ServerTpSlState;
+  liveStatus: LiveExecutionStatus;
+  executionLock: boolean;
+};
+type LiveManagerGlobal = typeof globalThis & {
+  __rextoraLiveManagerState?: LiveManagerState;
+};
 
-let liveStatus: LiveExecutionStatus = "LIVE_BLOCKED";
-
-let executionLock = false;
+const liveManagerGlobal = globalThis as LiveManagerGlobal;
+const liveManagerState = (liveManagerGlobal.__rextoraLiveManagerState ??= {
+  serverTpSlState: { active: false, failedCount: 0 },
+  liveStatus: "LIVE_BLOCKED",
+  executionLock: false,
+});
 
 registerRuntimeObservationReader("live-manager", () => ({
-  executionLocked: executionLock,
-  liveStatus,
-  serverProtectionActive: serverTpSlState.active,
-}));
+  executionLocked: liveManagerGlobal.__rextoraLiveManagerState?.executionLock ?? false,
+  liveStatus: liveManagerGlobal.__rextoraLiveManagerState?.liveStatus ?? "LIVE_BLOCKED",
+  serverProtectionActive: liveManagerGlobal.__rextoraLiveManagerState?.serverTpSlState.active ?? false,
+}), { instanceKey: Symbol.for("rextora.owner.live-manager.global") });
 
 
 
 export function getLiveExecutionStatus(): LiveExecutionStatus {
 
-  return liveStatus;
+  return liveManagerState.liveStatus;
 
 }
 
@@ -86,7 +96,7 @@ export function getLiveExecutionStatus(): LiveExecutionStatus {
 
 export function setLiveExecutionStatus(status: LiveExecutionStatus): void {
 
-  liveStatus = status;
+  liveManagerState.liveStatus = status;
 
 }
 
@@ -94,9 +104,9 @@ export function setLiveExecutionStatus(status: LiveExecutionStatus): void {
 
 export function acquireExecutionLock(): boolean {
 
-  if (executionLock) return false;
+  if (liveManagerState.executionLock) return false;
 
-  executionLock = true;
+  liveManagerState.executionLock = true;
 
   return true;
 
@@ -106,7 +116,7 @@ export function acquireExecutionLock(): boolean {
 
 export function releaseExecutionLock(): void {
 
-  executionLock = false;
+  liveManagerState.executionLock = false;
 
 }
 
@@ -114,7 +124,7 @@ export function releaseExecutionLock(): void {
 
 export function isExecutionLocked(): boolean {
 
-  return executionLock;
+  return liveManagerState.executionLock;
 
 }
 
@@ -122,7 +132,7 @@ export function isExecutionLocked(): boolean {
 
 export function getServerTpSlState(): ServerTpSlState {
 
-  return serverTpSlState;
+  return liveManagerState.serverTpSlState;
 
 }
 
@@ -130,7 +140,7 @@ export function getServerTpSlState(): ServerTpSlState {
 
 export function registerServerTpSl(input: { symbol: string; tpOrderId?: number; slOrderId?: number; verified?: boolean; message?: string }): ServerTpSlState {
 
-  serverTpSlState = {
+  liveManagerState.serverTpSlState = {
 
     active: Boolean(input.tpOrderId && input.slOrderId),
 
@@ -144,13 +154,13 @@ export function registerServerTpSl(input: { symbol: string; tpOrderId?: number; 
 
     verified: input.verified ?? Boolean(input.tpOrderId && input.slOrderId),
 
-    failedCount: input.tpOrderId && input.slOrderId ? serverTpSlState.failedCount : serverTpSlState.failedCount + 1,
+    failedCount: input.tpOrderId && input.slOrderId ? liveManagerState.serverTpSlState.failedCount : liveManagerState.serverTpSlState.failedCount + 1,
 
     lastMessage: input.message
 
   };
 
-  return serverTpSlState;
+  return liveManagerState.serverTpSlState;
 
 }
 
@@ -158,9 +168,9 @@ export function registerServerTpSl(input: { symbol: string; tpOrderId?: number; 
 
 export function clearServerTpSl(): ServerTpSlState {
 
-  serverTpSlState = { active: false, failedCount: serverTpSlState.failedCount };
+  liveManagerState.serverTpSlState = { active: false, failedCount: liveManagerState.serverTpSlState.failedCount };
 
-  return serverTpSlState;
+  return liveManagerState.serverTpSlState;
 
 }
 
@@ -176,7 +186,7 @@ export function validateServerTpSlRequired(mode: TradingMode = "LIVE"): { ok: bo
 
   if (!isServerTpSlManagerReady()) return { ok: false, message: "LIVE 시작 전 서버 TP/SL 매니저가 준비되지 않았습니다." };
 
-  if (serverTpSlState.active && !serverTpSlState.verified) return { ok: false, message: "서버 TP/SL 검증이 완료되지 않았습니다." };
+  if (liveManagerState.serverTpSlState.active && !liveManagerState.serverTpSlState.verified) return { ok: false, message: "서버 TP/SL 검증이 완료되지 않았습니다." };
 
   return { ok: true, message: "서버 TP/SL 상태가 확인되었습니다." };
 
@@ -188,9 +198,9 @@ export function getTpSlBlockReasons(): string[] {
 
   const reasons: string[] = [];
 
-  if (!serverTpSlState.active) reasons.push("LIVE 시작 전 서버 TP/SL이 필수입니다.");
+  if (!liveManagerState.serverTpSlState.active) reasons.push("LIVE 시작 전 서버 TP/SL이 필수입니다.");
 
-  if (serverTpSlState.active && !serverTpSlState.verified) reasons.push("서버 TP/SL 검증이 완료되지 않았습니다.");
+  if (liveManagerState.serverTpSlState.active && !liveManagerState.serverTpSlState.verified) reasons.push("서버 TP/SL 검증이 완료되지 않았습니다.");
 
   return Array.from(new Set(reasons));
 

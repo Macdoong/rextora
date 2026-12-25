@@ -144,9 +144,18 @@ type ActiveEntry = {
   heartbeatTimer: ReturnType<typeof setInterval> | null;
 };
 
-const activeRuns = new Map<string, ActiveEntry>();
+type SearchRegistryGlobal = typeof globalThis & {
+  __rextoraStrategySearchActiveRuns?: Map<string, ActiveEntry>;
+};
 
-registerRuntimeObservationReader("strategy-search", () => ({ activeExecutionCount: activeRuns.size }));
+const searchRegistryGlobal = globalThis as SearchRegistryGlobal;
+const activeRuns = (searchRegistryGlobal.__rextoraStrategySearchActiveRuns ??= new Map<string, ActiveEntry>());
+
+registerRuntimeObservationReader(
+  "strategy-search",
+  () => ({ activeExecutionCount: searchRegistryGlobal.__rextoraStrategySearchActiveRuns?.size ?? 0 }),
+  { instanceKey: Symbol.for("rextora.owner.strategy-search.global") },
+);
 
 function executionRegistryKey(
   jobId: string,

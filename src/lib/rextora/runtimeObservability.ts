@@ -48,7 +48,19 @@ const VALID_STORED_BACKTEST_INIT_STATUSES = new Set<Exclude<BacktestInitializati
   "FAILED",
 ]);
 
-type Registration = { owner: RuntimeObservationOwner; read: RuntimeObservationReader };
+export interface RuntimeObservationRegistrationOptions {
+  /** Verified identity of the underlying runtime singleton/instance. */
+  instanceKey?: string | symbol;
+  /** Optional distinct observer identifier attached to the same instanceKey. */
+  observerId?: string;
+}
+
+type Registration = {
+  owner: RuntimeObservationOwner;
+  read: RuntimeObservationReader;
+  instanceKey?: string | symbol;
+  observerId?: string;
+};
 type RegistryGlobal = typeof globalThis & {
   __rextoraRuntimeObservationReaders?: Map<symbol, Registration>;
 };
@@ -88,14 +100,70 @@ function peekReaderRegistry(): Map<symbol, Registration> | null {
 export function registerRuntimeObservationReader(
   owner: RuntimeObservationOwner,
   read: RuntimeObservationReader,
-): void {
-  readerRegistry().set(Symbol(owner), { owner, read });
+  options?: RuntimeObservationRegistrationOptions,
+): () => void {
+  const registry = readerRegistry();
+  const instanceKey = options?.instanceKey;
+  const observerId = options?.observerId;
+  if (instanceKey !== undefined) {
+    for (const [existingKey, existing] of registry.entries()) {
+      if (
+        existing.owner === owner &&
+        existing.instanceKey === instanceKey &&
+        existing.observerId === observerId
+      ) {
+        registry.set(existingKey, { owner, read, instanceKey, observerId });
+        return () => {
+          if (registry.get(existingKey)?.read === read) {
+            registry.delete(existingKey);
+          }
+        };
+      }
+    }
+  }
+  const key = Symbol(owner);
+  registry.set(key, { owner, read, instanceKey, observerId });
+  return () => {
+    if (registry.get(key)?.read === read) {
+      registry.delete(key);
+    }
+  };
 }
 
 export interface RuntimeObservationRecord {
   owner: RuntimeObservationOwner;
   status: "observed" | "unavailable" | "inconsistent";
   values: RuntimeObservationValues | null;
+}
+
+function sampleRegistration(registration: Registration): RuntimeObservationRecord {
+  try {
+    const allowed = new Set(SAFE_KEYS[registration.owner]);
+    const normalize = (candidate: RuntimeObservationValues): Record<string, RuntimeObservationScalar> => {
+      const values: Record<string, RuntimeObservationScalar> = {};
+      for (const key of SAFE_KEYS[registration.owner]) {
+        const value = candidate[key];
+        if (
+          allowed.has(key) &&
+          (value === null ||
+            typeof value === "boolean" ||
+            typeof value === "string" ||
+            (typeof value === "number" && Number.isFinite(value)))
+        ) {
+          values[key] = value as RuntimeObservationScalar;
+        }
+      }
+      return values;
+    };
+    const first = normalize(registration.read());
+    const second = normalize(registration.read());
+    if (JSON.stringify(first) !== JSON.stringify(second)) {
+      return { owner: registration.owner, status: "inconsistent", values: null };
+    }
+    return { owner: registration.owner, status: "observed", values: second };
+  } catch {
+    return { owner: registration.owner, status: "unavailable", values: null };
+  }
 }
 
 export function readRuntimeObservations(): {
@@ -105,32 +173,52 @@ export function readRuntimeObservations(): {
   inconsistentOwners: RuntimeObservationOwner[];
   registrationCount: number;
 } {
-  const grouped = new Map<RuntimeObservationOwner, RuntimeObservationRecord[]>();
+  const byOwnerAndInstance = new Map<
+    RuntimeObservationOwner,
+    Map<string | symbol, Registration[]>
+  >();
   for (const registration of peekReaderRegistry()?.values() ?? []) {
-    let record: RuntimeObservationRecord;
-    try {
-      const allowed = new Set(SAFE_KEYS[registration.owner]);
-      const normalize = (candidate: RuntimeObservationValues): Record<string, RuntimeObservationScalar> => {
-        const values: Record<string, RuntimeObservationScalar> = {};
-        for (const key of SAFE_KEYS[registration.owner]) {
-          const value = candidate[key];
-          if (allowed.has(key) && (value === null || typeof value === "boolean" || typeof value === "string" || (typeof value === "number" && Number.isFinite(value)))) {
-            values[key] = value as RuntimeObservationScalar;
-          }
-        }
-        return values;
-      };
-      const first = normalize(registration.read());
-      const second = normalize(registration.read());
-      if (JSON.stringify(first) !== JSON.stringify(second)) {
-        record = { owner: registration.owner, status: "inconsistent", values: null };
-      } else {
-        record = { owner: registration.owner, status: "observed", values: second };
-      }
-    } catch {
-      record = { owner: registration.owner, status: "unavailable", values: null };
+    let instanceGroups = byOwnerAndInstance.get(registration.owner);
+    if (!instanceGroups) {
+      instanceGroups = new Map();
+      byOwnerAndInstance.set(registration.owner, instanceGroups);
     }
-    grouped.set(registration.owner, [...(grouped.get(registration.owner) ?? []), record]);
+    const groupKey =
+      registration.instanceKey !== undefined
+        ? registration.instanceKey
+        : Symbol("anonymous");
+    const bucket = instanceGroups.get(groupKey);
+    if (bucket) bucket.push(registration);
+    else instanceGroups.set(groupKey, [registration]);
+  }
+
+  const grouped = new Map<RuntimeObservationOwner, RuntimeObservationRecord[]>();
+  for (const owner of RUNTIME_OBSERVATION_OWNERS) {
+    const instanceGroups = byOwnerAndInstance.get(owner);
+    if (!instanceGroups) continue;
+    const ownerRecords: RuntimeObservationRecord[] = [];
+    for (const registrations of instanceGroups.values()) {
+      const sampled = registrations.map(sampleRegistration);
+      if (sampled.length === 1) {
+        ownerRecords.push(sampled[0]);
+        continue;
+      }
+      if (sampled.some((record) => record.status === "inconsistent")) {
+        ownerRecords.push({ owner, status: "inconsistent", values: null });
+        continue;
+      }
+      if (sampled.some((record) => record.status === "unavailable")) {
+        ownerRecords.push({ owner, status: "unavailable", values: null });
+        continue;
+      }
+      const baseline = JSON.stringify(sampled[0].values);
+      if (sampled.some((record) => JSON.stringify(record.values) !== baseline)) {
+        ownerRecords.push({ owner, status: "inconsistent", values: null });
+      } else {
+        ownerRecords.push(sampled[0]);
+      }
+    }
+    grouped.set(owner, ownerRecords);
   }
 
   const records = RUNTIME_OBSERVATION_OWNERS.flatMap((owner) => grouped.get(owner) ?? []);
@@ -139,7 +227,9 @@ export function readRuntimeObservations(): {
     records,
     missingOwners: RUNTIME_OBSERVATION_OWNERS.filter((owner) => !present.has(owner)),
     duplicateOwners: RUNTIME_OBSERVATION_OWNERS.filter((owner) => (grouped.get(owner)?.length ?? 0) > 1),
-    inconsistentOwners: records.filter((record) => record.status === "inconsistent").map((record) => record.owner),
+    inconsistentOwners: RUNTIME_OBSERVATION_OWNERS.filter((owner) =>
+      (grouped.get(owner) ?? []).some((record) => record.status === "inconsistent"),
+    ),
     registrationCount: records.length,
   };
 }

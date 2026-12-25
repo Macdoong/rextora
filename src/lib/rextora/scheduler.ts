@@ -11,9 +11,18 @@ type ScheduledTask = {
   timer?: ReturnType<typeof setInterval>;
 };
 
-const tasks = new Map<string, ScheduledTask>();
+type SchedulerGlobal = typeof globalThis & {
+  __rextoraSchedulerTasks?: Map<string, ScheduledTask>;
+};
 
-registerRuntimeObservationReader("scheduler", () => ({ scheduledTaskCount: tasks.size }));
+const schedulerGlobal = globalThis as SchedulerGlobal;
+const tasks = (schedulerGlobal.__rextoraSchedulerTasks ??= new Map<string, ScheduledTask>());
+
+registerRuntimeObservationReader(
+  "scheduler",
+  () => ({ scheduledTaskCount: schedulerGlobal.__rextoraSchedulerTasks?.size ?? 0 }),
+  { instanceKey: Symbol.for("rextora.owner.scheduler.global") },
+);
 
 export function scheduleInterval(
   id: string,

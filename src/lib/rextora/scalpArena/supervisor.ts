@@ -32,7 +32,7 @@ registerRuntimeObservationReader("arena-supervisor", () => {
     timerActive: state?.timer != null,
     syntheticChannelCount: state?.channels?.size ?? null,
   };
-});
+}, { instanceKey: Symbol.for("rextora.owner.arena-supervisor.global") });
 
 const channelKey = (session: ArenaSession, symbol: string) => `${session.ownerUserId}:${session.id}:${symbol}`;
 const arenaSessionEnded = (session: ArenaSession): boolean => session.status === "ended";

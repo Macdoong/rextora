@@ -65,7 +65,7 @@ registerRuntimeObservationReader("runtime-state", () => {
     emergencyStopped: state?.emergencyStopped ?? null,
     lastHeartbeatAt: state?.lastHeartbeat ?? null,
   };
-});
+}, { instanceKey: Symbol.for("rextora.owner.runtime-state.global") });
 
 export function getRuntimeState(): RuntimeState {
   return readRuntimeState();
