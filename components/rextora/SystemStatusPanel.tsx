@@ -111,7 +111,7 @@ export function SystemStatusPanel({
     <div className="space-y-3" data-testid="system-status-panel">
       <Card title="간단 상태" data-testid="system-status-simple">
         <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
-          <Metric label="Binance 연결" value={connectionLabel} tone={connectionItem?.status === "normal" || status.binance.apiConnected ? "success" : "warning"} />
+          <Metric label="Binance 인증 연결" value={connectionLabel} tone={connectionItem?.status === "normal" || status.binance.apiConnected ? "success" : "warning"} />
           <Metric label="실전 주문 가능 여부" value={liveReady ? "가능" : "불가"} tone={liveReady ? "success" : "danger"} />
           <Metric
             label="서버 손절/익절"
@@ -119,7 +119,14 @@ export function SystemStatusPanel({
             tone={tpSlDisplay?.displayTone ?? (status.binance.serverTpSlActive ? "success" : "warning")}
           />
           <Metric label="텔레그램" value={telegramConfigured ? "설정됨" : "미설정"} tone={telegramConfigured ? "success" : "warning"} />
-          <Metric label="최근 점검 시간" value={formatLastCheckTime(lastCheckTime ?? binanceDiagnostics?.checkedAt)} />
+          <Metric
+            label="최근 점검 시간"
+            value={formatLastCheckTime(
+              lastCheckTime ??
+                binanceDiagnostics?.checkedAt ??
+                (status as { checkedAt?: string }).checkedAt,
+            )}
+          />
         </div>
         {blockedReasons.length > 0 && (
           <div className="rextora-helper mt-3 rounded-lg border border-orange-500/30 bg-orange-500/10 p-3 text-orange-100">

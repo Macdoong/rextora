@@ -1656,8 +1656,11 @@ function PaperTradingPageInner() {
                       : "기록";
                 return (
                   <option key={item.id} value={item.id}>
-                    {item.displayAliasSnapshot ?? item.strategyName} · {kind} ·{" "}
-                    {label}
+                    {item.displayAliasSnapshot ?? item.strategyName} · {item.symbol} · {kind} ·{" "}
+                    {label} · #{item.id.slice(-6)}
+                    {item.createdAt && Number.isFinite(Date.parse(item.createdAt))
+                      ? ` (${new Date(item.createdAt).toLocaleDateString("ko-KR")})`
+                      : ""}
                   </option>
                 );
               })}

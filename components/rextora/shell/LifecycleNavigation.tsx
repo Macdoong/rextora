@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { getLifecycleStageForRoute, type ShellLifecycleStage } from "./routeLifecycle";
@@ -94,6 +95,16 @@ export function LifecycleNavigation({
   const pathname = usePathname() ?? "";
   const currentStage = getLifecycleStageForRoute(pathname);
   const presentation = getPresentationClasses(variant);
+  const [locationSearch, setLocationSearch] = useState("");
+  useEffect(() => {
+    const sync = () => setLocationSearch(window.location.search);
+    sync();
+    window.addEventListener("popstate", sync);
+    return () => window.removeEventListener("popstate", sync);
+  }, [pathname]);
+  const activeTab = new URLSearchParams(locationSearch).get("tab");
+  const isResultsSubTab =
+    pathname === "/results" && (activeTab === "library" || activeTab === "history");
 
   return (
     <nav
@@ -114,10 +125,12 @@ export function LifecycleNavigation({
           compact && item.destinationOwnedSeparately
             ? destinationOwner?.label ?? item.label
             : item.label;
-        const destinationSelected =
+        const rawDestinationSelected =
           compact && item.destinationOwnedSeparately
             ? Boolean(destinationOwner?.isActive(pathname))
             : item.isDestination(pathname);
+        const destinationSelected =
+          item.href === "/results" && isResultsSubTab ? false : rawDestinationSelected;
 
         return (
           <div

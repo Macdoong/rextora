@@ -180,6 +180,8 @@ function buildRecommendDecision(
 
   const completedNum = Number.parseInt((completed ?? "0").replace(/[^\d]/g, ""), 10) || 0;
   const runningNum = Number.parseInt((running ?? "0").replace(/[^\d]/g, ""), 10) || 0;
+  const recentSymbol = fv(facts, "최근 작업 시장") ?? fv(facts, "최근 작업 심볼");
+  const recentStatus = fv(facts, "최근 작업 상태");
 
   let conclusion = stripInternalIdsFromProse(
     `현재 연구를 확인했습니다. 권장 다음 단계는 ${next}입니다.`,
@@ -195,6 +197,11 @@ function buildRecommendDecision(
       lines.push("오늘 완료된 탐색이 확인되지 않았습니다.");
     } else {
       lines.push(`완료된 탐색이 ${completed} 있습니다.`);
+    }
+    if (recentSymbol || recentStatus) {
+      lines.push(
+        `최근 탐색${recentSymbol ? ` ${recentSymbol}` : ""}${recentStatus ? ` 상태: ${recentStatus}` : ""}.`,
+      );
     }
     if (top && top !== "없음") {
       lines.push(`최근 검증·주목 전략은 ${top}입니다.`);

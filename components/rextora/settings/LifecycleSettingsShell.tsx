@@ -61,6 +61,7 @@ const TABS: Array<{ id: LifecycleSettingsTabId; label: string }> = [
 ];
 
 export function LifecycleSettingsShell(props: {
+  bootstrapLoading?: boolean;
   apiConfigured: {
     binanceApiKey: boolean;
     binanceApiSecret: boolean;
@@ -121,6 +122,7 @@ export function LifecycleSettingsShell(props: {
   const keyConfigured = props.apiConfigured.binanceApiKey;
   const secretConfigured = props.apiConfigured.binanceApiSecret;
   const bothCredentials = keyConfigured && secretConfigured;
+  const loadingBootstrap = Boolean(props.bootstrapLoading);
   const testnetEnv = props.exchangeFacts?.testnetEnv ?? true;
   const serviceState = props.exchangeFacts?.serviceState ?? "read-only";
   const realOrderEngineConnected = props.exchangeFacts?.realOrderEngineConnected ?? false;
@@ -246,14 +248,14 @@ export function LifecycleSettingsShell(props: {
             <div className="v3-st-facts">
               <div className="v3-st-metric">
                 <span>API 키</span>
-                <b className={settingsCredentialPresenceTone(keyConfigured)}>
-                  {settingsCredentialPresenceLabel(keyConfigured)}
+                <b className={loadingBootstrap ? undefined : settingsCredentialPresenceTone(keyConfigured)}>
+                  {loadingBootstrap ? "확인 중" : settingsCredentialPresenceLabel(keyConfigured)}
                 </b>
               </div>
               <div className="v3-st-metric">
                 <span>API 시크릿</span>
-                <b className={settingsCredentialPresenceTone(secretConfigured)}>
-                  {settingsCredentialPresenceLabel(secretConfigured)}
+                <b className={loadingBootstrap ? undefined : settingsCredentialPresenceTone(secretConfigured)}>
+                  {loadingBootstrap ? "확인 중" : settingsCredentialPresenceLabel(secretConfigured)}
                 </b>
               </div>
             </div>
@@ -266,8 +268,8 @@ export function LifecycleSettingsShell(props: {
             <div className="v3-st-facts">
               <div className="v3-st-metric">
                 <span>연결 상태</span>
-                <b className={bothCredentials ? "warn" : undefined}>
-                  {settingsCredentialConnectionLabel(bothCredentials)}
+                <b className={!loadingBootstrap && bothCredentials ? "warn" : undefined}>
+                  {loadingBootstrap ? "확인 중" : settingsCredentialConnectionLabel(bothCredentials)}
                 </b>
               </div>
               <div className="v3-st-metric">
@@ -443,6 +445,8 @@ export function LifecycleSettingsShell(props: {
       testnetEnv,
       serviceState,
       realOrderEngineConnected,
+      loadingBootstrap,
+      tab,
     ],
   );
 

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Button } from "@/components/ui/primitives";
+import { Button, ConfirmDialog } from "@/components/ui/primitives";
 import type { StrategySearchOperatorFormState } from "./formDefaults";
 import { formatCustomerSearchValue } from "./customerDisplay";
 import { saveOperatorFormSession } from "./operatorFormSession";
@@ -121,12 +121,18 @@ export function SearchConfigManager(props: {
     }
   }
 
-  async function handleDeleteConfig(name: string) {
-    if (!name) return;
-    const ok = window.confirm(
-      `"${name}" 설정을 삭제할까요?\n저장된 연구 작업·결과는 삭제되지 않습니다.`,
-    );
-    if (!ok) return;
+  const [pendingDeleteName, setPendingDeleteName] = useState<string | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+
+  function handleDeleteConfig(name: string) {
+    if (!name || deleteBusy) return;
+    setPendingDeleteName(name);
+  }
+
+  async function confirmDeleteConfig() {
+    const name = pendingDeleteName;
+    if (!name || deleteBusy) return;
+    setDeleteBusy(true);
     setConfigFeedback(null);
     try {
       const res = await fetch(
@@ -142,9 +148,12 @@ export function SearchConfigManager(props: {
       if (loadedConfigName === name) {
         setLoadedConfigName(null);
       }
+      setPendingDeleteName(null);
       await refreshConfigList();
     } catch {
       setConfigFeedback("삭제에 실패했습니다.");
+    } finally {
+      setDeleteBusy(false);
     }
   }
 
@@ -456,6 +465,22 @@ export function SearchConfigManager(props: {
           {configFeedback}
         </p>
       ) : null}
+
+      <ConfirmDialog
+        open={pendingDeleteName !== null}
+        title="저장된 탐색 설정 삭제 확인"
+        description={
+          pendingDeleteName
+            ? `대상 설정: "${pendingDeleteName}"\n저장된 연구 작업·결과는 삭제되지 않지만, 이 설정 프리셋은 되돌릴 수 없습니다.`
+            : ""
+        }
+        confirmLabel="삭제"
+        loading={deleteBusy}
+        onConfirm={() => void confirmDeleteConfig()}
+        onCancel={() => {
+          if (!deleteBusy) setPendingDeleteName(null);
+        }}
+      />
     </div>
   );
 }

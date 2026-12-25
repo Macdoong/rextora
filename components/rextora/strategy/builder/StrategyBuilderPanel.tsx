@@ -65,6 +65,10 @@ import {
   getStepChipState,
   SKIP_SAVE_CONFIRM_MESSAGE,
 } from "@/components/rextora/strategy/builder/saveAndNext";
+import {
+  evaluateStrategyIntegrity,
+  formatStrategyDistinctIdentity,
+} from "@/components/rextora/strategy/builder/strategyIntegrity";
 import styles from "@/components/rextora/strategy/builder/StrategyBuilderPanel.module.css";
 import { useAuth } from "@/components/rextora/auth/AuthSessionProvider";
 
@@ -869,6 +873,21 @@ export function StrategyBuilderPanel() {
   );
   const navMode = getNavButtonMode(dirty);
   const showSaveActions = canShowSaveActions(step, isReadOnly);
+  const selectedIntegrity = evaluateStrategyIntegrity({
+    strategyType: selectedStrategyType,
+    locked: isLocked,
+    isSearchDerived: Boolean(selected && isSearchStrategy(selected)),
+    hasParams: Boolean(selected?.params && Object.keys(selected.params).length > 0),
+    hasEventSequence,
+    invalidEventSequence,
+    hasUnsupportedSchema,
+    hasUnsupportedStrategyType,
+    longGroup,
+    shortGroup,
+  });
+  const incompleteSteps = new Set<number>(
+    selectedIntegrity.isValidForConfirmation ? [] : [1, 2, 5],
+  );
 
   const load = useCallback(async () => {
     const requestId = ++loadRequestIdRef.current;
@@ -1517,10 +1536,32 @@ export function StrategyBuilderPanel() {
   }
 
   function statusBadge(s: StoredStrategy) {
-    if (s.locked) return <Badge tone="warning">잠긴 전략</Badge>;
-    if (isSearchStrategy(s)) return <Badge tone="info">탐색 합격 전략</Badge>;
+    const def = canonicalDefinitionFor(s);
+    const check = evaluateStrategyIntegrity({
+      strategyType: (s as StoredStrategy & { strategyType?: string }).strategyType,
+      locked: Boolean(s.locked),
+      isSearchDerived: isSearchStrategy(s),
+      hasParams: Boolean(s.params && Object.keys(s.params).length > 0),
+      hasEventSequence: def?.eventSequence != null,
+      invalidEventSequence: Boolean(def?.eventSequence && !validateEventSequence(def.eventSequence).ok),
+      hasUnsupportedSchema: hasUnsupportedDefinitionSchema(s),
+      hasUnsupportedStrategyType: !resolveStoredStrategyKind(s),
+      longGroup: def?.entryConditions.long ?? null,
+      shortGroup: def?.entryConditions.short ?? null,
+    });
+    if (s.locked) return <Badge tone="warning">잠긴 전략 · 파라미터 기반</Badge>;
+    if (check.kind === "invalid" || check.kind === "incomplete_missing_conditions") {
+      return <Badge tone={check.badgeTone === "danger" ? "danger" : "warning"}>{check.badgeLabelKo}</Badge>;
+    }
+    if (isSearchStrategy(s)) {
+      return (
+        <Badge tone="info">
+          {check.kind === "parameter_driven" ? "탐색 전략 · 파라미터 기반" : "탐색 등록 전략"}
+        </Badge>
+      );
+    }
     if (s.liveEligible) return <Badge tone="success">사용 가능</Badge>;
-    return <Badge>검증 필요</Badge>;
+    return <Badge tone={check.badgeTone}>{check.badgeLabelKo}</Badge>;
   }
 
   return (
@@ -1545,7 +1586,11 @@ export function StrategyBuilderPanel() {
       )}
 
       <div className={`${styles.toolbar} flex flex-wrap items-center gap-2`}>
-        <strong className={styles.identity}>{selected?.name ?? "전략 선택"} · {timeframe}</strong>
+        <strong className={styles.identity}>
+          {selected
+            ? `${selected.name} · ${formatStrategyDistinctIdentity(selected).meta}`
+            : `전략 선택 · ${timeframe}`}
+        </strong>
         <Button
           tone="muted"
           disabled={step === 0}
@@ -1806,13 +1851,14 @@ export function StrategyBuilderPanel() {
             currentStep: step,
             dirty,
             completedSteps,
+            incompleteSteps,
           });
           const chipClass =
             state === "completed"
               ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-200"
               : state === "current"
                 ? "border-sky-500/50 bg-sky-500/15 text-sky-100"
-                : state === "unsaved"
+                : state === "unsaved" || state === "incomplete"
                   ? "border-amber-500/50 bg-amber-500/15 text-amber-100"
                   : "border-slate-700 bg-slate-900/40 text-slate-500";
           return (
@@ -1825,7 +1871,7 @@ export function StrategyBuilderPanel() {
               className={`${styles.stepChip} rounded border px-2 py-1 ${chipClass}`}
               onClick={() => setStep(i)}
             >
-              {state === "completed" ? "✓ " : state === "unsaved" ? "● " : ""}
+              {state === "completed" ? "✓ " : state === "unsaved" ? "● " : state === "incomplete" ? "! " : ""}
               {label}
             </button>
           );
@@ -2296,6 +2342,9 @@ export function StrategyBuilderPanel() {
                   }}
                 >
                   <div className="font-medium text-white">{s.name}</div>
+                  <div className="mt-0.5 text-[11px] text-slate-400">
+                    {formatStrategyDistinctIdentity(s).meta}
+                  </div>
                   <div className="mt-1 flex flex-wrap gap-1">
                     {statusBadge(s)}
                   </div>
@@ -2399,12 +2448,15 @@ export function StrategyBuilderPanel() {
                   setDraftDirty(true);
                 }}
               />
-              {isLocked && (
-                <p className="mt-2 text-xs text-slate-400">
-                  이 전략은 조건 트리 대신 확인된 파라미터로 동작합니다.
-                  아래에서 파라미터를 확인하세요.
+              {selectedIntegrity.kind === "parameter_driven" ? (
+                <p className="mt-2 rounded border border-sky-500/30 bg-sky-500/10 p-2.5 text-xs text-sky-100" data-testid="builder-parameter-mode-note">
+                  {selectedIntegrity.summaryKo}
                 </p>
-              )}
+              ) : !selectedIntegrity.isValidForConfirmation ? (
+                <p className="mt-2 rounded border border-amber-500/40 bg-amber-500/10 p-2.5 text-xs text-amber-100" data-testid="builder-incomplete-condition-note">
+                  {selectedIntegrity.summaryKo}
+                </p>
+              ) : null}
             </Card>
           )}
 
@@ -2501,40 +2553,77 @@ export function StrategyBuilderPanel() {
             </Card>
           )}
           {step === 7 && (
-            <Card title="8. 모의 매매 적용">
-              {paperExecutionUnsupported ? (
-                <p
-                  id="strategy-paper-execution-limit"
-                  className="rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-100"
-                  data-testid="strategy-paper-execution-unsupported"
-                  role="note"
-                >
-                  {hasUnsupportedStrategyType ? (
-                    <>저장된 전략 유형이 지원되지 않거나 전략 정의와 일치하지 않아 Paper 실행을 차단했습니다. 원본 정의를 보존하기 위해 편집과 저장도 잠겨 있습니다.</>
-                  ) : invalidEventSequence ? (
-                    <>저장된 이벤트 시퀀스 정의가 유효하지 않아 Paper를 준비할 수 없습니다. 전략 정의를 점검한 뒤 유효한 설정으로 다시 저장해 주세요.</>
-                  ) : (
-                    <>
-                      Paper 준비에는 동일 전략의 완료 Backtest와 비용 근거가 필요합니다. 먼저 Backtest에서 이 전략을 검증한 뒤 해당 결과에서 Paper를 준비하세요.{" "}
-                      <Link prefetch={false}
-                        href={`/backtest?strategyId=${encodeURIComponent(selectedId)}${
-                          (selected?.strategyHash ?? selected?.paramsHash)
-                            ? `&strategyHash=${encodeURIComponent(selected?.strategyHash ?? selected?.paramsHash ?? "")}`
-                            : ""
-                        }`}
-                        className="font-medium text-sky-200 underline underline-offset-2 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-300"
-                        data-testid="strategy-paper-backtest-link"
-                      >
-                        백테스트 실행
-                      </Link>
-                      {" "}Live 실행은 지원되지 않습니다.
-                    </>
-                  )}
-                </p>
+            <Card title="8. 모의 매매 적용" data-testid="strategy-paper-panel">
+              {!selected ? (
+                <p className="text-sm text-slate-300">먼저 전략을 선택하세요.</p>
               ) : (
-                <p className="text-sm text-slate-300">
-                  백테스트를 마친 전략을 실제 주문 없는 모의 매매에 적용합니다.
-                </p>
+                <div className="space-y-3">
+                  <div className="grid gap-2 rounded-lg border border-slate-800 bg-slate-950/50 p-3 text-xs sm:grid-cols-2 lg:grid-cols-3">
+                    <div>
+                      <span className="text-slate-400">선택 전략</span>
+                      <p className="mt-0.5 font-medium text-slate-100">{selected.name}</p>
+                      <p className="text-[11px] text-slate-400">{formatStrategyDistinctIdentity(selected).meta}</p>
+                    </div>
+                    <div>
+                      <span className="text-slate-400">검증 상태</span>
+                      <p className="mt-0.5 font-medium text-slate-100">{selectedIntegrity.badgeLabelKo}</p>
+                      <p className="text-[11px] text-slate-400">{selectedIntegrity.summaryKo}</p>
+                    </div>
+                    <div>
+                      <span className="text-slate-400">적용 파라미터</span>
+                      <p className="mt-0.5 text-slate-100">
+                        SL ×{sl} · TP ×{tp} · 최대 {maxHold}봉 · 비중 {(basePct * 100).toFixed(1)}% · 비용배수 ×{costK}
+                      </p>
+                      <p className="text-[11px] text-slate-400">
+                        모의 적용 상태: {selected.paperActive ? "등록됨" : "미등록"} (실행 권한은 별도 승인 필요)
+                      </p>
+                    </div>
+                  </div>
+                  {paperExecutionUnsupported || !selectedIntegrity.isValidForConfirmation ? (
+                    <p
+                      id="strategy-paper-execution-limit"
+                      className="rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-100"
+                      data-testid="strategy-paper-execution-unsupported"
+                      role="note"
+                    >
+                      {hasUnsupportedStrategyType ? (
+                        <>저장된 전략 유형이 지원되지 않거나 전략 정의와 일치하지 않아 Paper 실행을 차단했습니다. 원본 정의를 보존하기 위해 편집과 저장도 잠겨 있습니다.</>
+                      ) : invalidEventSequence ? (
+                        <>저장된 이벤트 시퀀스 정의가 유효하지 않아 Paper를 준비할 수 없습니다. 전략 정의를 점검한 뒤 유효한 설정으로 다시 저장해 주세요.</>
+                      ) : !selectedIntegrity.isValidForConfirmation ? (
+                        <>{selectedIntegrity.blockingReasonsKo[0]}</>
+                      ) : (
+                        <>
+                          Paper 준비에는 동일 전략의 완료 Backtest와 비용 근거가 필요합니다. 먼저 Backtest에서 이 전략을 검증한 뒤 해당 결과에서 Paper를 준비하세요.{" "}
+                          <Link prefetch={false}
+                            href={`/backtest?strategyId=${encodeURIComponent(selectedId)}${
+                              (selected?.strategyHash ?? selected?.paramsHash)
+                                ? `&strategyHash=${encodeURIComponent(selected?.strategyHash ?? selected?.paramsHash ?? "")}`
+                                : ""
+                            }`}
+                            className="font-medium text-sky-200 underline underline-offset-2 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-300"
+                            data-testid="strategy-paper-backtest-link"
+                          >
+                            백테스트 실행
+                          </Link>
+                          {" "}Live 실행은 지원되지 않습니다.
+                        </>
+                      )}
+                    </p>
+                  ) : (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-800 bg-slate-900/40 p-3 text-sm text-slate-200">
+                      <span>백테스트 근거를 확인한 뒤 실제 주문 없는 모의 매매(Paper)에 적용할 수 있습니다.</span>
+                      <div className="flex gap-2">
+                        <Link href={`/backtest?strategyId=${encodeURIComponent(selectedId)}`} className="rounded border border-slate-600 px-3 py-1.5 text-xs text-slate-100 hover:border-slate-400">
+                          백테스트 확인
+                        </Link>
+                        <Link href="/paper-trading" className="rounded border border-emerald-500/50 bg-emerald-500/10 px-3 py-1.5 text-xs text-emerald-200 hover:bg-emerald-500/20">
+                          모의매매 화면
+                        </Link>
+                      </div>
+                    </div>
+                  )}
+                </div>
               )}
             </Card>
           )}
@@ -2635,7 +2724,10 @@ export function StrategyBuilderPanel() {
           )}
 
           {compare && (
-            <Card title="전략 비교 (저장된 백테스트만)">
+            <Card title="전략 비교 (저장된 백테스트 기준)">
+              <p className="mb-2 text-xs text-slate-400">
+                표시 수익률은 각 전략에 저장된 최근 백테스트 결과 기준이며, 탐색 평가 기간·종목·수수료 조건과 다를 수 있습니다.
+              </p>
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[900px] text-left text-sm">
                   <thead className="text-slate-400">

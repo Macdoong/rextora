@@ -111,7 +111,7 @@ const shortcuts = [
   {label:"전략 빌더",href:"/strategies?expert=1",Icon:Workflow},
   {label:"전략 관리",href:"/results?tab=library",Icon:Library},
   {label:"AI 후보",href:"/ai-candidates",Icon:Sparkles},
-  {label:"연구 자산·검증",href:"/results",Icon:Layers},
+  {label:"연구 자산·검증",href:"/results?tab=history",Icon:Layers},
   {label:"거래 기록",href:"/trades",Icon:History},
   {label:"거래소 연결",href:"/settings#exchange",Icon:Link2},
   {label:"알림 센터",href:"/alerts",Icon:Bell},
@@ -121,8 +121,43 @@ const shortcuts = [
   {label:"도움말 · 시작 가이드 다시 보기",href:"/dashboard?firstRun=1",Icon:CircleHelp},
 ];
 
+function isShortcutActive(href: string, pathname: string, search: string, hash: string): boolean {
+  const [targetPath, rest = ""] = href.split(/(?=[?#])/);
+  if (href.startsWith("/results?tab=library")) {
+    return pathname === "/results" && new URLSearchParams(search).get("tab") === "library";
+  }
+  if (href.startsWith("/results?tab=history")) {
+    return pathname === "/results" && new URLSearchParams(search).get("tab") === "history";
+  }
+  if (href === "/settings#exchange") {
+    return pathname === "/settings" && hash === "#exchange";
+  }
+  if (rest.startsWith("?")) {
+    const params = new URLSearchParams(search);
+    const targetParams = new URLSearchParams(rest.slice(1));
+    if (pathname !== targetPath) return false;
+    return [...targetParams.entries()].every(([k, v]) => params.get(k) === v);
+  }
+  return pathname === targetPath && !rest;
+}
+
 export function Sidebar() {
   const pathname = usePathname();
+  const [locationSearch, setLocationSearch] = useState("");
+  const [locationHash, setLocationHash] = useState("");
+  useEffect(() => {
+    const sync = () => {
+      setLocationSearch(window.location.search);
+      setLocationHash(window.location.hash);
+    };
+    sync();
+    window.addEventListener("hashchange", sync);
+    window.addEventListener("popstate", sync);
+    return () => {
+      window.removeEventListener("hashchange", sync);
+      window.removeEventListener("popstate", sync);
+    };
+  }, [pathname]);
   const resultsPath = pathname === "/results" || pathname.startsWith("/results/");
   const router = useRouter();
   const { role } = useAuth();
@@ -148,12 +183,25 @@ export function Sidebar() {
   const previousPathnameRef = useRef(pathname);
   const sidebarNavigationItems = visibleShellNavItems(role);
   const links = (start:number,end:number) => shortcuts.slice(start,end).map(({href,label,Icon})=>
-    <Link key={href} href={href} prefetch={href==="/strategies?expert=1" ? true : undefined} title={label} onClick={()=>setMenuOpen(false)}
-      className="rextora-sidebar-supporting-link v3-shell-nav-link" data-active={pathname===href && href!=="/results"}>
+    <Link key={href} href={href} prefetch={href==="/strategies?expert=1" ? true : undefined} title={label}
+      onClick={()=>{
+        setMenuOpen(false);
+        const [, nextHash = ""] = href.split("#");
+        const nextQuery = href.includes("?") ? "?" + href.split("?")[1]!.split("#")[0] : "";
+        setLocationSearch(nextQuery);
+        setLocationHash(nextHash ? `#${nextHash}` : "");
+      }}
+      className="rextora-sidebar-supporting-link v3-shell-nav-link"
+      data-active={isShortcutActive(href, pathname, locationSearch, locationHash)}
+      aria-current={isShortcutActive(href, pathname, locationSearch, locationHash) ? "page" : undefined}>
       <span className="v3-shell-nav-ico"><Icon size={17}/></span><span className="v3-shell-nav-label">{label}</span>
     </Link>);
-  const matches = [...sidebarNavigationItems,...shortcuts].filter((item,index,list)=>list.findIndex(other=>other.href===item.href)===index &&
-    (item.label+" "+item.href).toLowerCase().includes(query.trim().toLowerCase()));
+  const displayLabelFor = (item: { id?: string; label: string }) =>
+    item.id === "dashboard" ? "워크스페이스" : item.label;
+  const matches = [...sidebarNavigationItems,...shortcuts]
+    .map((item) => ({ ...item, label: displayLabelFor(item as { id?: string; label: string }) }))
+    .filter((item,index,list)=>list.findIndex(other=>other.href===item.href)===index &&
+      (item.label+" "+item.href).toLowerCase().includes(query.trim().toLowerCase()));
   const supportingNavItems = sidebarNavigationItems.filter((item) =>
     (V3_OPERATIONS_NAV_IDS as readonly string[]).includes(item.id),
   );
@@ -326,7 +374,12 @@ export function Sidebar() {
 
         <div className="v3-shell-sidebar-pinned" aria-label="관리">
           {supportingNavItems.filter(item=>item.id==="settings"||item.id==="admin-users").map(item=>
-            <SidebarNavLink key={item.id} item={item} pathname={pathname} variant="desktop" />)}
+            <SidebarNavLink
+              key={item.id}
+              item={item}
+              pathname={item.id === "settings" && locationHash === "#exchange" ? "/__exchange_active__" : pathname}
+              variant="desktop"
+            />)}
         </div>
 
         <footer className="rextora-sidebar-footer v3-shell-account-wrap">

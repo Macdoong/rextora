@@ -1374,7 +1374,7 @@ export async function fetchRecommendNextFacts(
     }
 
     const [searchFacts, stratFacts, btFacts, paperFacts] = await Promise.all([
-      fetchSearchStatusFacts(viewer),
+      fetchSearchStatusFacts(viewer, context?.jobId),
       fetchStrategyFacts(undefined, viewer),
       fetchBacktestFacts(undefined, viewer),
       fetchPaperStartFacts(context, viewer),
@@ -1446,7 +1446,7 @@ export async function fetchRecommendNextFacts(
       fact("권장 이동 경로", nextHref, "system_status"),
       fact("권장 작업 키", nextKey, "system_status"),
       fact("권장 사유", nextReason, "system_status"),
-      ...searchFacts.slice(0, 3),
+      ...searchFacts.slice(0, 8),
       ...stratFacts.slice(0, 2),
       ...btFacts.slice(0, 3),
     ];
@@ -1459,8 +1459,15 @@ export async function fetchRecommendNextFacts(
     return facts;
   } catch {
     return [
-      fact("권장 다음 작업", "전략 탐색 시작", "system_status"),
-      fact("권장 이동 경로", "/strategy-search", "system_status"),
+      fact("저장 근거 조회", "확인 불가", "system_status"),
+      fact("권장 다음 작업", "저장 근거 확인", "system_status"),
+      fact("권장 이동 경로", "/ai-desk", "system_status"),
+      fact("권장 작업 키", "evidence_unavailable", "system_status"),
+      fact(
+        "권장 사유",
+        "저장된 연구 데이터를 조회하는 중 오류가 발생해 현재 연구 현황을 확인하지 못했습니다.",
+        "system_status",
+      ),
     ];
   }
 }

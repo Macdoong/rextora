@@ -256,7 +256,9 @@ export function StrategySearchV5Overlays(props: {
             <div style={{ fontSize: 12.5, color: "var(--ss-muted)" }}>
               {histScope === "archived"
                 ? `보관된 탐색 ${archivedJobs.length}건`
-                : `최근 탐색 기록 ${visibleHist.length} / ${filteredHist.length}건`}
+                : filteredHist.length === 0
+                  ? "표시할 탐색 기록 없음 (0건)"
+                  : `최근 탐색 기록 ${visibleHist.length} / ${filteredHist.length}건`}
             </div>
 
             <div style={{ display: "grid", gap: 4 }}>

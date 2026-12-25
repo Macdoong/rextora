@@ -382,12 +382,43 @@ function buildSearchFailureInterpretation(facts: FactItem[]): string {
 }
 
 function buildRecommendNextInterpretation(facts: FactItem[]): string {
+  const unavailable = factValue(facts, "저장 근거 조회") === "확인 불가";
   const nextLabel = factValue(facts, "권장 다음 작업");
   const nextReason = factValue(facts, "권장 사유");
+  const totalSearch = factValue(facts, "전체 탐색 작업");
+  const completedSearch = factValue(facts, "완료됨");
+  const runningSearch = factValue(facts, "실행 중");
+  const latestSearchStatus = factValue(facts, "최근 작업 상태");
+  const latestSearchSymbol =
+    factValue(facts, "최근 작업 시장") ?? factValue(facts, "최근 작업 심볼");
+  const btCount = factValue(facts, "최근 백테스트 수");
   const focus = factValue(facts, "현재 주목 전략");
   const route = factValue(facts, "현재 화면");
 
-  let result = nextReason ?? "현재 라이프사이클 상태를 기준으로 다음 단계를 제안합니다.";
+  if (unavailable) {
+    return nextReason ?? "저장된 연구 데이터를 조회하지 못해 현재 연구 현황을 확인할 수 없습니다.";
+  }
+
+  const summaryParts: string[] = [];
+  if (totalSearch) {
+    const detail = [
+      runningSearch ? `실행 중 ${runningSearch}` : null,
+      completedSearch ? `완료 ${completedSearch}` : null,
+    ].filter(Boolean).join(", ");
+    summaryParts.push(`저장 탐색 작업 ${totalSearch}${detail ? ` (${detail})` : ""}`);
+    if (latestSearchStatus) {
+      summaryParts.push(
+        `최근 탐색${latestSearchSymbol ? ` ${latestSearchSymbol}` : ""} 상태: ${latestSearchStatus}`,
+      );
+    }
+  }
+  if (btCount && btCount !== "0개" && btCount !== "0") {
+    summaryParts.push(`최근 백테스트 ${btCount}`);
+  }
+
+  let result = summaryParts.length > 0
+    ? `${summaryParts.join(" · ")}. ${nextReason ?? ""}`.trim()
+    : (nextReason ?? "현재 라이프사이클 상태를 기준으로 다음 단계를 제안합니다.");
   if (nextLabel) {
     result += ` 권장 다음 작업은 단 하나: ${nextLabel}.`;
   }

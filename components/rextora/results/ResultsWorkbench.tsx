@@ -1510,9 +1510,10 @@ export function ResultsWorkbench({
       });
       return;
     }
+    const strategyLabel = s ? `${s.name} (#${id.slice(-8)})` : `#${id.slice(-8)}`;
     setConfirmState({
-      title: "전략 삭제",
-      description: "이 전략을 삭제할까요? 이 작업은 되돌릴 수 없습니다.",
+      title: "전략 삭제 확인",
+      description: `대상 전략: ${strategyLabel}\n이 전략을 삭제하면 목록에서 제거됩니다. 연결된 백테스트·모의 기록 보호 정책은 서버에서 유지됩니다. 이 작업은 되돌릴 수 없습니다.`,
       confirmLabel: "삭제",
       onConfirm: async () => {
         setBusyId(id);
@@ -1931,9 +1932,18 @@ export function ResultsWorkbench({
       setMessage(blocked);
       return;
     }
+    const jobSummary = jobs.find((j) => j.id === jobId);
+    const jobLabel = jobSummary
+      ? `${customerSearchTitle({
+          searchName: jobSummary.searchName,
+          symbol: jobSummary.symbols?.[0],
+          timeframe: jobSummary.timeframe,
+          fallback: "탐색 작업",
+        })} (#${jobId.slice(-8)})`
+      : `#${jobId.slice(-8)}`;
     setConfirmState({
-      title: "탐색 작업 삭제",
-      description: "이 탐색과 보호되지 않은 기록을 삭제합니다. 이 작업은 되돌릴 수 없습니다.",
+      title: "탐색 작업 삭제 확인",
+      description: `대상 기록: ${jobLabel}\n이 탐색과 보호되지 않은 기록을 삭제합니다. 연결된 전략은 서버에서 보호되며 자동 삭제되지 않습니다. 이 작업은 되돌릴 수 없습니다.`,
       confirmLabel: "삭제",
       onConfirm: async () => {
         setHistoryBusyJobId(jobId);
@@ -2371,7 +2381,7 @@ export function ResultsWorkbench({
       <div className="v3-res-pane" hidden={resultsTab !== "summary" && resultsTab !== "explorer"}>
       {boundedReadPath && !selectedJob ? (
         <Card title="탐색 결과" data-testid="read-only-results-list">
-          <p className="v3-res-maintenance-note">현재 제한 페이지의 기록을 선택하면 저장된 상세 결과 projection만 조회합니다. 전체 결과 인덱스와 원본 평가 파일은 자동 조회하지 않습니다.</p>
+          <p className="v3-res-maintenance-note">현재 제한 페이지의 기록을 선택하면 저장된 상세 분석 요약만 조회합니다. 전체 결과 인덱스와 원본 평가 파일은 자동 조회하지 않습니다.</p>
         </Card>
       ) : loading && jobs.length === 0 && selectedJobId == null ? (
         <Card title="이번 탐색 요약" data-testid="current-research-parent-loading">
@@ -3427,11 +3437,12 @@ export function ResultsWorkbench({
                                     <Button
                                       size="sm"
                                       tone="muted"
-                                      disabled={busy}
+                                      disabled={busy || Boolean(historyDeleteBlockedMessage(impact?.classification))}
+                                      title={historyDeleteBlockedMessage(impact?.classification) ?? undefined}
                                       onClick={() => void deleteJob(j.id)}
                                       data-testid={`delete-job-${j.id}`}
                                     >
-                                      삭제
+                                      {historyDeleteBlockedMessage(impact?.classification) ? "삭제 보호" : "삭제"}
                                     </Button>
                                   </>
                                 )}

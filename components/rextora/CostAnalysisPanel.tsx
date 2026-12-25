@@ -56,7 +56,7 @@ export function CostAnalysisPanel({ breakdown }: { breakdown: CostBreakdown }) {
 
       </div>
 
-      <p className="rextora-helper mt-3">예상 수익률은 참고용이며 수익이 보장되지 않습니다.</p>
+      <p className="rextora-helper mt-3">예상 수익률 및 거래 비용은 모델 참고치이며 수익이 보장되지 않습니다. 실제 누적 AI 제공자 사용 비용은 제공자 미연결 시 집계되지 않으며 0원으로 간주하지 않습니다.</p>
 
     </Card>
 

@@ -33,6 +33,7 @@ export async function GET(request: Request) {
         engines: engineStatusSeed,
         binance: synced.binance,
         runtime,
+        checkedAt: new Date().toISOString(),
         serviceState: api.serviceState,
         liveReadiness: {
           status: synced.liveReadiness.status,

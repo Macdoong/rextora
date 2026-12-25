@@ -10,7 +10,7 @@ import { PanelErrorBoundary, StaleDataBadge } from "@/components/rextora/PanelSh
 import { Button } from "@/components/ui/primitives";
 import type { AiCandidate } from "@/lib/types";
 
-type ApiEnvelope<T> = { ok: boolean; data: T; meta: { cached: boolean; durationMs: number } };
+type ApiEnvelope<T> = { ok: boolean; data: T; meta: { cached: boolean; durationMs: number; updatedAt?: string } };
 
 export default function AiCandidatesPage() {
   const [candidates, setCandidates] = useState<AiCandidate[]>([]);
@@ -79,8 +79,17 @@ export default function AiCandidatesPage() {
         title="AI 후보 랭킹"
         description="AI 후보는 바로 매수/매도하라는 뜻이 아니라, 비용과 리스크를 통과한 검토 대상입니다."
       />
-      <div className="mb-3 flex items-center gap-2">
+      <div className="mb-3 flex flex-wrap items-center gap-2">
         <StaleDataBadge cached={meta?.cached} />
+        {meta?.updatedAt && Number.isFinite(Date.parse(meta.updatedAt)) ? (
+          <span className="text-xs text-slate-400" data-testid="candidates-updated-at">
+            기준 시각 {new Date(meta.updatedAt).toLocaleString("ko-KR")}
+          </span>
+        ) : (
+          <span className="text-xs text-slate-400" data-testid="candidates-updated-at">
+            기준 시각 미확인
+          </span>
+        )}
         <Button tone="muted" data-testid="candidates-refresh" onClick={refresh} disabled={refreshing}>
           {refreshing ? "갱신 중…" : "새로고침"}
         </Button>

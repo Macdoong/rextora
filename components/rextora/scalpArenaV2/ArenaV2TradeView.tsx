@@ -19,6 +19,7 @@ import { arenaClockTime } from "@/components/rextora/scalpArena/arenaDisplay";
 import { arenaV2MarginReturnPct } from "./arenaV2Presentation";
 import { ArenaAnimatedNumber } from "./ArenaAnimatedNumber";
 import { arenaAmbientLevel, type ArenaEffectSettings } from "@/components/rextora/scalpArena/arenaEffects";
+import { assessArenaMarketFreshness } from "@/src/lib/rextora/scalpArena/marketFreshness";
 
 const V2_CHART_THEME = {
   ...ARENA_CHART_THEME_DEFAULT,
@@ -270,6 +271,13 @@ export function ArenaV2TradeView({
   const stopProtectionLabel = chartPosition?.trailArmed ? "추적 보호" : chartPosition?.breakevenArmed ? "본전 보호" : "손절 보호";
   const chartMotion = effects.level !== "off" && effects.chart && effects.motion && !reduceMotion;
   const quoteTime = quote?.updatedAt ? arenaClockTime(quote.updatedAt) : "수신 대기";
+  const tradeFreshness = assessArenaMarketFreshness({
+    updatedAt: quote?.updatedAt ?? null,
+    nowMs: displayNow,
+    connection: quote?.connection ?? null,
+    mode: session.mode,
+    sessionActive: session.status === "running",
+  });
   const quoteTone = quote?.changePct == null || quote.changePct === 0 ? "flat" : quote.changePct > 0 ? "positive" : "negative";
   const executionStatus = message ?? (effects.result && cue?.point?.realizedNetPnl != null
     ? `${cue.point.closeLabel ?? "청산"} · 실현 순손익 ${cue.point.realizedNetPnl > 0 ? "+" : ""}${cue.point.realizedNetPnl.toLocaleString("ko-KR", { maximumFractionDigits: 8 })} USDT`
@@ -313,7 +321,7 @@ export function ArenaV2TradeView({
           </div>
           {chartPosition ? <ProtectionPriceStrip position={chartPosition} outOfRangeLevels={offscreenLevels} /> : null}
           <footer className="v2-chart-footnote">
-            <span><i className="v2-source-dot" />{session.mode === "virtual" ? "가상 시세" : quote?.connection === "live" ? "공개 시세" : "공개 시세 확인 중"}</span>
+            <span><i className="v2-source-dot" />{session.mode === "virtual" ? "가상 시세" : tradeFreshness.statusLabelKo}</span>
             {chartInterval === 60_000 ? <span>1분 OHLCV · 세션 시세 기록</span> : <span data-testid="arena-chart-stream-status" data-events-per-second={streamStats.perSecond} data-total-events={streamStats.count}>{streamState === "live" && displayNow - streamStats.lastAt < 1_500 ? `체결 이벤트 ${streamStats.perSecond.toFixed(1)}/초` : streamState === "reconnecting" ? "체결 재연결 중" : streamState === "legacy" ? "기존 세션 · 1분 캔들만 제공" : "차트 데이터 준비 중"}</span>}
             {candleDiagnostics?.state === "incomplete" ? <span role="status" data-testid="arena-candle-continuity" data-state="incomplete" title="체결 ID 간격은 ID 연속성 관찰값이며, 정확히 검증된 공개 REST 응답만 복구 데이터에 반영합니다.">{arenaCandleContinuityMessage(candleDiagnostics)}</span> : null}
             {candleDiagnostics?.state === "no-trades" ? <span role="status" data-testid="arena-candle-continuity" data-state="no-trades">체결 없는 구간 {candleDiagnostics.emptyBuckets}곳 · 빈 캔들은 생성하지 않음</span> : null}

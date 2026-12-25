@@ -783,7 +783,8 @@
   }
 }
 .v3-shell { background:var(--v3-background); font-variant-numeric:tabular-nums; }
-.v3-shell-sidebar .rextora-sidebar-nav { overflow-y:auto; scrollbar-width:thin; gap:5px; }
+.v3-shell-sidebar .rextora-sidebar-nav { flex: 1 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: thin; gap: 5px; padding-bottom: 18px; }
+.v3-shell-sidebar-pinned { flex-shrink: 0; position: relative; z-index: 2; background: var(--v3-rail); }
 .v3-shell-sidebar .rextora-sidebar-lifecycle,.v3-shell-sidebar .rextora-sidebar-supporting {padding-top:0;margin:0}
 .v3-shell-sidebar .rextora-sidebar-agent-entry {padding:0;margin:0;border:none}
 .studio-tools,.studio-tools a,.studio-search {display:flex;align-items:center;gap:8px}

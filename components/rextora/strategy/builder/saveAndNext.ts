@@ -53,19 +53,26 @@ export function shouldConfirmUnsavedNext(dirty: boolean): boolean {
   return dirty;
 }
 
-export type StepChipState = "completed" | "current" | "unsaved" | "upcoming";
+export type StepChipState = "completed" | "current" | "unsaved" | "incomplete" | "upcoming";
 
 export function getStepChipState(input: {
   index: number;
   currentStep: number;
   dirty: boolean;
   completedSteps: ReadonlySet<number>;
+  incompleteSteps?: ReadonlySet<number>;
 }): StepChipState {
-  const { index, currentStep, dirty, completedSteps } = input;
+  const { index, currentStep, dirty, completedSteps, incompleteSteps } = input;
   if (index === currentStep) {
     return dirty ? "unsaved" : "current";
   }
-  if (completedSteps.has(index) || index < currentStep) {
+  if (incompleteSteps?.has(index)) {
+    return "incomplete";
+  }
+  if (completedSteps.has(index)) {
+    return "completed";
+  }
+  if (index < currentStep && (!incompleteSteps || !incompleteSteps.has(index))) {
     return "completed";
   }
   return "upcoming";

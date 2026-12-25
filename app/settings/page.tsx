@@ -151,6 +151,7 @@ export default function SettingsPage() {
         </div>
       ) : null}
       <LifecycleSettingsShell
+        bootstrapLoading={!accountFactsReady && !errorMessage}
         apiConfigured={payload.apiConfigured}
         liveGateFacts={payload.liveGateFacts}
         exchangeFacts={payload.exchangeFacts}

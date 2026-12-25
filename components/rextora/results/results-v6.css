@@ -178,7 +178,9 @@ body:has(.v3-results .rx-drawer[data-open="true"]) .rextora-agent-fab{visibility
 .v3-results .rx-entry-name:hover,.v3-results .rx-entry-detail:hover{background:#263246;border-radius:7px}
 .v3-results .rx-entry-value small{display:none}
 .v3-results .rx-entry-status{display:grid;gap:2px;color:#a6afbf}
-.v3-results .v3-res-workbench .v3-res-compare-row{display:block;padding:0;border:0;border-bottom:1px solid #2a303a;border-radius:0;background:transparent;box-shadow:none}
+.v3-results .v3-res-workbench .v3-res-compare-row{display:block;position:relative;padding:0;border:0;border-bottom:1px solid #2a303a;border-radius:0;background:transparent;box-shadow:none;overflow:visible}
+.v3-results .v3-res-history-footer{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;position:relative;z-index:1}
+.v3-results .v3-res-history-footer-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .v3-results .v3-res-workbench .v3-res-compare-row:is(.is-selected,[data-linked=true]){background:#1c2637;box-shadow:inset 3px 0 #64e4bc}
 .v3-results .v3-res-workbench .v3-res-compare-row .v3-res-action-inline{position:static;padding:8px 12px;border:0;background:transparent;box-shadow:none}
 .v3-results .v3-res-workbench .v3-res-compare-row .v3-res-action-inline summary{color:#a6afbf;font-size:14px}

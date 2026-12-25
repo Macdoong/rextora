@@ -102,7 +102,11 @@ function readToolsForTopic(
 ): string[] {
   if (legacyIntent === "memory_recall") return ["memory.recall"];
   if (legacyIntent === "research_analysis") return ["research.summary"];
-  if (legacyIntent === "research_workspace") return ["research.summary"];
+  if (legacyIntent === "research_workspace") {
+    return input.lifecycleContext?.jobId || input.entities.jobId
+      ? ["research.summary", "search.list"]
+      : ["search.list", "research.summary"];
+  }
   if (legacyIntent === "compare_strategies") {
     if (
       input.lifecycleContext?.route === "/strategy-search/compare" &&
@@ -734,7 +738,7 @@ export function routeConversationTurn(
       resolvedReference,
       confidence: 0.94,
       needsWorkspaceFacts: true,
-      requestedReadTools: ["workspace.current", "lifecycle.current"],
+      requestedReadTools: ["workspace.current", "lifecycle.current", "search.list"],
       requestedWriteTools: [],
       requiresApproval: false,
       answerIntent: "grounded_workspace_answer",

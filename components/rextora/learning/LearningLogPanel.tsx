@@ -88,6 +88,20 @@ export function LearningLogPanel({ logs, showDebugCandidates, coinRates, signalR
     );
   }, [logs, tab, showDebugCandidates]);
 
+  const countForTab = (id: LearningLogTab) => {
+    if (id === "trade") return logs.filter(isLearningTradeLog).length;
+    if (id === "reflection") return logs.filter(isLearningReflectionLog).length;
+    if (id === "system") return logs.filter(isLearningSystemLog).length;
+    if (id === "candidate") return logs.filter(isLearningCandidateLog).length;
+    return logs.filter(
+      (log) =>
+        isLearningTradeLog(log) ||
+        isLearningReflectionLog(log) ||
+        isLearningSystemLog(log) ||
+        (showDebugCandidates && isLearningCandidateLog(log)),
+    ).length;
+  };
+
   return (
     <>
       <Card title="학습 기록 보기" data-testid="learning-log-tabs-card">
@@ -105,7 +119,7 @@ export function LearningLogPanel({ logs, showDebugCandidates, coinRates, signalR
               }`}
               onClick={() => setTab(item.id)}
             >
-              {item.label}
+              {item.label} ({countForTab(item.id)})
             </button>
           ))}
         </div>

@@ -33,6 +33,7 @@ import { ARENA_MAX_WATCH } from "@/src/lib/rextora/scalpArena/constants";
 import { arenaClockTime } from "@/components/rextora/scalpArena/arenaDisplay";
 import { closeReasonLabel } from "@/components/rextora/scalpArena/arenaLabels";
 import { arenaIsolationId } from "@/src/lib/rextora/scalpArena/requestScope";
+import { assessArenaMarketFreshness } from "@/src/lib/rextora/scalpArena/marketFreshness";
 
 type Payload = { view: ArenaView | null; grade: ArenaGrade | null; fixturesEnabled?: boolean; settings?: ArenaSettingsRecord };
 export type ArenaHistoryItem = ArenaView & { grade: ArenaGrade };
@@ -217,7 +218,12 @@ export function ArenaV2App() {
   const [symbolManageOpen, setSymbolManageOpen] = useState(false);
   const [cue, setCue] = useState<ArenaV2Cue>(null);
   const [payloadReadAt, setPayloadReadAt] = useState(0);
+  const [freshnessNowMs, setFreshnessNowMs] = useState(() => Date.now());
   const [reduceMotion, setReduceMotion] = useState(false);
+  useEffect(() => {
+    const tick = window.setInterval(() => setFreshnessNowMs(Date.now()), 1_000);
+    return () => window.clearInterval(tick);
+  }, []);
   const actionBusy = useRef(false);
   const getBusy = useRef(false);
   const historyBusy = useRef(false);
@@ -499,6 +505,14 @@ export function ArenaV2App() {
   const view = payload?.view?.session.mode === mode ? payload.view : null;
   const session = view?.session ?? null;
   const quote = session?.quotes[session.selectedSymbol];
+  const sessionActive = session?.status === "running";
+  const quoteFreshness = assessArenaMarketFreshness({
+    updatedAt: quote?.updatedAt ?? null,
+    nowMs: freshnessNowMs,
+    connection: quote?.connection ?? null,
+    mode,
+    sessionActive,
+  });
   const position = view?.openPositions.find((item) => item.symbol === session?.selectedSymbol) ?? view?.openPositions[0] ?? null;
   const receiptPosition = entryReceipt && session?.id === entryReceipt.sessionId ? session.positions.find((item) => item.id === entryReceipt.positionId) : undefined;
   const receiptClose = entryReceipt && session?.id === entryReceipt.sessionId ? session.closed.find((item) => item.id === entryReceipt.positionId) : undefined;
@@ -507,9 +521,11 @@ export function ArenaV2App() {
   const rootRef = useTouchChartSpace(page === "trade" && Boolean(session));
   const lockedModeSwitch = Boolean(view?.openPositions.length);
   const dataSource = mode === "virtual" ? "기존 가상 세션 · 실제 시장 시세가 아닙니다"
-    : quote?.connection === "live" ? "Binance USDⓈ-M 공개 시세 · Paper 시뮬레이션 · 거래소 주문 없음"
-      : quote?.connection === "stale" || quote?.connection === "error" ? "공개 시세 연결 확인 필요"
-        : "Binance 공개 시세 연결 대기 · Paper 시뮬레이션";
+    : quoteFreshness.isFresh ? "Binance USDⓈ-M 공개 시세 · Paper 시뮬레이션 · 거래소 주문 없음"
+      : quoteFreshness.state === "stopped" ? `Paper 세션 중지 · ${quoteFreshness.statusLabelKo}`
+        : quoteFreshness.state === "stale" ? `시세 정체 (${quoteFreshness.ageLabelKo}) · 신규 진입 차단됨`
+          : quoteFreshness.state === "disconnected" ? "공개 시세 연결 확인 필요"
+            : "Binance 공개 시세 연결 대기 · Paper 시뮬레이션";
   const draft = newPracticeContext(mode, gameplayDraft[mode] ?? (mode === "live_paper" ? savedGameplay : undefined) ?? session?.practice?.gameplayMode,
     scenarioDraft ?? session?.practice?.syntheticScenario ?? undefined);
   const practiceLocked = busy || (mode === "virtual" && (session?.status === "running" || lockedModeSwitch));
@@ -611,6 +627,7 @@ export function ArenaV2App() {
       data-motion-cue={effects.level !== "off" && effects.screen ? cue?.type ?? "" : ""}
     >
       <ArenaV2Header page={page} onPage={selectPage} mode={mode} quote={quote} dataSource={dataSource}
+        freshness={quoteFreshness}
         sessionState={!session ? "다음 세션" : session.status === "ended" ? "종료된 세션" : "현재 세션"}
         sessionActionLabel={session?.status === "running" ? "세션 종료" : "세션 시작"}
         sessionActionPending={busy}
@@ -676,9 +693,9 @@ export function ArenaV2App() {
               <Metric label="세션 순손익" value={view?.netPnl ?? null} unit="USDT" sign={view?.netPnl ?? null} testId="arena-v2-net" />
               <Metric label="미실현 손익" value={view?.unrealized ?? null} unit="USDT" sign={view?.unrealized ?? null} testId="arena-v2-unrealized" />
               <Metric label="완료 거래" value={String(session.closed.length)} unit="건" sign={null} />
-              <div className="v2-data-health" data-connection={quote?.connection ?? "wait"}>
-                <span className={`v2-health-dot state-${quote?.connection ?? "wait"}`} />
-                <div><strong>{quote?.connection === "live" ? "공개 시세 연결" : quote?.connection === "virtual" ? "가상 시세 준비" : quote?.connection === "stale" || quote?.connection === "error" ? "시세 확인 필요" : "시세 대기"}</strong><small>{quote?.updatedAt ? `수신 KST ${arenaClockTime(quote.updatedAt)}` : "수신 시각 없음"}</small></div>
+              <div className="v2-data-health" data-connection={quoteFreshness.connectionTone} data-freshness={quoteFreshness.state} data-testid="arena-data-health">
+                <span className={`v2-health-dot state-${quoteFreshness.connectionTone}`} />
+                <div><strong>{quoteFreshness.statusLabelKo}</strong><small>{quote?.updatedAt ? `수신 KST ${arenaClockTime(quote.updatedAt)} · ${quoteFreshness.ageLabelKo}` : "수신 시각 없음"}</small></div>
                 <button type="button" className="v2-icon-button" aria-label="현재 화면 새로고침" onClick={() => void refresh()}>↻</button>
               </div>
             </section>
@@ -710,7 +727,7 @@ export function ArenaV2App() {
                 effects={effects}
                 reduceMotion={reduceMotion}
                 claimChartEvent={claimChartEvent}
-                displayNow={payloadReadAt || session.startedAt}
+                displayNow={freshnessNowMs || payloadReadAt || session.startedAt}
                 onAct={(body) => body.action === "start" ? void startPractice() : void act(body)}
                 onEnd={() => setEndConfirm(true)}
                 onOpenSessions={() => selectPage("sessions")}
@@ -775,14 +792,21 @@ export function ArenaV2App() {
         }}>
           {session.symbols.map((symbol) => {
             const item = session.quotes[symbol];
+            const itemFreshness = assessArenaMarketFreshness({
+              updatedAt: item?.updatedAt ?? null,
+              nowMs: freshnessNowMs,
+              connection: item?.connection ?? null,
+              mode,
+              sessionActive,
+            });
             const tone = item?.changePct == null || item.changePct === 0 ? "flat" : item.changePct > 0 ? "positive" : "negative";
-            const connection = item?.connection === "live" ? "실시간 수신" : item?.connection === "virtual" ? "격리 가상 시세" : item?.connection === "stale" ? "갱신 지연" : item?.connection === "error" ? "시세 오류" : "시세 대기";
+            const connection = itemFreshness.statusLabelKo;
             return <button key={symbol} id={`arena-focus-symbol-${symbol}`} type="button" role="option" aria-selected={session.selectedSymbol === symbol} disabled={busy}
               className={`v2-focus-symbol-option${session.selectedSymbol === symbol ? " is-selected" : ""}`}
               onClick={async () => { if (await changeSymbol(symbol)) setFocusSymbolOpen(false); }}>
               <span className="v2-focus-symbol-identity"><strong>{symbol}</strong>{session.selectedSymbol === symbol ? <small>선택됨</small> : null}</span>
               <span className="v2-focus-symbol-quote"><b>{formatWatchPrice(item?.price)}</b><small className={tone}>{item?.changePct == null ? "변동 —" : `${item.changePct > 0 ? "+" : ""}${item.changePct.toFixed(2)}%`}</small></span>
-              <span className="v2-focus-symbol-availability" data-connection={item?.connection ?? "wait"}>{connection}</span>
+              <span className="v2-focus-symbol-availability" data-connection={itemFreshness.connectionTone} data-freshness={itemFreshness.state}>{connection}</span>
             </button>;
           })}
         </div>

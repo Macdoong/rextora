@@ -19,7 +19,8 @@ export function readArgumentsForConversationTool(
     return jobId && pair ? { jobId, ...pair } : {};
   }
   if (toolId === "search.status" || toolId === "search.result" || toolId === "research.summary") {
-    return entities.jobId ? { jobId: entities.jobId } : {};
+    const jobId = lifecycleContext?.jobId ?? entities.jobId;
+    return jobId ? { jobId } : {};
   }
   if (toolId === "backtest.detail") {
     return entities.runId ? { runId: entities.runId } : {};

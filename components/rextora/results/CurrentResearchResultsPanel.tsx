@@ -54,9 +54,14 @@ function formatMdd(v: number | null | undefined): string {
   return customerMddLabel(v);
 }
 
-function customerJobStatus(status: string | null | undefined): string | null {
+function customerJobStatus(
+  status: string | null | undefined,
+  completionReason?: string | null,
+): string | null {
   if (!status) return null;
-  const label = historyStatusLabelKo(status as StrategySearchJobStatus);
+  const label = historyStatusLabelKo(status as StrategySearchJobStatus, {
+    completionReason: completionReason ?? null,
+  });
   if (label === status && /^[a-z0-9_]+$/i.test(status)) return null;
   return label;
 }
@@ -670,12 +675,11 @@ export function CurrentResearchResultsPanel(props: {
       if (!projectedSummary) {
         committedSummaryRef.current = null;
         setSummary(null);
-        setError(nextProjection?.status === "partial"
-          ? "저장된 상세 결과 projection이 부분 상태여서 완전한 요약으로 표시하지 않았습니다."
-          : "이 탐색 기록에는 상세 결과 projection이 없습니다. 과거 데이터는 자동 조회하거나 보완하지 않았습니다.");
-        refreshErrorRef.current?.(nextProjection?.status === "partial"
-          ? "저장된 상세 결과 projection이 부분 상태여서 완전한 요약으로 표시하지 않았습니다."
-          : "이 탐색 기록에는 상세 결과 projection이 없습니다. 과거 데이터는 자동 조회하거나 보완하지 않았습니다.");
+        const unavailableMessage = nextProjection?.status === "partial"
+          ? "저장된 상세 분석 요약이 부분 상태여서 완전한 요약으로 표시하지 않았습니다."
+          : "이 탐색 기록에는 저장된 상세 분석 요약이 없습니다. 과거 데이터는 자동 조회하거나 보완하지 않았습니다.";
+        setError(unavailableMessage);
+        refreshErrorRef.current?.(unavailableMessage);
         return;
       }
       const nextSummary = projectedSummary as ResearchResultsSummary;
@@ -899,6 +903,18 @@ export function CurrentResearchResultsPanel(props: {
   }
 
   if (!props.jobId) {
+    if (props.presentation === "explorer") {
+      return (
+        <Card title="후보 비교" data-testid="candidate-comparison-empty">
+          <p className="text-base text-slate-200">비교할 탐색 작업이 선택되지 않았습니다.</p>
+          <p className="mt-1 text-sm text-slate-300">탐색 이력에서 작업을 선택하면 저장된 후보 지표를 나란히 비교할 수 있습니다.</p>
+          <div className="mt-4 flex flex-wrap gap-3">
+            <Link className="inline-flex min-h-11 items-center rounded-lg bg-emerald-300 px-4 font-semibold text-slate-950" href="/strategy-search">새 탐색 설정</Link>
+            <Link className="inline-flex min-h-11 items-center px-2 text-sm text-emerald-200" href="/results?tab=history">탐색 이력 보기 →</Link>
+          </div>
+        </Card>
+      );
+    }
     return (
       <Card title="이번 탐색 요약" data-testid="current-research-empty">
         <p className="text-base text-slate-200">선택된 탐색 작업이 없습니다.</p>
@@ -915,13 +931,42 @@ export function CurrentResearchResultsPanel(props: {
     shouldShowInitialSummaryLoading(loading, resolvedSummary != null)
   ) {
     return (
-      <Card title="이번 탐색 요약" data-testid="current-research-loading">
-        <EmptyState message="이번 탐색 결과를 불러오는 중입니다…" />
+      <Card
+        title={props.presentation === "explorer" ? "후보 비교" : "이번 탐색 요약"}
+        data-testid={props.presentation === "explorer" ? "candidate-comparison-loading" : "current-research-loading"}
+      >
+        <EmptyState message={props.presentation === "explorer" ? "비교할 후보 데이터를 불러오는 중입니다…" : "이번 탐색 결과를 불러오는 중입니다…"} />
       </Card>
     );
   }
 
   if (!resolvedSummary) {
+    if (props.presentation === "explorer") {
+      return (
+        <Card title="후보 비교" data-testid="candidate-comparison-empty">
+          <EmptyState
+            message="이 탐색 기록에는 후보 비교에 사용할 상세 데이터가 없습니다."
+            hint={error ?? "요약 정보만 남아 있거나 상세 분석 결과가 아직 저장되지 않은 기록입니다. 존재하지 않는 후보 순위나 지표는 임의로 생성하지 않습니다."}
+          />
+          <div className="mt-4 flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              className="rounded-md border border-slate-600 px-3 py-1.5 text-sm text-slate-100"
+              data-testid="candidate-comparison-retry"
+              onClick={() => void load()}
+            >
+              다시 시도
+            </button>
+            <Link
+              className="text-sm text-emerald-300 hover:underline"
+              href={`/results?jobId=${encodeURIComponent(props.jobId)}&tab=summary`}
+            >
+              요약 탭으로 돌아가기
+            </Link>
+          </div>
+        </Card>
+      );
+    }
     return (
       <Card title="이번 탐색 요약" data-testid="current-research-error">
         <EmptyState message={error ?? "요약을 표시할 수 없습니다."} />
@@ -1052,7 +1097,12 @@ export function CurrentResearchResultsPanel(props: {
       >
           <div className="rx-line">
             <div className="rx-outcome-heading">
-              <h2>{customerJobStatus(summaryForRender.status) ?? "상태 미확인"} · {
+              <h2>{customerJobStatus(
+                summaryForRender.status,
+                (summaryForRender as { completionReason?: string | null }).completionReason ??
+                  (summaryForRender.outcome as { completionReason?: string | null } | undefined)?.completionReason ??
+                  null,
+              ) ?? "상태 미확인"} · {
                 c.stageFinalRecommendable == null ? "최종 자격 미확인" :
                   c.stageFinalRecommendable > 0 ? "최종 검토 후보 발견" : "추천 보류"
               }</h2>
@@ -1060,10 +1110,10 @@ export function CurrentResearchResultsPanel(props: {
         {projectionStatus && projectionStatus.status !== "complete" ? (
           <p className="v3-res-maintenance-note" data-testid="results-projection-status" role="status">
             {projectionStatus.status === "partial"
-              ? "부분 결과 projection · 탐색 기록이 더 저장되면 갱신됩니다."
+              ? "부분 상세 분석 요약 · 탐색 기록이 더 저장되면 갱신됩니다."
               : projectionStatus.status === "stale"
                 ? "저장된 상세 결과가 현재 탐색 기록보다 오래되었습니다. 최신 값으로 확인하지 않았습니다."
-                : "상세 결과 projection을 사용할 수 없습니다."}
+                : "상세 분석 요약을 사용할 수 없습니다."}
           </p>
         ) : null}
             </div>

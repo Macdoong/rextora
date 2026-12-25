@@ -95,6 +95,7 @@ export function AdminUsersConsole() {
   const [createRole, setCreateRole] = useState<(typeof ADMIN_API_CREATE_ROLES)[number]>("operator");
   const [busyUserId, setBusyUserId] = useState<string | null>(null);
   const [editingUserId, setEditingUserId] = useState<string | null>(null);
+  const [pendingDeleteUser, setPendingDeleteUser] = useState<AdminPublicUser | null>(null);
 
   const canMutate = Boolean(actor && canMutateMemberManagement(actor.role));
   const closeCreateDialog = useCallback(() => setCreateOpen(false), []);
@@ -147,6 +148,7 @@ export function AdminUsersConsole() {
   const counts = useMemo(() => {
     return {
       total: users.length,
+      ceo: users.filter((row) => row.role === "ceo").length,
       admin: users.filter((row) => row.role === "admin").length,
       operator: users.filter((row) => row.role === "operator").length,
       viewer: users.filter((row) => row.role === "viewer").length,
@@ -238,11 +240,14 @@ export function AdminUsersConsole() {
     }
   }
 
-  async function deleteAccount(user: AdminPublicUser) {
-    const confirmed = window.confirm(
-      `${user.displayName} (${user.username}) 계정을 삭제할까요? 이 작업은 되돌릴 수 없습니다.`,
-    );
-    if (!confirmed) return false;
+  function deleteAccount(user: AdminPublicUser) {
+    if (busyUserId) return;
+    setPendingDeleteUser(user);
+  }
+
+  async function confirmDeleteAccount() {
+    const user = pendingDeleteUser;
+    if (!user || busyUserId) return false;
     setBusyUserId(user.userId);
     setError(null);
     setNotice(null);
@@ -259,6 +264,7 @@ export function AdminUsersConsole() {
       }
       setNotice("계정을 삭제했습니다.");
       setEditingUserId(null);
+      setPendingDeleteUser(null);
       await loadUsers();
       return true;
     } catch {
@@ -283,12 +289,18 @@ export function AdminUsersConsole() {
         </AdminBadge>
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5" data-testid="admin-user-summary">
-        <V3Kpi label="전체" value={counts.total} />
-        <V3Kpi label="관리자" value={counts.admin} />
-        <V3Kpi label="운영자" value={counts.operator} />
-        <V3Kpi label="회원" value={counts.viewer} />
-        <V3Kpi label="비활성" value={counts.disabled} tone="warning" />
+      <div className="space-y-1.5">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6" data-testid="admin-user-summary">
+          <V3Kpi label="전체" value={counts.total} />
+          <V3Kpi label="대표" value={counts.ceo} />
+          <V3Kpi label="관리자" value={counts.admin} />
+          <V3Kpi label="운영자" value={counts.operator} />
+          <V3Kpi label="회원" value={counts.viewer} />
+          <V3Kpi label="비활성" value={counts.disabled} tone="warning" />
+        </div>
+        <p className="text-xs text-slate-400">
+          역할별 합계(대표+관리자+운영자+회원 = {counts.ceo + counts.admin + counts.operator + counts.viewer}명) · 비활성({counts.disabled}명)은 역할과 별개인 상태 집계입니다.
+        </p>
       </div>
 
       {canMutate ? (
@@ -506,6 +518,45 @@ export function AdminUsersConsole() {
           ) : null}
         </V3Drawer>
       ) : null}
+
+      {canMutate ? (
+        <V3Dialog
+          open={pendingDeleteUser !== null}
+          onClose={() => {
+            if (!busyUserId) setPendingDeleteUser(null);
+          }}
+          title="계정 삭제 확인"
+          actions={
+            <>
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={Boolean(busyUserId)}
+                onClick={() => setPendingDeleteUser(null)}
+              >
+                취소
+              </Button>
+              <Button
+                type="button"
+                variant="primary"
+                loading={Boolean(busyUserId)}
+                disabled={Boolean(busyUserId)}
+                onClick={() => void confirmDeleteAccount()}
+                data-testid="admin-delete-confirm"
+              >
+                삭제
+              </Button>
+            </>
+          }
+        >
+          <p className="text-sm text-slate-200">
+            대상 계정: <strong>{pendingDeleteUser?.displayName}</strong> ({pendingDeleteUser?.username})
+          </p>
+          <p className="mt-2 text-xs text-slate-400">
+            계정을 삭제하면 로그인 접근 권한이 즉시 제거되며 되돌릴 수 없습니다.
+          </p>
+        </V3Dialog>
+      ) : null}
     </div>
   );
 }
@@ -590,7 +641,7 @@ function AccountEditor({
   user: AdminPublicUser;
   busy: boolean;
   onPatch: (userId: string, body: Record<string, unknown>, successMessage: string) => Promise<boolean | void>;
-  onDelete: (user: AdminPublicUser) => Promise<boolean | void>;
+  onDelete: (user: AdminPublicUser) => void | Promise<boolean | void>;
 }) {
   const ceoSelf = isCeoSelfAccount(actor, user);
   const canDelete = canCallerDeleteAdminTarget(actor, user);

@@ -3,6 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import type { WatchQuote, ArenaMode } from "@/src/lib/rextora/scalpArena/types";
+import type { ArenaMarketFreshnessAssessment } from "@/src/lib/rextora/scalpArena/marketFreshness";
 import type { ArenaV2Page } from "./ArenaV2SecondaryViews";
 
 const NAV: Array<{ id: ArenaV2Page; label: string }> = [
@@ -18,6 +19,7 @@ export function ArenaV2Header({
   onPage,
   mode,
   quote,
+  freshness,
   dataSource,
   gameplayLabel,
   sessionState,
@@ -37,6 +39,7 @@ export function ArenaV2Header({
   onPage: (page: ArenaV2Page) => void;
   mode: ArenaMode;
   quote?: WatchQuote;
+  freshness?: ArenaMarketFreshnessAssessment;
   dataSource: string;
   gameplayLabel: string;
   sessionState: string;
@@ -52,8 +55,8 @@ export function ArenaV2Header({
   menuOpen: boolean;
   onOpenMenu: () => void;
 }) {
-  const connection = quote?.connection ?? "error";
-  const status = connection === "live" ? "공개 시세 연결" : connection === "virtual" ? "가상 시세" : connection === "stale" ? "갱신 지연" : connection === "error" ? "연결 확인 필요" : "시세 대기";
+  const connection = freshness?.connectionTone ?? quote?.connection ?? "error";
+  const status = freshness?.statusLabelKo ?? (connection === "live" ? "공개 시세 연결" : connection === "virtual" ? "가상 시세" : connection === "stale" ? "갱신 지연" : connection === "error" ? "연결 확인 필요" : "시세 대기");
   const nextMode: ArenaMode = mode === "virtual" ? "live_paper" : "virtual";
   const modeLabel = "모의매매";
   const modeDescription = mode === "live_paper"

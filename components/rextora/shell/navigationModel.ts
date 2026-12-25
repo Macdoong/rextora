@@ -107,8 +107,7 @@ export const SHELL_NAVIGATION_GROUPS: readonly ShellNavigationGroup[] = [
         lifecycleNavId: "strategy",
         isActive: (pathname) =>
           pathname === "/results" ||
-          pathname.startsWith("/strategy-performance") ||
-          pathname.startsWith("/ai-reports"),
+          pathname.startsWith("/strategy-performance"),
       },
       {
         id: "backtest",

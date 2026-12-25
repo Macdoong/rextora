@@ -393,6 +393,7 @@ export function BacktestReviewWorkbench() {
   const defaultTo = useMemo(() => toDateInput(today), [today]);
 
   const [strategies, setStrategies] = useState<StoredStrategy[]>([]);
+  const [strategiesLoading, setStrategiesLoading] = useState(true);
   const [strategyId, setStrategyId] = useState(
     () => initialStrategyId || "",
   );
@@ -717,6 +718,7 @@ export function BacktestReviewWorkbench() {
         .then((j) => {
           const list = (j.data ?? []) as StoredStrategy[];
           setStrategies(list);
+          setStrategiesLoading(false);
           // Priority: URL → React state → localStorage → fallback
           setStrategyId((prev) => {
             if (initialStrategyId) {
@@ -761,6 +763,7 @@ export function BacktestReviewWorkbench() {
           });
         })
         .catch(() => {
+          setStrategiesLoading(false);
           setRunFeedback("전략 목록을 불러오지 못했습니다.");
           setRunStatus("error");
           setHydrationState("error");
@@ -1855,8 +1858,10 @@ export function BacktestReviewWorkbench() {
               onChange={(e) => selectStrategy(e.target.value)}
               data-testid="backtest-strategy-select"
             >
-              {strategies.length === 0 ? (
-                <option value="">전략 없음</option>
+              {strategiesLoading && strategies.length === 0 ? (
+                <option value="">전략 목록 불러오는 중…</option>
+              ) : strategies.length === 0 ? (
+                <option value="">저장된 전략 없음</option>
               ) : (
                 (() => {
                   const labelOf = (s: (typeof strategies)[number]) => {
@@ -1877,7 +1882,8 @@ export function BacktestReviewWorkbench() {
                         }
                       ).definition?.metadata?.patternCombination ?? "";
                     const comboBit = combo ? ` · ${combo}` : "";
-                    return `${base}${tf}${comboBit}`;
+                    const shortId = s.id.length > 8 ? ` · #${s.id.slice(-6)}` : "";
+                    return `${base}${tf}${comboBit}${shortId}`;
                   };
                   const isPattern = (s: (typeof strategies)[number]) => {
                     const def = (
