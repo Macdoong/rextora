@@ -25,15 +25,15 @@ export const metadata: Metadata = {
   applicationName: "Rextora",
   icons: {
     icon: [
-      { url: "/icons/favicon-v5.ico", sizes: "any", type: "image/x-icon" },
-      { url: "/icons/favicon-16-v5.png", sizes: "16x16", type: "image/png" },
-      { url: "/icons/favicon-32-v5.png", sizes: "32x32", type: "image/png" },
-      { url: "/icons/icon-192-v5.png", sizes: "192x192", type: "image/png" },
-      { url: "/brand/rextora-v2-mark-v5.svg", type: "image/svg+xml" },
+      { url: "/icons/favicon-v6.ico", sizes: "any", type: "image/x-icon" },
+      { url: "/icons/favicon-16-v6.png", sizes: "16x16", type: "image/png" },
+      { url: "/icons/favicon-32-v6.png", sizes: "32x32", type: "image/png" },
+      { url: "/icons/icon-192-v6.png", sizes: "192x192", type: "image/png" },
+      { url: "/brand/rextora-v2-mark-v6.svg", type: "image/svg+xml" },
     ],
-    shortcut: [{ url: "/icons/favicon-v5.ico", type: "image/x-icon" }],
+    shortcut: [{ url: "/icons/favicon-v6.ico", type: "image/x-icon" }],
     apple: [
-      { url: "/icons/apple-touch-icon-180-v5.png", sizes: "180x180", type: "image/png" },
+      { url: "/icons/apple-touch-icon-180-v6.png", sizes: "180x180", type: "image/png" },
     ],
   },
   appleWebApp: {
