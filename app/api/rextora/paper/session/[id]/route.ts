@@ -4,7 +4,7 @@ import { admitAndTrackExecution, trackMaintenanceSafeWork } from "@/src/lib/rext
 import {
   PaperSessionError,
   approveAndStartPaperSession,
-  getPaperSessionById,
+  inspectPaperSessionAccessById,
   projectPaperBacktestBaselineCustomerView,
   projectPaperSessionApiView,
   pausePaperSessionService,
@@ -12,7 +12,11 @@ import {
   stopPaperSessionService,
 } from "@/src/lib/rextora/paper/paperSessionService";
 import { getPaperMonitoringAlertHistory } from "@/src/lib/rextora/paper/paperMonitoringAlertStore";
-import { canMutateOwnedResource } from "@/src/lib/rextora/auth/searchResourceAccess";
+import {
+  LEGACY_UNSPECIFIED_OWNER_LABEL_KO,
+  canMutateOwnedResource,
+  isMaintenanceInspector,
+} from "@/src/lib/rextora/auth/searchResourceAccess";
 import {
   discardDefinitelyRejectedPaperActivity,
   preparePaperOperatorActivityOutbox,
@@ -28,10 +32,28 @@ export async function GET(_request: Request, ctx: Params) {
   const start = Date.now();
   try {
     const { id } = await ctx.params;
-    const session = getPaperSessionById(id, { actor: auth.user });
-    if (!session) {
+    const accessResult = inspectPaperSessionAccessById(id, { actor: auth.user });
+    if (accessResult.kind === "ownership_unverified") {
+      if (isMaintenanceInspector(auth.user)) {
+        return apiJsonResponse(
+          {
+            session: projectPaperSessionApiView(accessResult.session),
+            ownershipStatus: "ownership_unverified" as const,
+            legacyUnspecifiedOwner: true,
+            ownershipLabelKo: LEGACY_UNSPECIFIED_OWNER_LABEL_KO,
+            readOnlyMaintenanceInspection: true,
+            monitoringAlerts: { status: "available" as const, events: [] },
+            backtestBaseline: { status: "unavailable" as const },
+          },
+          { source: "paper-session", cached: false, durationMs: Date.now() - start },
+        );
+      }
       return apiErrorResponse("session not found", Date.now() - start, 404);
     }
+    if (accessResult.kind !== "ok") {
+      return apiErrorResponse("session not found", Date.now() - start, 404);
+    }
+    const session = accessResult.session;
     let monitoringAlerts: {
       status: "available" | "unavailable";
       events: ReturnType<typeof getPaperMonitoringAlertHistory>;
@@ -97,7 +119,8 @@ export async function POST(request: Request, ctx: Params) {
 
     // Preserve the owner-scoped not-found contract before reporting a missing
     // retry key; this is a read-only authorization check and performs no action.
-    const currentSession = getPaperSessionById(id, access);
+    const accessResult = inspectPaperSessionAccessById(id, access);
+    const currentSession = accessResult.kind === "ok" ? accessResult.session : null;
     if (!currentSession || !canMutateOwnedResource(auth.user, currentSession)) {
       return apiErrorResponse("session not found", Date.now() - start, 404);
     }

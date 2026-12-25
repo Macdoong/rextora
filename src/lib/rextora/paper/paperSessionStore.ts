@@ -1881,6 +1881,38 @@ export function getPaperSession(
   }
 }
 
+/** Read-only authoritative index owner lookup. Never modifies disk. */
+export function getPaperSessionIndexOwner(
+  id: string,
+  options?: PaperSessionStoreOptions,
+): string | null {
+  try {
+    const index = loadIndex(resolveRoot(options));
+    const row = index.sessions.find((candidate) => candidate.id === id);
+    const owner = typeof row?.ownerUserId === "string" ? row.ownerUserId.trim() : "";
+    return owner || null;
+  } catch {
+    return null;
+  }
+}
+
+/** Read-only map of session id -> explicit index ownerUserId. Never modifies disk. */
+export function listPaperSessionIndexOwners(
+  options?: PaperSessionStoreOptions,
+): Map<string, string | null> {
+  const out = new Map<string, string | null>();
+  try {
+    const index = loadIndex(resolveRoot(options));
+    for (const row of index.sessions) {
+      const owner = typeof row.ownerUserId === "string" ? row.ownerUserId.trim() : "";
+      out.set(row.id, owner || null);
+    }
+  } catch {
+    return out;
+  }
+  return out;
+}
+
 function pausePaperSessionUnlocked(
   id: string,
   options?: PaperSessionStoreOptions,

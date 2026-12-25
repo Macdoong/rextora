@@ -1,5 +1,6 @@
 import { Badge, Metric, Skeleton } from "@/components/ui/primitives";
 import { EmptyState } from "@/components/rextora/EmptyState";
+import { resolveNumericMetricState } from "@/src/lib/rextora/ui/dataState";
 import { DashboardActionLink } from "./DashboardActionLink";
 import {
   formatMs,
@@ -100,11 +101,19 @@ export function DashboardActivitySummary({
                 />
                 <Metric
                   label="평가한 전략"
-                  value={currentResearch.uniqueEvaluatedCount ?? 0}
+                  value={
+                    resolveNumericMetricState({
+                      value: currentResearch.uniqueEvaluatedCount,
+                    }).display
+                  }
                 />
                 <Metric
                   label="합격"
-                  value={currentResearch.qualifiedCount ?? 0}
+                  value={
+                    resolveNumericMetricState({
+                      value: currentResearch.qualifiedCount,
+                    }).display
+                  }
                 />
               </div>
               {generationHint ? (

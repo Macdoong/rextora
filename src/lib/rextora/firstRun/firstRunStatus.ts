@@ -14,7 +14,11 @@ import {
 } from "../strategy/strategyStore";
 import { isRetiredSafeId } from "../strategy/retiredSafeBaseline";
 import { listSavedBacktests } from "../backtest/backtestStore";
-import { listPaperSessions } from "../paper/paperSessionStore";
+import {
+  listPaperSessionIndexOwners,
+  listPaperSessions,
+} from "../paper/paperSessionStore";
+import { canActorAccessPaperSession } from "../paper/paperSessionOwnership";
 import type { RextoraRole } from "../auth/authTypes";
 import { canReadOwnedResource, canReadStoredStrategy } from "../auth/searchResourceAccess";
 import {
@@ -148,8 +152,11 @@ export function classifyFirstRunStatus(viewer?: { userId: string; role: RextoraR
   try {
     paperSessions = listPaperSessions();
     if (viewer?.userId) {
+      const paperIndexOwners = listPaperSessionIndexOwners();
       paperSessions = paperSessions.filter((session) =>
-        canReadOwnedResource(viewer, session),
+        canActorAccessPaperSession(viewer, session, {
+          indexOwnerUserId: paperIndexOwners.get(session.id) ?? null,
+        }),
       );
     }
   } catch {

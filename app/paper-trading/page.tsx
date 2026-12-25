@@ -19,6 +19,12 @@ import { isDemoStrategyRecord } from "@/src/lib/rextora/firstRun/demoIdentity";
 import { projectActivePaperScanBlock } from "@/src/lib/rextora/paper/paperScanBlockPresentation";
 import { DEFAULT_PAPER_DRAWDOWN_DEVIATION_ALERT_THRESHOLD_PCT } from "@/src/lib/rextora/paper/paperRiskPolicy";
 import {
+  formatOptionalCountKo,
+  formatOptionalUsdtKo,
+  resolveCollectionState,
+  type DataLoadState,
+} from "@/src/lib/rextora/ui/dataState";
+import {
   executionProvenanceStatusOperatorLabel,
   type PaperEventSequenceCostModelStatus,
 } from "@/src/lib/rextora/paper/paperEventSequenceCostLabels";
@@ -198,6 +204,20 @@ function paperFinitePrice(value: unknown): number | null {
   return Number.isFinite(n) && n > 0 ? n : null;
 }
 
+async function fetchPaperPageJson<T = Record<string, unknown>>(
+  url: string,
+  fallbackError: string,
+): Promise<T> {
+  const response = await fetch(url, { cache: "no-store" });
+  const body = (await response.json().catch(() => null)) as
+    | ({ ok?: boolean; error?: string } & T)
+    | null;
+  if (!response.ok || body?.ok === false || !body) {
+    throw new Error(body?.error || `${fallbackError} (${response.status})`);
+  }
+  return body;
+}
+
 function paperTradeRowClass(
   focused: boolean,
   selected: boolean,
@@ -303,6 +323,12 @@ function PaperTradingPageInner() {
     "starting" | "stopping" | null
   >(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [sessionsLoadState, setSessionsLoadState] = useState<DataLoadState>("LOADING");
+  const [ownershipSummary, setOwnershipSummary] = useState<{
+    status: "verified" | "ownership_unverified";
+    unverifiedRecordCount: number;
+    messageKo: string | null;
+  } | null>(null);
   const refreshRequestIdRef = useRef(0);
   const paperActionKeysRef = useRef(new Map<string, string>());
 
@@ -367,24 +393,58 @@ function PaperTradingPageInner() {
     const requestId = ++refreshRequestIdRef.current;
     try {
       const [dash, strategies, bot, sessionRes, settingsRes] = await Promise.all([
-        fetch("/api/rextora/trading/dashboard").then((r) => r.json()),
-        fetch("/api/rextora/strategies").then((r) => r.json()),
-        fetch("/api/rextora/bot/status").then((r) => r.json()),
-        fetch("/api/rextora/paper/session").then((r) => r.json()),
-        fetch("/api/rextora/settings").then((r) => r.json()),
+        fetchPaperPageJson<{ data?: { status?: Record<string, unknown> }; status?: Record<string, unknown> }>(
+          "/api/rextora/trading/dashboard",
+          "대시보드 상태를 불러오지 못했습니다.",
+        ),
+        fetchPaperPageJson<{ data?: Array<Record<string, unknown>> }>(
+          "/api/rextora/strategies",
+          "전략 목록을 불러오지 못했습니다.",
+        ),
+        fetchPaperPageJson<{ data?: { riskView?: UnifiedRiskView | null; runtime?: unknown } }>(
+          "/api/rextora/bot/status",
+          "실행 상태를 불러오지 못했습니다.",
+        ),
+        fetchPaperPageJson<{
+          data?: {
+            sessions?: PaperSession[];
+            active?: PaperSession | null;
+            ownershipSummary?: {
+              status: "verified" | "ownership_unverified";
+              unverifiedRecordCount: number;
+              messageKo: string | null;
+            };
+          };
+        }>(
+          "/api/rextora/paper/session",
+          "모의매매 세션 목록을 불러오지 못했습니다.",
+        ),
+        fetchPaperPageJson<{ data?: Record<string, unknown> }>(
+          "/api/rextora/settings",
+          "설정을 불러오지 못했습니다.",
+        ),
       ]);
       if (requestId !== refreshRequestIdRef.current) return;
+      if (!Array.isArray(sessionRes.data?.sessions)) {
+        setSessionsLoadState("UNAVAILABLE");
+        throw new Error("모의매매 세션 목록 응답 형식이 올바르지 않습니다.");
+      }
       setStatus(dash.data?.status ?? dash.status ?? null);
-      if (dash.meta)
+      if ("meta" in dash && (dash as { meta?: { source: string; cached: boolean; durationMs: number } }).meta) {
+        const meta = (dash as { meta: { source: string; cached: boolean; durationMs: number } }).meta;
         setOrigin(
           formatDataSourceMeta(
-            dash.meta.source,
-            dash.meta.cached,
-            dash.meta.durationMs,
+            meta.source,
+            meta.cached,
+            meta.durationMs,
           ),
         );
+      }
       setRiskView(bot.data?.riskView ?? null);
-      const list = (strategies.data ?? []) as Array<{
+      if (!Array.isArray(strategies.data)) {
+        throw new Error("전략 목록 응답 형식이 올바르지 않습니다.");
+      }
+      const list = strategies.data as Array<{
         id: string;
         name: string;
         paramsHash: string;
@@ -405,9 +465,17 @@ function PaperTradingPageInner() {
           provenanceStatus?: "stamped" | "reconstructed";
         } | null;
       }>;
-      const listedSessions = (sessionRes.data?.sessions ?? []) as PaperSession[];
+      const listedSessions = sessionRes.data.sessions as PaperSession[];
       const currentSessionRecord = (sessionRes.data?.active ??
         null) as PaperSession | null;
+      setOwnershipSummary(sessionRes.data?.ownershipSummary ?? null);
+      setSessionsLoadState(
+        resolveCollectionState({
+          loading: false,
+          error: null,
+          items: listedSessions,
+        }),
+      );
       setPaperScanBlock(
         projectActivePaperScanBlock(
           bot.data?.runtime,
@@ -427,8 +495,8 @@ function PaperTradingPageInner() {
               current: currentSessionRecord,
               sessions: listedSessions,
             });
-      const settingsRoot = settingsRes.data ?? {};
-      const trading = (settingsRoot.settings ?? settingsRoot).trading as
+      const settingsRoot = (settingsRes.data ?? {}) as { settings?: Record<string, unknown> };
+      const trading = ((settingsRoot.settings ?? settingsRoot) as Record<string, unknown>).trading as
         | { liveTradingEnabled?: boolean; allowLiveTrading?: boolean }
         | undefined;
       setLiveTradingEnabled(trading?.liveTradingEnabled === true);
@@ -498,6 +566,7 @@ function PaperTradingPageInner() {
       setLoadError(null);
     } catch (e) {
       if (requestId === refreshRequestIdRef.current) {
+        setSessionsLoadState("UNAVAILABLE");
         setIdentityError(
           e instanceof Error ? e.message : "모의매매 데이터를 불러오지 못했습니다.",
         );
@@ -1631,6 +1700,27 @@ function PaperTradingPageInner() {
                 : session?.symbol) ?? "확인 필요"}
             </p>
           </div>
+          {ownershipSummary?.status === "ownership_unverified" &&
+          ownershipSummary.unverifiedRecordCount > 0 ? (
+            <p
+              className="v3-pp-next"
+              data-testid="paper-ownership-unverified-notice"
+              role="status"
+            >
+              {ownershipSummary.messageKo ??
+                "소유자가 확인되지 않은 기존 모의매매 기록은 보호를 위해 비공개 격리 상태입니다."}{" "}
+              ({ownershipSummary.unverifiedRecordCount}건)
+            </p>
+          ) : null}
+          {sessionsLoadState === "UNAVAILABLE" ? (
+            <p
+              className="v3-pp-next"
+              data-testid="paper-sessions-unavailable"
+              role="alert"
+            >
+              모의매매 세션 목록을 불러오지 못했습니다.
+            </p>
+          ) : null}
           {sessions.length > 0 ? (
             <select
               data-testid="paper-session-select"
@@ -2287,19 +2377,46 @@ function PaperTradingPageInner() {
                     data-testid="paper-global-reference-metrics"
                   >
                     <h5>전체 운영 참고 (현재 Paper 세션 성과 아님)</h5>
-                    <p>감시 코인 (전체) {s?.operations?.watchedSymbolCount ?? 0}</p>
+                    <p>
+                      감시 코인 (전체){" "}
+                      {formatOptionalCountKo(s?.operations?.watchedSymbolCount, {
+                        loading: identityLoading,
+                        error: loadError,
+                      })}
+                    </p>
                     <p>
                       오늘 실현 (전체){" "}
-                      {m?.todayRealizedPnlUsdt ?? ts?.realizedPnlUsdt ?? 0} USDT
+                      {formatOptionalUsdtKo(
+                        m?.todayRealizedPnlUsdt ?? ts?.realizedPnlUsdt ?? null,
+                        {
+                          loading: identityLoading,
+                          error: loadError,
+                        },
+                      )}
                     </p>
                     <p>
                       오늘 미실현 (전체){" "}
                       {m?.todayUnrealizedPnlAvailable === false ||
                       ts?.unrealizedPnlAvailable === false
                         ? "확인 대기"
-                        : `${m?.todayUnrealizedPnlUsdt ?? ts?.unrealizedPnlUsdt ?? 0} USDT`}
+                        : formatOptionalUsdtKo(
+                            m?.todayUnrealizedPnlUsdt ?? ts?.unrealizedPnlUsdt ?? null,
+                            {
+                              loading: identityLoading,
+                              error: loadError,
+                            },
+                          )}
                     </p>
-                    <p>오늘 거래 (전체) {ts?.trades ?? m?.todayTradeCount ?? 0}</p>
+                    <p>
+                      오늘 거래 (전체){" "}
+                      {formatOptionalCountKo(
+                        ts?.trades ?? m?.todayTradeCount ?? null,
+                        {
+                          loading: identityLoading,
+                          error: loadError,
+                        },
+                      )}
+                    </p>
                   </div>
                   {origin ? <p>{origin} · 모의 거래 데이터</p> : null}
                 </section>

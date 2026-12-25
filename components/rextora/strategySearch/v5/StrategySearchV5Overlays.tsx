@@ -19,6 +19,7 @@ import type {
 } from "../types";
 import { V5_CONTEXT_HELP } from "./v5Constants";
 import { ResearchDeletionDialog } from "./ResearchDeletionDialog";
+import { formatOptionalCountKo } from "@/src/lib/rextora/ui/dataState";
 
 export interface StorageSummarySnapshot {
   totalJobs: number | null;
@@ -599,12 +600,12 @@ export function StrategySearchV5Overlays(props: {
                             <tr>
                               <td>평가 / 합격</td>
                               <td className="tnum">
-                                {leftJob.evaluatedCount ?? leftJob.completedIterations}건 /{" "}
-                                {leftJob.qualifiedCount ?? 0}건
+                                {formatOptionalCountKo(leftJob.evaluatedCount ?? leftJob.completedIterations ?? null, { unit: "건" })} /{" "}
+                                {formatOptionalCountKo(leftJob.qualifiedCount ?? null, { unit: "건" })}
                               </td>
                               <td className="tnum">
-                                {rightJob.evaluatedCount ?? rightJob.completedIterations}건 /{" "}
-                                {rightJob.qualifiedCount ?? 0}건
+                                {formatOptionalCountKo(rightJob.evaluatedCount ?? rightJob.completedIterations ?? null, { unit: "건" })} /{" "}
+                                {formatOptionalCountKo(rightJob.qualifiedCount ?? null, { unit: "건" })}
                               </td>
                             </tr>
                             <tr>

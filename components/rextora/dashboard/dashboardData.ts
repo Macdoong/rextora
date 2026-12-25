@@ -24,8 +24,8 @@ export type ResearchJob = {
   symbols?: string[];
   timeframe?: string;
   createdAt?: string | number | null;
-  uniqueEvaluatedCount?: number;
-  qualifiedCount?: number;
+  uniqueEvaluatedCount?: number | null;
+  qualifiedCount?: number | null;
   statistics?: { passed?: number | null };
   elapsedMs?: number;
   remainingMs?: number | null;
@@ -161,19 +161,21 @@ export function useDashboardData() {
   const refresh = useCallback(async () => {
     try {
       const [jRes, dRes, sRes, pRes] = await Promise.all([
-        fetchJsonCached<{ data?: { jobs?: ResearchJob[] } | ResearchJob[] }>(
+        fetchJsonCached<{ ok?: boolean; error?: string; data?: { jobs?: ResearchJob[] } | ResearchJob[] }>(
           `/api/rextora/strategy-search?limit=${DASHBOARD_RESEARCH_LIST_LIMIT}`,
           { ttlMs: 2_000, scope: userId },
         ),
-        fetchJsonCached<{ data?: { status?: DashStatus }; status?: DashStatus }>(
+        fetchJsonCached<{ ok?: boolean; error?: string; data?: { status?: DashStatus }; status?: DashStatus }>(
           "/api/rextora/trading/dashboard",
           { ttlMs: 0, scope: userId },
         ),
-        fetchJsonCached<{ data?: Array<{ paperActive?: boolean; name?: string }> }>(
+        fetchJsonCached<{ ok?: boolean; error?: string; data?: Array<{ paperActive?: boolean; name?: string }> }>(
           "/api/rextora/strategies",
           { ttlMs: 2_000, scope: userId },
         ),
         fetchJsonCached<{
+          ok?: boolean;
+          error?: string;
           data?: {
             active?: {
               strategyName?: string;
@@ -184,6 +186,10 @@ export function useDashboardData() {
           };
         }>("/api/rextora/paper/session?active=1", { ttlMs: 0, scope: userId }),
       ]);
+      if (jRes?.ok === false) throw new Error(jRes.error || "탐색 현황을 불러오지 못했습니다.");
+      if (dRes?.ok === false) throw new Error(dRes.error || "대시보드 상태를 불러오지 못했습니다.");
+      if (sRes?.ok === false) throw new Error(sRes.error || "전략 목록을 불러오지 못했습니다.");
+      if (pRes?.ok === false) throw new Error(pRes.error || "모의매매 상태를 불러오지 못했습니다.");
       const list: ResearchJob[] = Array.isArray(jRes.data)
         ? jRes.data
         : (jRes.data?.jobs ?? []);

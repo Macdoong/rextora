@@ -23,6 +23,7 @@ import {
   OPERATOR_LABEL,
   OPERATOR_STATUS,
 } from "@/src/lib/rextora/ui/operatorTerminology";
+import { resolveNumericMetricState } from "@/src/lib/rextora/ui/dataState";
 import { V3Kpi } from "@/components/rextora/v3/V3Kpi";
 import { V3PermissionGate } from "@/components/rextora/v3/V3PermissionGate";
 import { requestOpenAssistant } from "@/components/rextora/agent/agentPersistence";
@@ -1218,14 +1219,30 @@ export function OperatorCenter() {
                 <div className="ws-v3-kv-grid-2 v3-oc-ops-grid">
                   <div className="ws-v3-kv-cell">
                     <span>감시 종목</span>
-                    <b className="tnum">{data.status?.operations?.watchedSymbolCount ?? 0}</b>
+                    <b className="tnum">
+                      {
+                        resolveNumericMetricState({
+                          loading: data.initialLoading,
+                          error: data.error,
+                          value: data.status?.operations?.watchedSymbolCount,
+                        }).display
+                      }
+                    </b>
                     <span className="sr-only">
                       <CountSegments value={data.status?.operations?.watchedSymbolCount} />
                     </span>
                   </div>
                   <div className="ws-v3-kv-cell">
                     <span>진입 가능 후보</span>
-                    <b className="tnum">{data.status?.operations?.eligibleCandidateCount ?? 0}</b>
+                    <b className="tnum">
+                      {
+                        resolveNumericMetricState({
+                          loading: data.initialLoading,
+                          error: data.error,
+                          value: data.status?.operations?.eligibleCandidateCount,
+                        }).display
+                      }
+                    </b>
                     <span className="sr-only">
                       <CandidateAvailability value={data.status?.operations?.eligibleCandidateCount} />
                     </span>
@@ -1233,7 +1250,11 @@ export function OperatorCenter() {
                   <div className="ws-v3-kv-cell">
                     <span>열린 포지션</span>
                     <b className="tnum">
-                      {positions.length === 0 ? (
+                      {!data.status && data.error ? (
+                        "확인 불가"
+                      ) : !data.status && data.initialLoading ? (
+                        "조회 중"
+                      ) : positions.length === 0 ? (
                         <span data-testid="operator-zero-positions" aria-label={OPERATOR_EMPTY.positions}>
                           0
                         </span>

@@ -19,8 +19,10 @@ import {
   getCurrentPaperSession,
   getExecutablePaperSession,
   getPaperSession,
+  getPaperSessionIndexOwner,
   ensurePaperSessionIndexed,
   listPaperSessions,
+  listPaperSessionIndexOwners,
   listPersistedPaperSessions,
   markPaperSessionReady,
   migratePaperSessionRecord,
@@ -58,10 +60,18 @@ import { createConditionBuilderPaperCostSnapshot } from "./conditionBuilderPaper
 import { normalizePaperDrawdownDeviationAlertThresholdPct } from "./paperRiskPolicy";
 import {
   canExecuteStoredStrategy,
-  canMutateOwnedResource,
   canReadOwnedResource,
+  legacyOwnershipMarker,
+  normalizeOwnerUserId,
   type ResourceActor,
 } from "../auth/searchResourceAccess";
+import {
+  attachResolvedPaperSessionOwner,
+  canActorAccessPaperSession,
+  classifyPaperSessionAccess,
+  resolvePaperSessionOwnership,
+  type PaperSessionOwnershipStatus,
+} from "./paperSessionOwnership";
 import { paperSessionsRootDefault } from "../storage/runtimePaths";
 import {
   getSearchJob,
@@ -94,13 +104,28 @@ function assertSessionOwner(
   operation: "read" | "write",
 ): void {
   if (!options?.actor) return;
-  const allowed =
-    operation === "read"
-      ? canReadOwnedResource(options.actor, session)
-      : canMutateOwnedResource(options.actor, session);
-  if (!allowed) {
-    throw new PaperSessionError("Paper session not found", "NOT_FOUND");
+  const indexOwnerUserId = getPaperSessionIndexOwner(session.id, options);
+  const accessClass = classifyPaperSessionAccess(options.actor, session, {
+    indexOwnerUserId,
+  });
+  if (accessClass === "owner") {
+    if (operation === "write") {
+      const authoritativeOwner =
+        normalizeOwnerUserId(session.ownerUserId) ??
+        normalizeOwnerUserId(indexOwnerUserId);
+      if (authoritativeOwner !== options.actor.userId) {
+        throw new PaperSessionError("Paper session not found", "NOT_FOUND");
+      }
+    }
+    return;
   }
+  if (accessClass === "ownership_unverified") {
+    throw new PaperSessionError(
+      "기존 모의매매 기록의 소유자가 확인되지 않아 접근이 차단되었습니다.",
+      "OWNERSHIP_UNVERIFIED",
+    );
+  }
+  throw new PaperSessionError("Paper session not found", "NOT_FOUND");
 }
 
 type DirectPaperStartReceipt = {
@@ -884,6 +909,13 @@ export function preparePaperSessionService(
     return preparePaperSession(input, options);
   }
   const actor = options.actor;
+  const verifiedActorId = normalizeOwnerUserId(actor.userId);
+  if (!verifiedActorId) {
+    throw new PaperSessionError(
+      "인증된 소유자 정보가 없어 Paper 세션을 생성할 수 없습니다.",
+      "OWNER_REQUIRED",
+    );
+  }
   const strategy = getStrategyById(input.strategyId);
   if (!strategy || !canExecuteStoredStrategy(actor, strategy)) {
     throw new PaperSessionError("Strategy not found or unavailable", "STRATEGY_ACCESS_DENIED");
@@ -1724,9 +1756,62 @@ export function projectPaperBacktestBaselineCustomerView(input: {
 /** Removes service-only retry bindings before a Paper session crosses the API boundary. */
 export function projectPaperSessionApiView(
   session: PaperSession,
-): Omit<PaperSession, "preparationRequestIdentity"> {
+): Omit<PaperSession, "preparationRequestIdentity"> & {
+  ownershipStatus: PaperSessionOwnershipStatus;
+  legacyUnspecifiedOwner: boolean;
+  ownershipLabelKo: string | null;
+} {
   const { preparationRequestIdentity: _internalBinding, ...apiSession } = session;
-  return apiSession;
+  return {
+    ...apiSession,
+    ownershipStatus: normalizeOwnerUserId(session.ownerUserId)
+      ? "verified"
+      : "ownership_unverified",
+    ...legacyOwnershipMarker(session),
+  };
+}
+
+export type PaperSessionAccessLookup =
+  | { kind: "ok"; session: PaperSession }
+  | { kind: "ownership_unverified"; session: PaperSession }
+  | { kind: "not_found" };
+
+export function inspectPaperSessionAccessById(
+  id: string,
+  options?: PaperSessionServiceOptions,
+): PaperSessionAccessLookup {
+  const session = getPaperSession(id, options);
+  if (!session) return { kind: "not_found" };
+  if (!options?.actor) return { kind: "ok", session };
+  const indexOwnerUserId = getPaperSessionIndexOwner(session.id, options);
+  const resolution = resolvePaperSessionOwnership(session, {
+    indexOwnerUserId,
+  });
+  if (resolution.status === "ownership_unverified") {
+    return { kind: "ownership_unverified", session };
+  }
+  if (resolution.ownerUserId !== options.actor.userId) {
+    return { kind: "not_found" };
+  }
+  return {
+    kind: "ok",
+    session: attachResolvedPaperSessionOwner(session, resolution),
+  };
+}
+
+export function countUnverifiedLegacyPaperSessions(
+  options?: PaperSessionServiceOptions,
+): number {
+  const sessions = listPaperSessions(options);
+  const indexOwners = listPaperSessionIndexOwners(options);
+  let count = 0;
+  for (const session of sessions) {
+    const resolution = resolvePaperSessionOwnership(session, {
+      indexOwnerUserId: indexOwners.get(session.id) ?? null,
+    });
+    if (resolution.status === "ownership_unverified") count += 1;
+  }
+  return count;
 }
 
 function invalidPaperBacktestEvidence(): PaperSessionError {
@@ -1741,12 +1826,18 @@ export function getActivePaperSessionService(
 ): PaperSession | null {
   const session = getCurrentPaperSession(options);
   if (!session) return null;
-  try {
-    assertSessionOwner(session, options, "read");
-    return session;
-  } catch {
+  if (!options?.actor) return session;
+  const indexOwnerUserId = getPaperSessionIndexOwner(session.id, options);
+  const resolution = resolvePaperSessionOwnership(session, {
+    indexOwnerUserId,
+  });
+  if (
+    resolution.status !== "verified" ||
+    !canActorAccessPaperSession(options.actor, session, { indexOwnerUserId })
+  ) {
     return null;
   }
+  return attachResolvedPaperSessionOwner(session, resolution);
 }
 
 export function getExecutablePaperSessionService(
@@ -1759,23 +1850,30 @@ export function getPaperSessionById(
   id: string,
   options?: PaperSessionServiceOptions,
 ): PaperSession | null {
-  const session = getPaperSession(id, options);
-  if (!session) return null;
-  try {
-    assertSessionOwner(session, options, "read");
-    return session;
-  } catch {
-    return null;
-  }
+  const lookup = inspectPaperSessionAccessById(id, options);
+  return lookup.kind === "ok" ? lookup.session : null;
 }
 
 export function listPaperSessionsService(
   options?: PaperSessionServiceOptions,
 ): PaperSession[] {
   const sessions = listPaperSessions(options);
-  return options?.actor
-    ? sessions.filter((session) => canReadOwnedResource(options.actor!, session))
-    : sessions;
+  if (!options?.actor) return sessions;
+  const indexOwners = listPaperSessionIndexOwners(options);
+  const out: PaperSession[] = [];
+  for (const session of sessions) {
+    const indexOwnerUserId = indexOwners.get(session.id) ?? null;
+    const resolution = resolvePaperSessionOwnership(session, {
+      indexOwnerUserId,
+    });
+    if (
+      resolution.status === "verified" &&
+      resolution.ownerUserId === options.actor.userId
+    ) {
+      out.push(attachResolvedPaperSessionOwner(session, resolution));
+    }
+  }
+  return out;
 }
 
 /**

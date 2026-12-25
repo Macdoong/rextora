@@ -8,6 +8,7 @@ import { useAuth } from "@/components/rextora/auth/AuthSessionProvider";
 import { AgentContextStrip } from "@/components/rextora/agent/AgentContextStrip";
 import { isDemoJobId, isDemoSearchName } from "@/src/lib/rextora/firstRun/demoIdentity";
 import { invalidateUserJsonCache } from "@/src/lib/rextora/client/requestCache";
+import type { DataLoadState } from "@/src/lib/rextora/ui/dataState";
 import {
   cancelStrategySearchJob,
   createStrategySearchJob,
@@ -193,6 +194,8 @@ export function StrategySearchV5Workbench() {
 
   const [storageSummary, setStorageSummary] = useState<StorageSummarySnapshot | null>(null);
   const [storageError, setStorageError] = useState<string | null>(null);
+  const [, setArchivedLoadState] = useState<DataLoadState>("LOADING");
+  const [, setArchivedLoadError] = useState<string | null>(null);
   const [generationMeta, setGenerationMeta] = useState<{
     generationCount: number;
     latestWeaknessKo: string | null;
@@ -241,13 +244,23 @@ export function StrategySearchV5Workbench() {
       const res = await fetch("/api/rextora/strategy-search?limit=40&archivedOnly=true", {
         cache: "no-store",
       });
-      if (!res.ok) return;
+      if (!res.ok) {
+        setArchivedLoadState("UNAVAILABLE");
+        setArchivedLoadError(`보관 탐색 목록을 불러오지 못했습니다 (${res.status}).`);
+        return;
+      }
       const json = await res.json();
       if (json?.ok && Array.isArray(json.data)) {
         setArchivedJobs(json.data);
+        setArchivedLoadState(json.data.length === 0 ? "EMPTY" : "AVAILABLE");
+        setArchivedLoadError(null);
+      } else {
+        setArchivedLoadState("UNAVAILABLE");
+        setArchivedLoadError("보관 탐색 목록 응답을 확인하지 못했습니다.");
       }
     } catch {
-      /* optional */
+      setArchivedLoadState("UNAVAILABLE");
+      setArchivedLoadError("보관 탐색 목록을 불러오지 못했습니다.");
     }
   }, []);
 
@@ -256,7 +269,7 @@ export function StrategySearchV5Workbench() {
       const rows = await discoverInterruptedRecoveryJobs(listStrategySearchJobs, signal);
       if (!signal?.aborted) setRecoveryJobs(rows);
     } catch {
-      if (!signal?.aborted) setRecoveryJobs([]);
+      // Failed discovery is not evidence of zero interrupted jobs; preserve the last verified snapshot.
     }
   }, []);
 

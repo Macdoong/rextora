@@ -15,6 +15,7 @@ import {
 } from "./formatters";
 import { buildSearchCompareHref } from "./searchJobComparison";
 import { isDemoJobId, isDemoSearchName } from "@/src/lib/rextora/firstRun/demoIdentity";
+import { formatOptionalCountKo } from "@/src/lib/rextora/ui/dataState";
 
 function isDemoJob(job: Pick<StrategySearchJobSummary, "id" | "searchName">): boolean {
   return isDemoJobId(job.id) || isDemoSearchName(job.searchName);
@@ -151,12 +152,13 @@ export function JobList(props: {
         {jobs.map((job) => {
           const selected = job.id === selectedId;
           const qualified =
-            job.qualifiedCount ?? job.statistics?.passed ?? 0;
+            job.qualifiedCount ?? job.statistics?.passed ?? null;
           const evaluated =
             job.uniqueEvaluatedCount ??
             job.candidateBudgetUsed ??
             job.statistics?.evaluated ??
-            job.completedIterations;
+            job.completedIterations ??
+            null;
           const bestReturn = formatPct(job.bestReturn);
           const status = historyStatusLabelKo(job.status, {
             completionReason: job.completionReason,
@@ -217,13 +219,13 @@ export function JobList(props: {
                     <div>
                       검증{" "}
                       <span className="tabular-nums text-slate-200">
-                        {formatCount(evaluated)}
+                        {formatOptionalCountKo(evaluated)}
                       </span>
                     </div>
                     <div>
                       승인{" "}
                       <span className="tabular-nums text-slate-200">
-                        {formatCount(qualified)}
+                        {formatOptionalCountKo(qualified)}
                       </span>
                     </div>
                     <div className="col-span-2">
@@ -275,12 +277,13 @@ export function JobList(props: {
             {jobs.map((job) => {
               const selected = job.id === selectedId;
               const qualified =
-                job.qualifiedCount ?? job.statistics?.passed ?? 0;
+                job.qualifiedCount ?? job.statistics?.passed ?? null;
               const evaluated =
                 job.uniqueEvaluatedCount ??
                 job.candidateBudgetUsed ??
                 job.statistics?.evaluated ??
-                job.completedIterations;
+                job.completedIterations ??
+                null;
               const bestReturn = formatPct(job.bestReturn);
               const status = historyStatusLabelKo(job.status, {
                 completionReason: job.completionReason,
@@ -337,13 +340,13 @@ export function JobList(props: {
                     className="cursor-pointer px-4 py-3 tabular-nums"
                     onClick={() => onSelect(job.id)}
                   >
-                    {formatCount(evaluated)}
+                    {formatOptionalCountKo(evaluated)}
                   </td>
                   <td
                     className="cursor-pointer px-4 py-3 tabular-nums"
                     onClick={() => onSelect(job.id)}
                   >
-                    {formatCount(qualified)}
+                    {formatOptionalCountKo(qualified)}
                   </td>
                   <td
                     className="cursor-pointer px-4 py-3 tabular-nums text-slate-200"

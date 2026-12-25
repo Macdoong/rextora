@@ -3,6 +3,7 @@ import { requireAuthenticatedUser, requirePermission } from "@/src/lib/rextora/a
 import { admitAndTrackExecution } from "@/src/lib/rextora/runtimeMaintenanceGate";
 import {
   PaperSessionError,
+  countUnverifiedLegacyPaperSessions,
   getActivePaperSessionService,
   listPaperSessionsService,
   projectPaperBacktestBaselineCustomerView,
@@ -10,7 +11,12 @@ import {
   preparePaperSessionService,
   startPaperSessionFromStrategy,
 } from "@/src/lib/rextora/paper/paperSessionService";
-import { canReadOwnedResource } from "@/src/lib/rextora/auth/searchResourceAccess";
+import { listPaperSessionIndexOwners } from "@/src/lib/rextora/paper/paperSessionStore";
+import {
+  PAPER_OWNERSHIP_UNVERIFIED_MESSAGE_KO,
+  canActorAccessPaperSession,
+} from "@/src/lib/rextora/paper/paperSessionOwnership";
+import { isMaintenanceInspector } from "@/src/lib/rextora/auth/searchResourceAccess";
 import { projectPaperStatus } from "@/src/lib/rextora/agent/v2/lifecycle/engineStatusReadModel";
 import { getPaperMonitoringAlertHistory } from "@/src/lib/rextora/paper/paperMonitoringAlertStore";
 import {
@@ -44,6 +50,7 @@ export async function GET(request: Request) {
         "@/src/lib/rextora/paper/paperSessionService"
       );
       const recovery = recoverPaperSessionsAfterRestart();
+      const indexOwners = listPaperSessionIndexOwners();
       const visibleSessionIds = new Set(
         listPaperSessionsService(access).map((session) => session.id),
       );
@@ -52,7 +59,9 @@ export async function GET(request: Request) {
           recovery: {
             ...recovery,
             recovered: recovery.recovered.filter((session) =>
-              canReadOwnedResource(auth.user, session),
+              canActorAccessPaperSession(auth.user, session, {
+                indexOwnerUserId: indexOwners.get(session.id) ?? null,
+              }),
             ).map(projectPaperSessionApiView),
             safePaused: recovery.safePaused.filter((id) =>
               visibleSessionIds.has(id),
@@ -92,6 +101,9 @@ export async function GET(request: Request) {
         { source: "paper-session", cached: false, durationMs: Date.now() - start },
       );
     }
+    const unverifiedLegacyCount = isMaintenanceInspector(auth.user)
+      ? countUnverifiedLegacyPaperSessions()
+      : 0;
     return apiJsonResponse(
       {
         sessions: listPaperSessionsService(access).map((session) => ({
@@ -102,6 +114,18 @@ export async function GET(request: Request) {
           }),
         })),
         active: withBaseline(getActivePaperSessionService(access)),
+        ownershipSummary:
+          unverifiedLegacyCount > 0
+            ? {
+                status: "ownership_unverified" as const,
+                unverifiedRecordCount: unverifiedLegacyCount,
+                messageKo: PAPER_OWNERSHIP_UNVERIFIED_MESSAGE_KO,
+              }
+            : {
+                status: "verified" as const,
+                unverifiedRecordCount: 0,
+                messageKo: null,
+              },
       },
       { source: "paper-session", cached: false, durationMs: Date.now() - start },
     );
