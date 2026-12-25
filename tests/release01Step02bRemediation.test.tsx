@@ -294,6 +294,72 @@ describe("RELEASE-01-STEP_02_B Paper ownership quarantine and unknown-value sema
     expect(fs.readFileSync(fixture.filePath, "utf8")).toBe(fixture.originalContent);
   });
 
+  it("fails closed when session ownerUserId and index.json ownerUserId conflict", async () => {
+    const userA = await ensureTestUser("operator");
+    const userB = await ensureTestUser("viewer");
+    const ceo = await ensureTestUser("ceo");
+    const id = "paper_22222222-3333-4444-5555-666666666666";
+    const fixture = writeLegacyFixture(paperRoot, id, {
+      status: "stopped",
+      ownerUserId: userA.user.userId,
+      indexOwnerUserId: userB.user.userId,
+    });
+
+    expect(
+      resolvePaperSessionOwnership(
+        { id, ownerUserId: userA.user.userId },
+        { indexOwnerUserId: userB.user.userId },
+      ),
+    ).toEqual({
+      status: "ownership_unverified",
+      ownerUserId: null,
+      reason: "conflicting_owner_binding",
+    });
+
+    expect(listPaperSessionsService({ actor: userA.user, rootDir: paperRoot })).toEqual([]);
+    expect(listPaperSessionsService({ actor: userB.user, rootDir: paperRoot })).toEqual([]);
+    expect(listPaperSessionsService({ actor: ceo.user, rootDir: paperRoot })).toEqual([]);
+
+    const aDetail = await paperDetailGet(
+      await authedRequest(`http://localhost/api/rextora/paper/session/${id}`, {}, "operator"),
+      { params: Promise.resolve({ id }) },
+    );
+    expect(aDetail.status).toBe(404);
+
+    const bDetail = await paperDetailGet(
+      await authedRequest(`http://localhost/api/rextora/paper/session/${id}`, {}, "viewer"),
+      { params: Promise.resolve({ id }) },
+    );
+    expect(bDetail.status).toBe(404);
+
+    const ceoDetail = await paperDetailGet(
+      await authedRequest(`http://localhost/api/rextora/paper/session/${id}`, {}, "ceo"),
+      { params: Promise.resolve({ id }) },
+    );
+    expect(ceoDetail.status).toBe(200);
+    const ceoBody = (await ceoDetail.json()) as {
+      data?: { ownershipStatus?: string; readOnlyMaintenanceInspection?: boolean };
+    };
+    expect(ceoBody.data?.ownershipStatus).toBe("ownership_unverified");
+    expect(ceoBody.data?.readOnlyMaintenanceInspection).toBe(true);
+
+    const aStop = await paperActionPost(
+      await authedRequest(
+        `http://localhost/api/rextora/paper/session/${id}`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ action: "stop", idempotencyKey: "conflict-stop-a" }),
+        },
+        "operator",
+      ),
+      { params: Promise.resolve({ id }) },
+    );
+    expect(aStop.status).toBe(404);
+
+    expect(fs.readFileSync(fixture.filePath, "utf8")).toBe(fixture.originalContent);
+  });
+
   it("persists ownerUserId on new sessions, preserves ownership and ID across stop and recovery, and blocks foreign access", async () => {
     const owner = await ensureTestUser("operator");
     const other = await ensureTestUser("viewer");

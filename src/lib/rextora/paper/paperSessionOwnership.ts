@@ -28,7 +28,7 @@ export type PaperSessionOwnershipResolution =
   | {
       status: "ownership_unverified";
       ownerUserId: null;
-      reason: "missing_owner_and_flat_storage";
+      reason: "missing_owner_and_flat_storage" | "conflicting_owner_binding";
     };
 
 export type PaperSessionAccessClass =
@@ -44,6 +44,16 @@ export function resolvePaperSessionOwnership(
   context?: { indexOwnerUserId?: string | null },
 ): PaperSessionOwnershipResolution {
   const sessionOwner = normalizeOwnerUserId(session.ownerUserId);
+  const indexOwner = normalizeOwnerUserId(context?.indexOwnerUserId);
+
+  if (sessionOwner && indexOwner && sessionOwner !== indexOwner) {
+    return {
+      status: "ownership_unverified",
+      ownerUserId: null,
+      reason: "conflicting_owner_binding",
+    };
+  }
+
   if (sessionOwner) {
     return {
       status: "verified",
@@ -52,7 +62,6 @@ export function resolvePaperSessionOwnership(
     };
   }
 
-  const indexOwner = normalizeOwnerUserId(context?.indexOwnerUserId);
   if (indexOwner) {
     return {
       status: "verified",
