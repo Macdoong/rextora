@@ -2305,7 +2305,7 @@ export function BacktestReviewWorkbench() {
           <span className="self-center text-xs rx-text-muted">
             {savedRunSymbolFilter === "current"
               ? `현재 선택 심볼만 표시 · ${symbol}`
-              : "전체 심볼"}
+              : "모든 심볼 기록 표시"}
           </span>
         </div>
         {hydrationState === "missing_strategy" ? (

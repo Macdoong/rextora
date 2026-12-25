@@ -21,14 +21,14 @@ import { V5_CONTEXT_HELP } from "./v5Constants";
 import { ResearchDeletionDialog } from "./ResearchDeletionDialog";
 
 export interface StorageSummarySnapshot {
-  totalJobs: number;
-  activeJobs: number;
-  archivedJobs: number;
+  totalJobs: number | null;
+  activeJobs: number | null;
+  archivedJobs: number | null;
   totalTrialFiles: number | null;
   top10Files: number | null;
   totalBytes: number | null;
   inventoryComplete: boolean;
-  rawTrialRetentionPolicy: string;
+  rawTrialRetentionPolicy: string | null;
 }
 
 export type ActiveModalState =
@@ -41,7 +41,7 @@ export type ActiveModalState =
   | { kind: "promoteConfirm"; trial: StrategySearchTrialRow };
 
 function formatBytes(bytes: number | null): string {
-  if (bytes == null || !Number.isFinite(bytes)) return "확인 불가 (null)";
+  if (bytes == null || !Number.isFinite(bytes)) return "미집계";
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
@@ -419,12 +419,18 @@ export function StrategySearchV5Overlays(props: {
                   <div style={{ display: "flex", justifyContent: "space-between" }}>
                     <span>활성 / 전체 작업</span>
                     <strong className="tnum">
-                      {storageSummary.activeJobs} / {storageSummary.totalJobs}건
+                      {storageSummary.activeJobs != null && storageSummary.totalJobs != null
+                        ? `${storageSummary.activeJobs.toLocaleString("ko-KR")} / ${storageSummary.totalJobs.toLocaleString("ko-KR")}건`
+                        : "미집계"}
                     </strong>
                   </div>
                   <div style={{ display: "flex", justifyContent: "space-between" }}>
                     <span>보관함 작업</span>
-                    <strong className="tnum">{storageSummary.archivedJobs}건</strong>
+                    <strong className="tnum">
+                      {storageSummary.archivedJobs != null
+                        ? `${storageSummary.archivedJobs.toLocaleString("ko-KR")}건`
+                        : "미집계"}
+                    </strong>
                   </div>
                   <div style={{ display: "flex", justifyContent: "space-between" }}>
                     <span>인벤토리 완결성</span>
@@ -435,7 +441,7 @@ export function StrategySearchV5Overlays(props: {
                     <strong className="tnum">
                       {storageSummary.totalTrialFiles != null
                         ? storageSummary.totalTrialFiles.toLocaleString("ko-KR")
-                        : "미집계 (null)"}
+                        : "미집계"}
                     </strong>
                   </div>
                   <div style={{ display: "flex", justifyContent: "space-between" }}>
@@ -443,7 +449,7 @@ export function StrategySearchV5Overlays(props: {
                     <strong className="tnum">{formatBytes(storageSummary.totalBytes)}</strong>
                   </div>
                   <div style={{ fontSize: 12, color: "var(--ss-muted)" }}>
-                    보존 정책: {storageSummary.rawTrialRetentionPolicy}
+                    보존 정책: {storageSummary.rawTrialRetentionPolicy ?? "미확인"}
                   </div>
                 </div>
               ) : (

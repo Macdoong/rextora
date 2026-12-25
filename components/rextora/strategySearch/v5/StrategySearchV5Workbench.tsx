@@ -840,7 +840,9 @@ export function StrategySearchV5Workbench() {
     detail && (isDemoJobId(detail.id) || isDemoSearchName(detail.searchName)),
   );
   const storageHeaderBadge = storageSummary
-    ? `저장소: ${storageSummary.totalJobs}개 작업${storageSummary.inventoryComplete && storageSummary.totalBytes != null ? ` · ${(storageSummary.totalBytes / (1024 * 1024)).toFixed(1)}MB` : " · 용량 집계 중"}`
+    ? storageSummary.totalJobs != null
+      ? `저장소: ${storageSummary.totalJobs.toLocaleString("ko-KR")}개 작업${storageSummary.inventoryComplete && storageSummary.totalBytes != null ? ` · ${(storageSummary.totalBytes / (1024 * 1024)).toFixed(1)}MB` : " · 용량 집계 중"}`
+      : "저장소: 미집계"
     : storageError
       ? "저장소: 진단 권한 제한"
       : "저장소 확인 중";
