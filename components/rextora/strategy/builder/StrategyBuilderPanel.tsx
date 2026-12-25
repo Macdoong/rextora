@@ -704,7 +704,7 @@ function definitionContainsUneditableCondition(
 export function StrategyBuilderPanel() {
   const {user} = useAuth();
   const searchParams = useSearchParams();
-  const urlStrategyId = searchParams.get("strategyId")?.trim() || null;
+  const urlStrategyId = searchParams?.get("strategyId")?.trim() || null;
   const [staleUrlStrategyId, setStaleUrlStrategyId] = useState<string | null>(null);
   const urlSelectionAppliedRef = useRef<string | null>(null);
   const [strategies, setStrategies] = useState<StoredStrategy[]>([]);
@@ -826,9 +826,9 @@ export function StrategyBuilderPanel() {
   } | null>(null);
   const pendingStrategyCopyRef = useRef<{ sourceId: string; idempotencyKey: string } | null>(null);
   const [skipConfirmOpen, setSkipConfirmOpen] = useState(false);
-  const [completedSteps, setCompletedSteps] = useState<Set<number>>(
-    () => new Set(),
-  );
+  const [visitedByStrategy, setVisitedByStrategy] = useState<Record<string, number[]>>({});
+  const [completedByStrategy, setCompletedByStrategy] = useState<Record<string, number[]>>({});
+  const stepScopeKey = selectedId || "__none__";
   const draftRecoveryAttempted = useRef(false);
   const draftStorageKey = user?.userId ? `rextora.strategy-builder.draft:${user.userId}` : null;
 
@@ -886,7 +886,11 @@ export function StrategyBuilderPanel() {
     shortGroup,
   });
   const incompleteSteps = new Set<number>(
-    selectedIntegrity.isValidForConfirmation ? [] : [1, 2, 5],
+    selectedIntegrity.kind === "invalid"
+      ? [5]
+      : selectedIntegrity.isValidForConfirmation
+        ? []
+        : [1, 2, 5],
   );
 
   const load = useCallback(async () => {
@@ -1195,7 +1199,11 @@ export function StrategyBuilderPanel() {
         validate: validateCurrentStep,
         persist: persistCurrentStrategy,
         advance: () => {
-          setCompletedSteps((prev) => new Set(prev).add(stepAtSave));
+          setCompletedByStrategy((map) => {
+            const next = new Set(map[stepScopeKey] ?? []);
+            next.add(stepAtSave);
+            return { ...map, [stepScopeKey]: [...next] };
+          });
           setStep((s) => Math.min(STEPS.length - 1, s + 1));
         },
       });
@@ -1643,11 +1651,7 @@ export function StrategyBuilderPanel() {
             prefetch={false}
             href={
               selectedId
-                ? `/backtest?strategyId=${encodeURIComponent(selectedId)}${
-                    (selected?.strategyHash ?? selected?.paramsHash)
-                      ? `&strategyHash=${encodeURIComponent(selected?.strategyHash ?? selected?.paramsHash ?? "")}`
-                      : ""
-                  }`
+                ? `/backtest?strategyId=${encodeURIComponent(selectedId)}`
                 : "/backtest"
             }
             aria-disabled={hasUnsupportedSchema}
@@ -1846,21 +1850,49 @@ export function StrategyBuilderPanel() {
         ref={stepRail}
       >
         {STEPS.map((label, i) => {
+          const completedSteps = new Set<number>(completedByStrategy[stepScopeKey] ?? []);
+          const visitedSteps = new Set<number>([...(visitedByStrategy[stepScopeKey] ?? []), step]);
+          const configuredSteps = new Set<number>(
+            selected
+              ? [
+                  0,
+                  ...(selectedIntegrity.entryLongCount > 0 ||
+                  selectedIntegrity.kind === "parameter_driven" ||
+                  selectedIntegrity.kind === "validated_event_sequence"
+                    ? [1]
+                    : []),
+                  ...(selectedIntegrity.entryShortCount > 0 ? [2] : []),
+                  ...(selectedIntegrity.isValidForConfirmation ? [3, 4] : []),
+                ]
+              : [],
+          );
+          const validatedSteps = new Set<number>(
+            selected && selectedIntegrity.isValidForConfirmation && completedSteps.has(5)
+              ? [5]
+              : [],
+          );
           const state = getStepChipState({
             index: i,
             currentStep: step,
             dirty,
             completedSteps,
             incompleteSteps,
+            visitedSteps,
+            configuredSteps,
+            validatedSteps,
           });
           const chipClass =
-            state === "completed"
+            state === "completed" || state === "validated"
               ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-200"
-              : state === "current"
-                ? "border-sky-500/50 bg-sky-500/15 text-sky-100"
-                : state === "unsaved" || state === "incomplete"
-                  ? "border-amber-500/50 bg-amber-500/15 text-amber-100"
-                  : "border-slate-700 bg-slate-900/40 text-slate-500";
+              : state === "configured"
+                ? "border-cyan-500/40 bg-cyan-500/10 text-cyan-200"
+                : state === "current"
+                  ? "border-sky-500/50 bg-sky-500/15 text-sky-100"
+                  : state === "unsaved" || state === "incomplete"
+                    ? "border-amber-500/50 bg-amber-500/15 text-amber-100"
+                    : state === "visited"
+                      ? "border-slate-600/70 bg-slate-800/40 text-slate-300"
+                      : "border-slate-700 bg-slate-900/40 text-slate-500";
           return (
             <button
               key={["전략","Long","Short","Exit","위험","검토","검증","Paper","Live"][i]}
@@ -1869,9 +1901,15 @@ export function StrategyBuilderPanel() {
               data-state={state}
               aria-current={i === step ? "step" : undefined}
               className={`${styles.stepChip} rounded border px-2 py-1 ${chipClass}`}
-              onClick={() => setStep(i)}
+              onClick={() => {
+                setVisitedByStrategy((map) => {
+                  const prev = map[stepScopeKey] ?? [];
+                  return prev.includes(i) ? map : { ...map, [stepScopeKey]: [...prev, i] };
+                });
+                setStep(i);
+              }}
             >
-              {state === "completed" ? "✓ " : state === "unsaved" ? "● " : state === "incomplete" ? "! " : ""}
+              {state === "completed" || state === "validated" ? "✓ " : state === "unsaved" ? "● " : state === "incomplete" ? "! " : ""}
               {label}
             </button>
           );
@@ -2579,7 +2617,7 @@ export function StrategyBuilderPanel() {
                       </p>
                     </div>
                   </div>
-                  {paperExecutionUnsupported || !selectedIntegrity.isValidForConfirmation ? (
+                  {paperExecutionUnsupported ? (
                     <p
                       id="strategy-paper-execution-limit"
                       className="rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-100"
@@ -2596,11 +2634,7 @@ export function StrategyBuilderPanel() {
                         <>
                           Paper 준비에는 동일 전략의 완료 Backtest와 비용 근거가 필요합니다. 먼저 Backtest에서 이 전략을 검증한 뒤 해당 결과에서 Paper를 준비하세요.{" "}
                           <Link prefetch={false}
-                            href={`/backtest?strategyId=${encodeURIComponent(selectedId)}${
-                              (selected?.strategyHash ?? selected?.paramsHash)
-                                ? `&strategyHash=${encodeURIComponent(selected?.strategyHash ?? selected?.paramsHash ?? "")}`
-                                : ""
-                            }`}
+                            href={`/backtest?strategyId=${encodeURIComponent(selectedId)}`}
                             className="font-medium text-sky-200 underline underline-offset-2 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-300"
                             data-testid="strategy-paper-backtest-link"
                           >

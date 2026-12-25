@@ -41,7 +41,7 @@ describe("strategyStore NFT runtime boundary", () => {
     cleanups.push(isolated.cleanup);
 
     const initial = ensureStrategyStore();
-    expect(getStrategiesRoot()).toBe(path.resolve(isolated.root));
+    expect(fs.realpathSync(getStrategiesRoot())).toBe(fs.realpathSync(isolated.root));
     expect(initial.map((strategy) => strategy.id)).toEqual([]);
     expect(getStrategyById(RETIRED_SAFE_STRATEGY_ID)).toBeUndefined();
     expect(getStrategyById("missing_strategy")).toBeUndefined();

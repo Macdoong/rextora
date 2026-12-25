@@ -593,7 +593,7 @@ describe("strategySearch backtestAdapter", () => {
 
   it("persists nothing and does not resurrect retired SAFE", async () => {
     expect(fs.existsSync(SAFE_PATH)).toBe(false);
-    const beforeNames = new Set(fs.readdirSync(STRATEGIES_DIR));
+    const beforeNames = new Set(fs.existsSync(STRATEGIES_DIR) ? fs.readdirSync(STRATEGIES_DIR) : []);
     const saveSpy = vi.spyOn(strategyStore, "saveStrategy");
     const updateSpy = vi.spyOn(strategyStore, "updateStrategyLastBacktest");
     const writeSpy = vi.spyOn(fs, "writeFileSync");
@@ -622,7 +622,7 @@ describe("strategySearch backtestAdapter", () => {
     expect(strategyRenames).toHaveLength(0);
 
     expect(fs.existsSync(SAFE_PATH)).toBe(false);
-    expect(new Set(fs.readdirSync(STRATEGIES_DIR))).toEqual(beforeNames);
+    expect(new Set(fs.existsSync(STRATEGIES_DIR) ? fs.readdirSync(STRATEGIES_DIR) : [])).toEqual(beforeNames);
   });
 
   it("is deterministic for identical inputs", async () => {

@@ -24,7 +24,7 @@ if (
   childRole === "new_writer"
 ) {
   test("child lock contender", () => {
-    const storeRoot = process.env.REXTORA_STRATEGIES_DIR!;
+    const storeRoot = fs.realpathSync(process.env.REXTORA_STRATEGIES_DIR!);
     const barrier = process.env.REXTORA_STRATEGY_LOCK_RACE_BARRIER!;
     const lockPath = path.join(storeRoot, ".strategy-store.lock");
     const ownerPath = path.join(lockPath, "owner.json");

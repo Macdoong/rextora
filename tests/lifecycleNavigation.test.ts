@@ -221,7 +221,6 @@ describe("lifecycle navigation", () => {
   it("legacy routes redirect to lifecycle pages", () => {
     const checks: Array<[string, string]> = [
       ["app/strategy-performance/page.tsx", "/results"],
-      ["app/ai-reports/page.tsx", "/results"],
       ["app/market-watch/page.tsx", "/strategy-search"],
       ["app/system-status/page.tsx", "/settings#system"],
     ];
@@ -230,6 +229,15 @@ describe("lifecycle navigation", () => {
       expect(src).toContain("redirect");
       expect(src).toContain(target);
     }
+    // AI Briefing is now a dedicated authenticated read-only route (RELEASE-01-M), not a redirect to /results.
+    const aiReportsSrc = fs.readFileSync(path.join(process.cwd(), "app/ai-reports/page.tsx"), "utf8");
+    expect(aiReportsSrc).not.toContain('redirect("/results")');
+    expect(aiReportsSrc).toContain("AI 브리핑");
+    expect(aiReportsSrc).toContain("/api/rextora/strategy-search/");
+    // AI Briefing is a protected route (not listed in publicPaths inside proxy.ts).
+    const proxySrc = fs.readFileSync(path.join(process.cwd(), "proxy.ts"), "utf8");
+    expect(proxySrc).toContain("isPublicPath");
+    expect(proxySrc).not.toContain("/ai-reports");
   });
 
   it("manual wizard is expert-gated", () => {

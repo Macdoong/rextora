@@ -295,7 +295,7 @@ export function factsFromResearchReport(report: AgentResearchReport): FactItem[]
   }
   facts.push(fact(
     "저장 백테스트",
-    `${report.linkedBacktests.length}개 확인 · ${Math.min(report.linkedBacktests.length, 3)}개 상세 표시 · 최근 ${report.backtestScan.limit}개 범위${report.backtestScan.limitReached ? " (조회 상한 도달)" : ""}`,
+    `${report.linkedBacktests.length}개 확인(이 연구 파생 전략 전체 연결 기준 · 백테스트 화면은 선택한 단일 전략·종목 기준) · ${Math.min(report.linkedBacktests.length, 3)}개 상세 표시 · 최근 ${report.backtestScan.limit}개 범위${report.backtestScan.limitReached ? " (조회 상한 도달)" : ""}`,
     "backtest_store",
   ));
   for (const run of report.linkedBacktests.slice(0, 3)) {

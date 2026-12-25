@@ -1,3 +1,4 @@
+import { accountNet } from "../scalpArena/journal";
 import { exitFill, fundingCost, pricePnl, roundMoney, tradeFee } from "../scalpArena/money";
 import {
   arenaEquity,
@@ -68,6 +69,8 @@ export function createResearchLifecycle(input: {
   symbols: string[];
   now: number;
   segment: TimeWindow;
+  /** Default "virtual" for synthetic research replay; pass "live_paper" only for Binance public feed snapshots. */
+  mode?: "virtual" | "live_paper";
   /** Applied only when a test passes the same values the session engine already accepts. */
   trailGapPct?: number | null;
   breakevenTriggerPct?: number;
@@ -81,7 +84,7 @@ export function createResearchLifecycle(input: {
 }) {
   const session = createArenaSession({
     ownerUserId: "scalp-research",
-    mode: "live_paper",
+    mode: input.mode ?? "virtual",
     now: input.now,
     symbols: input.symbols,
   });
@@ -180,7 +183,7 @@ export function createResearchLifecycle(input: {
       const realizedFees = closed.length
         ? roundMoney(closed.reduce((sum, trade) => sum + trade.entryFee + trade.exitFee, 0))
         : null;
-      const realizedNet = closed.length ? roundMoney(closed.reduce((sum, trade) => sum + trade.netPnl - trade.entryFee, 0)) : null;
+      const realizedNet = closed.length ? roundMoney(closed.reduce((sum, trade) => sum + accountNet(trade), 0)) : null;
       const unrealized = open.length
         ? roundMoney(open.reduce((sum, position) => sum + unrealizedOf(session, position, Math.max(input.segment.start, input.segment.end - 1)), 0))
         : null;
@@ -193,7 +196,7 @@ export function createResearchLifecycle(input: {
       for (const trade of closed) {
         const row = bySymbol[trade.symbol] ?? { trades: 0, net: 0 };
         row.trades += 1;
-        row.net = roundMoney((row.net ?? 0) + trade.netPnl - trade.entryFee);
+        row.net = roundMoney((row.net ?? 0) + accountNet(trade));
         bySymbol[trade.symbol] = row;
       }
       let artificial: LifecycleReport["artificialEndLiquidation"] = null;

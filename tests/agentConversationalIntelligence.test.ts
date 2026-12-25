@@ -187,7 +187,6 @@ describe("safety unchanged", () => {
 describe("agent context strip contract", () => {
   it("is mounted on lifecycle pages", () => {
     for (const rel of [
-      "app/strategy-search/page.tsx",
       "app/backtest/page.tsx",
       "app/paper-trading/page.tsx",
       "app/live-trading/page.tsx",
@@ -195,6 +194,20 @@ describe("agent context strip contract", () => {
       const src = fs.readFileSync(path.join(process.cwd(), rel), "utf8");
       expect(src).toContain("AgentContextStrip");
     }
+
+    const searchPage = fs.readFileSync(
+      path.join(process.cwd(), "app/strategy-search/page.tsx"),
+      "utf8",
+    );
+    expect(searchPage).toContain("StrategySearchV5Workbench");
+    const searchWorkbench = fs.readFileSync(
+      path.join(
+        process.cwd(),
+        "components/rextora/strategySearch/v5/StrategySearchV5Workbench.tsx",
+      ),
+      "utf8",
+    );
+    expect(searchWorkbench).toContain("AgentContextStrip");
 
     const resultsPage = fs.readFileSync(
       path.join(process.cwd(), "app/results/page.tsx"),

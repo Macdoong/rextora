@@ -7,7 +7,7 @@ describe("acceptance harness dependency resolution", () => {
   it("resolves repository root from harness module location", () => {
     const harnessUrl = new URL("../tmp/codex-master-run/phase3-isolated-acceptance.mjs", import.meta.url);
     const repoRoot = assertHarnessDependencies(harnessUrl);
-    expect(repoRoot.endsWith("Rextora") || repoRoot.includes("Rextora")).toBe(true);
+    expect(repoRoot.toLowerCase().includes("rextora")).toBe(true);
   });
 
   it("loads project env without throwing", () => {

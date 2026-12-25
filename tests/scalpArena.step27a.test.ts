@@ -68,8 +68,11 @@ it.each(["long", "short"] as const)("holds %s on an unchanged valid quote and in
   expect(session.closed).toHaveLength(0);
   const exit = side === "long" ? { bid:59_700,ask:59_701 } : { bid:60_299,ask:60_300 };
   tickArena(session,t+2000,[{...market,...exit,last:(exit.bid+exit.ask)/2,receivedAt:t+2000}],null);
-  expect(session.closed[0]).toMatchObject({ reason:"stop_loss", grossPnl:-1, entryFee:.08, exitFee:.08, netPnl:-1.08, funding:0 });
-  expect(session.cash).toBe(9998.84);
+  const expectedExitFee = side === "long" ? 0.0796 : 0.0804;
+  const expectedNetPnl = Math.round((-1 - 0.08 - expectedExitFee) * 1e8) / 1e8;
+  const expectedCash = Math.round((10_000 + expectedNetPnl) * 1e8) / 1e8;
+  expect(session.closed[0]).toMatchObject({ reason:"stop_loss", grossPnl:-1, entryFee:.08, exitFee:expectedExitFee, netPnl:expectedNetPnl, funding:0 });
+  expect(session.cash).toBe(expectedCash);
   expect(session.closed).toHaveLength(1);
 });
 
@@ -94,6 +97,7 @@ it("reuses the supervisor timer and updates its callback across module reloads",
   const previous = scope.__rextoraArenaSupervisor;
   delete scope.__rextoraArenaSupervisor;
   vi.stubEnv("VITEST", undefined);
+  vi.stubEnv("NODE_ENV", "production");
   vi.stubEnv("REXTORA_ARENA_SUPERVISOR", "1");
   vi.useFakeTimers();
   try {

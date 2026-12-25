@@ -119,10 +119,10 @@ export function getEnv(): RextoraEnv {
   };
 }
 
-import { isExternalSideEffectBlocked } from "./storage/externalSideEffectGuard";
+import { evaluateExternalSideEffectPolicy, isExternalSideEffectBlocked } from "./storage/externalSideEffectGuard";
 
 export function hasBinanceCredentials(): boolean {
-  if (isExternalSideEffectBlocked("exchange_api")) return false;
+  if (!evaluateExternalSideEffectPolicy("exchange_api", { countAttempt: false, mockTransport: globalThis.fetch }).allowed) return false;
   const env = getEnv();
   return Boolean(env.BINANCE_API_KEY && env.BINANCE_API_SECRET);
 }

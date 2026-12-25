@@ -81,8 +81,9 @@ describe("runtimePaths NFT boundary", () => {
     process.env.REXTORA_DATA_DIR = isolated;
     expect(fs.existsSync(isolated)).toBe(false);
     expect(readJsonStore("runtime-boundary.json", { missing: true }, { ttlMs: 0 })).toEqual({ missing: true });
-    expect(fs.existsSync(isolated)).toBe(true);
+    expect(fs.existsSync(isolated)).toBe(false);
     writeJsonStore("runtime-boundary.json", { value: 7 });
+    expect(fs.existsSync(isolated)).toBe(true);
     invalidateJsonStoreCache("runtime-boundary.json");
     expect(readJsonStore("runtime-boundary.json", null, { ttlMs: 0 })).toEqual({ value: 7 });
   });

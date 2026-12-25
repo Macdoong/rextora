@@ -1,8 +1,25 @@
 import { roundMoney } from "./money";
 import type { ArenaObservation, ClosedTrade, Judgment, Side } from "./types";
 
-/** 청산 기록의 netPnl은 가격 손익에서 청산 수수료와 펀딩만 뺀 값입니다. 진입 수수료는 진입 때 잔액에서 이미 빠졌습니다. */
-export function accountNet(trade: Pick<ClosedTrade, "netPnl" | "entryFee">): number {
+/**
+ * Returns the trade's realized impact on account cash.
+ * Trades closed by sessionEngine after ff57f067 store netPnl = gross - entryFee - exitFee - funding
+ * (entryFee already included). Legacy pre-ff57f067 trades stored netPnl = gross - exitFee - funding,
+ * so entryFee is subtracted only for those legacy records to avoid double-counting.
+ */
+export function accountNet(
+  trade: Pick<ClosedTrade, "netPnl" | "entryFee"> & Partial<Pick<ClosedTrade, "grossPnl" | "exitFee" | "funding">>,
+): number {
+  if (
+    typeof trade.grossPnl === "number" && Number.isFinite(trade.grossPnl) &&
+    typeof trade.exitFee === "number" && Number.isFinite(trade.exitFee) &&
+    typeof trade.funding === "number" && Number.isFinite(trade.funding)
+  ) {
+    const netIncludingEntry = roundMoney(trade.grossPnl - trade.entryFee - trade.exitFee - trade.funding);
+    if (Math.abs(trade.netPnl - netIncludingEntry) < 1e-6) {
+      return roundMoney(trade.netPnl);
+    }
+  }
   return roundMoney(trade.netPnl - trade.entryFee);
 }
 
@@ -57,7 +74,7 @@ export function flatAccountMatches(input: {
   startingBalance: number;
   cash: number;
   openCount: number;
-  closed: Array<Pick<ClosedTrade, "netPnl" | "entryFee">>;
+  closed: Array<Pick<ClosedTrade, "netPnl" | "entryFee"> & Partial<Pick<ClosedTrade, "grossPnl" | "exitFee" | "funding">>>;
 }): { applicable: boolean; account: number; fromTrades: number; matches: boolean } {
   const fromTrades = roundMoney(input.closed.reduce((sum, trade) => sum + accountNet(trade), 0));
   const account = roundMoney(input.cash - input.startingBalance);

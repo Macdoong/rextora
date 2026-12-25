@@ -53,7 +53,15 @@ export function shouldConfirmUnsavedNext(dirty: boolean): boolean {
   return dirty;
 }
 
-export type StepChipState = "completed" | "current" | "unsaved" | "incomplete" | "upcoming";
+export type StepChipState =
+  | "completed"
+  | "validated"
+  | "configured"
+  | "visited"
+  | "current"
+  | "unsaved"
+  | "incomplete"
+  | "upcoming";
 
 export function getStepChipState(input: {
   index: number;
@@ -61,19 +69,37 @@ export function getStepChipState(input: {
   dirty: boolean;
   completedSteps: ReadonlySet<number>;
   incompleteSteps?: ReadonlySet<number>;
+  visitedSteps?: ReadonlySet<number>;
+  configuredSteps?: ReadonlySet<number>;
+  validatedSteps?: ReadonlySet<number>;
 }): StepChipState {
-  const { index, currentStep, dirty, completedSteps, incompleteSteps } = input;
+  const {
+    index,
+    currentStep,
+    dirty,
+    completedSteps,
+    incompleteSteps,
+    visitedSteps,
+    configuredSteps,
+    validatedSteps,
+  } = input;
   if (index === currentStep) {
     return dirty ? "unsaved" : "current";
   }
   if (incompleteSteps?.has(index)) {
     return "incomplete";
   }
+  if (validatedSteps?.has(index)) {
+    return "validated";
+  }
   if (completedSteps.has(index)) {
     return "completed";
   }
-  if (index < currentStep && (!incompleteSteps || !incompleteSteps.has(index))) {
-    return "completed";
+  if (configuredSteps?.has(index)) {
+    return "configured";
+  }
+  if (visitedSteps?.has(index)) {
+    return "visited";
   }
   return "upcoming";
 }

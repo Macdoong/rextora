@@ -71,8 +71,9 @@ describe("strategySearch SAFE integrity", () => {
 
   it("search store ops do not resurrect retired SAFE", () => {
     expect(fs.existsSync(SAFE_PATH)).toBe(false);
+    const strategiesDirPath = path.join(process.cwd(), "data", "strategies");
     const strategiesDirBefore = new Set(
-      fs.readdirSync(path.join(process.cwd(), "data", "strategies")),
+      fs.existsSync(strategiesDirPath) ? fs.readdirSync(strategiesDirPath) : [],
     );
 
     const root = makeTempRoot();
@@ -132,7 +133,7 @@ describe("strategySearch SAFE integrity", () => {
     expect(fs.existsSync(SAFE_PATH)).toBe(false);
 
     const strategiesDirAfter = new Set(
-      fs.readdirSync(path.join(process.cwd(), "data", "strategies")),
+      fs.existsSync(strategiesDirPath) ? fs.readdirSync(strategiesDirPath) : [],
     );
     expect(strategiesDirAfter).toEqual(strategiesDirBefore);
 
@@ -142,9 +143,7 @@ describe("strategySearch SAFE integrity", () => {
     );
     expect(createStrategySearchJobId()).not.toMatch(/SAFE_v44_i4060/i);
 
-    for (const name of fs.readdirSync(
-      path.join(process.cwd(), "data", "strategies"),
-    )) {
+    for (const name of fs.existsSync(strategiesDirPath) ? fs.readdirSync(strategiesDirPath) : []) {
       expect(name.startsWith("search_")).toBe(false);
       expect(name).not.toContain(job.id);
     }

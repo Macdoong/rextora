@@ -319,9 +319,11 @@ export function AlertPanel({
         {testResult && <p role="status" className="mt-2 text-sm text-slate-300">{testResult}</p>}
       </Card>
       <Card title="알림 설정">
-        <p className="rextora-helper mb-3" role="note">
-          현재 ON/OFF 값은 참고용 표시이며 이벤트 감지·실제 발송 규칙에 연결되지 않았습니다. 환경 설정은{" "}
-          <Link href="/settings" className="underline hover:text-slate-100">시스템 설정</Link>에서 확인하세요.
+        <p className="rextora-helper mb-1" role="note">
+          현재 ON/OFF 값은 참고용 표시이며 이벤트 감지·실제 발송 규칙에 연결되지 않았습니다.
+        </p>
+        <p className="rextora-helper mb-3">
+          환경 설정은 <Link href="/settings" className="underline hover:text-slate-100">시스템 설정</Link>에서 확인하세요.
         </p>
         <div className="grid grid-cols-1 gap-2">
           {settingRows.map(([label, enabled]) => (

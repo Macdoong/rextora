@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import { ModeBadge } from "../ModeBadge";
 import Link from "next/link";
 import { Bell, Search, Settings } from "lucide-react";
@@ -108,6 +109,24 @@ function ContextField({
  */
 export function ContextBar() {
   const pathname = usePathname() ?? "";
+  const [locationSearch, setLocationSearch] = useState("");
+  const [locationHash, setLocationHash] = useState("");
+  useEffect(() => {
+    const sync = () => {
+      setLocationSearch(window.location.search);
+      setLocationHash(window.location.hash);
+    };
+    sync();
+    window.addEventListener("popstate", sync);
+    window.addEventListener("hashchange", sync);
+    window.addEventListener("rextora:locationchange", sync);
+    return () => {
+      window.removeEventListener("popstate", sync);
+      window.removeEventListener("hashchange", sync);
+      window.removeEventListener("rextora:locationchange", sync);
+    };
+  }, [pathname]);
+  const resultsTabParam = pathname === "/results" ? new URLSearchParams(locationSearch).get("tab") : null;
   const resultsPath = pathname === "/results" || pathname.startsWith("/results/");
   const routeLifecycle = resolveRouteLifecycle(pathname);
   const session = useSharedAgentSession();
@@ -125,7 +144,13 @@ export function ContextBar() {
     ? SHELL_STAGE_LABEL[shellStage]
     : OPERATOR_STAGE.UNMAPPED;
   const pageLocationLabel =
-    shellPageLocationLabel(pathname) ?? shellStageLabel;
+    pathname === "/results" && resultsTabParam === "library"
+      ? "전략 관리"
+      : pathname === "/results" && resultsTabParam === "history"
+        ? "연구 자산·검증"
+        : pathname === "/settings" && locationHash === "#exchange"
+          ? "거래소 연결"
+          : (shellPageLocationLabel(pathname) ?? shellStageLabel);
 
   const backtestResolved = backtestOperatorShellContext({
     routeIsBacktest: shellStage === "BACKTEST",

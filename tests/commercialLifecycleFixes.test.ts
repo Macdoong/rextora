@@ -90,7 +90,7 @@ describe("commercial lifecycle fixes", () => {
       ),
     );
     expect(src).toContain(
-      "strategyHash: strategy.strategyHash ?? strategy.paramsHash",
+      "strategyHash: urlStrategyHash || (strategy.strategyHash ?? strategy.paramsHash",
     );
     expect(src).not.toMatch(
       /strategyHash:\s*strategy\.paramsHash\s*,/,

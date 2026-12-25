@@ -167,8 +167,10 @@ describe("step 19 arena acceptance", () => {
 
     for (const done of [longTake, longStop, longBreak, longTrail, shortTake, shortStop, shortBreak, shortTrail]) {
       expect(done.closed).toHaveLength(1);
-      expect(done.closed[0]?.entryFee).toBe(0.08);
-      expect(done.closed[0]?.exitFee).toBe(0.08);
+      const t = done.closed[0]!;
+      const expectedExitFee = Math.round(((t.notional ?? t.margin * t.leverage) / t.entryPrice) * t.exitPrice * 0.0004 * 1e8) / 1e8;
+      expect(t.entryFee).toBe(0.08);
+      expect(t.exitFee).toBe(expectedExitFee);
       expect(flatAccountMatches({
         startingBalance: done.startingBalance,
         cash: done.cash,

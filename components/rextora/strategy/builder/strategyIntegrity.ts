@@ -107,7 +107,7 @@ export function evaluateStrategyIntegrity(
     };
   }
 
-  if (input.locked || (input.isSearchDerived && input.hasParams)) {
+  if (input.locked || input.strategyType === "safe_params" || (input.isSearchDerived && input.hasParams)) {
     return {
       kind: "parameter_driven",
       isValidForConfirmation: true,

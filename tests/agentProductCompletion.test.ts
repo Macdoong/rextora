@@ -324,7 +324,6 @@ describe("STEP 8 product completion contracts", () => {
     expect(strip).toContain("requestOpenAssistant");
     expect(strip).toContain("이어서 대화");
     for (const rel of [
-      "app/strategy-search/page.tsx",
       "app/backtest/page.tsx",
       "app/paper-trading/page.tsx",
       "app/live-trading/page.tsx",
@@ -333,6 +332,20 @@ describe("STEP 8 product completion contracts", () => {
         fs.readFileSync(path.join(process.cwd(), rel), "utf8"),
       ).toContain("AgentContextStrip");
     }
+
+    const searchPage = fs.readFileSync(
+      path.join(process.cwd(), "app/strategy-search/page.tsx"),
+      "utf8",
+    );
+    expect(searchPage).toContain("StrategySearchV5Workbench");
+    const searchWorkbench = fs.readFileSync(
+      path.join(
+        process.cwd(),
+        "components/rextora/strategySearch/v5/StrategySearchV5Workbench.tsx",
+      ),
+      "utf8",
+    );
+    expect(searchWorkbench).toContain("AgentContextStrip");
 
     const resultsPage = fs.readFileSync(
       path.join(process.cwd(), "app/results/page.tsx"),

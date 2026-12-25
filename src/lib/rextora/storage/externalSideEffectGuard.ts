@@ -24,13 +24,32 @@ export type ExternalSideEffectBlockCode =
   | "EXTERNAL_SIDE_EFFECT_POLICY_INVALID";
 
 export type ExternalSideEffectDecision =
-  | { allowed: true }
+  | { allowed: true; mocked?: boolean }
   | {
       allowed: false;
       code: ExternalSideEffectBlockCode;
       transport: ExternalTransportKind;
       messageKo: string;
     };
+
+/**
+ * Returns true ONLY when running inside Vitest with an explicit in-memory
+ * Vitest mock/spy transport (never native fetch) AND no explicit isolation,
+ * block, or deny policy override is active. Production and isolated runtimes
+ * always return false.
+ */
+export function isVitestMockedTransport(fn: unknown): boolean {
+  if (!process.env.VITEST) return false;
+  if (typeof fn !== "function") return false;
+  if (!("mock" in fn)) return false;
+  const rawPolicy = process.env.REXTORA_EXTERNAL_SIDE_EFFECTS_POLICY?.trim().toLowerCase();
+  const explicitBlock = process.env.REXTORA_BLOCK_EXTERNAL_SIDE_EFFECTS?.trim().toLowerCase();
+  if (process.env.REXTORA_ISOLATED_RUNTIME === "1") return false;
+  if (explicitBlock === "1" || explicitBlock === "true") return false;
+  if (rawPolicy === "deny") return false;
+  if (rawPolicy && !VALID_POLICIES.has(rawPolicy)) return false;
+  return true;
+}
 
 export type ExternalIsolationTelemetry = {
   blockedOutboundAttempts: number;
@@ -99,8 +118,11 @@ const VALID_POLICIES = new Set(["allow", "deny"]);
  */
 export function evaluateExternalSideEffectPolicy(
   transport: ExternalTransportKind,
-  options?: { countAttempt?: boolean },
+  options?: { countAttempt?: boolean; mockTransport?: unknown },
 ): ExternalSideEffectDecision {
+  if (options?.mockTransport && isVitestMockedTransport(options.mockTransport)) {
+    return { allowed: true, mocked: true };
+  }
   const rawPolicy = process.env.REXTORA_EXTERNAL_SIDE_EFFECTS_POLICY?.trim().toLowerCase();
   const explicitBlock = process.env.REXTORA_BLOCK_EXTERNAL_SIDE_EFFECTS?.trim().toLowerCase();
   const isolated = isExplicitIsolatedRuntime();

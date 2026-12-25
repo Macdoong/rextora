@@ -96,7 +96,9 @@ describe("STEP 24 Arena gameplay policy", () => {
     expect(closeArena(session, { all: true, actionId: "fresh-close", now }).ok).toBe(true);
     expect(closeArena(session, { all: true, actionId: "fresh-close", now }).ok).toBe(true);
     expect(session.closed).toHaveLength(1);
-    expect(session.closed[0]).toMatchObject({ entryFee: .08, exitFee: .08, practice: session.practice });
+    const closedTrade = session.closed[0]!;
+    const expectedCloseFee = Math.round(((closedTrade.notional ?? closedTrade.margin * closedTrade.leverage) / closedTrade.entryPrice) * closedTrade.exitPrice * 0.0004 * 1e8) / 1e8;
+    expect(closedTrade).toMatchObject({ entryFee: .08, exitFee: expectedCloseFee, practice: session.practice });
     expect(endArena(session, now).status).toBe("ended");
     expect(allow(session)).toMatchObject({ ok: false, category: "session" });
     expect(matchesArenaPractice(session.mode, session.closed[0]?.practice, { source: "virtual", gameplay: policy, scenario: "mixed" })).toBe(true);
@@ -162,8 +164,10 @@ describe("STEP 24 Arena gameplay policy", () => {
         tickArena(session, moment, buildFixtureMarkets(fixture, [symbol], moment), null);
       });
       expect(session.closed.map((trade) => trade.reason)).toEqual([reason]);
-      expect(session.closed[0]?.entryFee).toBe(.08);
-      expect(session.closed[0]?.exitFee).toBe(.08);
+      const closedTrade = session.closed[0]!;
+      const expectedCloseFee = Math.round(((closedTrade.notional ?? closedTrade.margin * closedTrade.leverage) / closedTrade.entryPrice) * closedTrade.exitPrice * 0.0004 * 1e8) / 1e8;
+      expect(closedTrade.entryFee).toBe(.08);
+      expect(closedTrade.exitFee).toBe(expectedCloseFee);
       const moment = now + 3000;
       tickArena(session, moment, buildFixtureMarkets(states.at(-1)!, [symbol], moment), null);
       expect(session.closed).toHaveLength(1);

@@ -49,7 +49,7 @@ if (childMode) {
       ? ((JSON.parse(fs.readFileSync(authSessionFile, "utf8")) as { sessions?: Array<{ tokenHash?: string }> })
           .sessions ?? []).some((record) => record.tokenHash === hashSessionToken(token))
       : false;
-    const targetPath = path.join(strategiesRoot, `${strategyId}.json`);
+    const targetPath = path.join(fs.realpathSync(strategiesRoot), `${strategyId}.json`);
     const realUnlink = fs.unlinkSync.bind(fs);
     vi.spyOn(fs, "unlinkSync").mockImplementation((target) => {
       const result = realUnlink(target as never);

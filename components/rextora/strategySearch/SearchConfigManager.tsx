@@ -471,7 +471,7 @@ export function SearchConfigManager(props: {
         title="저장된 탐색 설정 삭제 확인"
         description={
           pendingDeleteName
-            ? `대상 설정: "${pendingDeleteName}"\n저장된 연구 작업·결과는 삭제되지 않지만, 이 설정 프리셋은 되돌릴 수 없습니다.`
+            ? `"${pendingDeleteName}" 설정을 삭제할까요?\n저장된 연구 작업·결과는 삭제되지 않지만, 이 설정 프리셋은 되돌릴 수 없습니다.`
             : ""
         }
         confirmLabel="삭제"

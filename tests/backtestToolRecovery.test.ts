@@ -65,7 +65,7 @@ let root = "";
 let previousEnv: Partial<Record<(typeof ENV_KEYS)[number], string>> = {};
 
 function setupIsolatedStore(): void {
-  root = fs.mkdtempSync(path.join(os.tmpdir(), "rextora-backtest-tool-recovery-"));
+  root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "rextora-backtest-tool-recovery-")));
   previousEnv = Object.fromEntries(ENV_KEYS.flatMap((key) =>
     process.env[key] == null ? [] : [[key, process.env[key]!]],
   ));
@@ -959,18 +959,58 @@ describe("approved Agent Backtest recovery", () => {
       }
       return originalRename(source as never, target as never);
     }) as typeof fs.renameSync;
-    const response = await postAgent(new Request("http://localhost/api/rextora/agent", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Cookie: `${AUTH_SESSION_COOKIE}=${crash.token}`, Origin: "http://localhost" },
-      body: JSON.stringify(crash.requestBody),
-    }));
-    const responseBody = await response.json() as { error?: unknown; messageKo?: unknown; executionResult?: unknown };
-    throw new Error("route returned before the Backtest approval checkpoint boundary: " + JSON.stringify({
-      status: response.status,
-      error: responseBody.error,
-      messageKo: responseBody.messageKo,
-      executionResult: responseBody.executionResult,
-    }));
+    const originalFetch = globalThis.fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (rawUrl: string | URL | Request) => {
+        const url = new URL(typeof rawUrl === "string" ? rawUrl : rawUrl instanceof URL ? rawUrl.href : rawUrl.url);
+        if (url.hostname === "fapi.binance.com" && url.pathname.endsWith("/klines")) {
+          const stepMs = 15 * 60 * 1000;
+          const start = Number(url.searchParams.get("startTime") ?? Date.UTC(2026, 9, 20));
+          const end = Number(url.searchParams.get("endTime") ?? Date.UTC(2026, 9, 24));
+          const limit = Math.min(1000, Number(url.searchParams.get("limit") ?? 500));
+          const rows: unknown[][] = [];
+          for (let t = start, i = 0; t <= end && i < limit; t += stepMs, i += 1) {
+            const base = 60000 + Math.sin(i / 10) * 500 + i * 2;
+            rows.push([
+              t,
+              base.toFixed(2),
+              (base + 120).toFixed(2),
+              (base - 120).toFixed(2),
+              (base + 40).toFixed(2),
+              "100.0",
+              t + stepMs - 1,
+              "6000000.0",
+              100,
+              "50.0",
+              "3000000.0",
+              "0",
+            ]);
+          }
+          return new Response(JSON.stringify(rows), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return originalFetch(rawUrl);
+      }),
+    );
+    try {
+      const response = await postAgent(new Request("http://localhost/api/rextora/agent", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: `${AUTH_SESSION_COOKIE}=${crash.token}`, Origin: "http://localhost" },
+        body: JSON.stringify(crash.requestBody),
+      }));
+      const responseBody = await response.json() as { error?: unknown; messageKo?: unknown; executionResult?: unknown };
+      throw new Error("route returned before the Backtest approval checkpoint boundary: " + JSON.stringify({
+        status: response.status,
+        error: responseBody.error,
+        messageKo: responseBody.messageKo,
+        executionResult: responseBody.executionResult,
+      }));
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("authenticated Agent route finalizes one persisted Backtest after terminal-receipt process loss", async () => {

@@ -143,8 +143,12 @@ it("places refined persistent trade markers on authoritative entry and exit valu
     const markers = arenaPersistentTradeMarkers({ closed: [{ ...trade, reason }], positions: [] }, btc);
     expect(markers[1]).toMatchObject({ key: `${trade.id}:${kind}`, kind, time: trade.closedAt, price: trade.exitPrice, realizedNetPnl: accountNet(trade) });
   }
-  expect(accountNet(trade)).toBe(trade.netPnl - trade.entryFee);
-  expect(arenaPersistentTradeMarkers({ closed: [trade], positions: [] }, btc)[1]?.realizedNetPnl).not.toBe(trade.netPnl);
+  // Current sessionEngine trades include entryFee inside netPnl (post-ff57f067), so accountNet must not double-deduct it.
+  expect(accountNet(trade)).toBe(trade.netPnl);
+  expect(arenaPersistentTradeMarkers({ closed: [trade], positions: [] }, btc)[1]?.realizedNetPnl).toBe(trade.netPnl);
+  // Legacy pre-ff57f067 trades stored netPnl = gross - exitFee - funding (excluding entryFee), so accountNet deducts entryFee once.
+  const legacyTrade = { ...trade, netPnl: Math.round((trade.grossPnl - trade.exitFee - trade.funding) * 1e8) / 1e8 };
+  expect(accountNet(legacyTrade)).toBe(Math.round((legacyTrade.netPnl - legacyTrade.entryFee) * 1e8) / 1e8);
 });
 
 it("keeps overlapping execution markers legible and gives effects bounded event-specific durations", () => {

@@ -214,6 +214,23 @@ describe("legacy Arena session transition to Binance Paper", () => {
     expect(readArenaSession(ownerUserId, "live_paper")?.id).toBe(endedPaper.id);
     expect(feed).not.toHaveBeenCalled();
 
+    // sessionEndGuard blocks ending while an open position exists.
+    const blockedEnd = await POST(request("virtual", { action: "end", sessionId: legacy.id }));
+    const blockedEndJson = await blockedEnd.json() as { data?: { view?: { session?: { status?: string; mode?: string; positions?: unknown[] } } } };
+    expect(blockedEnd.status).toBe(200);
+    expect(blockedEndJson.data?.view?.session).toMatchObject({ mode: "virtual", status: "running" });
+    expect(blockedEndJson.data?.view?.session?.positions).toHaveLength(1);
+    expect(feed).not.toHaveBeenCalled();
+
+    // Close the open position on its original virtual source first, then end the session.
+    const closed = await POST(request("virtual", { action: "close", all: true, actionId: "close-legacy-virtual" }));
+    const closedJson = await closed.json() as { data?: { view?: { session?: { positions?: unknown[]; closed?: Array<{ reason?: string; practice?: { marketSource?: string } }> } } } };
+    expect(closed.status).toBe(200);
+    expect(closedJson.data?.view?.session?.positions).toHaveLength(0);
+    expect(closedJson.data?.view?.session?.closed).toHaveLength(2);
+    expect(closedJson.data?.view?.session?.closed?.[1]).toMatchObject({ reason: "close_all", practice: { marketSource: "virtual" } });
+    expect(feed).not.toHaveBeenCalled();
+
     const ended = await POST(request("virtual", { action: "end", sessionId: legacy.id }));
     const endedJson = await ended.json() as { data?: { view?: { session?: { status?: string; mode?: string; positions?: unknown[]; closed?: Array<{ reason?: string; practice?: { marketSource?: string } }> } } } };
     expect(ended.status).toBe(200);

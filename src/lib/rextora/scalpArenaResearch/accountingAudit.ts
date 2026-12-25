@@ -1,3 +1,4 @@
+import { accountNet } from "../scalpArena/journal";
 import { buildFixtureMarkets } from "../scalpArena/fixtures";
 import {
   exitFill,
@@ -44,10 +45,14 @@ function roundTrip(side: "long" | "short", exitBid: number, exitAsk: number) {
   const equityBeforeClose = arenaEquity(session, now + 1_000);
   const exit = exitFill(side, exitBid, exitAsk);
   const gross = pricePnl(side, position.entryPrice, exit, position.notional);
-  const exitFee = tradeFee(position.notional, session.fee.rate);
+  const openExitFee = tradeFee(position.notional, session.fee.rate);
+  const closeExitNotional = position.entryPrice > 0
+    ? (position.notional / position.entryPrice) * exit
+    : position.notional;
+  const exitFee = tradeFee(closeExitNotional, session.fee.rate);
   const closed = closeArena(session, { positionId: position.id, actionId: `${side}-close`, now: now + 1_000 });
   const trade = session.closed[0];
-  const reconstructedOpenEquity = roundMoney(cashAfterEntry + reservedMargin + gross - exitFee);
+  const reconstructedOpenEquity = roundMoney(cashAfterEntry + reservedMargin + gross - openExitFee);
   const independentEquity = roundMoney(session.startingBalance - entryFee + gross - exitFee);
   return {
     ok: closed.ok && trade != null,
@@ -72,9 +77,9 @@ function roundTrip(side: "long" | "short", exitBid: number, exitAsk: number) {
     independentEquityAfterClose: independentEquity,
     engineCashAfterClose: session.cash,
     engineNetPnl: trade?.netPnl ?? null,
-    engineNetIncludesEntryFee: false,
-    accountRealizedPnl: trade ? roundMoney(trade.netPnl - trade.entryFee) : null,
-    entryFeeChargedOnce: trade ? roundMoney(session.startingBalance + trade.netPnl - trade.entryFee) === session.cash : false,
+    engineNetIncludesEntryFee: true,
+    accountRealizedPnl: trade ? accountNet(trade) : null,
+    entryFeeChargedOnce: trade ? roundMoney(session.startingBalance + accountNet(trade)) === session.cash : false,
   };
 }
 

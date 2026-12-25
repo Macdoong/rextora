@@ -501,6 +501,7 @@ export function ResultsWorkbench({
     const url = new URL(window.location.href);
     url.searchParams.set("tab", tab);
     window.history.replaceState(null, "", url.pathname + url.search);
+    window.dispatchEvent(new Event("rextora:locationchange"));
   }
   useEffect(() => {
     if (resultsTab === "advanced") {
@@ -2226,7 +2227,17 @@ export function ResultsWorkbench({
       ) : null}
 
       <header className="rx-titlebar">
-        <h1>탐색 결과</h1>
+        <h1 data-testid="results-page-title">
+          {resultsTab === "library"
+            ? "전략 관리"
+            : resultsTab === "history"
+              ? "연구 자산·검증"
+              : resultsTab === "explorer"
+                ? "후보 비교"
+                : resultsTab === "advanced"
+                  ? "저장소"
+                  : "탐색 결과"}
+        </h1>
         <label><span className="sr-only">연구 기록</span><select value={selectedJobId ?? ""} onChange={e=>selectResearchJobForView(e.target.value)}>
           {!selectedJob && <option value={selectedJobId ?? ""} disabled>탐색 선택</option>}
           {jobs.map(job=><option key={job.id} value={job.id}>{job.searchName || job.id}</option>)}

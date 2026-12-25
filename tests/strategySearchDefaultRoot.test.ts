@@ -202,8 +202,7 @@ describe("strategySearch default root restart", () => {
 
     expect(fs.existsSync(path.join(SAFE_DIR, "SAFE_v44_i4060.json"))).toBe(false);
     expect(
-      fs
-        .readdirSync(SAFE_DIR)
+      (fs.existsSync(SAFE_DIR) ? fs.readdirSync(SAFE_DIR) : [])
         .some((name) => name.includes(job.id) || name.startsWith("search_")),
     ).toBe(false);
   });

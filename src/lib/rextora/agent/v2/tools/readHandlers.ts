@@ -1163,7 +1163,10 @@ export async function handleResearchSummary(
     const backtestScanLimitReached = researchBacktestLookup.usedTargetedLookup
       ? researchBacktestLookup.limitReached
       : indexedBacktestRows.length >= reportBacktestScanLimit;
+    const seenLinkedRunIds = new Set<string>();
     const linkedBacktests = backtestRows.flatMap((run) => {
+      const candidateRunId = run.backtestRunId ?? run.id;
+      if (seenLinkedRunIds.has(candidateRunId)) return [];
       if (summary.jobId !== jobId || summary.jobId !== job.id) return [];
       const strategyId = run.strategyId ?? run.report.strategyId;
       const strategy = sourceStrategies.find((item) => item.id === strategyId);
@@ -1219,8 +1222,9 @@ export async function handleResearchSummary(
         run.report.strategyHash !== runStrategyHash ||
         runStrategyHash !== strategy.strategyHash
       ) return [];
+      seenLinkedRunIds.add(candidateRunId);
       return [{
-        runId: run.backtestRunId ?? run.id,
+        runId: candidateRunId,
         strategyId,
         iteration,
         paramsHash: candidate.paramsHash,

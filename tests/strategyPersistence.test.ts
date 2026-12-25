@@ -84,7 +84,7 @@ describe("strategy persistence (isolated)", () => {
     isolatedRoot = iso.root;
     cleanups.push(iso.cleanup);
     ensureStrategyStore();
-    expect(getStrategiesRoot()).toBe(path.resolve(isolatedRoot));
+    expect(fs.realpathSync(getStrategiesRoot())).toBe(fs.realpathSync(isolatedRoot));
 
     searchRoot = fs.mkdtempSync(path.join(path.dirname(isolatedRoot), "rextora-search-"));
     cleanups.push(() => fs.rmSync(searchRoot, { recursive: true, force: true }));

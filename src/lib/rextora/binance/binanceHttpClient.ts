@@ -20,7 +20,9 @@ export class BinanceHttpError extends Error {
 }
 
 function requireCredentials(): { apiKey: string; apiSecret: string } {
-  const policy = evaluateExternalSideEffectPolicy("exchange_api");
+  const policy = evaluateExternalSideEffectPolicy("exchange_api", {
+    mockTransport: globalThis.fetch,
+  });
   if (!policy.allowed) {
     throw new BinanceHttpError(`${policy.code}: ${policy.messageKo}`, 403);
   }
@@ -86,7 +88,9 @@ async function fetchWithTimeout(
       );
     }
   }
-  const policy = evaluateExternalSideEffectPolicy(transport);
+  const policy = evaluateExternalSideEffectPolicy(transport, {
+    mockTransport: globalThis.fetch,
+  });
   if (!policy.allowed) {
     throw new BinanceHttpError(`${policy.code}: ${policy.messageKo}`, 403);
   }
@@ -96,7 +100,7 @@ async function fetchWithTimeout(
   else externalSignal?.addEventListener("abort", abortFromExternal, { once: true });
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    recordActualOutboundTransportInvocation(transport);
+    if (!policy.mocked) recordActualOutboundTransportInvocation(transport);
     return await fetch(url, { ...init, signal: controller.signal, cache: "no-store" });
   } finally {
     clearTimeout(timer);

@@ -54,7 +54,10 @@ describe("Backtest deep-link recovery", () => {
   });
 
   it("does not load saved runs or allow execution without a resolved strategy", () => {
-    expect(WORKBENCH).toContain("if (!strategyId || !strategy || !symbol) return;");
+    expect(WORKBENCH).toContain("if (!strategyId || !strategy) return;");
+    expect(WORKBENCH).toContain(
+      "if (!symbol || (!initialRunId && symbolCompat.selectorDisabled && symbol !== symbolCompat.defaultSymbol)) {",
+    );
     expect(WORKBENCH).toContain(
       "disabled={!strategy || unresolvedStrategyOwner || loading || runInFlight}",
     );

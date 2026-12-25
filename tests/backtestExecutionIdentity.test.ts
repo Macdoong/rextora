@@ -118,10 +118,10 @@ describe("backtest execution identity and UX polish", () => {
   let restoreDataDir: (() => void) | undefined;
 
   beforeEach(() => {
-    tmp = fs.mkdtempSync(path.join(os.tmpdir(), "rextora-bt-exec-"));
+    tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "rextora-bt-exec-")));
     prevCwd = process.cwd();
     process.chdir(tmp);
-    const dataRoot = path.join(tmp, "data", "rextora");
+    const dataRoot = path.join(tmp, "isolated-data");
     fs.mkdirSync(path.join(dataRoot, "backtests"), { recursive: true });
     restoreDataDir = overrideRextoraDataDir(dataRoot);
   });
@@ -227,12 +227,12 @@ describe("backtest execution identity and UX polish", () => {
       trades: [],
     };
     fs.writeFileSync(
-      path.join(tmp, "data", "rextora", "backtests", "bt_legacy_abc.json"),
+      path.join(tmp, "isolated-data", "backtests", "bt_legacy_abc.json"),
       JSON.stringify(legacy, null, 2),
       "utf8",
     );
     fs.writeFileSync(
-      path.join(tmp, "data", "rextora", "backtests", "index.json"),
+      path.join(tmp, "isolated-data", "backtests", "index.json"),
       JSON.stringify([
         {
           id: "bt_legacy_abc",

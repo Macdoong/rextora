@@ -87,6 +87,7 @@ describe("Arena independent synthetic and public market clocks", () => {
     const scope = globalThis as typeof globalThis & { __rextoraArenaSupervisor?: Record<string, unknown> };
     const previous = scope.__rextoraArenaSupervisor;
     delete scope.__rextoraArenaSupervisor;
+    vi.stubEnv("NODE_ENV", "production");
     vi.stubEnv("VITEST", undefined);
     vi.stubEnv("REXTORA_ARENA_SUPERVISOR", "1");
     vi.useFakeTimers();
@@ -109,6 +110,7 @@ describe("Arena independent synthetic and public market clocks", () => {
       unsubscribe();
     } finally {
       vi.clearAllTimers();
+      vi.unstubAllEnvs();
       if (previous === undefined) delete scope.__rextoraArenaSupervisor;
       else scope.__rextoraArenaSupervisor = previous;
     }

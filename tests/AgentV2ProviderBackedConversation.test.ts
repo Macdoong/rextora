@@ -87,7 +87,7 @@ describe("Agent V2 provider-backed conversation routing", () => {
     expect(route.topic).toBe("workspace_status");
     expect(route.legacyIntent).toBe("research_workspace");
     expect(route.needsWorkspaceFacts).toBe(true);
-    expect(route.requestedReadTools).toEqual(["workspace.current", "lifecycle.current"]);
+    expect(route.requestedReadTools).toEqual(["workspace.current", "lifecycle.current", "search.list"]);
     expect(route.requestedWriteTools).toEqual([]);
     expect(route.requiresApproval).toBe(false);
   });

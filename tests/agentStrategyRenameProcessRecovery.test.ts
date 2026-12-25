@@ -33,12 +33,15 @@ if (childMode) {
     if (!strategyRoot || !renameInput().strategyId) {
       throw new Error("Strategy rename recovery child fixture is incomplete.");
     }
-    const indexPath = path.resolve(strategyRoot, "index.json");
-    const strategyPath = path.resolve(strategyRoot, `${renameInput().strategyId}.json`);
+    const canonicalStrategyRoot = fs.realpathSync(strategyRoot);
+    const indexPath = path.resolve(canonicalStrategyRoot, "index.json");
+    const strategyPath = path.resolve(canonicalStrategyRoot, `${renameInput().strategyId}.json`);
     const originalRename = fs.renameSync.bind(fs);
     vi.spyOn(fs, "renameSync").mockImplementation((oldPath, newPath) => {
       const result = originalRename(oldPath, newPath);
-      if (path.resolve(String(newPath)) === indexPath) {
+      const resolvedTarget = path.resolve(String(newPath));
+      const canonicalTarget = fs.existsSync(resolvedTarget) ? fs.realpathSync(resolvedTarget) : resolvedTarget;
+      if (resolvedTarget === indexPath || canonicalTarget === indexPath) {
         const persisted = JSON.parse(fs.readFileSync(strategyPath, "utf8")) as { name?: string };
         if (persisted.name === "Recovery target name") process.reallyExit(86);
       }
@@ -49,7 +52,7 @@ if (childMode) {
   });
 } else {
   test("same approved rename recovers after strategy and index commit before tool receipt", async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "rextora-agent-rename-recovery-"));
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "rextora-agent-rename-recovery-")));
     const strategyRoot = path.join(root, "strategies");
     const input = {
       strategyId: "",

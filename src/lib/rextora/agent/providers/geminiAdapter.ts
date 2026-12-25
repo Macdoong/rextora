@@ -68,7 +68,9 @@ export class GeminiAdapter implements LLMProviderAdapter {
   }
 
   async call(evidence: EvidencePackage, signal: AbortSignal): Promise<LLMResult> {
-    const policy = evaluateExternalSideEffectPolicy("ai_provider");
+    const policy = evaluateExternalSideEffectPolicy("ai_provider", {
+      mockTransport: globalThis.fetch,
+    });
     if (!policy.allowed) {
       return { ok: false, errorKo: policy.messageKo, provider: "gemini", retriable: false };
     }
@@ -85,7 +87,7 @@ export class GeminiAdapter implements LLMProviderAdapter {
 
     let response: Response;
     try {
-      recordActualOutboundTransportInvocation("ai_provider");
+      if (!policy.mocked) recordActualOutboundTransportInvocation("ai_provider");
       response = await fetch(this.buildUrl("generateContent"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },

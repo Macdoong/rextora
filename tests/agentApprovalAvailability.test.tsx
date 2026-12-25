@@ -367,7 +367,7 @@ describe("AI tool-plan approval availability", () => {
       false,
     );
     expect(screen.getByTestId("agent-approval-policy").textContent).toMatch(
-      /승인하면 표시된 계획을 한 번 실행합니다/,
+      /승인하면.*표시된 계획을.*(단 1회|한 번) 실행/,
     );
   });
 

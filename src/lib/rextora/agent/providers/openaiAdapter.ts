@@ -52,7 +52,9 @@ export class OpenAIAdapter implements LLMProviderAdapter {
   }
 
   async call(evidence: EvidencePackage, signal: AbortSignal): Promise<LLMResult> {
-    const policy = evaluateExternalSideEffectPolicy("ai_provider");
+    const policy = evaluateExternalSideEffectPolicy("ai_provider", {
+      mockTransport: globalThis.fetch,
+    });
     if (!policy.allowed) {
       return { ok: false, errorKo: policy.messageKo, provider: "openai", retriable: false };
     }
@@ -66,7 +68,7 @@ export class OpenAIAdapter implements LLMProviderAdapter {
 
     let response: Response;
     try {
-      recordActualOutboundTransportInvocation("ai_provider");
+      if (!policy.mocked) recordActualOutboundTransportInvocation("ai_provider");
       response = await fetch(OPENAI_CHAT_URL, {
         method: "POST",
         headers: {

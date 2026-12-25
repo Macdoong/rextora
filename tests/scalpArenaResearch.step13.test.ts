@@ -9,6 +9,7 @@ import {
   ensureArenaMarketSockets,
   retainResearchMarketFeed,
 } from "../src/lib/rextora/scalpArena/marketHub";
+import { accountNet } from "../src/lib/rextora/scalpArena/journal";
 import { roundMoney } from "../src/lib/rextora/scalpArena/money";
 import {
   closeArena,
@@ -42,7 +43,7 @@ function tempDir(): string {
 }
 
 function pair(now: number, symbols: string[], patch?: { trailGapPct?: number | null; protect?: { tpPrice?: number; slPrice?: number; trailGapPct?: number | null; breakevenTriggerPct?: number } }) {
-  const engine = createArenaSession({ ownerUserId: "scalp-research", mode: "live_paper", now, symbols });
+  const engine = createArenaSession({ ownerUserId: "scalp-research", mode: "virtual", now, symbols });
   if (patch?.trailGapPct !== undefined) engine.trailGapPct = patch.trailGapPct;
   const research = createResearchLifecycle({
     symbols,
@@ -78,7 +79,7 @@ function sameClose(both: ReturnType<typeof pair>, reason: string): void {
   expect(report.exitReasons[reason]).toBe(1);
   expect(both.engine.closed).toHaveLength(1);
   expect(both.engine.closed[0]?.reason).toBe(reason);
-  expect(report.realizedNet).toBe(roundMoney(both.engine.closed.reduce((sum, trade) => sum + trade.netPnl - trade.entryFee, 0)));
+  expect(report.realizedNet).toBe(roundMoney(both.engine.closed.reduce((sum, trade) => sum + accountNet(trade), 0)));
 }
 
 describe("step 13 research", () => {

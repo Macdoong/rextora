@@ -100,11 +100,14 @@ export function LifecycleNavigation({
     const sync = () => setLocationSearch(window.location.search);
     sync();
     window.addEventListener("popstate", sync);
-    return () => window.removeEventListener("popstate", sync);
+    window.addEventListener("rextora:locationchange", sync);
+    return () => {
+      window.removeEventListener("popstate", sync);
+      window.removeEventListener("rextora:locationchange", sync);
+    };
   }, [pathname]);
   const activeTab = new URLSearchParams(locationSearch).get("tab");
-  const isResultsSubTab =
-    pathname === "/results" && (activeTab === "library" || activeTab === "history");
+  const isResultsSubTab = activeTab === "library" || activeTab === "history";
 
   return (
     <nav

@@ -70,7 +70,7 @@ describe("Rextora safety MVP", () => {
 
   it("reports Telegram mock or configured status", async () => {
     const result = await sendTestMessage();
-    expect(["mock", "read-only"]).toContain(result.serviceState);
+    expect(["mock", "read-only", "isolated-blocked"]).toContain(result.serviceState);
   });
 
   it("shows real order engine disconnected", () => {

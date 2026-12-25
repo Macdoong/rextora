@@ -15,7 +15,7 @@ export function installIsolatedStrategyStore(): {
   cleanup: () => void;
 } {
   const prev = process.env[ENV_KEY];
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "rextora-strategies-"));
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "rextora-strategies-")));
   process.env[ENV_KEY] = root;
   return {
     root,

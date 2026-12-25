@@ -153,9 +153,11 @@ export function Sidebar() {
     sync();
     window.addEventListener("hashchange", sync);
     window.addEventListener("popstate", sync);
+    window.addEventListener("rextora:locationchange", sync);
     return () => {
       window.removeEventListener("hashchange", sync);
       window.removeEventListener("popstate", sync);
+      window.removeEventListener("rextora:locationchange", sync);
     };
   }, [pathname]);
   const resultsPath = pathname === "/results" || pathname.startsWith("/results/");

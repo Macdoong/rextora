@@ -212,7 +212,14 @@ function buildRecommendDecision(
       lines.push("활성 모의매매 세션은 없습니다.");
     }
   }
-  lines.push(stripInternalIdsFromProse(reason));
+  const statusLines = [...lines];
+  const cleanReason = stripInternalIdsFromProse(reason);
+  const hasSpecificReason =
+    Boolean(cleanReason) &&
+    cleanReason !== "저장된 라이프사이클 상태 기준으로 가장 안전한 다음 단계입니다.";
+  if (cleanReason && statusLines[statusLines.length - 1] !== cleanReason) {
+    lines.push(cleanReason);
+  }
   if (next.includes("탐색") || next.includes("계획")) {
     lines.push("탐색 계획을 준비해 드릴까요?");
   }
@@ -226,12 +233,11 @@ function buildRecommendDecision(
   } else if (completedNum > 0 && !next.includes("모의")) {
     conclusion =
       "현재 연구를 확인했습니다. 새 탐색보다 기존 결과 검토가 우선입니다.";
-    explanation =
-      reason && reason !== "저장된 라이프사이클 상태 기준으로 가장 안전한 다음 단계입니다."
-        ? `${lines.slice(0, -1).join("\n")}\n${reason}`
-        : unreviewed && unreviewed !== "없음"
-          ? `완료된 탐색 결과가 있고, 아직 검증·검토가 끝나지 않은 후보가 남아 있습니다.\n지금은 결과 검토가 먼저입니다.`
-          : explanation;
+    explanation = hasSpecificReason
+      ? [...statusLines, cleanReason].join("\n")
+      : unreviewed && unreviewed !== "없음"
+        ? `완료된 탐색 결과가 있고, 아직 검증·검토가 끝나지 않은 후보가 남아 있습니다.\n지금은 결과 검토가 먼저입니다.`
+        : explanation;
   } else if (entities?.pendingProposedAction) {
     conclusion = `이어서 ${entities.pendingProposedAction.summary}를 진행하는 것이 좋습니다.`;
     explanation =
