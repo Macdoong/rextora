@@ -43,11 +43,16 @@ export async function register() {
   if (process.env.REXTORA_BACKTEST_WORKER_ONLY === "1") {
     if (process.env.NODE_ENV !== "production") return;
     setTimeout(() => {
-      void import("@/src/lib/rextora/backtest/backtestExecutionJobWorker")
-        .then(({ startBacktestExecutionJobWorker }) => startBacktestExecutionJobWorker())
-        .catch((err: unknown) => {
+      void (async () => {
+        let workerModule: typeof import("@/src/lib/rextora/backtest/backtestExecutionJobWorker") | null = null;
+        try {
+          workerModule = await import("@/src/lib/rextora/backtest/backtestExecutionJobWorker");
+          workerModule.startBacktestExecutionJobWorker();
+        } catch (err: unknown) {
+          workerModule?.markBacktestInitializationFailed(err);
           console.warn("[rextora] Backtest worker startup skipped", err instanceof Error ? err.message : String(err));
-        });
+        }
+      })();
     }, 1_000).unref?.();
     return;
   }
@@ -108,6 +113,10 @@ export async function register() {
       if (process.env.REXTORA_BACKTEST_EXECUTION_MODE !== "external_worker") {
         setTimeout(() => {
           void (async () => {
+            const workerModule = await import(
+              "@/src/lib/rextora/backtest/backtestExecutionJobWorker"
+            ).catch(() => null);
+            workerModule?.markBacktestInlineInitializationStarted();
             try {
               const { recoverBacktestExecutionJobsAtStartup } = await import(
                 "@/src/lib/rextora/backtest/backtestExecutionJobRecovery"
@@ -123,7 +132,9 @@ export async function register() {
                   unreadableCount: result.unreadableCount,
                 });
               }
+              workerModule?.markBacktestInlineInitializationCompleted();
             } catch (err) {
+              workerModule?.markBacktestInitializationFailed(err);
               console.warn(
                 "[rextora] Backtest job recovery skipped",
                 err instanceof Error ? err.message : String(err),
@@ -134,11 +145,12 @@ export async function register() {
               process.env.REXTORA_BACKTEST_WORKER_ENABLED === "1"
             ) {
               try {
-                const { startBacktestExecutionJobWorker } = await import(
+                const { startBacktestExecutionJobWorker } = workerModule ?? await import(
                   "@/src/lib/rextora/backtest/backtestExecutionJobWorker"
                 );
                 startBacktestExecutionJobWorker();
               } catch (err) {
+                workerModule?.markBacktestInitializationFailed(err);
                 console.warn(
                   "[rextora] Backtest worker startup skipped",
                   err instanceof Error ? err.message : String(err),

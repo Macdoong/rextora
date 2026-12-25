@@ -6,6 +6,7 @@ export const RUNTIME_OBSERVATION_OWNERS = [
   "live-manager",
   "strategy-search",
   "backtest-runner",
+  "backtest-worker",
   "arena-supervisor",
 ] as const;
 
@@ -13,6 +14,39 @@ export type RuntimeObservationOwner = (typeof RUNTIME_OBSERVATION_OWNERS)[number
 export type RuntimeObservationScalar = string | number | boolean | null;
 export type RuntimeObservationValues = Readonly<Record<string, RuntimeObservationScalar>>;
 export type RuntimeObservationReader = () => RuntimeObservationValues;
+
+export type BacktestExecutionMode = "INLINE" | "EXTERNAL_WORKER";
+export type BacktestInitializationStatus =
+  | "NOT_STARTED"
+  | "STARTED"
+  | "COMPLETED"
+  | "SKIPPED"
+  | "STOPPED"
+  | "FAILED"
+  | "UNKNOWN";
+export type BacktestExecutionReadiness = "READY" | "NOT_READY" | "FAILED" | "UNKNOWN";
+
+export interface BacktestRuntimeObservabilitySummary {
+  backtestExecutionMode: BacktestExecutionMode;
+  backtestOwnerRegistered: boolean;
+  backtestInitializationStatus: BacktestInitializationStatus;
+  backtestInitialized: boolean;
+  backtestPollingRequired: boolean;
+  backtestPollingActive: boolean;
+  inlineExecutionAvailable: boolean;
+  externalWorkerRequired: boolean;
+  backtestExecutionReadiness: BacktestExecutionReadiness;
+  initializationFailureReason: string | null;
+}
+
+const VALID_STORED_BACKTEST_INIT_STATUSES = new Set<Exclude<BacktestInitializationStatus, "UNKNOWN">>([
+  "NOT_STARTED",
+  "STARTED",
+  "COMPLETED",
+  "SKIPPED",
+  "STOPPED",
+  "FAILED",
+]);
 
 type Registration = { owner: RuntimeObservationOwner; read: RuntimeObservationReader };
 type RegistryGlobal = typeof globalThis & {
@@ -26,6 +60,15 @@ const SAFE_KEYS: Record<RuntimeObservationOwner, readonly string[]> = {
   "live-manager": ["executionLocked", "liveStatus", "serverProtectionActive"],
   "strategy-search": ["activeExecutionCount"],
   "backtest-runner": ["activeControllerCount"],
+  "backtest-worker": [
+    "moduleLoaded",
+    "workerInitialized",
+    "initializationStatus",
+    "pollingTimerActive",
+    "tickInProgress",
+    "inlineRecoveryCompleted",
+    "initializationFailureReason",
+  ],
   "arena-supervisor": ["supervisorInitialized", "maintenanceBusy", "timerActive", "syntheticChannelCount"],
 };
 
@@ -98,5 +141,190 @@ export function readRuntimeObservations(): {
     duplicateOwners: RUNTIME_OBSERVATION_OWNERS.filter((owner) => (grouped.get(owner)?.length ?? 0) > 1),
     inconsistentOwners: records.filter((record) => record.status === "inconsistent").map((record) => record.owner),
     registrationCount: records.length,
+  };
+}
+
+export function deriveBacktestRuntimeObservability(
+  snapshot: ReturnType<typeof readRuntimeObservations>,
+  env: NodeJS.ProcessEnv = process.env,
+): BacktestRuntimeObservabilitySummary {
+  const externalWorkerRequired = env.REXTORA_BACKTEST_EXECUTION_MODE === "external_worker";
+  const workerOnlyProcess = env.REXTORA_BACKTEST_WORKER_ONLY === "1";
+  const workerPollingEnabled = env.REXTORA_BACKTEST_WORKER_ENABLED === "1";
+  const backtestExecutionMode: BacktestExecutionMode =
+    externalWorkerRequired || workerOnlyProcess ? "EXTERNAL_WORKER" : "INLINE";
+  const backtestPollingRequired =
+    externalWorkerRequired || workerOnlyProcess || workerPollingEnabled;
+
+  const workerRecords = snapshot.records.filter((record) => record.owner === "backtest-worker");
+  const runnerRecords = snapshot.records.filter((record) => record.owner === "backtest-runner");
+  const workerDuplicate = snapshot.duplicateOwners.includes("backtest-worker");
+  const runnerDuplicate = snapshot.duplicateOwners.includes("backtest-runner");
+  const workerInconsistent = snapshot.inconsistentOwners.includes("backtest-worker");
+  const runnerInconsistent = snapshot.inconsistentOwners.includes("backtest-runner");
+  const backtestOwnerRegistered = workerRecords.length > 0;
+  const runnerObserved =
+    runnerRecords.length === 1 &&
+    runnerRecords[0].status === "observed" &&
+    !runnerDuplicate &&
+    !runnerInconsistent;
+  const inlineExecutionAvailable =
+    backtestExecutionMode === "INLINE" && !workerOnlyProcess && runnerObserved;
+
+  if (workerDuplicate || runnerDuplicate) {
+    return {
+      backtestExecutionMode,
+      backtestOwnerRegistered,
+      backtestInitializationStatus: "UNKNOWN",
+      backtestInitialized: false,
+      backtestPollingRequired,
+      backtestPollingActive: false,
+      inlineExecutionAvailable: false,
+      externalWorkerRequired,
+      backtestExecutionReadiness: "UNKNOWN",
+      initializationFailureReason: "duplicate_owner_registration",
+    };
+  }
+
+  if (workerInconsistent || runnerInconsistent) {
+    return {
+      backtestExecutionMode,
+      backtestOwnerRegistered,
+      backtestInitializationStatus: "UNKNOWN",
+      backtestInitialized: false,
+      backtestPollingRequired,
+      backtestPollingActive: false,
+      inlineExecutionAvailable: false,
+      externalWorkerRequired,
+      backtestExecutionReadiness: "UNKNOWN",
+      initializationFailureReason: "inconsistent_owner_snapshot",
+    };
+  }
+
+  if (workerRecords.length === 0) {
+    return {
+      backtestExecutionMode,
+      backtestOwnerRegistered: false,
+      backtestInitializationStatus: "UNKNOWN",
+      backtestInitialized: false,
+      backtestPollingRequired,
+      backtestPollingActive: false,
+      inlineExecutionAvailable,
+      externalWorkerRequired,
+      backtestExecutionReadiness: "UNKNOWN",
+      initializationFailureReason:
+        externalWorkerRequired && !workerOnlyProcess
+          ? "external_worker_process_unobserved"
+          : "worker_owner_not_registered",
+    };
+  }
+
+  const workerRecord = workerRecords[0];
+  if (workerRecord.status !== "observed" || !workerRecord.values) {
+    return {
+      backtestExecutionMode,
+      backtestOwnerRegistered: true,
+      backtestInitializationStatus: "UNKNOWN",
+      backtestInitialized: false,
+      backtestPollingRequired,
+      backtestPollingActive: false,
+      inlineExecutionAvailable,
+      externalWorkerRequired,
+      backtestExecutionReadiness: "UNKNOWN",
+      initializationFailureReason: "worker_observation_unavailable",
+    };
+  }
+
+  const values = workerRecord.values;
+  const rawStatus = values.initializationStatus;
+  if (
+    typeof rawStatus !== "string" ||
+    !VALID_STORED_BACKTEST_INIT_STATUSES.has(
+      rawStatus as Exclude<BacktestInitializationStatus, "UNKNOWN">,
+    )
+  ) {
+    return {
+      backtestExecutionMode,
+      backtestOwnerRegistered: true,
+      backtestInitializationStatus: "UNKNOWN",
+      backtestInitialized: false,
+      backtestPollingRequired,
+      backtestPollingActive: false,
+      inlineExecutionAvailable,
+      externalWorkerRequired,
+      backtestExecutionReadiness: "UNKNOWN",
+      initializationFailureReason: "worker_observation_incomplete",
+    };
+  }
+
+  const initializationStatus = rawStatus as Exclude<BacktestInitializationStatus, "UNKNOWN">;
+  const pollingTimerActive = values.pollingTimerActive === true;
+  const workerInitialized = values.workerInitialized === true;
+  const inlineRecoveryCompleted = values.inlineRecoveryCompleted === true;
+  const failureReason =
+    typeof values.initializationFailureReason === "string" &&
+    values.initializationFailureReason.length > 0
+      ? values.initializationFailureReason
+      : null;
+
+  if (initializationStatus === "FAILED") {
+    return {
+      backtestExecutionMode,
+      backtestOwnerRegistered: true,
+      backtestInitializationStatus: "FAILED",
+      backtestInitialized: false,
+      backtestPollingRequired,
+      backtestPollingActive: false,
+      inlineExecutionAvailable,
+      externalWorkerRequired,
+      backtestExecutionReadiness: "FAILED",
+      initializationFailureReason: failureReason ?? "initialization_error",
+    };
+  }
+
+  if (externalWorkerRequired && !workerOnlyProcess && !pollingTimerActive) {
+    return {
+      backtestExecutionMode,
+      backtestOwnerRegistered: true,
+      backtestInitializationStatus: "UNKNOWN",
+      backtestInitialized: false,
+      backtestPollingRequired: true,
+      backtestPollingActive: false,
+      inlineExecutionAvailable: false,
+      externalWorkerRequired: true,
+      backtestExecutionReadiness: "UNKNOWN",
+      initializationFailureReason: "external_worker_process_unobserved",
+    };
+  }
+
+  if (backtestPollingRequired) {
+    const initialized =
+      initializationStatus === "COMPLETED" && workerInitialized && pollingTimerActive;
+    return {
+      backtestExecutionMode,
+      backtestOwnerRegistered: true,
+      backtestInitializationStatus: initializationStatus,
+      backtestInitialized: initialized,
+      backtestPollingRequired,
+      backtestPollingActive: pollingTimerActive,
+      inlineExecutionAvailable,
+      externalWorkerRequired,
+      backtestExecutionReadiness: initialized ? "READY" : "NOT_READY",
+      initializationFailureReason: initialized ? null : failureReason,
+    };
+  }
+
+  const initialized = initializationStatus === "COMPLETED" && inlineRecoveryCompleted;
+  return {
+    backtestExecutionMode,
+    backtestOwnerRegistered: true,
+    backtestInitializationStatus: initializationStatus,
+    backtestInitialized: initialized,
+    backtestPollingRequired: false,
+    backtestPollingActive: pollingTimerActive,
+    inlineExecutionAvailable,
+    externalWorkerRequired: false,
+    backtestExecutionReadiness: initialized && inlineExecutionAvailable ? "READY" : "NOT_READY",
+    initializationFailureReason: initialized ? null : failureReason,
   };
 }

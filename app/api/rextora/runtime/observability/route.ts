@@ -2,13 +2,18 @@ import fs from "node:fs";
 import path from "node:path";
 import { NextResponse } from "next/server";
 import { requireAdminReadOnly } from "@/src/lib/rextora/auth/requireUser";
-import { readRuntimeObservations } from "@/src/lib/rextora/runtimeObservability";
+import {
+  deriveBacktestRuntimeObservability,
+  readRuntimeObservations,
+} from "@/src/lib/rextora/runtimeObservability";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+const NULLABLE_NON_UNKNOWN_KEYS = new Set(["initializationFailureReason"]);
+
 function activityDetected(records: ReturnType<typeof readRuntimeObservations>["records"]): boolean {
-  const activeBooleanKeys = ["running", "scanInProgress", "scanLocked", "liveEntryInProgress", "executionLocked", "maintenanceBusy"];
+  const activeBooleanKeys = ["running", "scanInProgress", "scanLocked", "liveEntryInProgress", "executionLocked", "maintenanceBusy", "tickInProgress"];
   return records.some((record) => {
     if (record.status !== "observed" || !record.values) return false;
     return activeBooleanKeys.some((key) => record.values?.[key] === true) ||
@@ -36,7 +41,9 @@ function generalRuntimeStateUnknown(records: ReturnType<typeof readRuntimeObserv
 
 function hasUnknownValues(records: ReturnType<typeof readRuntimeObservations>["records"]): boolean {
   return records.some((record) =>
-    record.status !== "observed" || Object.values(record.values ?? {}).some((value) => value === null),
+    record.status !== "observed" || Object.entries(record.values ?? {}).some(
+      ([key, value]) => value === null && !NULLABLE_NON_UNKNOWN_KEYS.has(key),
+    ),
   );
 }
 
@@ -65,6 +72,7 @@ export function GET(request: Request): NextResponse {
 
   const observedAt = new Date().toISOString();
   const snapshot = readRuntimeObservations();
+  const backtestRuntime = deriveBacktestRuntimeObservability(snapshot);
   const active = activityDetected(snapshot.records);
   const assessment = active
     ? "RUNTIME_ACTIVE"
@@ -93,6 +101,7 @@ export function GET(request: Request): NextResponse {
       restartAuthorization: "NOT_PROVIDED",
       snapshotConsistency: "BEST_EFFORT_NON_ATOMIC",
       stateFreshness: { observedAt, runtimeHeartbeatAgeMs, ownerUpdateTimes: "Only runtime-state heartbeat age is available; other owners provide point-in-time flags and counts." },
+      backtestRuntime,
       arenaLivePersistedSessionState: "UNKNOWN_NOT_READ",
       scope: "Synchronous, process-local observations only; not an atomic cross-process snapshot.",
       coverage: {

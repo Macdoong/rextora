@@ -1,5 +1,9 @@
 import { runBacktestExecutionJob } from "./backtestExecutionJobRunner";
 import { admitAndTrackExecution } from "../runtimeMaintenanceGate";
+import {
+  registerRuntimeObservationReader,
+  type BacktestInitializationStatus,
+} from "../runtimeObservability";
 import { listBacktestExecutionJobsForWorker } from "./backtestExecutionJobStore";
 
 export interface BacktestExecutionJobWorkerTickResult {
@@ -61,33 +65,159 @@ export async function runBacktestExecutionJobWorkerTick(options: {
   }
 }
 
+type StoredBacktestInitializationStatus = Exclude<BacktestInitializationStatus, "UNKNOWN">;
+
+type BacktestWorkerRuntimeState = {
+  timer: ReturnType<typeof setInterval> | null;
+  initialTickTimer: ReturnType<typeof setTimeout> | null;
+  initializationStatus: StoredBacktestInitializationStatus;
+  workerInitialized: boolean;
+  inlineRecoveryCompleted: boolean;
+  tickInProgress: boolean;
+  initializationFailureReason: string | null;
+};
+
 type WorkerGlobal = typeof globalThis & {
   __rextoraBacktestWorkerStarted?: boolean;
+  __rextoraBacktestWorkerState?: BacktestWorkerRuntimeState;
 };
+
+function sanitizeBacktestInitializationReason(reason: unknown): string {
+  if (reason instanceof Error && "code" in reason) {
+    const code = String((reason as { code?: unknown }).code ?? "").trim();
+    if (/^[A-Za-z0-9_:-]{1,64}$/.test(code)) return code;
+  }
+  const raw =
+    reason instanceof Error
+      ? reason.message
+      : typeof reason === "string"
+        ? reason
+        : "";
+  const cleaned = raw
+    .replace(/https?:\/\/\S+/gi, "[url]")
+    .replace(/(?:[A-Za-z]:\\|\/)[^\s'"]+/g, "[path]")
+    .replace(/(?:token|secret|key|password|authorization)\s*[=:]\s*\S+/gi, "[redacted]")
+    .replace(/[\r\n\t\x00-\x1f\x7f]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 120);
+  return cleaned || "initialization_error";
+}
+
+function ensureWorkerState(): BacktestWorkerRuntimeState {
+  const workerGlobal = globalThis as WorkerGlobal;
+  if (!workerGlobal.__rextoraBacktestWorkerState) {
+    workerGlobal.__rextoraBacktestWorkerState = {
+      timer: null,
+      initialTickTimer: null,
+      initializationStatus: "NOT_STARTED",
+      workerInitialized: false,
+      inlineRecoveryCompleted: false,
+      tickInProgress: false,
+      initializationFailureReason: null,
+    };
+  }
+  return workerGlobal.__rextoraBacktestWorkerState;
+}
+
+registerRuntimeObservationReader("backtest-worker", () => {
+  const state = (globalThis as WorkerGlobal).__rextoraBacktestWorkerState;
+  return {
+    moduleLoaded: true,
+    workerInitialized: state ? state.workerInitialized : false,
+    initializationStatus: state ? state.initializationStatus : "NOT_STARTED",
+    pollingTimerActive: state?.timer != null,
+    tickInProgress: state ? state.tickInProgress : false,
+    inlineRecoveryCompleted: state ? state.inlineRecoveryCompleted : false,
+    initializationFailureReason: state ? state.initializationFailureReason : null,
+  };
+});
+
+export function markBacktestInlineInitializationStarted(): void {
+  const state = ensureWorkerState();
+  state.initializationStatus = "STARTED";
+  state.inlineRecoveryCompleted = false;
+  state.initializationFailureReason = null;
+}
+
+export function markBacktestInlineInitializationCompleted(): void {
+  const state = ensureWorkerState();
+  state.inlineRecoveryCompleted = true;
+  state.initializationStatus = "COMPLETED";
+  state.initializationFailureReason = null;
+}
+
+export function markBacktestInitializationSkipped(reason: string): void {
+  const state = ensureWorkerState();
+  if (state.timer != null) return;
+  state.initializationStatus = "SKIPPED";
+  state.workerInitialized = false;
+  state.initializationFailureReason = sanitizeBacktestInitializationReason(reason);
+}
+
+export function markBacktestInitializationFailed(error: unknown): void {
+  const state = ensureWorkerState();
+  state.workerInitialized = false;
+  state.inlineRecoveryCompleted = false;
+  state.initializationStatus = "FAILED";
+  state.initializationFailureReason = sanitizeBacktestInitializationReason(error);
+}
+
+export function stopBacktestExecutionJobWorker(): void {
+  const workerGlobal = globalThis as WorkerGlobal;
+  const state = workerGlobal.__rextoraBacktestWorkerState;
+  if (state) {
+    if (state.initialTickTimer != null) {
+      clearTimeout(state.initialTickTimer);
+      state.initialTickTimer = null;
+    }
+    if (state.timer != null) {
+      clearInterval(state.timer);
+      state.timer = null;
+    }
+    state.workerInitialized = false;
+    state.tickInProgress = false;
+    state.initializationStatus = "STOPPED";
+  }
+  workerGlobal.__rextoraBacktestWorkerStarted = false;
+}
 
 /** Start the optional single-process poller; repeated instrumentation calls are idempotent. */
 export function startBacktestExecutionJobWorker(options: {
   pollIntervalMs?: number;
   tick?: typeof runBacktestExecutionJobWorkerTick;
 } = {}): boolean {
-  if (
-    process.env.NODE_ENV === "test" ||
-    process.env.NEXT_PHASE === "phase-production-build" ||
-    process.env.npm_lifecycle_event === "build" ||
-    process.env.REXTORA_BACKTEST_WORKER_ENABLED !== "1"
-  ) {
+  const workerGlobal = globalThis as WorkerGlobal;
+  if (workerGlobal.__rextoraBacktestWorkerState?.timer != null) {
     return false;
   }
-  const workerGlobal = globalThis as WorkerGlobal;
-  if (workerGlobal.__rextoraBacktestWorkerStarted) return false;
-  workerGlobal.__rextoraBacktestWorkerStarted = true;
+  if (process.env.NODE_ENV === "test") {
+    markBacktestInitializationSkipped("blocked_in_test_env");
+    return false;
+  }
+  if (
+    process.env.NEXT_PHASE === "phase-production-build" ||
+    process.env.npm_lifecycle_event === "build"
+  ) {
+    markBacktestInitializationSkipped("blocked_in_build_phase");
+    return false;
+  }
+  if (process.env.REXTORA_BACKTEST_WORKER_ENABLED !== "1") {
+    markBacktestInitializationSkipped("worker_disabled_by_env");
+    return false;
+  }
+  const state = ensureWorkerState();
+  if (workerGlobal.__rextoraBacktestWorkerStarted && state.timer != null) return false;
+
+  state.initializationStatus = "STARTED";
+  state.workerInitialized = false;
+  state.initializationFailureReason = null;
 
   const intervalMs = Math.max(500, Math.min(60_000, Math.floor(options.pollIntervalMs ?? 2_000)));
   const tick = options.tick ?? runBacktestExecutionJobWorkerTick;
-  let active = false;
   const runTick = () => {
-    if (active) return;
-    active = true;
+    if (state.tickInProgress) return;
+    state.tickInProgress = true;
     void tick().then((result) => {
       if (result.completed.length || result.failed.length || result.unreadableCount) {
         console.info("[rextora] Backtest worker tick", {
@@ -101,11 +231,34 @@ export function startBacktestExecutionJobWorker(options: {
     }).catch((error: unknown) => {
       console.warn("[rextora] Backtest worker tick skipped", error instanceof Error ? error.message : String(error));
     }).finally(() => {
-      active = false;
+      state.tickInProgress = false;
     });
   };
-  const timer = setInterval(runTick, intervalMs);
-  timer.unref?.();
-  setTimeout(runTick, 0).unref?.();
-  return true;
+
+  let timer: ReturnType<typeof setInterval> | null = null;
+  let initialTickTimer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    timer = setInterval(runTick, intervalMs);
+    timer.unref?.();
+    initialTickTimer = setTimeout(() => {
+      state.initialTickTimer = null;
+      runTick();
+    }, 0);
+    initialTickTimer.unref?.();
+    state.timer = timer;
+    state.initialTickTimer = initialTickTimer;
+    state.workerInitialized = true;
+    state.initializationStatus = "COMPLETED";
+    state.initializationFailureReason = null;
+    workerGlobal.__rextoraBacktestWorkerStarted = true;
+    return true;
+  } catch (error) {
+    if (initialTickTimer != null) clearTimeout(initialTickTimer);
+    if (timer != null) clearInterval(timer);
+    state.initialTickTimer = null;
+    state.timer = null;
+    workerGlobal.__rextoraBacktestWorkerStarted = false;
+    markBacktestInitializationFailed(error);
+    return false;
+  }
 }
