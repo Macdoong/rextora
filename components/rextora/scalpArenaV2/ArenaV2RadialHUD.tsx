@@ -1,6 +1,7 @@
 "use client";
 
 import { UNVALIDATED_SIGNAL_NOTE } from "@/src/lib/rextora/scalpArena/researchStatus";
+import { assessArenaMarketFreshness, type ArenaMarketFreshnessAssessment } from "@/src/lib/rextora/scalpArena/marketFreshness";
 import type { ArenaView } from "@/src/lib/rextora/scalpArena/sessionEngine";
 import { arenaClockTime } from "@/components/rextora/scalpArena/arenaDisplay";
 import type { WatchQuote } from "@/src/lib/rextora/scalpArena/types";
@@ -25,8 +26,25 @@ function arc(from: number, to: number, radius: number) {
   return `M ${start.x.toFixed(2)} ${start.y.toFixed(2)} A ${radius} ${radius} 0 ${large} 1 ${end.x.toFixed(2)} ${end.y.toFixed(2)}`;
 }
 
-export function ArenaV2RadialHUD({ view, quote }: { view: ArenaView; quote?: WatchQuote }) {
+export function ArenaV2RadialHUD({
+  view,
+  quote,
+  freshness: freshnessProp,
+}: {
+  view: ArenaView;
+  quote?: WatchQuote;
+  freshness?: ArenaMarketFreshnessAssessment;
+}) {
   const session = view.session;
+  const [fallbackNowMs] = useState(() => Date.now());
+  const resolvedFreshness = freshnessProp ?? assessArenaMarketFreshness({
+    updatedAt: quote?.updatedAt ?? null,
+    nowMs: fallbackNowMs,
+    connection: quote?.connection ?? null,
+    mode: session.mode,
+    sessionActive: session.status === "running",
+  });
+  const quoteStaleOrInactive = session.mode === "live_paper" && !resolvedFreshness.isFresh;
   const manual = isManualPractice(session);
   const score = quote?.score ?? null;
   const indicator = score == null ? null : point(score, 70);
@@ -37,6 +55,7 @@ export function ArenaV2RadialHUD({ view, quote }: { view: ArenaView; quote?: Wat
     orderMargin: session.orderMargin,
     hasPosition: view.openPositions.length > 0,
     entriesPaused: session.risk.entriesPaused,
+    sessionActive: session.status === "running",
   });
   const keyChecks = checks.filter((item) => ["data", "direction", "long-threshold", "short-threshold", "move", "position", "balance", "pause"].includes(item.id));
   const thresholdCheck = keyChecks.find((item) => item.id === (quote?.direction === "long" ? "long-threshold" : quote?.direction === "short" ? "short-threshold" : "direction"));
@@ -82,27 +101,48 @@ export function ArenaV2RadialHUD({ view, quote }: { view: ArenaView; quote?: Wat
   const reasonMet = (needle: string) => Boolean(quote?.reasonsMet.some((reason) => reason.includes(needle)));
   const reasonMissing = (needle: string) => Boolean(quote?.reasonsMissing.some((reason) => reason.includes(needle)));
   const sideObservation = (side: "long" | "short") => {
-    if (!quote || score == null || quote.connection === "stale" || quote.connection === "error") return "시세 확인 필요";
+    if (!quote || score == null || quote.connection === "stale" || quote.connection === "error" || quoteStaleOrInactive) return "시세 확인 필요";
     if (quote.direction === side) return "관측 방향 조건 충족";
     const thresholdReached = side === "long" ? score >= JUDGMENT_LONG_THRESHOLD : score <= JUDGMENT_SHORT_THRESHOLD;
     return thresholdReached ? "점수 기준 충족 · 추가 조건 미충족" : "관측 기준 미충족";
   };
   const compactSideObservation = (side: "long" | "short") => {
-    if (!quote || score == null || quote.connection === "stale" || quote.connection === "error") return "시세 확인";
+    if (!quote || score == null || quote.connection === "stale" || quote.connection === "error" || quoteStaleOrInactive) return "시세 확인";
     if (quote.direction === side) return "방향 충족";
     const thresholdReached = side === "long" ? score >= JUDGMENT_LONG_THRESHOLD : score <= JUDGMENT_SHORT_THRESHOLD;
     return thresholdReached ? "추가 조건" : "점수 대기";
   };
-  const sideObservationState = (side: "long" | "short") => !quote || score == null || quote.connection === "stale" || quote.connection === "error"
+  const sideObservationState = (side: "long" | "short") => !quote || score == null || quote.connection === "stale" || quote.connection === "error" || quoteStaleOrInactive
     ? "unknown"
     : quote.direction === side ? "eligible" : "blocked";
   const sideExecution = (block: string | null) => manual
     ? block ? "진입 차단" : "수동 허용"
     : block ? "진입 차단" : "조건 통과";
-  const freshness = quote?.connection === "live" ? "신선한 공개 시세"
-    : quote?.connection === "virtual" ? "가상 연습 시세"
-      : quote?.connection === "stale" ? "갱신 지연"
-        : quote?.connection === "error" ? "시세 연결 오류" : "시세 대기";
+  const freshness = session.mode === "virtual"
+    ? "가상 연습 시세"
+    : resolvedFreshness.statusLabelKo;
+  const liveMarkerLabel = session.mode === "virtual"
+    ? "가상 시세"
+    : resolvedFreshness.isFresh
+      ? "공개 시세"
+      : resolvedFreshness.state === "stopped"
+        ? "과거 시세 · 중지"
+        : resolvedFreshness.state === "stale"
+          ? "시세 정체"
+          : resolvedFreshness.state === "disconnected"
+            ? "연결 끊김"
+            : "시세 확인";
+  const compactFreshnessLabel = session.mode === "virtual"
+    ? "가상"
+    : resolvedFreshness.isFresh
+      ? "공개"
+      : resolvedFreshness.state === "stopped"
+        ? "과거"
+        : resolvedFreshness.state === "stale"
+          ? "정체"
+          : resolvedFreshness.state === "disconnected"
+            ? "오류"
+            : "대기";
   const takerFlow = reasonMet("최근 캔들에서 매수 체결이 많습니다") ? "매수 체결 우세"
     : reasonMet("최근 캔들에서 매도 체결이 많습니다") ? "매도 체결 우세"
       : reasonMissing("어느 쪽으로도 기울지 않았습니다") ? "중립"
@@ -127,11 +167,11 @@ export function ArenaV2RadialHUD({ view, quote }: { view: ArenaView; quote?: Wat
     <section className="v2-panel v2-instrument-panel" aria-labelledby="v2-instrument-title" data-testid="arena-v2-hud">
       <header className="v2-panel-heading">
         <h2 id="v2-instrument-title">시장 관측</h2>
-        <span className="v2-live-marker"><i />{quote?.connection === "live" ? "공개 시세" : quote?.connection === "virtual" ? "가상 시세" : quote?.connection === "stale" ? "갱신 지연" : "시세 확인"}</span>
+        <span className="v2-live-marker"><i />{liveMarkerLabel}</span>
       </header>
       <div className="v2-observation-summary">
         <span className={`v2-observation-direction ${quote?.direction ?? "wait"}`}><i />관측 방향 · {quote?.preferenceLabel ?? "확인 대기"}</span>
-        <span>{quote?.updatedAt ? `수신 KST ${arenaClockTime(quote.updatedAt)}` : "수신 시각 없음"}</span>
+        <span>{quote?.updatedAt ? `${quoteStaleOrInactive ? "과거 수신" : "수신"} KST ${arenaClockTime(quote.updatedAt)}${quoteStaleOrInactive ? ` (${resolvedFreshness.ageLabelKo})` : ""}` : "수신 시각 없음"}</span>
       </div>
       <div className="v2-mobile-observation" data-testid="arena-v2-mobile-observation">
         <div className="v2-mobile-observation-lead">
@@ -168,8 +208,8 @@ export function ArenaV2RadialHUD({ view, quote }: { view: ArenaView; quote?: Wat
             <span aria-label={`충족 ${metCount}`}>충족 <b>{metCount}</b></span><span aria-label={`미충족 ${failedCount}`}>미충족 <b>{failedCount}</b></span><span aria-label={`미확인 ${unknownCount}`}>미확인 <b>{unknownCount}</b></span>
           </div>
           {executionReason ? <span className="v2-mobile-block-reason" data-testid="arena-v2-mobile-block-reason" title={executionReason} aria-label={`진입 차단 사유: ${executionReason}`}>차단 · {executionReason}</span> : null}
-          <div className="v2-mobile-freshness" data-connection={quote?.connection ?? "wait"} data-updated-at={quote?.updatedAt ?? ""} aria-label={`${freshness}${quote?.updatedAt ? ` · ${arenaClockTime(quote.updatedAt)} KST` : " · 수신 시각 없음"}`} title={`${freshness}${quote?.updatedAt ? ` · ${arenaClockTime(quote.updatedAt)} KST` : " · 수신 시각 없음"}`}>
-            <i aria-hidden="true" />{quote?.connection === "live" ? "공개" : quote?.connection === "virtual" ? "가상" : quote?.connection === "stale" ? "지연" : quote?.connection === "error" ? "오류" : "대기"}{quote?.updatedAt ? ` · ${arenaClockTime(quote.updatedAt)}` : ""}
+          <div className="v2-mobile-freshness" data-connection={resolvedFreshness.connectionTone} data-freshness-state={resolvedFreshness.state} data-updated-at={quote?.updatedAt ?? ""} aria-label={`${freshness}${quote?.updatedAt ? ` · ${arenaClockTime(quote.updatedAt)} KST` : " · 수신 시각 없음"}`} title={`${freshness}${quote?.updatedAt ? ` · ${arenaClockTime(quote.updatedAt)} KST` : " · 수신 시각 없음"}`}>
+            <i aria-hidden="true" />{compactFreshnessLabel}{quote?.updatedAt ? ` · ${arenaClockTime(quote.updatedAt)}` : ""}
           </div>
         </div>
       </div>

@@ -7,9 +7,13 @@ import { getMarketCoins } from "./marketWatcherService";
 import { buildRankedCandidate, sortAndLimitCandidates } from "./rankingModel";
 import type { AiCandidate } from "./types";
 
+export type CandidateSnapshotSource = "market-ranked" | "seed-fallback";
+
 type CandidateCache = {
   candidates: AiCandidate[];
   updatedAt: number;
+  evaluatedAt: number | null;
+  source: CandidateSnapshotSource;
   limit: number;
 };
 
@@ -22,6 +26,31 @@ export function invalidateCandidateCache(): void {
 export function getCandidateSnapshotAgeMs(): number {
   if (!candidateCache) return Number.POSITIVE_INFINITY;
   return Date.now() - candidateCache.updatedAt;
+}
+
+export function getCandidateSnapshotMeta(): {
+  source: CandidateSnapshotSource;
+  evaluatedAt: string | null;
+  cachedAt: string | null;
+  ageMs: number;
+  isSeedFallback: boolean;
+} {
+  if (!candidateCache) {
+    return {
+      source: "seed-fallback",
+      evaluatedAt: null,
+      cachedAt: null,
+      ageMs: Number.POSITIVE_INFINITY,
+      isSeedFallback: true,
+    };
+  }
+  return {
+    source: candidateCache.source,
+    evaluatedAt: candidateCache.evaluatedAt ? new Date(candidateCache.evaluatedAt).toISOString() : null,
+    cachedAt: new Date(candidateCache.updatedAt).toISOString(),
+    ageMs: Math.max(0, Date.now() - candidateCache.updatedAt),
+    isSeedFallback: candidateCache.source === "seed-fallback",
+  };
 }
 
 export function rankCandidates(limit = 5, options?: { force?: boolean }): AiCandidate[] {
@@ -51,11 +80,15 @@ export function rankCandidates(limit = 5, options?: { force?: boolean }): AiCand
     .filter((c): c is AiCandidate => c !== null);
 
   const result = sortAndLimitCandidates(ranked, Math.max(limit, 5));
-  const final = result.length > 0 ? result : aiCandidatesSeed.slice(0, Math.max(limit, 5));
+  const isSeedFallback = result.length === 0;
+  const final = isSeedFallback ? aiCandidatesSeed.slice(0, Math.max(limit, 5)) : result;
+  const now = Date.now();
 
   candidateCache = {
     candidates: final,
-    updatedAt: Date.now(),
+    updatedAt: now,
+    evaluatedAt: isSeedFallback ? null : now,
+    source: isSeedFallback ? "seed-fallback" : "market-ranked",
     limit: final.length
   };
 

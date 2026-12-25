@@ -75,7 +75,7 @@ export function ArenaV2Header({
         <button className="v2-live-account-trigger" type="button" onClick={onOpenLiveAccount}>Live Trading</button>
         <button className="v2-mode-chip" type="button" disabled={!canSwitchMode} title={`${status} · ${modeDescription}`} aria-label={`${sessionState} · ${modeLabel} · ${gameplayLabel}. ${modeDescription}${canSwitchMode ? " 내부 시험 시세 출처 전환" : ""}`} onClick={() => onMode(nextMode)}>
           <span className={`v2-status-light ${connection}`} />
-          <span data-testid="arena-active-modes"><small>{sessionState}</small><strong>{modeLabel} · {gameplayLabel}</strong><small>{mode === "live_paper" ? "바이낸스 실제 시세 · 모의 자금" : "기존 가상 시세 · 모의 자금"}</small></span>
+          <span data-testid="arena-active-modes"><small>{sessionState}</small><strong>{modeLabel} · {gameplayLabel}</strong><small>{mode === "live_paper" ? (freshness?.isFresh ? "바이낸스 공개 시세 · 모의 자금" : freshness?.state === "stopped" ? "중지됨 · 과거 시세 기록" : freshness?.state === "stale" ? "시세 정체 · 진입 차단" : "공개 시세 연결 대기 · 모의 자금") : "기존 가상 시세 · 모의 자금"}</small></span>
           {canSwitchMode ? <i aria-hidden="true">⌄</i> : null}
         </button>
         <button

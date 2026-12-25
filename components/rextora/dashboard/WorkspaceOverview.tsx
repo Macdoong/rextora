@@ -363,9 +363,9 @@ function MarketWorkspace() {
       return `시세 지연 감지 · 최근 ${stamp}`;
     }
     if (selectedSnapshot?.stale || updating) {
-      return `이전 시세${stamp !== "—" ? ` · ${stamp}` : ""} 표시 중 · 최신 확인 중`;
+      return `캐시 시세${stamp !== "—" ? ` · 기준 ${stamp}` : ""} · 최신 확인 중`;
     }
-    return `Binance USDⓈ-M · 조회 ${stamp} · 실시간 스트림 대기`;
+    return `캐시 조회 · 기준 ${stamp} · 실시간 연결 대기`;
   })();
 
   const hasMultiQuoteCollision = (sym: string) => {
@@ -553,7 +553,17 @@ function MarketWorkspace() {
                   <circle cx="12" cy="12" r="9" />
                   <path d="M12 16v-4M12 8h.01" />
                 </svg>
-                <span>실시간 거래소 피드</span>
+                <span>
+                  {series === null || streamStatus === "error"
+                    ? "시세 확인 불가"
+                    : streamStatus === "live" && liveEventCount > 0
+                      ? "실시간 거래소 피드"
+                      : streamStatus === "reconnecting"
+                        ? "시세 재연결 중"
+                        : streamStatus === "stale" || selectedSnapshot?.stale
+                          ? "캐시 · 시세 지연"
+                          : "조회 캐시 · 실시간 대기"}
+                </span>
               </button>
               {sourceOpen ? (
                 <div className="ws-v3-popover-panel" role="region" aria-label="시세 출처 안내">

@@ -296,7 +296,7 @@ export function ArenaV2TradeView({
             <div className="v2-current-price">
               <strong data-testid="arena-v2-current-price" data-symbol={quote?.symbol ?? "unavailable"} data-source={session.mode === "virtual" ? "virtual" : "binance-public-midpoint"}><ArenaAnimatedNumber key={selected} value={quote?.price} format={price} /></strong>
               <span className="v2-price-source" title={session.mode === "virtual" ? "연습용 가상 가격이며 거래소 시세가 아닙니다." : "현재 기준 가격은 매수·매도 호가의 중앙값이며 캔들 종가와 다를 수 있습니다."}>{session.mode === "virtual" ? "가상 기준가" : "호가 중앙값"}</span>
-              <time className="v2-price-time" data-testid="arena-v2-quote-time" data-time-ms={quote?.updatedAt ?? ""}>수신 KST {quoteTime}</time>
+              <time className="v2-price-time" data-testid="arena-v2-quote-time" data-time-ms={quote?.updatedAt ?? ""} data-freshness-state={tradeFreshness.state}>{quote?.updatedAt ? `${!tradeFreshness.isFresh && session.mode === "live_paper" ? "과거 수신" : "수신"} KST ${quoteTime}${!tradeFreshness.isFresh && session.mode === "live_paper" ? ` (${tradeFreshness.ageLabelKo})` : ""}` : "수신 대기"}</time>
             </div>
             <label className="v2-chart-interval-control">
               <span>차트 간격</span>
@@ -331,7 +331,7 @@ export function ArenaV2TradeView({
           {fixturesEnabled ? <FixtureControls onAct={onAct} /> : null}
         </article>
 
-        <ArenaV2RadialHUD view={view} quote={quote} />
+        <ArenaV2RadialHUD view={view} quote={quote} freshness={tradeFreshness} />
 
         <MobilePositionSummary position={position} protectionNote={session.protectionNote} multiplePositions={view.openPositions.length > 1} />
 

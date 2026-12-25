@@ -50,6 +50,7 @@ type TpSlDisplay = {
 
 export type SettingsSystemStatusViewProps = {
   runtime: RuntimeState | null;
+  checkedAt?: string | null;
   engines: Engine[];
   binance: SystemStatus["binance"];
   liveReadiness?: { status: string; passed: boolean; blockedReasons: string[] };
@@ -103,7 +104,7 @@ export function SettingsSystemStatusView(props: SettingsSystemStatusViewProps) {
   const liveReady = props.liveReadiness?.passed ?? props.liveReadiness?.status === "LIVE_READY";
   const connectionItem = props.diagnostics?.items.find((item) => item.id === "connection");
   const telegramConfigured = Boolean(props.telegram?.configured);
-  const lastCheck = props.runtime?.lastHeartbeat ?? props.diagnostics?.checkedAt;
+  const lastCheck = props.checkedAt ?? props.diagnostics?.checkedAt ?? props.runtime?.lastHeartbeat;
   const advancedItems = props.diagnostics?.items ?? [];
   const pollSec = SETTINGS_SYSTEM_POLL_MS / 1000;
 
@@ -179,7 +180,12 @@ export function SettingsSystemStatusView(props: SettingsSystemStatusViewProps) {
             label="시장 데이터 경과"
             value={formatDurationMs(props.runtime?.marketSnapshotAgeMs)}
           />
-          <Fact label="마지막 갱신" value={formatLastCheckTime(lastCheck)} />
+          <Fact label="상태 조회 시각" value={formatLastCheckTime(lastCheck)} testId="settings-system-checked-at" />
+          <Fact
+            label="마지막 봇 하트비트"
+            value={props.runtime?.lastHeartbeat ? formatLastCheckTime(props.runtime.lastHeartbeat) : "미실행 · 하트비트 없음"}
+            testId="settings-system-heartbeat"
+          />
           <Fact label="상태 폴링" value={`${pollSec}초`} />
         </div>
       </section>
@@ -236,7 +242,7 @@ export function SettingsSystemStatusView(props: SettingsSystemStatusViewProps) {
           />
         </div>
         <p className="v3-st-note">
-          주문 권한 차단은 실주문이 막혀 있음을 뜻하며, 시스템 오류가 아닙니다.
+          주문 권한 차단은 실주문이 막혀 있음을 뜻하며, 시스템 오류가 아닙니다. 공개 시세 조회 가능 여부와 별개로, API 키 미설정 시 거래소 계좌·주문 연결은 미확인(차단) 상태로 표시됩니다.
         </p>
       </section>
 

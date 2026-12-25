@@ -23,6 +23,7 @@ type TpSlDisplay = {
 };
 
 type ExtendedSystemStatus = SystemStatus & {
+  checkedAt?: string | null;
   liveReadiness?: { status: string; passed: boolean; blockedReasons: string[] };
   userStream?: {
     connected: boolean;
@@ -45,6 +46,7 @@ type SystemApiData = {
   engines: SystemStatus["engines"];
   binance: SystemStatus["binance"];
   runtime: RuntimeState;
+  checkedAt?: string | null;
   serviceState: string;
   liveReadiness?: ExtendedSystemStatus["liveReadiness"];
   userStream?: ExtendedSystemStatus["userStream"];
@@ -93,6 +95,7 @@ export function SystemStatusSection(props: {
         setStatus({
           engines: body.data.engines,
           binance: body.data.binance,
+          checkedAt: body.data.checkedAt ?? null,
           serviceState: body.data.serviceState as SystemStatus["serviceState"],
           liveReadiness: body.data.liveReadiness,
           userStream: body.data.userStream,
@@ -157,6 +160,7 @@ export function SystemStatusSection(props: {
         ) : (
           <SettingsSystemStatusView
             runtime={runtime}
+            checkedAt={status.checkedAt ?? null}
             engines={status.engines}
             binance={status.binance}
             liveReadiness={status.liveReadiness}

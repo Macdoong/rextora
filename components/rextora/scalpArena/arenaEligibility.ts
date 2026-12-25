@@ -1,3 +1,4 @@
+import { assessArenaMarketFreshness } from "@/src/lib/rextora/scalpArena/marketFreshness";
 import type { WatchQuote } from "@/src/lib/rextora/scalpArena/types";
 
 /** These gates are the literals in judgment.ts. The file itself is not edited. */
@@ -50,13 +51,25 @@ export function eligibilityChecks(input: {
   orderMargin: number | null;
   hasPosition: boolean;
   entriesPaused: boolean;
+  nowMs?: number;
+  sessionActive?: boolean;
 }): EligibilityCheck[] {
   const quote = input.quote;
   const score = quote?.score;
   const direction = quote?.direction;
+  const isVirtual = quote?.connection === "virtual";
+  const liveFreshness = quote && !isVirtual
+    ? assessArenaMarketFreshness({
+        updatedAt: quote.updatedAt ?? null,
+        nowMs: input.nowMs ?? Date.now(),
+        connection: quote.connection,
+        mode: "live_paper",
+        sessionActive: input.sessionActive ?? true,
+      })
+    : null;
   const dataState: CheckState = !quote
     ? "확인 불가"
-    : quote.connection === "stale" || quote.connection === "error"
+    : quote.connection === "stale" || quote.connection === "error" || (liveFreshness && !liveFreshness.isFresh)
       ? "미충족"
       : quote.price == null
         ? "확인 불가"
@@ -97,10 +110,10 @@ export function eligibilityChecks(input: {
       state: dataState,
       detail: quote?.connection === "virtual"
         ? "가상 연습 시세"
-        : quote?.connection === "live"
+        : liveFreshness?.isFresh
           ? "실시간 공개 시세"
-          : quote?.connection === "stale" || quote?.connection === "error"
-            ? "끊김"
+          : liveFreshness
+            ? liveFreshness.statusLabelKo
             : "확인 중",
     },
     {
