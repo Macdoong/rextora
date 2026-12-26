@@ -16,6 +16,7 @@ import type { BacktestTrade } from "@/src/lib/rextora/backtest/backtestEngine";
 import { SAMPLE_MIN_TRADES } from "@/src/lib/rextora/backtest/statusThresholds";
 import { BacktestAnalysisView } from "@/components/rextora/charts/BacktestAnalysisView";
 import { BacktestStrategyManageDrawer } from "@/components/rextora/backtest/BacktestStrategyManageDrawer";
+import { BacktestConfigReviewPanel } from "@/components/rextora/backtest/BacktestConfigReviewPanel";
 import type { OhlcvCandle } from "@/src/lib/rextora/data/ohlcvTypes";
 import {
   displayParamsHashLabel,
@@ -97,6 +98,11 @@ import {
   type BacktestJobHandle,
   type BacktestJobRequest,
 } from "@/src/lib/rextora/backtest/backtestJobClient";
+import {
+  buildBacktestJobRequestFromCanonicalConfig,
+  resolveCanonicalBacktestConfig,
+  type StoredStrategyWithCanonicalProfile,
+} from "@/src/lib/rextora/backtest/canonicalBacktestConfig";
 
 function sourceTypeLabelKo(source: string | null | undefined): string {
   if (source === "user_backtest_run") return "사용자 실행";
@@ -510,6 +516,23 @@ export function BacktestReviewWorkbench() {
   const strategy = useMemo(
     () => strategies.find((s) => s.id === strategyId) ?? null,
     [strategies, strategyId],
+  );
+
+  const canonicalConfigResolution = useMemo(
+    () =>
+      resolveCanonicalBacktestConfig({
+        strategy: strategy as StoredStrategyWithCanonicalProfile | null,
+        symbol: symbol || "BTCUSDT",
+        fromDate,
+        toDate,
+        feeRate: backtestFeeRate,
+        slippageRate: backtestSlippageRate,
+        canonicalProfile:
+          (strategy as StoredStrategyWithCanonicalProfile | null)
+            ?.canonicalBacktestProfile ?? null,
+        urlStrategyHash,
+      }),
+    [strategy, symbol, fromDate, toDate, backtestFeeRate, backtestSlippageRate, urlStrategyHash],
   );
 
   const symbolCompat = useMemo(
@@ -1309,21 +1332,28 @@ export function BacktestReviewWorkbench() {
       return;
     }
 
+    if (!canonicalConfigResolution.ok) {
+      setRunFeedback("정본 백테스트 실행 설정을 확인할 수 없어 실행을 차단했습니다.");
+      setRunStatus("error");
+      setRunErrorCode(canonicalConfigResolution.code);
+      setRunErrorDetail(canonicalConfigResolution.errors.join(" · "));
+      return;
+    }
+
     try {
       const request: BacktestJobRequest = {
-        strategyId,
+        ...buildBacktestJobRequestFromCanonicalConfig({
+          config: canonicalConfigResolution.config,
+          fromOpenTime: validated.fromOpenTime,
+          toOpenTime: validated.toOpenTime,
+          idempotencyKey: createBacktestIdempotencyKey(),
+        }),
         // Immutable version binding: preserve handoff strategyHash when provided so the
         // server refuses silent execution if the strategy changed after handoff.
         strategyHash: urlStrategyHash || (strategy.strategyHash ?? strategy.paramsHash ?? ""),
-        feeRate: backtestFeeRate,
-        slippageRate: backtestSlippageRate,
         symbols: [symbol],
-        timeframe,
-        fromOpenTime: validated.fromOpenTime,
-        toOpenTime: validated.toOpenTime,
         save: true,
         asyncJob: true,
-        idempotencyKey: createBacktestIdempotencyKey(),
       };
       const handle: BacktestJobHandle = {
         version: 1,
@@ -1488,7 +1518,19 @@ export function BacktestReviewWorkbench() {
 
   const resolvedCostProfile = report
     ? formatCostAssumptionsDisclosure(report)
-    : costSummary;
+    : canonicalConfigResolution.ok
+      ? [
+          `수수료 ${formatDecimalRateAsPercentLabel(canonicalConfigResolution.config.feeRate)}`,
+          `슬리피지 ${formatDecimalRateAsPercentLabel(canonicalConfigResolution.config.slippageRate)}`,
+          canonicalConfigResolution.config.applySpread
+            ? `스프레드 적용 ${formatDecimalRateAsPercentLabel(canonicalConfigResolution.config.spreadRate)}`
+            : `스프레드 미적용 ${formatDecimalRateAsPercentLabel(canonicalConfigResolution.config.spreadRate)}`,
+          canonicalConfigResolution.config.applyFunding
+            ? `펀딩 적용 ${formatDecimalRateAsPercentLabel(canonicalConfigResolution.config.fundingRate)}`
+            : `펀딩 미적용 ${formatDecimalRateAsPercentLabel(canonicalConfigResolution.config.fundingRate)}`,
+          `비용 가드 k=${canonicalConfigResolution.config.costGuardK}`,
+        ].join(" · ")
+      : costSummary;
   const customerCostProfile = customerCostSummary(report, costSummary);
   const eligibilityCostRatio = report
     ? resolveEligibilityCostRatio(
@@ -2183,6 +2225,10 @@ export function BacktestReviewWorkbench() {
       </Card>
       </details>
 
+      {strategy && !historicalReview ? (
+        <BacktestConfigReviewPanel resolution={canonicalConfigResolution} />
+      ) : null}
+
       <div className="v3-bt-run-actions">
         {unresolvedStrategyOwner ? (
           <p
@@ -2198,6 +2244,7 @@ export function BacktestReviewWorkbench() {
             tone={historicalReview ? "muted" : "success"}
             variant={historicalReview ? "outline" : undefined}
             disabled={!strategy || unresolvedStrategyOwner || loading || runInFlight}
+            aria-disabled={!canonicalConfigResolution.ok || undefined}
             onClick={() =>
               executeBacktestPrimaryAction(historicalReview, {
                 returnToReady: prepareNewBacktest,

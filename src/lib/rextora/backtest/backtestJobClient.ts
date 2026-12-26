@@ -5,8 +5,16 @@ export interface BacktestJobRequest {
   timeframe: string;
   fromOpenTime: number;
   toOpenTime: number;
+  balance?: number;
   feeRate: number;
   slippageRate: number;
+  applySpread?: boolean;
+  spreadRate?: number;
+  applyFunding?: boolean;
+  fundingRate?: number;
+  costGuardK?: number;
+  baseBalPct?: number;
+  costStressMultipliers?: number[];
   save: true;
   asyncJob: true;
   idempotencyKey: string;
@@ -47,6 +55,18 @@ export function createBacktestIdempotencyKey(): string {
   throw new Error("BACKTEST_IDEMPOTENCY_UNAVAILABLE");
 }
 
+function isValidOptionalStressMultipliers(value: unknown): boolean {
+  if (value === undefined) return true;
+  if (!Array.isArray(value) || value.length === 0) return false;
+  const seen: number[] = [];
+  for (const item of value) {
+    if (typeof item !== "number" || !Number.isFinite(item) || item <= 0) return false;
+    if (seen.some((prev) => Math.abs(prev - item) <= 1e-9)) return false;
+    seen.push(item);
+  }
+  return true;
+}
+
 export function isBacktestJobHandle(value: unknown): value is BacktestJobHandle {
   if (!value || typeof value !== "object") return false;
   const handle = value as Partial<BacktestJobHandle>;
@@ -58,7 +78,15 @@ export function isBacktestJobHandle(value: unknown): value is BacktestJobHandle 
     typeof request.strategyId === "string" && typeof request.strategyHash === "string" &&
     Array.isArray(request.symbols) && typeof request.timeframe === "string" &&
     Number.isFinite(request.fromOpenTime) && Number.isFinite(request.toOpenTime) &&
+    (request.balance === undefined || (typeof request.balance === "number" && Number.isFinite(request.balance) && request.balance > 0)) &&
     Number.isFinite(request.feeRate) && Number.isFinite(request.slippageRate) &&
+    (request.applySpread === undefined || typeof request.applySpread === "boolean") &&
+    (request.spreadRate === undefined || (typeof request.spreadRate === "number" && Number.isFinite(request.spreadRate) && request.spreadRate >= 0)) &&
+    (request.applyFunding === undefined || typeof request.applyFunding === "boolean") &&
+    (request.fundingRate === undefined || (typeof request.fundingRate === "number" && Number.isFinite(request.fundingRate) && request.fundingRate >= 0)) &&
+    (request.costGuardK === undefined || (typeof request.costGuardK === "number" && Number.isFinite(request.costGuardK) && request.costGuardK >= 0)) &&
+    (request.baseBalPct === undefined || (typeof request.baseBalPct === "number" && Number.isFinite(request.baseBalPct) && request.baseBalPct > 0 && request.baseBalPct <= 1)) &&
+    isValidOptionalStressMultipliers(request.costStressMultipliers) &&
     request.save === true && request.asyncJob === true && Number.isFinite(handle.savedAt);
 }
 

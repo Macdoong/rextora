@@ -45,6 +45,7 @@ import {
   enrichCostStressRow,
   stampReportCostProvenance,
 } from "./costAssumptions";
+import { validateBacktestConfigOverrides } from "./canonicalBacktestConfig";
 import { BacktestCancellationError } from "./backtestCancellation";
 
 /**
@@ -425,12 +426,30 @@ export async function runConfiguredBacktest(
     }
   }
 
+  const configValidation = validateBacktestConfigOverrides({
+    balance: config.balance,
+    feeRate: config.feeRate,
+    slippageRate: config.slippageRate,
+    applySpread: config.applySpread,
+    spreadRate: config.spreadRate,
+    applyFunding: config.applyFunding,
+    fundingRate: config.fundingRate,
+    costGuardK: config.costGuardK,
+    baseBalPct: config.baseBalPct,
+    costStressMultipliers: config.costStressMultipliers,
+  });
+  if (!configValidation.ok) {
+    throw new BacktestPipelineError({
+      code: configValidation.code,
+      userMessage: configValidation.error,
+      technicalReason: `invalid backtest config: ${configValidation.code}`,
+    });
+  }
+
   const symbols = config.symbols.length ? config.symbols : ["BTCUSDT"];
   const dataMode = config.dataMode ?? "binance";
   const perSymbolBalance = config.balance / Math.max(1, symbols.length);
-  const multipliers = config.costStressMultipliers.length
-    ? config.costStressMultipliers
-    : [1];
+  const multipliers = [...config.costStressMultipliers];
 
   const symbolResults: SymbolBacktestResult[] = [];
 
@@ -655,14 +674,22 @@ export async function runConfiguredBacktest(
           executionLimitations: cb.executionLimitations,
         });
       } else {
+        const effectiveCostGuardK = Number.isFinite(config.costGuardK)
+          ? config.costGuardK
+          : strategy.params.cost_guard_k;
+        const effectiveBaseBalPct =
+          config.baseBalPct !== undefined
+            ? config.baseBalPct
+            : strategy.params.base_bal_pct;
+        const effectiveParams = Object.freeze({
+          ...strategy.params,
+          cost_guard_k: effectiveCostGuardK,
+          base_bal_pct: effectiveBaseBalPct,
+        });
         const safeInput = {
           symbol,
           candles: loaded.candles,
-          params: {
-            ...strategy.params,
-            cost_guard_k: config.costGuardK,
-            base_bal_pct: config.baseBalPct ?? strategy.params.base_bal_pct,
-          },
+          params: effectiveParams,
           paramsHash: strategy.paramsHash,
           strategyName: strategyDisplayName(strategy),
           strategyId: strategy.id,
@@ -675,7 +702,7 @@ export async function runConfiguredBacktest(
           applyFunding: config.applyFunding,
           applySpread: config.applySpread,
           spreadRate,
-          costGuardK: config.costGuardK,
+          costGuardK: effectiveCostGuardK,
           dataSource: loaded.dataSource,
           requestedFrom: loaded.requestedFrom,
           requestedTo: loaded.requestedTo,
@@ -783,14 +810,22 @@ export async function runConfiguredBacktest(
             negativeMonths: performance.negativeMonths,
           });
         } else {
+          const effectiveCostGuardK = Number.isFinite(config.costGuardK)
+            ? config.costGuardK
+            : strategy.params.cost_guard_k;
+          const effectiveBaseBalPct =
+            config.baseBalPct !== undefined
+              ? config.baseBalPct
+              : strategy.params.base_bal_pct;
+          const effectiveParams = Object.freeze({
+            ...strategy.params,
+            cost_guard_k: effectiveCostGuardK,
+            base_bal_pct: effectiveBaseBalPct,
+          });
           const safeInput = {
             symbol,
             candles: loaded.candles,
-            params: {
-              ...strategy.params,
-              cost_guard_k: config.costGuardK,
-              base_bal_pct: config.baseBalPct ?? strategy.params.base_bal_pct,
-            },
+            params: effectiveParams,
             paramsHash: strategy.paramsHash,
             strategyName: strategyDisplayName(strategy),
             strategyId: strategy.id,
@@ -803,7 +838,7 @@ export async function runConfiguredBacktest(
             applyFunding: config.applyFunding,
             applySpread: config.applySpread,
             spreadRate: sp,
-            costGuardK: config.costGuardK,
+            costGuardK: effectiveCostGuardK,
             dataSource: loaded.dataSource,
             requestedFrom: loaded.requestedFrom,
             requestedTo: loaded.requestedTo,

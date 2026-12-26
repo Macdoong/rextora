@@ -52,6 +52,7 @@ import {
   canReadStoredStrategy,
   canWriteStoredStrategy,
 } from "@/src/lib/rextora/auth/searchResourceAccess";
+import { resolveServerCanonicalBacktestProfile } from "@/src/lib/rextora/backtest/canonicalBacktestProfileServer";
 
 function koreanError(error: unknown): string {
   if (error instanceof StrategyValidationError) return error.message;
@@ -67,6 +68,12 @@ function koreanError(error: unknown): string {
 
 function withStrategyRevision<T extends StoredStrategy>(strategy: T): T & { strategyRevision: string } {
   return { ...strategy, strategyRevision: computeStrategyRevision(strategy) };
+}
+
+function withReadOnlyCanonicalProfile<T extends StoredStrategy>(strategy: T) {
+  const base = withStrategyRevision(strategy);
+  const canonicalBacktestProfile = resolveServerCanonicalBacktestProfile(strategy);
+  return canonicalBacktestProfile ? { ...base, canonicalBacktestProfile } : base;
 }
 
 function requireExpectedStrategyRevision(value: string | undefined): string {
@@ -141,7 +148,7 @@ export async function GET(request: Request) {
       if (!strategy || !canReadStoredStrategy(auth.user, strategy)) {
         return NextResponse.json({ ok: false, error: "전략을 찾을 수 없습니다." }, { status: 404 });
       }
-      return NextResponse.json({ ok: true, data: withStrategyRevision(strategy) });
+      return NextResponse.json({ ok: true, data: withReadOnlyCanonicalProfile(strategy) });
     } catch (error) {
       return NextResponse.json({ ok: false, error: koreanError(error) }, { status: 400 });
     }
@@ -149,7 +156,7 @@ export async function GET(request: Request) {
   const data = (includeTest ? listStrategies() : listProductionStrategies()).filter(
     (strategy) => canReadStoredStrategy(auth.user, strategy),
   );
-  return NextResponse.json({ ok: true, data: data.map(withStrategyRevision) });
+  return NextResponse.json({ ok: true, data: data.map(withReadOnlyCanonicalProfile) });
 }
 
 export async function POST(request: Request) {

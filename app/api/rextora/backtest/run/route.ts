@@ -33,6 +33,8 @@ import {
   normalizeCostAssumptions,
   resolveEffectiveRates,
 } from "@/src/lib/rextora/backtest/costAssumptions";
+import { validateBacktestConfigOverrides } from "@/src/lib/rextora/backtest/canonicalBacktestConfig";
+import { deriveCanonicalBacktestDefaultsForApi } from "@/src/lib/rextora/backtest/canonicalBacktestProfileServer";
 import {
   HistoricalCandleLoadError,
   loadHistoricalCandles,
@@ -420,16 +422,52 @@ export async function POST(request: Request) {
       );
     }
 
+    const overrideValidation = validateBacktestConfigOverrides({
+      balance: body.balance,
+      feeRate: body.feeRate,
+      slippageRate: body.slippageRate,
+      applySpread: body.applySpread,
+      spreadRate: body.spreadRate,
+      applyFunding: body.applyFunding,
+      fundingRate: body.fundingRate,
+      costGuardK: body.costGuardK,
+      baseBalPct: body.baseBalPct,
+      costStressMultipliers: body.costStressMultipliers,
+    });
+    if (!overrideValidation.ok) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: overrideValidation.error,
+          code: overrideValidation.code,
+        },
+        { status: 400 },
+      );
+    }
+
+    const canonicalResult = deriveCanonicalBacktestDefaultsForApi(strategy);
+    if (!canonicalResult.ok) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: canonicalResult.error,
+          code: canonicalResult.code,
+        },
+        { status: 400 },
+      );
+    }
+    const canonicalDefaults = canonicalResult.defaults;
+
     let costAssumptions;
     try {
       costAssumptions = normalizeCostAssumptions({
-        feeRate: body.feeRate,
-        slippageRate: body.slippageRate,
-        fundingRate: body.fundingRate,
-        applyFunding: body.applyFunding,
-        applySpread: body.applySpread,
-        spreadRate: body.spreadRate,
-        costGuardK: body.costGuardK,
+        feeRate: body.feeRate ?? canonicalDefaults.feeRate,
+        slippageRate: body.slippageRate ?? canonicalDefaults.slippageRate,
+        fundingRate: body.fundingRate ?? canonicalDefaults.fundingRate,
+        applyFunding: body.applyFunding ?? canonicalDefaults.applyFunding,
+        applySpread: body.applySpread ?? canonicalDefaults.applySpread,
+        spreadRate: body.spreadRate ?? canonicalDefaults.spreadRate,
+        costGuardK: body.costGuardK ?? canonicalDefaults.costGuardK,
       });
     } catch (error) {
       const message =
@@ -451,19 +489,22 @@ export async function POST(request: Request) {
         (strategy.timeframe !== "unknown" ? strategy.timeframe : "15m"),
       fromOpenTime: body.fromOpenTime,
       toOpenTime: effectiveToOpenTime,
-      balance: body.balance ?? DEFAULT_BACKTEST_BALANCE,
+      balance: body.balance ?? canonicalDefaults.balance ?? DEFAULT_BACKTEST_BALANCE,
       feeRate: rates.feeRate,
       slippageRate: rates.slippageRate,
       fundingRate: rates.fundingRate,
       applyFunding: rates.applyFunding,
       applySpread: rates.applySpread,
       spreadRate: rates.spreadRate,
-      costStressMultipliers: body.costStressMultipliers?.length
-        ? body.costStressMultipliers
-        : [...DEFAULT_COST_STRESS_MULTIPLIERS],
+      costStressMultipliers:
+        body.costStressMultipliers !== undefined
+          ? [...body.costStressMultipliers]
+          : canonicalDefaults.costStressMultipliers?.length
+            ? [...canonicalDefaults.costStressMultipliers]
+            : [...DEFAULT_COST_STRESS_MULTIPLIERS],
       costGuardK: rates.costGuardK,
       costAssumptions,
-      baseBalPct: body.baseBalPct,
+      baseBalPct: body.baseBalPct ?? canonicalDefaults.baseBalPct,
       maxConcurrent: body.maxConcurrent,
       dataMode: "binance",
     };
