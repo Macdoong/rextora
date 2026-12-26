@@ -29,6 +29,10 @@ import { H26_STAGES, ResearchStudioScene, resolveH26Stage } from "./ResearchStud
 import type { H26Candidate } from "./h26ResearchRenderer";
 import { resultsEmptyCopy } from "./h27ResultsPresentation";
 import {
+  reconcileTerminalCandidates,
+  selectPrimaryHoldoutCandidate,
+} from "./candidateIdentityReconciliation";
+import {
   V5_PIPELINE_STAGES,
   classifyFamilyBucket,
   deriveAuthoritativeLifecycle,
@@ -233,9 +237,22 @@ export function StrategySearchV5Terminal(props: StrategySearchV5TerminalProps) {
   const displayStage = resolveH26Stage(detail?.status ?? "queued", detail?.researchOperations?.at(-1)?.operation);
   const effectiveStageIdx = inspectedStageIdx != null ? inspectedStageIdx : displayStage;
 
+  const reconciledTrials = useMemo(
+    () =>
+      detail
+        ? reconcileTerminalCandidates({
+            jobId: detail.id,
+            resultsSummary,
+            liveTop10Entries: detail.liveTop10?.entries ?? null,
+            trials: trials?.trials ?? null,
+            jitterEnabled: detail.completedAnalysisContext?.jitterEnabled ?? null,
+          })
+        : [],
+    [detail, resultsSummary, trials],
+  );
   const scatterPoints = useMemo(
-    () => extractRealScatterPoints(detail, trials?.trials ?? null),
-    [detail, trials],
+    () => extractRealScatterPoints(detail, reconciledTrials),
+    [detail, reconciledTrials],
   );
   const throughputSeries = useMemo(
     () => extractRealThroughputSeries(detail),
@@ -373,7 +390,7 @@ export function StrategySearchV5Terminal(props: StrategySearchV5TerminalProps) {
     retryable: detail.retryable === true,
   });
 
-  const passedTrials = (trials?.trials ?? []).filter((t) => t.passed);
+  const passedTrials = reconciledTrials.filter((t) => t.passed);
   const safeTrials = passedTrials
     .filter(
       (t) =>
@@ -448,14 +465,24 @@ export function StrategySearchV5Terminal(props: StrategySearchV5TerminalProps) {
   const recommendedList = [...new Map([...(resultsSummary?.topRecommend ? [resultsSummary.topRecommend] : []), ...(resultsSummary?.top10 ?? [])]
     .filter(c => c.finalRecommendable).map(c => [c.paramsHash, cardToScene(c)])).values()].slice(0, 2);
   const prepPhase = latestOperation?.operation === "history_loaded" ? 1 : latestOperation?.operation === "validating_coverage" ? 2 : latestOperation?.operation === "coverage_verified" ? 3 : 0;
-  const storedCardFor = (t: StrategySearchTrialRow) => (resultsSummary?.top10 ?? []).find(c => c.paramsHash === t.paramsHash && c.iteration === t.iteration);
-  const previewRows = (trials?.trials ?? [])
+  const storedCardFor = (t: StrategySearchTrialRow) =>
+    (resultsSummary?.top10 ?? []).find(
+      (c) =>
+        c.candidateId === t.candidateId &&
+        c.paramsHash === t.paramsHash &&
+        c.iteration === t.iteration,
+    );
+  const previewRows = reconciledTrials
     .filter(t => classifyFamilyBucket(t.rankingCompatibilityGroup ?? t.strategyFamilyLabelKo) === scatterFamily &&
       (t.passed || selectedScatterPointId === `trial-${t.paramsHash || t.iteration}`))
     .sort((a,b) => Number(selectedScatterPointId === `trial-${b.paramsHash || b.iteration}`) - Number(selectedScatterPointId === `trial-${a.paramsHash || a.iteration}`) ||
       Number(storedCardFor(b)?.finalRecommendable ?? false) - Number(storedCardFor(a)?.finalRecommendable ?? false) ||
       (candSortBy === "mdd" ? (b.mdd ?? -9) - (a.mdd ?? -9) : (b.totalReturn ?? -9) - (a.totalReturn ?? -9)))
     .slice(0, 30);
+  const holdoutTarget = selectPrimaryHoldoutCandidate({
+    reconciledTrials,
+    resultsSummary,
+  });
   const emptyCopy = resultsEmptyCopy({ status: detail.status, executionActive: detail.executionActive,
     connectionLost, trialsAvailable: trials != null, finalRecommendable: resultsSummary?.counts.stageFinalRecommendable ?? null });
   const renderSpark = (t: StrategySearchTrialRow) => {
@@ -517,7 +544,7 @@ export function StrategySearchV5Terminal(props: StrategySearchV5TerminalProps) {
                   : "#78a9ff";
               return (
                 <tr
-                  key={idKey}
+                  key={t.candidateId || idKey}
                   className={selectedScatterPointId === idKey ? "is-selected-row" : ""}
                 >
                   <td>
@@ -1222,10 +1249,9 @@ export function StrategySearchV5Terminal(props: StrategySearchV5TerminalProps) {
                 type="button"
                 className="btn btn-neutral btn-sm"
                 style={{ marginTop: "auto" }}
-                disabled={!canRunResearch || detail.status !== "completed" || passedTrials.length === 0 || !heldOutState?.reservation}
+                disabled={!canRunResearch || detail.status !== "completed" || !holdoutTarget || !heldOutState?.reservation}
                 onClick={() => {
-                  const first = passedTrials[0];
-                  if (first) onRunHoldout(first);
+                  if (holdoutTarget) onRunHoldout(holdoutTarget);
                 }}
               >
                 {heldOutState?.reservation ? "최고 후보 Holdout 검증" : "예약된 Holdout 구간 없음"}

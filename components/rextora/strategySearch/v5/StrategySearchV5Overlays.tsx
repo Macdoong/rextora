@@ -18,6 +18,7 @@ import type {
   StrategySearchTrialRow,
 } from "../types";
 import { V5_CONTEXT_HELP } from "./v5Constants";
+import { canonicalStrategyFamilyLabelKo } from "./candidateIdentityReconciliation";
 import { ResearchDeletionDialog } from "./ResearchDeletionDialog";
 import { formatOptionalCountKo } from "@/src/lib/rextora/ui/dataState";
 
@@ -695,7 +696,15 @@ export function StrategySearchV5Overlays(props: {
                 </div>
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 10, fontSize: 13.5, color: "var(--ss-ink-2)" }}>
                   <span>
-                    <strong>전략군:</strong> {modal.trial.strategyFamilyLabelKo ?? "표준 계열"}
+                    <strong>전략군:</strong>{" "}
+                    {canonicalStrategyFamilyLabelKo(
+                      modal.trial.strategyFamily,
+                      modal.trial.strategyFamilyLabelKo,
+                    ) ?? "전략군 미확인"}
+                  </span>
+                  <span>·</span>
+                  <span>
+                    <strong>후보 ID:</strong> {modal.trial.candidateId || "미확인"}
                   </span>
                   <span>·</span>
                   <span>
@@ -737,7 +746,11 @@ export function StrategySearchV5Overlays(props: {
                     </div>
                     <pre tabIndex={0} aria-label="적용 파라미터 스냅샷"><code>{JSON.stringify(modal.trial.params, null, 2)}</code></pre>
                   </div>
-                ) : null}
+                ) : (
+                  <p className="val-why" role="note">
+                    적용 파라미터 스냅샷 미로드
+                  </p>
+                )}
                 <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, flexWrap: "wrap" }}>
                   <button
                     type="button"

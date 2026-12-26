@@ -360,6 +360,9 @@ export interface StrategySearchJobSummary {
     entries: Array<{
       rank: number;
       previousRank?: number | null;
+      candidateId?: string;
+      sourceTrialIteration?: number;
+      sourceResearchJobId?: string;
       displayAlias: string;
       readableName: string;
       strategyFamily?: string;
@@ -581,6 +584,7 @@ export interface StrategySearchTrialRow {
   failureReasonCodes: string[];
   /** Additive operator enrichment from trials API — never fabricated client-side. */
   readableName?: string | null;
+  strategyFamily?: string | null;
   strategyFamilyLabelKo?: string | null;
   marketResults?: Array<{
     symbol: string | null;
@@ -918,6 +922,7 @@ export interface ResearchResultCardView {
   readableName: string;
   displayAlias: string;
   strategyFamily: string;
+  rankingCompatibilityGroup?: string | null;
   /** Full configured market set; `symbol` is retained as a legacy primary-market alias. */
   symbols?: string[];
   marketResults?: Array<{

@@ -56,11 +56,16 @@ export function isInternalStrategyLabel(value: string): boolean {
 }
 
 const FAMILY_LABELS: Record<string, string> = {
+  volatility_breakout: "변동성 돌파",
+  ema_trend: "EMA 추세",
+  rsi_mean_reversion: "RSI 되돌림",
   order_block: "오더블록",
   orderblock: "오더블록",
   fair_value_gap: "페어밸류갭",
   fvg: "페어밸류갭",
   trendline: "추세선",
+  support_resistance: "지지·저항",
+  supply_demand: "수급 구간",
   support: "지지",
   resistance: "저항",
   supply: "공급",

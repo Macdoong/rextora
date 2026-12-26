@@ -452,6 +452,9 @@ export interface StrategySearchJobSummary {
     entries: Array<{
       rank: number;
       previousRank: number | null;
+      candidateId?: string;
+      sourceTrialIteration?: number;
+      sourceResearchJobId?: string;
       displayAlias: string;
       readableName: string;
       strategyFamily?: string;
@@ -1601,6 +1604,9 @@ function summarizeJob(
         return {
           rank: e.rank,
           previousRank: changeRow?.previousRank ?? prev?.rank ?? null,
+          candidateId: e.candidateId,
+          sourceTrialIteration: e.sourceTrialIteration,
+          sourceResearchJobId: e.sourceResearchJobId,
           displayAlias: e.displayAlias,
           readableName: e.readableName,
           strategyFamily: e.strategyFamily,
@@ -2658,6 +2664,7 @@ export function listStrategySearchTrialsApi(
     failureReasonCodes: string[];
     /** Additive operator fields — never fabricated client-side. */
     readableName?: string | null;
+    strategyFamily?: string | null;
     strategyFamilyLabelKo?: string | null;
     marketResults?: Array<{
       symbol: string | null;
@@ -2759,6 +2766,7 @@ export function listStrategySearchTrialsApi(
         durationMs: t.durationMs,
         failureReasonCodes: t.failureReasons.map((f) => f.code),
         readableName: identity?.readableName ?? null,
+        strategyFamily: identity?.strategyFamily ?? null,
         strategyFamilyLabelKo: identity
           ? identity.readableName.split(" · ")[0] ?? identity.strategyTypeLabelKo
           : null,
