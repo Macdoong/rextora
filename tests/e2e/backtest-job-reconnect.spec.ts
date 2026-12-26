@@ -1,6 +1,14 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { defaultDefinition } from "../../src/lib/rextora/strategy/definition/validator";
 import { E2E_CEO_PASSWORD, E2E_CEO_USERNAME } from "./e2eAuth";
+
+async function ensureSetupDisclosureOpen(page: Page) {
+  const disclosure = page.getByTestId("backtest-setup-disclosure");
+  if ((await disclosure.getAttribute("open")) === null) {
+    await disclosure.locator(":scope > summary").click();
+  }
+  await expect(page.getByTestId("backtest-from")).toBeVisible();
+}
 
 test("Backtest workbench reconnects to the same owner-bound job after reload", async ({ page }) => {
   test.setTimeout(60_000);
@@ -84,6 +92,7 @@ test("Backtest workbench reconnects to the same owner-bound job after reload", a
 
   await page.goto(`/backtest?strategyId=${encodeURIComponent(strategy!.id!)}&symbol=BTCUSDT`);
   await expect(page.getByTestId("backtest-strategy-context")).toContainText(name);
+  await ensureSetupDisclosureOpen(page);
   const endDate = new Date(Date.now() - 3 * 86_400_000);
   const startDate = new Date(endDate.getTime() - 6 * 86_400_000);
   await page.getByTestId("backtest-from").fill(startDate.toISOString().slice(0, 10));
@@ -184,6 +193,7 @@ test("Backtest cancellation stays pending until the owner-scoped job reports can
 
   await page.goto(`/backtest?strategyId=${encodeURIComponent(strategy!.id!)}&symbol=BTCUSDT`);
   await expect(page.getByTestId("backtest-strategy-context")).toContainText(name);
+  await ensureSetupDisclosureOpen(page);
   const endDate = new Date(Date.now() - 3 * 86_400_000);
   const startDate = new Date(endDate.getTime() - 6 * 86_400_000);
   await page.getByTestId("backtest-from").fill(startDate.toISOString().slice(0, 10));

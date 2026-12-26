@@ -202,7 +202,9 @@ async function saveAfterRevertingName() {
   const originalName = name.value;
   fireEvent.change(name, { target: { value: `${originalName} temporary` } });
   fireEvent.change(name, { target: { value: originalName } });
-  fireEvent.click(screen.getByRole("button", { name: "저장 후 다음" }));
+  const saveButton = screen.getByTestId("strategy-save");
+  expect(saveButton.textContent).toBe("저장 후 다음");
+  fireEvent.click(saveButton);
   await waitFor(() => expect(screen.queryByText("저장되었습니다.")).not.toBeNull());
 }
 
@@ -3117,7 +3119,9 @@ describe("Strategy Builder condition preservation", () => {
         }
       }
     }
-    fireEvent.click(screen.getByRole("button", { name: "저장 후 다음" }));
+    const saveButton = screen.getByTestId("strategy-save");
+    expect(saveButton.textContent).toBe("저장 후 다음");
+    fireEvent.click(saveButton);
     await waitFor(() => expect(screen.queryByText("저장되었습니다.")).not.toBeNull());
 
     const savedDefinition = getStrategyById(strategy.id)?.definition;

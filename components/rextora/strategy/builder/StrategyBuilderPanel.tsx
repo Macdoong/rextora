@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Badge, Button, Card, Metric } from "@/components/ui/primitives";
@@ -154,6 +154,12 @@ const CONDITION_OPTIONS: Array<{
   },
   { type: "candle_body_ratio", label: "캔들 몸통·꼬리 형태", category: "indicator" },
 ];
+
+const CONDITION_OPTION_ELEMENTS = CONDITION_OPTIONS.map((option) => (
+  <option key={option.type} value={option.type}>
+    {option.label}
+  </option>
+));
 
 // These chart-authored conditions are not offered as generic menu additions,
 // but their complete canonical parameter sets have explicit editor controls.
@@ -565,6 +571,12 @@ const COMPARISON_OPTIONS: Array<{
   { value: "true", label: "참/거짓" },
 ];
 
+const COMPARISON_OPTION_ELEMENTS = COMPARISON_OPTIONS.map((option) => (
+  <option key={option.value} value={option.value}>
+    {option.label}
+  </option>
+));
+
 function candleBodyRatioThresholdLabel(
   comparison: LeafCondition["comparison"],
 ): string {
@@ -757,6 +769,16 @@ export function StrategyBuilderPanel() {
   const [shortGroup, setShortGroup] = useState<ConditionGroup>(
     emptyGroup("AND"),
   );
+  const handleLongGroupChange = useCallback((next: ConditionGroupUpdater) => {
+    setLongGroup(next);
+    dirtyRef.current = true;
+    setDirty(true);
+  }, [setLongGroup, setDirty]);
+  const handleShortGroupChange = useCallback((next: ConditionGroupUpdater) => {
+    setShortGroup(next);
+    dirtyRef.current = true;
+    setDirty(true);
+  }, [setShortGroup, setDirty]);
   const [sl, setSl] = useState(1.5);
   const [tp, setTp] = useState(3);
   const [maxHold, setMaxHold] = useState(48);
@@ -1076,11 +1098,10 @@ export function StrategyBuilderPanel() {
         setCostK(definition?.execution.costGuardK ?? created.params.cost_guard_k);
         await load();
       } else {
-        await load();
-        if (json.data?.id) {
+        if (json.data?.id && json.data.id !== selectedIdRef.current) {
           selectStrategy(json.data.id);
-          await load();
         }
+        await load();
       }
     } else {
       setMessage(json.error ?? "실패했습니다.");
@@ -2319,7 +2340,7 @@ export function StrategyBuilderPanel() {
           {step === 0 && selected && !hasEventSequence && !hasUneditableConditions && !isLocked && (
             <Card title="Long · 진입 조건">
               <ConditionList group={longGroup} locked={isReadOnly} baseTimeframe={timeframe}
-                onChange={(g)=>{setLongGroup(g);setDraftDirty(true);}}/>
+                onChange={handleLongGroupChange}/>
             </Card>
           )}
         {step === 0 && (
@@ -2480,11 +2501,7 @@ export function StrategyBuilderPanel() {
                 group={step === 1 ? longGroup : shortGroup}
                 locked={isReadOnly}
                 baseTimeframe={timeframe}
-                onChange={(g) => {
-                  if (step === 1) setLongGroup(g);
-                  else setShortGroup(g);
-                  setDraftDirty(true);
-                }}
+                onChange={step === 1 ? handleLongGroupChange : handleShortGroupChange}
               />
               {selectedIntegrity.kind === "parameter_driven" ? (
                 <p className="mt-2 rounded border border-sky-500/30 bg-sky-500/10 p-2.5 text-xs text-sky-100" data-testid="builder-parameter-mode-note">
@@ -2889,6 +2906,412 @@ function Num({
   );
 }
 
+type ConditionGroupUpdater =
+  | ConditionGroup
+  | ((prev: ConditionGroup) => ConditionGroup);
+
+function applyGroupUpdater(
+  prev: ConditionGroup,
+  updater: ConditionGroupUpdater,
+): ConditionGroup {
+  return typeof updater === "function" ? updater(prev) : updater;
+}
+
+const ConditionGroupBranch = memo(function ConditionGroupBranch({
+  group,
+  index,
+  locked,
+  depth,
+  baseTimeframe,
+  onUpdateGroupAt,
+}: {
+  group: ConditionGroup;
+  index: number;
+  locked: boolean;
+  depth: number;
+  baseTimeframe: string;
+  onUpdateGroupAt: (index: number, updater: ConditionGroupUpdater) => void;
+}) {
+  const handleChange = useCallback(
+    (updater: ConditionGroupUpdater) => onUpdateGroupAt(index, updater),
+    [index, onUpdateGroupAt],
+  );
+  return (
+    <ConditionGroupEditor
+      group={group}
+      onChange={handleChange}
+      locked={locked}
+      depth={depth}
+      baseTimeframe={baseTimeframe}
+    />
+  );
+});
+
+const ConditionLeafRow = memo(function ConditionLeafRow({
+  child,
+  idx,
+  isFirst,
+  childEditorLocked,
+  locked,
+  baseTimeframe,
+  timeframeOptions,
+  onUpdateLeaf,
+  onUpdateChild,
+  onMoveUp,
+  onRemove,
+}: {
+  child: LeafCondition;
+  idx: number;
+  isFirst: boolean;
+  childEditorLocked: boolean;
+  locked: boolean;
+  baseTimeframe: string;
+  timeframeOptions: string[];
+  onUpdateLeaf: (index: number, patch: Partial<LeafCondition>) => void;
+  onUpdateChild: (index: number, next: ConditionGroup | LeafCondition) => void;
+  onMoveUp: (index: number) => void;
+  onRemove: (id: string) => void;
+}) {
+  const timeframeLabel = (timeframe: string) => timeframe === "1h"
+    ? "1시간봉"
+    : `${timeframe.replace("m", "")}분봉`;
+  const parameterFields = CONDITION_PARAMETER_FIELDS[child.type] ?? [];
+  const usesComparison = COMPARISON_CAPABLE_LEAF_TYPES.has(child.type);
+  const usesNumericValue = usesComparison || [
+    "cost_guard", "min_quote_volume", "quote_volume_rank", "min_volatility",
+    "max_volatility", "spread_limit", "breakout_volume_multiplier",
+  ].includes(child.type);
+  const priceIndicatorMode =
+    ["sma", "ema", "vwap"].includes(child.type) &&
+    child.parameters.compare_to_price !== false;
+  const indicatorSlopeMode =
+    ["sma", "ema", "vwap"].includes(child.type) &&
+    ["increasing", "decreasing"].includes(child.comparison);
+  const indicatorSlopeModeHintId = `condition-${child.id}-indicator-slope-mode-hint`;
+  const comparisonUsesNumericValue =
+    !usesComparison || (
+      child.comparison !== "increasing" &&
+      child.comparison !== "decreasing" &&
+      child.comparison !== "true"
+    );
+  const comparisonUsesBooleanValue = usesComparison && child.comparison === "true";
+  const showNumericValue =
+    usesNumericValue &&
+    comparisonUsesNumericValue &&
+    (!priceIndicatorMode || child.comparison === "between");
+  const numericValueMin = child.type === "cost_guard"
+    ? 1
+    : child.type === "candle_body_ratio"
+      ? 0
+      : ["min_volatility", "max_volatility", "spread_limit", "breakout_volume_multiplier"].includes(child.type)
+      ? 0
+      : child.type === "min_quote_volume"
+        ? 0
+        : child.type === "quote_volume_rank"
+        ? 1
+        : undefined;
+  const numericValueMax = child.type === "candle_body_ratio" ? 1 : undefined;
+  const numericValue = resolveLeafNumericValue(child) ?? 0;
+  const range = Array.isArray(child.value) ? child.value : [numericValue, numericValue];
+  const disabledParameterField = parameterFields.find((field) =>
+    field.disabledHint && field.disabledWhen &&
+    matchesParameterDependency(
+      child.parameters[field.disabledWhen.parameter],
+      field.disabledWhen.equals,
+      getParameterDependencyDefault(parameterFields, field.disabledWhen.parameter),
+    ),
+  );
+  const disabledHintId = `condition-${child.id}-parameter-disabled-hint`;
+  const supportResistanceSemantics =
+    child.type === "support_zone" || child.type === "resistance_zone"
+      ? {
+          boundary: child.type === "support_zone" ? "지지 구간 하단 아래" : "저항 구간 상단 위",
+          zoneName: child.type === "support_zone" ? "지지" : "저항",
+        }
+      : null;
+
+  return (
+    <div
+      className="rounded border border-slate-800 px-2 py-2 text-sm"
+      data-testid={`condition-node-${child.id}`}
+    >
+      {childEditorLocked && !locked ? (
+        <p className="mb-2 text-xs text-amber-300" role="note">
+          이 조건은 현재 편집기에서 완전히 표현할 수 없어 원본 보존을 위해 읽기 전용입니다.
+        </p>
+      ) : null}
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-sm">
+          <input
+            type="checkbox"
+            disabled={childEditorLocked}
+            checked={child.enabled}
+            onChange={(e) =>
+              onUpdateChild(idx, { ...child, enabled: e.target.checked })
+            }
+          />
+          사용
+        </label>
+        <span className="text-slate-200">
+          {child.description ?? child.type}
+        </span>
+        <label className="grid gap-1 text-sm text-slate-300">
+          조건 시간봉
+          <select
+            aria-label={`조건 ${child.description ?? child.id} 시간봉`}
+            className="rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-sm"
+            disabled={childEditorLocked}
+            value={child.timeframeOverride ?? ""}
+            onChange={(event) => onUpdateLeaf(idx, {
+              timeframeOverride: event.target.value || undefined,
+            })}
+          >
+            <option value="">전략 기본 시간봉 ({timeframeLabel(baseTimeframe)})</option>
+            {child.timeframeOverride && !timeframeOptions.includes(child.timeframeOverride) ? (
+              <option value={child.timeframeOverride}>
+                {child.timeframeOverride} · 현재 기본 시간봉에서 지원되지 않음
+              </option>
+            ) : null}
+            {timeframeOptions.filter((timeframe) => timeframe !== baseTimeframe).map((timeframe) => (
+              <option key={timeframe} value={timeframe}>{timeframeLabel(timeframe)}</option>
+            ))}
+          </select>
+        </label>
+      </div>
+      {parameterFields.length === 0 && !usesNumericValue ? null : (
+        <div className="mt-3 grid gap-2 sm:grid-cols-2" data-testid={`condition-settings-${child.id}`}>
+          {priceIndicatorMode && child.comparison === "between" ? (
+            <p className="text-xs text-slate-400 sm:col-span-2">
+              현재 종가가 입력한 범위 안에 있는지 확인합니다. 지표선 값의 범위 비교는 아닙니다.
+              {child.type === "vwap" ? " VWAP 선은 현재 분석 구간 시작부터 누적 계산합니다." : ""}
+            </p>
+          ) : child.type === "vwap" ? (
+            <p className="text-xs text-slate-400 sm:col-span-2">
+              현재 분석 구간 시작부터 계산한 누적 거래량 가중 평균가격과 비교합니다.
+            </p>
+          ) : indicatorSlopeMode ? (
+            <p id={indicatorSlopeModeHintId} className="text-xs text-slate-400 sm:col-span-2">
+              이 비교 방식은 계산된 지표선 자체의 변화 방향만 평가합니다. 종가 비교 설정은 적용되지 않으며 저장된 값은 유지됩니다.
+            </p>
+          ) : priceIndicatorMode && child.comparison !== "between" ? (
+            <p className="text-xs text-slate-400 sm:col-span-2">
+              {child.comparison === "true"
+                ? "지표 값이 유효하게 계산되면 조건이 참입니다."
+                : child.comparison === "increasing" || child.comparison === "decreasing"
+                ? "계산된 지표선 자체의 변화 방향을 비교합니다."
+                : "종가와 계산된 지표선의 위치·교차를 비교합니다."}
+            </p>
+          ) : null}
+          {disabledParameterField?.disabledHint ? (
+            <p id={disabledHintId} className="text-xs text-slate-400 sm:col-span-2">
+              {disabledParameterField.disabledHint}
+            </p>
+          ) : null}
+          {supportResistanceSemantics ? (
+            <p className="text-xs text-slate-400 sm:col-span-2" data-testid={`condition-semantics-${child.id}`}>
+              {child.parameters?.breakout_confirmation === true
+                ? `돌파 확인을 켜면 확인된 ${supportResistanceSemantics.zoneName} 구간의 ${supportResistanceSemantics.boundary}에서 종가가 마감해야 조건이 참입니다.`
+                : `돌파 확인을 끄면 확인된 ${supportResistanceSemantics.zoneName} 구간의 허용 오차 범위에 다시 닿을 때 조건이 참입니다.`}
+              {" 최종 매수·매도 방향은 이 조건이 속한 진입 그룹을 따릅니다."}
+            </p>
+          ) : null}
+          {parameterFields.map((field) => {
+            const parameterKeys = field.keys ?? [field.key];
+            const legacyEvaluatorDefault =
+              field.key === "period" &&
+              ["sma", "ema", "roc"].includes(child.type) &&
+              typeof child.parameters?.period !== "number"
+                ? 20
+                : field.defaultValue;
+            const current = field.keys
+              ? !field.keys.every((key) => child.parameters[key] === false)
+              : child.parameters[field.key] ?? legacyEvaluatorDefault;
+            const inputId = `condition-${child.id}-${field.key}`;
+            const disabledByDependency = Boolean(
+              field.disabledWhen &&
+              matchesParameterDependency(
+                child.parameters[field.disabledWhen.parameter],
+                field.disabledWhen.equals,
+                getParameterDependencyDefault(parameterFields, field.disabledWhen.parameter),
+              ),
+            );
+            const disabledByComparison = field.key === "compare_to_price" && indicatorSlopeMode;
+            const fieldDisabled = childEditorLocked || disabledByDependency || disabledByComparison;
+            return field.kind === "boolean" ? (
+              <label key={field.key} htmlFor={inputId} className="flex items-center gap-2 text-sm text-slate-300">
+                <input
+                  id={inputId}
+                  type="checkbox"
+                  disabled={fieldDisabled}
+                  aria-describedby={disabledByComparison
+                    ? indicatorSlopeModeHintId
+                    : fieldDisabled && disabledParameterField
+                      ? disabledHintId
+                      : undefined}
+                  checked={typeof current === "boolean" ? current : field.defaultValue === true}
+                  onChange={(event) => onUpdateLeaf(idx, {
+                    parameters: {
+                      ...child.parameters,
+                      ...Object.fromEntries(parameterKeys.map((key) => [key, event.target.checked])),
+                    },
+                  })}
+                />
+                {field.label}
+              </label>
+            ) : field.kind === "select" ? (
+              <label key={field.key} htmlFor={inputId} className="grid gap-1 text-sm text-slate-300">
+                {field.label}
+                <select
+                  id={inputId}
+                  aria-label={field.label}
+                  disabled={fieldDisabled}
+                  aria-describedby={fieldDisabled && disabledParameterField ? disabledHintId : undefined}
+                  value={
+                    Object.prototype.hasOwnProperty.call(child.parameters ?? {}, field.key)
+                      ? String(current)
+                      : String(field.defaultValue)
+                  }
+                  onChange={(event) => onUpdateLeaf(idx, { parameters: { ...child.parameters, [field.key]: event.target.value } })}
+                  className="rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-sm text-slate-100"
+                >
+                  {Object.prototype.hasOwnProperty.call(child.parameters ?? {}, field.key) &&
+                  !field.options?.some((option) => option.value === current) ? (
+                    <option value={String(current)}>{String(current)} · 지원되지 않는 저장값</option>
+                  ) : null}
+                  {(field.options ?? []).map((option) => (
+                    <option key={option.value} value={option.value}>{option.label}</option>
+                  ))}
+                </select>
+              </label>
+            ) : (
+              <label key={field.key} htmlFor={inputId} className="grid gap-1 text-sm text-slate-300">
+                {field.label}
+                <input
+                  id={inputId}
+                  type="number"
+                  min={field.min}
+                  max={field.max}
+                  step={field.step ?? "any"}
+                  disabled={fieldDisabled}
+                  aria-describedby={fieldDisabled && disabledParameterField ? disabledHintId : undefined}
+                  value={
+                    typeof current === "number"
+                      ? current
+                      : typeof field.defaultValue === "number"
+                        ? field.defaultValue
+                        : 0
+                  }
+                  onChange={(event) => onUpdateLeaf(idx, { parameters: { ...child.parameters, [field.key]: Number(event.target.value) } })}
+                  className="rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-sm text-slate-100"
+                />
+              </label>
+            );
+          })}
+          {usesComparison ? (
+            <label htmlFor={`condition-${child.id}-comparison`} className="grid gap-1 text-sm text-slate-300">
+              비교 방식
+              <select
+                id={`condition-${child.id}-comparison`}
+                aria-label={`${child.description ?? child.type} 비교 방식`}
+                disabled={childEditorLocked}
+                value={child.comparison}
+                onChange={(event) => onUpdateLeaf(idx, { comparison: event.target.value as LeafCondition["comparison"] })}
+                className="rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-sm text-slate-100"
+              >
+                {!COMPARISON_OPTIONS.some((option) => option.value === child.comparison) ? (
+                  <option value={child.comparison}>{child.comparison} · 지원되지 않는 비교 방식</option>
+                ) : null}
+                {COMPARISON_OPTION_ELEMENTS}
+              </select>
+            </label>
+          ) : null}
+          {comparisonUsesBooleanValue ? (
+            <label className="flex items-center gap-2 text-sm text-slate-300">
+              <input
+                type="checkbox"
+                aria-label="조건이 참"
+                disabled={childEditorLocked}
+                checked={Boolean(child.value ?? true)}
+                onChange={(event) => onUpdateLeaf(idx, { value: event.target.checked })}
+              />
+              조건이 참
+            </label>
+          ) : null}
+          {showNumericValue ? child.comparison === "between" && usesComparison ? (
+            <div className="grid grid-cols-2 gap-2">
+              {[0, 1].map((rangeIndex) => (
+                <label key={rangeIndex} htmlFor={`condition-${child.id}-value-${rangeIndex}`} className="grid gap-1 text-sm text-slate-300">
+                  {child.type === "candle_body_ratio"
+                    ? rangeIndex === 0 ? "최소 몸통 비율" : "최대 몸통 비율"
+                    : rangeIndex === 0 ? "범위 최솟값" : "범위 최댓값"}
+                  <input
+                    id={`condition-${child.id}-value-${rangeIndex}`}
+                    type="number"
+                    min={child.type === "candle_body_ratio" ? 0 : undefined}
+                    max={child.type === "candle_body_ratio" ? 1 : undefined}
+                    step="any"
+                    disabled={childEditorLocked}
+                    value={range[rangeIndex]}
+                    onChange={(event) => {
+                      const next: [number, number] = [...range] as [number, number];
+                      next[rangeIndex] = Number(event.target.value);
+                      onUpdateLeaf(idx, { value: next });
+                    }}
+                    className="rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-sm text-slate-100"
+                  />
+                </label>
+              ))}
+            </div>
+          ) : (
+            <label htmlFor={`condition-${child.id}-value`} className="grid gap-1 text-sm text-slate-300">
+              {child.type === "candle_body_ratio" ? candleBodyRatioThresholdLabel(child.comparison) : child.type === "rsi" ? "기준 RSI" : child.type === "roc" ? "ROC 기준 변화율(%)" : child.type === "cost_guard" ? "비용 대비 기대수익 배수" : child.type === "breakout_volume_multiplier" ? "평균 대비 거래량 배수" : child.type === "min_quote_volume" ? "최소 거래대금" : child.type === "quote_volume_rank" ? "최대 거래대금 순위" : child.type === "min_volatility" ? "최소 변동성(%)" : child.type === "max_volatility" ? "최대 변동성(%)" : child.type === "spread_limit" ? "최대 스프레드(%)" : "기준값"}
+              <input
+                id={`condition-${child.id}-value`}
+                type="number"
+                min={numericValueMin}
+                max={numericValueMax}
+                step={child.type === "quote_volume_rank" ? 1 : "any"}
+                disabled={childEditorLocked}
+                value={numericValue}
+                onChange={(event) => onUpdateLeaf(idx, { value: Number(event.target.value) })}
+                className="rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-sm text-slate-100"
+              />
+            </label>
+          ) : null}
+          {child.type === "min_quote_volume" && numericValue <= 0 ? (
+            <p role="alert" className="text-xs text-amber-300 sm:col-span-2">
+              최소 거래대금은 0보다 큰 값을 입력해야 합니다.
+            </p>
+          ) : null}
+          {child.type === "breakout_volume_multiplier" && numericValue <= 0 ? (
+            <p role="alert" className="text-xs text-amber-300 sm:col-span-2">
+              돌파 거래량 배수는 0보다 큰 값을 입력해야 합니다.
+            </p>
+          ) : null}
+        </div>
+      )}
+      <div className="mt-2 flex gap-3">
+        <button
+          type="button"
+          disabled={childEditorLocked || isFirst}
+          className="text-xs text-slate-400"
+          onClick={() => onMoveUp(idx)}
+        >
+          위로
+        </button>
+        <button
+          type="button"
+          disabled={childEditorLocked}
+          className="text-xs text-red-300"
+          onClick={() => onRemove(child.id)}
+        >
+          삭제
+        </button>
+      </div>
+    </div>
+  );
+});
+
 function ConditionList({
   group,
   onChange,
@@ -2896,7 +3319,7 @@ function ConditionList({
   baseTimeframe,
 }: {
   group: ConditionGroup;
-  onChange: (g: ConditionGroup) => void;
+  onChange: (g: ConditionGroupUpdater) => void;
   locked: boolean;
   baseTimeframe: string;
 }) {
@@ -2911,7 +3334,7 @@ function ConditionList({
   );
 }
 
-function ConditionGroupEditor({
+const ConditionGroupEditor = memo(function ConditionGroupEditor({
   group,
   onChange,
   locked,
@@ -2919,33 +3342,80 @@ function ConditionGroupEditor({
   baseTimeframe,
 }: {
   group: ConditionGroup;
-  onChange: (g: ConditionGroup) => void;
+  onChange: (g: ConditionGroupUpdater) => void;
   locked: boolean;
   depth: number;
   baseTimeframe: string;
 }) {
-  const timeframeOptions = compatibleConditionTimeframes(baseTimeframe);
+  const timeframeOptions = useMemo(
+    () => compatibleConditionTimeframes(baseTimeframe),
+    [baseTimeframe],
+  );
   const timeframeLabel = (timeframe: string) => timeframe === "1h"
     ? "1시간봉"
     : `${timeframe.replace("m", "")}분봉`;
-  function updateLeaf(index: number, patch: Partial<LeafCondition>) {
-    const child = group.children[index];
-    if (!child || child.type === "group") return;
-    updateChild(index, { ...child, ...patch });
-  }
 
-  function updateChild(index: number, child: ConditionGroup | LeafCondition) {
-    const children = [...group.children];
-    children[index] = child;
-    onChange({ ...group, children });
-  }
+  const updateChild = useCallback(
+    (index: number, child: ConditionGroup | LeafCondition) => {
+      onChange((prev) => {
+        const children = [...prev.children];
+        children[index] = child;
+        return { ...prev, children };
+      });
+    },
+    [onChange],
+  );
 
-  function removeChild(id: string) {
-    onChange({
-      ...group,
-      children: group.children.filter((child) => child.id !== id),
-    });
-  }
+  const updateLeaf = useCallback(
+    (index: number, patch: Partial<LeafCondition>) => {
+      onChange((prev) => {
+        const child = prev.children[index];
+        if (!child || child.type === "group") return prev;
+        const children = [...prev.children];
+        children[index] = { ...child, ...patch };
+        return { ...prev, children };
+      });
+    },
+    [onChange],
+  );
+
+  const updateGroupAt = useCallback(
+    (index: number, updater: ConditionGroupUpdater) => {
+      onChange((prev) => {
+        const child = prev.children[index];
+        if (!child || child.type !== "group") return prev;
+        const children = [...prev.children];
+        children[index] = applyGroupUpdater(child, updater);
+        return { ...prev, children };
+      });
+    },
+    [onChange],
+  );
+
+  const moveChildUp = useCallback(
+    (index: number) => {
+      onChange((prev) => {
+        if (index <= 0 || index >= prev.children.length) return prev;
+        const children = [...prev.children];
+        [children[index - 1], children[index]] = [
+          children[index],
+          children[index - 1],
+        ];
+        return { ...prev, children };
+      });
+    },
+    [onChange],
+  );
+
+  const removeChild = useCallback(
+    (id: string) => {
+      onChange((prev) => ({
+        ...prev,
+        children: prev.children.filter((child) => child.id !== id),
+      }));
+    },
+    [onChange],
+  );
 
   return (
     <div
@@ -2972,7 +3442,7 @@ function ConditionGroupEditor({
           type="button"
           disabled={locked}
           className={`rounded border px-2 py-1 text-xs ${group.operator === "AND" ? "border-sky-500" : "border-slate-700"}`}
-          onClick={() => onChange({ ...group, operator: "AND" })}
+          onClick={() => onChange((prev) => ({ ...prev, operator: "AND" }))}
         >
           그리고(AND)
         </button>
@@ -2980,7 +3450,7 @@ function ConditionGroupEditor({
           type="button"
           disabled={locked}
           className={`rounded border px-2 py-1 text-xs ${group.operator === "OR" ? "border-sky-500" : "border-slate-700"}`}
-          onClick={() => onChange({ ...group, operator: "OR" })}
+          onClick={() => onChange((prev) => ({ ...prev, operator: "OR" }))}
         >
           또는(OR)
         </button>
@@ -2991,10 +3461,10 @@ function ConditionGroupEditor({
             className="rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-sm"
             disabled={locked}
             value={group.timeframeOverride ?? ""}
-            onChange={(event) => onChange({
-              ...group,
+            onChange={(event) => onChange((prev) => ({
+              ...prev,
               timeframeOverride: event.target.value || undefined,
-            })}
+            }))}
           >
             <option value="">전략 기본 시간봉 ({timeframeLabel(baseTimeframe)})</option>
             {group.timeframeOverride && !timeframeOptions.includes(group.timeframeOverride) ? (
@@ -3012,10 +3482,10 @@ function ConditionGroupEditor({
             type="button"
             className="rounded border border-slate-700 px-2 py-1 text-xs text-slate-300"
             onClick={() =>
-              onChange({
-                ...group,
+              onChange((prev) => ({
+                ...prev,
                 children: [
-                  ...group.children,
+                  ...prev.children,
                   {
                     id: newLeafId(),
                     type: "group",
@@ -3026,7 +3496,7 @@ function ConditionGroupEditor({
                     children: [],
                   },
                 ],
-              })
+              }))
             }
           >
             하위 그룹 추가
@@ -3045,15 +3515,14 @@ function ConditionGroupEditor({
             const type = event.target.value as LeafConditionType;
             const option = CONDITION_OPTIONS.find((item) => item.type === type);
             if (!option) return;
-            onChange({ ...group, children: [...group.children, makeLeaf(type, option.category)] });
+            onChange((prev) => ({
+              ...prev,
+              children: [...prev.children, makeLeaf(type, option.category)],
+            }));
           }}
         >
           <option value="">조건 추가…</option>
-          {CONDITION_OPTIONS.map((option) => (
-            <option key={option.type} value={option.type}>
-              {option.label}
-            </option>
-          ))}
+          {CONDITION_OPTION_ELEMENTS}
         </select>
         {depth >= MAX_CONDITION_DEPTH ? (
           <span className="text-xs text-slate-500">
@@ -3068,371 +3537,64 @@ function ConditionGroupEditor({
       )}
       {group.children.map((child, idx) => {
         const childEditorLocked = locked || conditionContainsUneditableLeaf(child);
-        return (
-          <div
-            key={child.id}
-            className="rounded border border-slate-800 px-2 py-2 text-sm"
-            data-testid={`condition-node-${child.id}`}
-          >
-            {child.type === "group" ? (
-              <>
-                {childEditorLocked && !locked ? (
-                  <p className="mb-2 text-xs text-amber-300" role="note">
-                    이 그룹에는 현재 편집기에서 완전히 표현할 수 없는 조건이 있어 원본 보존을 위해 읽기 전용입니다.
-                  </p>
-                ) : null}
-                <ConditionGroupEditor
-                  group={child}
-                  onChange={(next) => updateChild(idx, next)}
-                  locked={childEditorLocked}
-                  depth={depth + 1}
-                  baseTimeframe={baseTimeframe}
-                />
-              </>
-            ) : (
-              <>
-                {childEditorLocked && !locked ? (
-                  <p className="mb-2 text-xs text-amber-300" role="note">
-                    이 조건은 현재 편집기에서 완전히 표현할 수 없어 원본 보존을 위해 읽기 전용입니다.
-                  </p>
-                ) : null}
-                <div className="flex flex-wrap items-center gap-2">
-                  <label className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-sm">
-                    <input
-                      type="checkbox"
-                      disabled={childEditorLocked}
-                      checked={child.enabled}
-                      onChange={(e) =>
-                        updateChild(idx, { ...child, enabled: e.target.checked })
-                      }
-                    />
-                    사용
-                  </label>
-                  <span className="text-slate-200">
-                    {child.description ?? child.type}
-                  </span>
-                  <label className="grid gap-1 text-sm text-slate-300">
-                    조건 시간봉
-                    <select
-                      aria-label={`조건 ${child.description ?? child.id} 시간봉`}
-                      className="rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-sm"
-                      disabled={childEditorLocked}
-                      value={child.timeframeOverride ?? ""}
-                      onChange={(event) => updateLeaf(idx, {
-                        timeframeOverride: event.target.value || undefined,
-                      })}
-                    >
-                      <option value="">전략 기본 시간봉 ({timeframeLabel(baseTimeframe)})</option>
-                      {child.timeframeOverride && !timeframeOptions.includes(child.timeframeOverride) ? (
-                        <option value={child.timeframeOverride}>
-                          {child.timeframeOverride} · 현재 기본 시간봉에서 지원되지 않음
-                        </option>
-                      ) : null}
-                      {timeframeOptions.filter((timeframe) => timeframe !== baseTimeframe).map((timeframe) => (
-                        <option key={timeframe} value={timeframe}>{timeframeLabel(timeframe)}</option>
-                      ))}
-                    </select>
-                  </label>
-                </div>
-                {(() => {
-                  const parameterFields = CONDITION_PARAMETER_FIELDS[child.type] ?? [];
-                  const usesComparison = COMPARISON_CAPABLE_LEAF_TYPES.has(child.type);
-                  const usesNumericValue = usesComparison || [
-                    "cost_guard", "min_quote_volume", "quote_volume_rank", "min_volatility",
-                    "max_volatility", "spread_limit", "breakout_volume_multiplier",
-                  ].includes(child.type);
-                  const priceIndicatorMode =
-                    ["sma", "ema", "vwap"].includes(child.type) &&
-                    child.parameters.compare_to_price !== false;
-                  const indicatorSlopeMode =
-                    ["sma", "ema", "vwap"].includes(child.type) &&
-                    ["increasing", "decreasing"].includes(child.comparison);
-                  const indicatorSlopeModeHintId = `condition-${child.id}-indicator-slope-mode-hint`;
-                  const comparisonUsesNumericValue =
-                    !usesComparison || (
-                      child.comparison !== "increasing" &&
-                      child.comparison !== "decreasing" &&
-                      child.comparison !== "true"
-                    );
-                  const comparisonUsesBooleanValue = usesComparison && child.comparison === "true";
-                  const showNumericValue =
-                    usesNumericValue &&
-                    comparisonUsesNumericValue &&
-                    (!priceIndicatorMode || child.comparison === "between");
-                  const numericValueMin = child.type === "cost_guard"
-                    ? 1
-                    : child.type === "candle_body_ratio"
-                      ? 0
-                      : ["min_volatility", "max_volatility", "spread_limit", "breakout_volume_multiplier"].includes(child.type)
-                      ? 0
-                      : child.type === "min_quote_volume"
-                        ? 0
-                        : child.type === "quote_volume_rank"
-                        ? 1
-                        : undefined;
-                  const numericValueMax = child.type === "candle_body_ratio" ? 1 : undefined;
-                  if (parameterFields.length === 0 && !usesNumericValue) return null;
-                  const numericValue = resolveLeafNumericValue(child) ?? 0;
-                  const range = Array.isArray(child.value) ? child.value : [numericValue, numericValue];
-                  const disabledParameterField = parameterFields.find((field) =>
-                    field.disabledHint && field.disabledWhen &&
-                    matchesParameterDependency(
-                      child.parameters[field.disabledWhen.parameter],
-                      field.disabledWhen.equals,
-                      getParameterDependencyDefault(parameterFields, field.disabledWhen.parameter),
-                    ),
-                  );
-                  const disabledHintId = `condition-${child.id}-parameter-disabled-hint`;
-                  const supportResistanceSemantics =
-                    child.type === "support_zone" || child.type === "resistance_zone"
-                      ? {
-                          boundary: child.type === "support_zone" ? "지지 구간 하단 아래" : "저항 구간 상단 위",
-                          zoneName: child.type === "support_zone" ? "지지" : "저항",
-                        }
-                      : null;
-                  return (
-                    <div className="mt-3 grid gap-2 sm:grid-cols-2" data-testid={`condition-settings-${child.id}`}>
-                      {priceIndicatorMode && child.comparison === "between" ? (
-                        <p className="text-xs text-slate-400 sm:col-span-2">
-                          현재 종가가 입력한 범위 안에 있는지 확인합니다. 지표선 값의 범위 비교는 아닙니다.
-                          {child.type === "vwap" ? " VWAP 선은 현재 분석 구간 시작부터 누적 계산합니다." : ""}
-                        </p>
-                      ) : child.type === "vwap" ? (
-                        <p className="text-xs text-slate-400 sm:col-span-2">
-                          현재 분석 구간 시작부터 계산한 누적 거래량 가중 평균가격과 비교합니다.
-                        </p>
-                      ) : indicatorSlopeMode ? (
-                        <p id={indicatorSlopeModeHintId} className="text-xs text-slate-400 sm:col-span-2">
-                          이 비교 방식은 계산된 지표선 자체의 변화 방향만 평가합니다. 종가 비교 설정은 적용되지 않으며 저장된 값은 유지됩니다.
-                        </p>
-                      ) : priceIndicatorMode && child.comparison !== "between" ? (
-                        <p className="text-xs text-slate-400 sm:col-span-2">
-                          {child.comparison === "true"
-                            ? "지표 값이 유효하게 계산되면 조건이 참입니다."
-                            : child.comparison === "increasing" || child.comparison === "decreasing"
-                            ? "계산된 지표선 자체의 변화 방향을 비교합니다."
-                            : "종가와 계산된 지표선의 위치·교차를 비교합니다."}
-                        </p>
-                      ) : null}
-                      {disabledParameterField?.disabledHint ? (
-                        <p id={disabledHintId} className="text-xs text-slate-400 sm:col-span-2">
-                          {disabledParameterField.disabledHint}
-                        </p>
-                      ) : null}
-                      {supportResistanceSemantics ? (
-                        <p className="text-xs text-slate-400 sm:col-span-2" data-testid={`condition-semantics-${child.id}`}>
-                          {child.parameters?.breakout_confirmation === true
-                            ? `돌파 확인을 켜면 확인된 ${supportResistanceSemantics.zoneName} 구간의 ${supportResistanceSemantics.boundary}에서 종가가 마감해야 조건이 참입니다.`
-                            : `돌파 확인을 끄면 확인된 ${supportResistanceSemantics.zoneName} 구간의 허용 오차 범위에 다시 닿을 때 조건이 참입니다.`}
-                          {" 최종 매수·매도 방향은 이 조건이 속한 진입 그룹을 따릅니다."}
-                        </p>
-                      ) : null}
-                      {parameterFields.map((field) => {
-                        const parameterKeys = field.keys ?? [field.key];
-                        const legacyEvaluatorDefault =
-                          field.key === "period" &&
-                          ["sma", "ema", "roc"].includes(child.type) &&
-                          typeof child.parameters?.period !== "number"
-                            ? 20
-                            : field.defaultValue;
-                        const current = field.keys
-                          ? !field.keys.every((key) => child.parameters[key] === false)
-                          : child.parameters[field.key] ?? legacyEvaluatorDefault;
-                        const inputId = `condition-${child.id}-${field.key}`;
-                        const disabledByDependency = Boolean(
-                          field.disabledWhen &&
-                          matchesParameterDependency(
-                            child.parameters[field.disabledWhen.parameter],
-                            field.disabledWhen.equals,
-                            getParameterDependencyDefault(parameterFields, field.disabledWhen.parameter),
-                          ),
-                        );
-                        const disabledByComparison = field.key === "compare_to_price" && indicatorSlopeMode;
-                        const fieldDisabled = childEditorLocked || disabledByDependency || disabledByComparison;
-                        return field.kind === "boolean" ? (
-                          <label key={field.key} htmlFor={inputId} className="flex items-center gap-2 text-sm text-slate-300">
-                            <input
-                              id={inputId}
-                              type="checkbox"
-                              disabled={fieldDisabled}
-                              aria-describedby={disabledByComparison
-                                ? indicatorSlopeModeHintId
-                                : fieldDisabled && disabledParameterField
-                                  ? disabledHintId
-                                  : undefined}
-                              checked={typeof current === "boolean" ? current : field.defaultValue === true}
-                              onChange={(event) => updateLeaf(idx, {
-                                parameters: {
-                                  ...child.parameters,
-                                  ...Object.fromEntries(parameterKeys.map((key) => [key, event.target.checked])),
-                                },
-                              })}
-                            />
-                            {field.label}
-                          </label>
-                        ) : field.kind === "select" ? (
-                          <label key={field.key} htmlFor={inputId} className="grid gap-1 text-sm text-slate-300">
-                            {field.label}
-                            <select
-                              id={inputId}
-                              aria-label={field.label}
-                              disabled={fieldDisabled}
-                              aria-describedby={fieldDisabled && disabledParameterField ? disabledHintId : undefined}
-                              value={
-                                Object.prototype.hasOwnProperty.call(child.parameters ?? {}, field.key)
-                                  ? String(current)
-                                  : String(field.defaultValue)
-                              }
-                              onChange={(event) => updateLeaf(idx, { parameters: { ...child.parameters, [field.key]: event.target.value } })}
-                              className="rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-sm text-slate-100"
-                            >
-                              {Object.prototype.hasOwnProperty.call(child.parameters ?? {}, field.key) &&
-                              !field.options?.some((option) => option.value === current) ? (
-                                <option value={String(current)}>{String(current)} · 지원되지 않는 저장값</option>
-                              ) : null}
-                              {(field.options ?? []).map((option) => (
-                                <option key={option.value} value={option.value}>{option.label}</option>
-                              ))}
-                            </select>
-                          </label>
-                        ) : (
-                          <label key={field.key} htmlFor={inputId} className="grid gap-1 text-sm text-slate-300">
-                            {field.label}
-                            <input
-                              id={inputId}
-                              type="number"
-                              min={field.min}
-                              max={field.max}
-                              step={field.step ?? "any"}
-                              disabled={fieldDisabled}
-                              aria-describedby={fieldDisabled && disabledParameterField ? disabledHintId : undefined}
-                              value={
-                                typeof current === "number"
-                                  ? current
-                                  : typeof field.defaultValue === "number"
-                                    ? field.defaultValue
-                                    : 0
-                              }
-                              onChange={(event) => updateLeaf(idx, { parameters: { ...child.parameters, [field.key]: Number(event.target.value) } })}
-                              className="rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-sm text-slate-100"
-                            />
-                          </label>
-                        );
-                      })}
-                      {usesComparison ? (
-                        <label htmlFor={`condition-${child.id}-comparison`} className="grid gap-1 text-sm text-slate-300">
-                          비교 방식
-                          <select
-                            id={`condition-${child.id}-comparison`}
-                            aria-label={`${child.description ?? child.type} 비교 방식`}
-                            disabled={childEditorLocked}
-                            value={child.comparison}
-                            onChange={(event) => updateLeaf(idx, { comparison: event.target.value as LeafCondition["comparison"] })}
-                            className="rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-sm text-slate-100"
-                          >
-                            {!COMPARISON_OPTIONS.some((option) => option.value === child.comparison) ? (
-                              <option value={child.comparison}>{child.comparison} · 지원되지 않는 비교 방식</option>
-                            ) : null}
-                            {COMPARISON_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-                          </select>
-                        </label>
-                      ) : null}
-                      {comparisonUsesBooleanValue ? (
-                        <label className="flex items-center gap-2 text-sm text-slate-300">
-                          <input
-                            type="checkbox"
-                            aria-label="조건이 참"
-                            disabled={childEditorLocked}
-                            checked={Boolean(child.value ?? true)}
-                            onChange={(event) => updateLeaf(idx, { value: event.target.checked })}
-                          />
-                          조건이 참
-                        </label>
-                      ) : null}
-                      {showNumericValue ? child.comparison === "between" && usesComparison ? (
-                        <div className="grid grid-cols-2 gap-2">
-                          {[0, 1].map((rangeIndex) => (
-                            <label key={rangeIndex} htmlFor={`condition-${child.id}-value-${rangeIndex}`} className="grid gap-1 text-sm text-slate-300">
-                              {child.type === "candle_body_ratio"
-                                ? rangeIndex === 0 ? "최소 몸통 비율" : "최대 몸통 비율"
-                                : rangeIndex === 0 ? "범위 최솟값" : "범위 최댓값"}
-                              <input
-                                id={`condition-${child.id}-value-${rangeIndex}`}
-                                type="number"
-                                min={child.type === "candle_body_ratio" ? 0 : undefined}
-                                max={child.type === "candle_body_ratio" ? 1 : undefined}
-                                step="any"
-                                disabled={childEditorLocked}
-                                value={range[rangeIndex]}
-                                onChange={(event) => {
-                                  const next: [number, number] = [...range] as [number, number];
-                                  next[rangeIndex] = Number(event.target.value);
-                                  updateLeaf(idx, { value: next });
-                                }}
-                                className="rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-sm text-slate-100"
-                              />
-                            </label>
-                          ))}
-                        </div>
-                      ) : (
-                        <label htmlFor={`condition-${child.id}-value`} className="grid gap-1 text-sm text-slate-300">
-                          {child.type === "candle_body_ratio" ? candleBodyRatioThresholdLabel(child.comparison) : child.type === "rsi" ? "기준 RSI" : child.type === "roc" ? "ROC 기준 변화율(%)" : child.type === "cost_guard" ? "비용 대비 기대수익 배수" : child.type === "breakout_volume_multiplier" ? "평균 대비 거래량 배수" : child.type === "min_quote_volume" ? "최소 거래대금" : child.type === "quote_volume_rank" ? "최대 거래대금 순위" : child.type === "min_volatility" ? "최소 변동성(%)" : child.type === "max_volatility" ? "최대 변동성(%)" : child.type === "spread_limit" ? "최대 스프레드(%)" : "기준값"}
-                          <input
-                            id={`condition-${child.id}-value`}
-                            type="number"
-                            min={numericValueMin}
-                            max={numericValueMax}
-                            step={child.type === "quote_volume_rank" ? 1 : "any"}
-                            disabled={childEditorLocked}
-                            value={numericValue}
-                            onChange={(event) => updateLeaf(idx, { value: Number(event.target.value) })}
-                            className="rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-sm text-slate-100"
-                          />
-                        </label>
-                      ) : null}
-                      {child.type === "min_quote_volume" && numericValue <= 0 ? (
-                        <p role="alert" className="text-xs text-amber-300 sm:col-span-2">
-                          최소 거래대금은 0보다 큰 값을 입력해야 합니다.
-                        </p>
-                      ) : null}
-                      {child.type === "breakout_volume_multiplier" && numericValue <= 0 ? (
-                        <p role="alert" className="text-xs text-amber-300 sm:col-span-2">
-                          돌파 거래량 배수는 0보다 큰 값을 입력해야 합니다.
-                        </p>
-                      ) : null}
-                    </div>
-                  );
-                })()}
-              </>
-            )}
-            <div className="mt-2 flex gap-3">
-              <button
-                type="button"
-                disabled={childEditorLocked || idx === 0}
-                className="text-xs text-slate-400"
-                onClick={() => {
-                  const children = [...group.children];
-                  [children[idx - 1], children[idx]] = [
-                    children[idx],
-                    children[idx - 1],
-                  ];
-                  onChange({ ...group, children });
-                }}
-              >
-                위로
-              </button>
-              <button
-                type="button"
-                disabled={childEditorLocked}
-                className="text-xs text-red-300"
-                onClick={() => removeChild(child.id)}
-              >
-                삭제
-              </button>
+        if (child.type === "group") {
+          return (
+            <div
+              key={child.id}
+              className="rounded border border-slate-800 px-2 py-2 text-sm"
+              data-testid={`condition-node-${child.id}`}
+            >
+              {childEditorLocked && !locked ? (
+                <p className="mb-2 text-xs text-amber-300" role="note">
+                  이 그룹에는 현재 편집기에서 완전히 표현할 수 없는 조건이 있어 원본 보존을 위해 읽기 전용입니다.
+                </p>
+              ) : null}
+              <ConditionGroupBranch
+                group={child}
+                index={idx}
+                locked={childEditorLocked}
+                depth={depth + 1}
+                baseTimeframe={baseTimeframe}
+                onUpdateGroupAt={updateGroupAt}
+              />
+              <div className="mt-2 flex gap-3">
+                <button
+                  type="button"
+                  disabled={childEditorLocked || idx === 0}
+                  className="text-xs text-slate-400"
+                  onClick={() => moveChildUp(idx)}
+                >
+                  위로
+                </button>
+                <button
+                  type="button"
+                  disabled={childEditorLocked}
+                  className="text-xs text-red-300"
+                  onClick={() => removeChild(child.id)}
+                >
+                  삭제
+                </button>
+              </div>
             </div>
-          </div>
+          );
+        }
+        return (
+          <ConditionLeafRow
+            key={child.id}
+            child={child}
+            idx={idx}
+            isFirst={idx === 0}
+            childEditorLocked={childEditorLocked}
+            locked={locked}
+            baseTimeframe={baseTimeframe}
+            timeframeOptions={timeframeOptions}
+            onUpdateLeaf={updateLeaf}
+            onUpdateChild={updateChild}
+            onMoveUp={moveChildUp}
+            onRemove={removeChild}
+          />
         );
       })}
     </div>
   );
-}
+});
