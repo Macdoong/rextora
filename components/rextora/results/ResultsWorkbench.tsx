@@ -3315,11 +3315,11 @@ export function ResultsWorkbench({
                       j.uniqueEvaluatedCount != null &&
                       Number.isFinite(j.uniqueEvaluatedCount)
                         ? j.uniqueEvaluatedCount.toLocaleString("ko-KR")
-                        : "없음";
+                        : "미집계";
                     const qualifiedLabel =
                       j.qualifiedCount != null && Number.isFinite(j.qualifiedCount)
                         ? j.qualifiedCount.toLocaleString("ko-KR")
-                        : "없음";
+                        : "미집계";
                     const whenLabel = when
                       ? new Date(when).toLocaleString("ko-KR", {
                           year:"numeric",

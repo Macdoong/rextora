@@ -68,9 +68,41 @@ import {
   getResearchTop10,
 } from "./researchTop10";
 import {
+  readResearchResultsProjectionReadOnly,
+  researchResultsProjectionIsStale,
   researchResultsProjectionSourceFingerprint,
   saveResearchResultsProjection,
 } from "./resultsProjectionStore";
+
+/**
+ * Validated window-level completeness for a persisted trial, independent of
+ * strict qualification gates (cost stress / jitter / minScore).
+ */
+function hasCompleteEvaluatedTrialEvidence(
+  trial: StrategySearchTrial,
+  job: StrategySearchJob,
+): boolean {
+  if (
+    !trial.paramsHash ||
+    trial.paramsHash.startsWith("invalid_") ||
+    trial.paramsHash.startsWith("duplicate_exhausted_")
+  ) return false;
+
+  const requiredWindows = job.config.evaluationWindows.filter((window) => window.requiredForPass);
+  if (requiredWindows.length === 0 || job.config.symbols.length === 0) return false;
+  const rows = trial.windowResults ?? [];
+  return job.config.symbols.every((symbol) =>
+    requiredWindows.every((window) => {
+      const row = rows.find((candidate) => candidate.symbol === symbol && candidate.windowId === window.id);
+      return !!row &&
+        typeof row.totalReturn === "number" && Number.isFinite(row.totalReturn) &&
+        typeof row.mdd === "number" && Number.isFinite(row.mdd) && row.mdd <= 0 &&
+        typeof row.trades === "number" && Number.isSafeInteger(row.trades) && row.trades >= 0 &&
+        typeof row.winRate === "number" && Number.isFinite(row.winRate) && row.winRate >= 0 && row.winRate <= 1 &&
+        typeof row.profitFactor === "number" && Number.isFinite(row.profitFactor) && row.profitFactor >= 0;
+    }),
+  );
+}
 
 /**
  * Results can be requested after the trial file is atomically persisted but
@@ -86,27 +118,7 @@ function hasCompletePassedTrialEvidence(input: {
   jitterRequired: boolean;
 }): boolean {
   const { trial, job, plan } = input;
-  if (
-    !trial.paramsHash ||
-    trial.paramsHash.startsWith("invalid_") ||
-    trial.paramsHash.startsWith("duplicate_exhausted_")
-  ) return false;
-
-  const requiredWindows = job.config.evaluationWindows.filter((window) => window.requiredForPass);
-  if (requiredWindows.length === 0 || job.config.symbols.length === 0) return false;
-  const rows = trial.windowResults ?? [];
-  const allWindowsPresent = job.config.symbols.every((symbol) =>
-    requiredWindows.every((window) => {
-      const row = rows.find((candidate) => candidate.symbol === symbol && candidate.windowId === window.id);
-      return !!row &&
-        typeof row.totalReturn === "number" && Number.isFinite(row.totalReturn) &&
-        typeof row.mdd === "number" && Number.isFinite(row.mdd) && row.mdd <= 0 &&
-        typeof row.trades === "number" && Number.isSafeInteger(row.trades) && row.trades >= 0 &&
-        typeof row.winRate === "number" && Number.isFinite(row.winRate) && row.winRate >= 0 && row.winRate <= 1 &&
-        typeof row.profitFactor === "number" && Number.isFinite(row.profitFactor) && row.profitFactor >= 0;
-    }),
-  );
-  if (!allWindowsPresent) return false;
+  if (!hasCompleteEvaluatedTrialEvidence(trial, job)) return false;
 
   if (!trial.passed) return true;
   if (plan?.minScore != null && (trial.score == null || trial.score < plan.minScore)) return false;
@@ -933,6 +945,9 @@ export function buildResearchResultsSummary(
     trials,
     dataEvidenceAttempts: listJobDataEvidenceAttempts(jobId, options),
   });
+  const recoveredEvaluatedTrials = plan
+    ? trials.filter((trial) => hasCompleteEvaluatedTrialEvidence(trial, job))
+    : [];
   const recoveredCompleteTrials = plan
     ? trials.filter((trial) => hasCompletePassedTrialEvidence({
         trial,
@@ -1289,7 +1304,7 @@ export function buildResearchResultsSummary(
   });
 
   const recoveredEvaluatedHashes = new Set(
-    recoveredCompleteTrials.map((trial) => trial.paramsHash),
+    recoveredEvaluatedTrials.map((trial) => trial.paramsHash),
   );
   const planSeenHashes = new Set(plan?.globalSeenHashes ?? []);
   const recoveredUnreconciledEvaluationCount = [...recoveredEvaluatedHashes]
@@ -1642,6 +1657,53 @@ export function buildAndPersistResearchResultsProjection(
     options,
   });
   return summary;
+}
+
+/**
+ * Idempotently rebuild and persist the terminal Results projection after the
+ * final plan sync and checkpoint activity writes have settled.
+ */
+export function finalizeTerminalResultsProjectionIfNeeded(
+  jobId: string,
+  options?: StrategySearchStoreOptions,
+): boolean {
+  let latestJob: StrategySearchJob | null;
+  try {
+    latestJob = getSearchJob(jobId, { ...options, readOnly: true });
+  } catch {
+    return false;
+  }
+  if (
+    !latestJob ||
+    (latestJob.status !== "completed" &&
+      latestJob.status !== "cancelled" &&
+      latestJob.status !== "failed")
+  ) {
+    return false;
+  }
+  const expectedCompleteness: "complete" | "partial" =
+    latestJob.status === "completed" ? "complete" : "partial";
+  try {
+    const existing = readResearchResultsProjectionReadOnly(jobId, options);
+    if (
+      existing &&
+      !researchResultsProjectionIsStale(existing.projection, latestJob) &&
+      existing.projection.completeness === expectedCompleteness &&
+      existing.projection.summary !== null
+    ) {
+      return false;
+    }
+  } catch {
+    // Unreadable/oversized/corrupt existing projection: proceed to rebuild.
+  }
+  try {
+    buildAndPersistResearchResultsProjection(jobId, options, expectedCompleteness, {
+      persistTop10: true,
+    });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Runtime integrity checks for Results UI / API consumers. */

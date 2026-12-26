@@ -68,6 +68,7 @@ import {
 } from "./jobExecutionOwnership";
 import { SearchExecutionOwnershipLostError } from "./executionOwnershipFence";
 import { runOrchestratedSearchJob } from "./searchOrchestrator";
+import { finalizeTerminalResultsProjectionIfNeeded } from "./researchResultsSummary";
 import {
   transitionJobToCancelled,
   transitionJobToCompleted,
@@ -263,15 +264,23 @@ export function finalizeNormalSearchCompletion(
 ): StrategySearchJob | null {
   const current = getSearchJob(jobId, store);
   if (!current || !isNormalSearchCompletionReason(reason)) return current;
-  if (current.status === "completed") return current;
+  let finalized: StrategySearchJob = current;
+  if (current.status === "completed") {
+    finalizeTerminalResultsProjectionIfNeeded(jobId, store);
+    return current;
+  }
   if (current.status === "running") {
-    return transitionJobToCompleted(jobId, store);
+    finalized = transitionJobToCompleted(jobId, store);
+    finalizeTerminalResultsProjectionIfNeeded(jobId, store);
+    return finalized;
   }
   // Queued is the orchestrator's transient next-space state. Complete it only
   // when THIS process holds the live runner — never for idle historical rows.
   if (current.status === "queued" && isSearchJobExecutionActive(jobId, store)) {
     transitionJobToRunning(jobId, store);
-    return transitionJobToCompleted(jobId, store);
+    finalized = transitionJobToCompleted(jobId, store);
+    finalizeTerminalResultsProjectionIfNeeded(jobId, store);
+    return finalized;
   }
   return current;
 }

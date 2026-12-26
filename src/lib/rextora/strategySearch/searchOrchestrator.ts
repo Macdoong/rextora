@@ -13,6 +13,7 @@ import {
   getJobExecutionProfile,
   saveJobExecutionProfile,
 } from "./jobExecutionProfile";
+import { finalizeTerminalResultsProjectionIfNeeded } from "./researchResultsSummary";
 import {
   getSearchJob,
   listSearchTrials,
@@ -803,9 +804,14 @@ export async function runOrchestratedSearchJob(
   let lastRun: RunSearchJobResult | null = null;
 
   try {
-    return await runOrchestratedSearchJobInner(input, plan, lastRun);
+    const result = await runOrchestratedSearchJobInner(input, plan, lastRun);
+    if (result.finalStopReason !== "PAUSED") {
+      finalizeTerminalResultsProjectionIfNeeded(jobId, store);
+    }
+    return result;
   } catch (err) {
     if (err instanceof StageConfigurationInvalidError) {
+      finalizeTerminalResultsProjectionIfNeeded(jobId, store);
       return {
         jobId,
         finalStopReason: "CONFIGURATION_INVALID",
