@@ -1,15 +1,18 @@
 import type { Metadata, Viewport } from "next";
 import Image from "next/image";
 import { Suspense } from "react";
-import { Plus_Jakarta_Sans } from "next/font/google";
+import localFont from "next/font/local";
 import "./globals.css";
 import "./workspace-v5.css";
 import { AppShellGate } from "@/components/rextora/shell/AppShellGate";
 
-const sans = Plus_Jakarta_Sans({
-  subsets: ["latin"],
+const sans = localFont({
+  src: "./fonts/plus-jakarta-sans/PlusJakartaSans-wght.ttf",
+  weight: "200 800",
+  style: "normal",
   variable: "--font-sans",
   display: "swap",
+  adjustFontFallback: "Arial",
 });
 
 const SOCIAL_PREVIEW = "/brand/rextora-share-1200x630-v2.png";

@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import fs from "node:fs";
 import path from "node:path";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StrategyBuilderPanel } from "../components/rextora/strategy/builder/StrategyBuilderPanel";
 import { StrategyManagerPanel } from "../components/rextora/strategy/StrategyManagerPanel";
@@ -200,8 +200,10 @@ async function saveNoopFromCurrentStep(operator: "AND" | "OR") {
 async function saveAfterRevertingName() {
   const name = screen.getByLabelText("전략 이름") as HTMLInputElement;
   const originalName = name.value;
-  fireEvent.change(name, { target: { value: `${originalName} temporary` } });
-  fireEvent.change(name, { target: { value: originalName } });
+  act(() => {
+    fireEvent.change(name, { target: { value: `${originalName} temporary` } });
+    fireEvent.change(name, { target: { value: originalName } });
+  });
   const saveButton = screen.getByTestId("strategy-save");
   expect(saveButton.textContent).toBe("저장 후 다음");
   fireEvent.click(saveButton);
@@ -3064,12 +3066,18 @@ describe("Strategy Builder condition preservation", () => {
 
     await renderBuilder(strategy.id);
     fireEvent.click(screen.getByTestId("strategy-step-chip-1"));
+    const initialSettingsById = new Map(
+      Array.from(document.querySelectorAll<HTMLElement>('[data-testid^="condition-settings-"]'))
+        .map((settings) => [settings.dataset.testid?.slice("condition-settings-".length) ?? "", settings]),
+    );
     for (const row of matrix) {
-      const settings = screen.getByTestId(`condition-settings-${row.id}`);
+      const settings = initialSettingsById.get(row.id);
+      expect(settings, `settings for ${row.type}`).toBeTruthy();
+      const rowSettings = settings!;
       if (row.type === "volume") {
-        expect(within(settings).queryByLabelText("기간")).toBeNull();
+        expect(within(rowSettings).queryByLabelText("기간")).toBeNull();
       }
-      const control = within(settings).getByLabelText(row.label) as HTMLInputElement | HTMLSelectElement;
+      const control = within(rowSettings).getByLabelText(row.label) as HTMLInputElement | HTMLSelectElement;
       expect(control.disabled, `${row.type} ${row.label}`).toBe(false);
       if (["sma", "ema", "rsi", "atr"].includes(row.type) && row.key === "period") {
         expect(control.getAttribute("min")).toBe("1");
@@ -3084,7 +3092,7 @@ describe("Strategy Builder condition preservation", () => {
         }
       }
       for (const additional of row.additionalControls ?? []) {
-        const control = within(settings).getByLabelText(additional.label) as HTMLInputElement;
+        const control = within(rowSettings).getByLabelText(additional.label) as HTMLInputElement;
         expect(control.disabled, `${row.type} ${additional.key}`).toBe(additional.expectedDisabled ?? false);
         if (control.type === "checkbox") {
           expect(control.checked, `${row.type} ${additional.key}`).toBe(row.parameters[additional.key]);
@@ -3102,23 +3110,49 @@ describe("Strategy Builder condition preservation", () => {
     expect(afterNoOpBehavior).toEqual(beforeBehavior);
 
     fireEvent.click(screen.getByTestId("strategy-step-chip-1"));
-    for (const row of matrix) {
-      const settings = screen.getByTestId(`condition-settings-${row.id}`);
-      const control = within(settings).getByLabelText(row.label) as HTMLInputElement | HTMLSelectElement;
-      if (typeof row.edit === "boolean") {
-        fireEvent.click(control);
-      } else {
-        fireEvent.change(control, { target: { value: String(row.edit) } });
+    const editSettingsById = new Map(
+      Array.from(document.querySelectorAll<HTMLElement>('[data-testid^="condition-settings-"]'))
+        .map((settings) => [settings.dataset.testid?.slice("condition-settings-".length) ?? "", settings]),
+    );
+    act(() => {
+      for (const row of matrix) {
+        const settings = editSettingsById.get(row.id)!;
+        const control = settings.querySelector<HTMLInputElement | HTMLSelectElement>(
+          `#condition-${row.id}-${row.valueField ? "value" : row.key}`,
+        )!;
+        if (typeof row.edit === "boolean") {
+          fireEvent.click(control);
+        } else {
+          fireEvent.change(control, { target: { value: String(row.edit) } });
+        }
+        for (const additional of row.additionalControls ?? []) {
+          if (additional.key === "wick_inclusion") continue;
+          const control = settings.querySelector<HTMLInputElement | HTMLSelectElement>(
+            `#condition-${row.id}-${additional.key}`,
+          )!;
+          if (typeof additional.edit === "boolean") {
+            fireEvent.click(control);
+          } else {
+            fireEvent.change(control, { target: { value: String(additional.edit) } });
+          }
+        }
       }
-      for (const additional of row.additionalControls ?? []) {
-        const control = within(settings).getByLabelText(additional.label);
+    });
+    act(() => {
+      for (const row of matrix) {
+        const additional = row.additionalControls?.find((control) => control.key === "wick_inclusion");
+        if (!additional) continue;
+        const settings = editSettingsById.get(row.id)!;
+        const control = settings.querySelector<HTMLInputElement | HTMLSelectElement>(
+          `#condition-${row.id}-${additional.key}`,
+        )!;
         if (typeof additional.edit === "boolean") {
           fireEvent.click(control);
         } else {
           fireEvent.change(control, { target: { value: String(additional.edit) } });
         }
       }
-    }
+    });
     const saveButton = screen.getByTestId("strategy-save");
     expect(saveButton.textContent).toBe("저장 후 다음");
     fireEvent.click(saveButton);

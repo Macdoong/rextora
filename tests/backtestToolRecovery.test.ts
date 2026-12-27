@@ -45,6 +45,79 @@ import {
 } from "../src/lib/rextora/backtest/costAssumptions";
 
 const childRecoveryMode = process.env.REXTORA_BACKTEST_TOOL_RECOVERY_CHILD === "1";
+const isolatedReasoningProvider = vi.hoisted(() => ({
+  available: false,
+  primaryCheckResults: [] as boolean[],
+  runSkipProviderValues: [] as boolean[],
+  blockedProviderRuns: 0,
+}));
+const isolatedMarketData = vi.hoisted(() => ({ available: false, calls: 0 }));
+
+vi.mock("@/src/lib/rextora/agent/v2/reasoning", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/src/lib/rextora/agent/v2/reasoning")>();
+  return {
+    ...actual,
+    isReasoningActive: () => isolatedReasoningProvider.available,
+    isReasoningPrimary: () => {
+      isolatedReasoningProvider.primaryCheckResults.push(isolatedReasoningProvider.available);
+      return isolatedReasoningProvider.available;
+    },
+    runReasoningEngine: (
+      input: Parameters<typeof actual.runReasoningEngine>[0],
+      options?: Parameters<typeof actual.runReasoningEngine>[1],
+    ) => {
+      const skipProvider = options?.skipProvider === true;
+      isolatedReasoningProvider.runSkipProviderValues.push(skipProvider);
+      if (!skipProvider) {
+        isolatedReasoningProvider.blockedProviderRuns += 1;
+        throw new Error("External reasoning provider calls are blocked in this isolated recovery test");
+      }
+      return actual.runReasoningEngine(input, options);
+    },
+  };
+});
+
+vi.mock("../src/lib/rextora/binance/binanceReadOnlyService", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/lib/rextora/binance/binanceReadOnlyService")>();
+  return {
+    ...actual,
+    getKlinesRange: (...args: Parameters<typeof actual.getKlinesRange>) => {
+      if (!isolatedMarketData.available) return actual.getKlinesRange(...args);
+      isolatedMarketData.calls += 1;
+      const [, interval, limit, startTime, endTime] = args;
+      const rowLimit = limit ?? 100;
+      const stepMs = interval === "15m" ? 15 * 60 * 1000 : 60 * 60 * 1000;
+      const start = startTime ?? Date.UTC(2026, 9, 20);
+      const end = endTime ?? start + stepMs * Math.max(0, rowLimit - 1);
+      const data = [] as import("../src/lib/rextora/binance/binanceTypes").BinanceKline[];
+      for (let time = start, index = 0; time <= end && index < rowLimit; time += stepMs, index += 1) {
+        const base = 60_000 + Math.sin(index / 10) * 500 + index * 2;
+        data.push([
+          time,
+          base.toFixed(2),
+          (base + 120).toFixed(2),
+          (base - 120).toFixed(2),
+          (base + 40).toFixed(2),
+          "100.0",
+          time + stepMs - 1,
+          "6000000.0",
+          100,
+          "50.0",
+          "3000000.0",
+          "0",
+        ]);
+      }
+      return Promise.resolve({
+        ok: true,
+        configured: false,
+        serviceState: "mock" as const,
+        source: "mock" as const,
+        message: "isolated deterministic Backtest candle fixture",
+        data,
+      });
+    },
+  };
+});
 
 const ENV_KEYS = [
   "REXTORA_DATA_DIR",
@@ -160,6 +233,13 @@ function fixture(input: {
 }
 
 afterEach(() => {
+  vi.unstubAllGlobals();
+  isolatedReasoningProvider.available = false;
+  isolatedReasoningProvider.primaryCheckResults.length = 0;
+  isolatedReasoningProvider.runSkipProviderValues.length = 0;
+  isolatedReasoningProvider.blockedProviderRuns = 0;
+  isolatedMarketData.available = false;
+  isolatedMarketData.calls = 0;
   if (root) fs.rmSync(root, { recursive: true, force: true });
   root = "";
   for (const key of ENV_KEYS) {
@@ -753,6 +833,10 @@ describe("approved Agent Backtest recovery", () => {
   });
 
   it("authenticated Agent route recovers a real saved Backtest after process loss before its step checkpoint", async () => {
+    isolatedReasoningProvider.available = false;
+    isolatedReasoningProvider.primaryCheckResults.length = 0;
+    isolatedReasoningProvider.runSkipProviderValues.length = 0;
+    isolatedReasoningProvider.blockedProviderRuns = 0;
     setupIsolatedStore();
     const owner = await createUser({
       username: `backtest_precheckpoint_${Math.random().toString(36).slice(2, 9)}`,
@@ -842,6 +926,23 @@ describe("approved Agent Backtest recovery", () => {
       approvalId,
       agentExecutionRef,
     }), { mode: 0o600 });
+    const externalFetch = vi.fn(async () => {
+      throw new Error("External network requests are blocked in isolated Backtest recovery tests");
+    });
+    vi.stubGlobal("fetch", externalFetch);
+    const unavailableReplay = await postAgent(new Request("http://localhost/api/rextora/agent", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: `${AUTH_SESSION_COOKIE}=${token}`, Origin: "http://localhost" },
+      body: JSON.stringify({ ...requestBody, turnId: "turn_backtest_precheckpoint_provider_unavailable" }),
+    }));
+    const unavailableBody = await unavailableReplay.json() as { messageKo?: string };
+    expect(unavailableReplay.status).toBe(409);
+    expect(unavailableBody.messageKo).toContain("승인 실행 서비스를 사용할 수 없어 실행하지 않았습니다.");
+    expect(isolatedReasoningProvider.primaryCheckResults).toContain(false);
+    expect(readApprovalExecutionReceipt({ sessionId, approvalId })).toBeNull();
+    expect(listSavedBacktests(20).filter((run) => run.agentExecutionRef === agentExecutionRef)).toHaveLength(0);
+    expect(externalFetch).not.toHaveBeenCalled();
+
     const child = spawnSync(process.execPath, [
       path.join(process.cwd(), "node_modules/vitest/vitest.mjs"),
       "run", "tests/backtestToolRecovery.test.ts", "--maxWorkers=1", "--no-file-parallelism",
@@ -866,6 +967,9 @@ describe("approved Agent Backtest recovery", () => {
       jobStatus: string;
       ownerUserId: string;
       exchangeCalled: boolean;
+      marketDataCalls: number;
+      reasoningPrimaryChecks: boolean[];
+      blockedProviderRuns: number;
     };
     expect(boundary).toMatchObject({
       savedRunCount: 1,
@@ -873,6 +977,9 @@ describe("approved Agent Backtest recovery", () => {
       ownerUserId: owner.userId,
       exchangeCalled: false,
     });
+    expect(boundary.marketDataCalls).toBeGreaterThan(0);
+    expect(boundary.reasoningPrimaryChecks).toContain(true);
+    expect(boundary.blockedProviderRuns).toBe(0);
     const receiptAfterCrash = readApprovalExecutionReceipt({ sessionId, approvalId });
     expect(receiptAfterCrash).toMatchObject({ sessionId, approvalId, planId: plan.planId, inFlight: true });
     expect(receiptAfterCrash?.stepCheckpoints ?? []).toEqual([]);
@@ -889,6 +996,21 @@ describe("approved Agent Backtest recovery", () => {
     const executionJob = findBacktestExecutionJobByExecutionRef(agentExecutionRef, owner.userId);
     expect(executionJob).toMatchObject({ id: boundary.jobId, status: "completed", savedRunId: boundary.runId, attemptCount: 1 });
 
+    isolatedReasoningProvider.available = true;
+    const outsider = await createUser({
+      username: `backtest_precheckpoint_outsider_${Math.random().toString(36).slice(2, 9)}`,
+      displayName: "Isolated unauthorized recovery owner",
+      role: "operator",
+      password: "isolated-backtest-outsider-password",
+    });
+    const unauthorizedReplay = await postAgent(new Request("http://localhost/api/rextora/agent", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: `${AUTH_SESSION_COOKIE}=${createSession(outsider.userId).token}`, Origin: "http://localhost" },
+      body: JSON.stringify({ ...requestBody, turnId: "turn_backtest_precheckpoint_unauthorized" }),
+    }));
+    expect(unauthorizedReplay.status).toBe(409);
+    expect(listSavedBacktests(20).filter((run) => run.agentExecutionRef === agentExecutionRef)).toHaveLength(1);
+
     const replay = await postAgent(new Request("http://localhost/api/rextora/agent", {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: `${AUTH_SESSION_COOKIE}=${token}`, Origin: "http://localhost" },
@@ -896,6 +1018,8 @@ describe("approved Agent Backtest recovery", () => {
     }));
     expect(replay.status).toBe(200);
     await replay.json();
+    expect(isolatedReasoningProvider.blockedProviderRuns).toBe(0);
+    expect(externalFetch).not.toHaveBeenCalled();
     expect(readApprovalExecutionReceipt({ sessionId, approvalId })).toMatchObject({
       inFlight: false,
       ok: true,
@@ -917,6 +1041,9 @@ describe("approved Agent Backtest recovery", () => {
   }, 120_000);
 
   it.skipIf(!childRecoveryMode)("child hard exits after canonical Backtest result is durable and before its approval checkpoint", async () => {
+    isolatedReasoningProvider.available = true;
+    isolatedMarketData.available = true;
+    isolatedMarketData.calls = 0;
     const inputPath = process.env.REXTORA_BACKTEST_PRECHECKPOINT_CRASH_INPUT;
     if (!inputPath) throw new Error("pre-checkpoint crash input is missing");
     const crash = JSON.parse(fs.readFileSync(inputPath, "utf8")) as {
@@ -952,6 +1079,9 @@ describe("approved Agent Backtest recovery", () => {
               jobStatus: job.status,
               ownerUserId: run.ownerUserId,
               exchangeCalled: false,
+              marketDataCalls: isolatedMarketData.calls,
+              reasoningPrimaryChecks: isolatedReasoningProvider.primaryCheckResults,
+              blockedProviderRuns: isolatedReasoningProvider.blockedProviderRuns,
             }), { mode: 0o600 });
             process.reallyExit(94);
           }
@@ -959,42 +1089,6 @@ describe("approved Agent Backtest recovery", () => {
       }
       return originalRename(source as never, target as never);
     }) as typeof fs.renameSync;
-    const originalFetch = globalThis.fetch;
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (rawUrl: string | URL | Request) => {
-        const url = new URL(typeof rawUrl === "string" ? rawUrl : rawUrl instanceof URL ? rawUrl.href : rawUrl.url);
-        if (url.hostname === "fapi.binance.com" && url.pathname.endsWith("/klines")) {
-          const stepMs = 15 * 60 * 1000;
-          const start = Number(url.searchParams.get("startTime") ?? Date.UTC(2026, 9, 20));
-          const end = Number(url.searchParams.get("endTime") ?? Date.UTC(2026, 9, 24));
-          const limit = Math.min(1000, Number(url.searchParams.get("limit") ?? 500));
-          const rows: unknown[][] = [];
-          for (let t = start, i = 0; t <= end && i < limit; t += stepMs, i += 1) {
-            const base = 60000 + Math.sin(i / 10) * 500 + i * 2;
-            rows.push([
-              t,
-              base.toFixed(2),
-              (base + 120).toFixed(2),
-              (base - 120).toFixed(2),
-              (base + 40).toFixed(2),
-              "100.0",
-              t + stepMs - 1,
-              "6000000.0",
-              100,
-              "50.0",
-              "3000000.0",
-              "0",
-            ]);
-          }
-          return new Response(JSON.stringify(rows), {
-            status: 200,
-            headers: { "Content-Type": "application/json" },
-          });
-        }
-        return originalFetch(rawUrl);
-      }),
-    );
     try {
       const response = await postAgent(new Request("http://localhost/api/rextora/agent", {
         method: "POST",
@@ -1009,7 +1103,7 @@ describe("approved Agent Backtest recovery", () => {
         executionResult: responseBody.executionResult,
       }));
     } finally {
-      vi.unstubAllGlobals();
+      fs.renameSync = originalRename;
     }
   });
 
