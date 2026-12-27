@@ -32,7 +32,9 @@ test("AI Desk mobile sheet accepts keyboard input and keeps real-order refusal r
     }
   });
 
-  await page.goto("/dashboard");
+  // /dashboard hides the floating launcher in favor of its header CTA; use /settings
+  // so the global mobile launcher, sheet, and Escape focus return are verified directly.
+  await page.goto("/settings");
   await expect(page.getByTestId("global-agent-fab")).toBeVisible();
   await page.getByTestId("global-agent-fab").click();
 
@@ -78,7 +80,7 @@ test("AI Desk mobile modal keeps keyboard focus inside while open", async ({ pag
   expect(login.ok()).toBe(true);
 
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/dashboard");
+  await page.goto("/settings");
   await page.getByTestId("global-agent-fab").click();
   const overlay = page.getByTestId("global-agent-overlay");
   const drawer = page.getByTestId("global-agent-drawer");

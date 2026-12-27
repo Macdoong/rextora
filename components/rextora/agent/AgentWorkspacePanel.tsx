@@ -694,6 +694,7 @@ interface AgentWorkspacePanelProps {
   existingReportJobIds?: readonly string[];
   compact?: boolean;
   variant?: "drawer" | "embedded" | "workspace";
+  onClose?: () => void;
 }
 
 export function AgentWorkspacePanel({
@@ -707,6 +708,7 @@ export function AgentWorkspacePanel({
   existingReportJobIds = [],
   compact = false,
   variant = "drawer",
+  onClose,
 }: AgentWorkspacePanelProps) {
   const isWorkspace = variant === "workspace";
   const [inspectorTab, setInspectorTab] = useState<"mission" | "engine" | "events">("mission");
@@ -727,6 +729,17 @@ export function AgentWorkspacePanel({
           <Layers3 className="size-3.5 text-emerald-400" />
           {isWorkspace ? "연구 컨텍스트 · 실행 검사" : "AI 워크스페이스"}
         </div>
+        {isWorkspace && onClose ? (
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="연구 컨텍스트 닫기"
+            data-testid="agent-details-close"
+            className="rextora-agent-panel-action"
+          >
+            닫기
+          </button>
+        ) : null}
       </div>
 
       {isWorkspace ? (

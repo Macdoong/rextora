@@ -279,9 +279,7 @@ test("one operator cannot read or execute another operator's Research or Strateg
       localStorage.setItem("rextora.agent.v2.sessionId", sessionId);
     }, clientSessionId);
     await ownerPage.goto(`${origin}/ai-desk`);
-    await ownerPage.getByTestId("global-agent-fab").click();
-    const ownerWorkspace = ownerPage.getByTestId("global-agent-drawer")
-      .getByTestId("dashboard-agent-workspace");
+    const ownerWorkspace = ownerPage.getByTestId("dashboard-agent-workspace");
     await expect(ownerWorkspace).toHaveAttribute("data-agent-session-hydrated", "true");
     await expect(ownerWorkspace).toContainText(privateMarker);
     const ownerPersistedSession = await ownerContext.request.get(
@@ -299,9 +297,7 @@ test("one operator cannot read or execute another operator's Research or Strateg
       localStorage.setItem("rextora.agent.v2.sessionId", sessionId);
     }, clientSessionId);
     await otherPage.goto(`${origin}/ai-desk`);
-    await otherPage.getByTestId("global-agent-fab").click();
-    const otherWorkspace = otherPage.getByTestId("global-agent-drawer")
-      .getByTestId("dashboard-agent-workspace");
+    const otherWorkspace = otherPage.getByTestId("dashboard-agent-workspace");
     await expect(otherWorkspace).toHaveAttribute("data-agent-session-hydrated", "true");
     await expect(otherWorkspace).not.toContainText(privateMarker);
     const otherPersistedSession = await otherContext.request.get(
@@ -453,8 +449,7 @@ test("saved AI research reports and Results links stay owner-scoped across a sha
     await ownerPage.addInitScript((id) => localStorage.setItem("rextora.agent.v2.sessionId", id), sessionId);
     await ownerPage.setViewportSize({ width: 390, height: 844 });
     await ownerPage.goto(`${origin}/ai-desk`);
-    await ownerPage.getByTestId("global-agent-fab").click();
-    const ownerWorkspace = ownerPage.getByTestId("global-agent-drawer").getByTestId("dashboard-agent-workspace");
+    const ownerWorkspace = ownerPage.getByTestId("dashboard-agent-workspace");
     await expect(ownerWorkspace).toHaveAttribute("data-agent-session-hydrated", "true");
     const ownerReportCard = ownerWorkspace.getByTestId("agent-research-report-summary");
     await expect(ownerReportCard).toContainText(objective);
@@ -465,8 +460,7 @@ test("saved AI research reports and Results links stay owner-scoped across a sha
     await otherPage.addInitScript((id) => localStorage.setItem("rextora.agent.v2.sessionId", id), sessionId);
     await otherPage.setViewportSize({ width: 390, height: 844 });
     await otherPage.goto(`${origin}/ai-desk`);
-    await otherPage.getByTestId("global-agent-fab").click();
-    const otherWorkspace = otherPage.getByTestId("global-agent-drawer").getByTestId("dashboard-agent-workspace");
+    const otherWorkspace = otherPage.getByTestId("dashboard-agent-workspace");
     await expect(otherWorkspace).toHaveAttribute("data-agent-session-hydrated", "true");
     await expect(otherWorkspace).not.toContainText(objective);
     await expect(otherWorkspace.getByTestId("agent-research-report-summary")).toHaveCount(0);

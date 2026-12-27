@@ -94,6 +94,11 @@ test("a persisted candle-drawn condition strategy runs through canonical Backtes
 
   await page.goto(`/backtest?strategyId=${encodeURIComponent(strategy!.id!)}&symbol=BTCUSDT&timeframe=15m`);
   await expect(page.getByTestId("backtest-strategy-context")).toContainText(name);
+  const setupDisclosure = page.getByTestId("backtest-setup-disclosure");
+  if ((await setupDisclosure.getAttribute("open")) === null) {
+    await setupDisclosure.locator(":scope > summary").click();
+  }
+  await expect(page.getByTestId("backtest-from")).toBeVisible();
   const endDate = new Date(Date.now() - 3 * 86_400_000);
   const startDate = new Date(endDate.getTime() - 6 * 86_400_000);
   await page.getByTestId("backtest-from").fill(startDate.toISOString().slice(0, 10));
@@ -540,7 +545,7 @@ test("a persisted candle-drawn condition strategy runs through canonical Backtes
   // Ask AI Desk to read the completed Search, then reload the browser and
   // verify its persisted report still carries the exact Backtest provenance.
   await page.goto(`/dashboard?jobId=${encodeURIComponent(followUpJobId!)}`);
-  await page.getByTestId("global-agent-fab").click();
+  await page.getByRole("button", { name: "AI 트레이딩 직원", exact: true }).click();
   const reportDrawer = page.getByTestId("global-agent-drawer");
   const reportQuestion = "완료된 후속 탐색의 실제 실행 결과를 설명해줘";
   const reportResponsePromise = page.waitForResponse((response) =>
@@ -586,7 +591,7 @@ test("a persisted candle-drawn condition strategy runs through canonical Backtes
     "기준 백테스트 근거",
   );
   await page.reload();
-  await page.getByTestId("global-agent-fab").click();
+  await page.getByRole("button", { name: "AI 트레이딩 직원", exact: true }).click();
   const reloadedWorkspace = page.getByTestId("global-agent-drawer")
     .getByTestId("dashboard-agent-workspace");
   await expect(reloadedWorkspace).toHaveAttribute("data-agent-session-hydrated", "true");

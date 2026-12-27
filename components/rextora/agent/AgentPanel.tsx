@@ -1130,6 +1130,7 @@ function AgentPanelInner({
                   onReportPersisted={refreshConversationFromServer}
                   onRequestSearchResume={(prompt) => void sendQuery(prompt)}
                   onRequestResearchReport={(prompt) => void sendQuery(prompt)}
+                  onClose={() => setDetailsOpen(false)}
                   compact
                 />
               ) : null}

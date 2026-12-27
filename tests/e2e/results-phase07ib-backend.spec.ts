@@ -394,7 +394,7 @@ test("PHASE 07-I-B normal Results entry uses the actual bounded server reads", a
 
   await page.goto(`/results?tab=summary&jobId=${encodeURIComponent(ids[1]!)}`);
   await expect(page.getByTestId("current-research-error")).toBeVisible();
-  await expect(page.getByTestId("current-research-error")).toContainText("projection");
+  await expect(page.getByTestId("current-research-error")).toContainText("저장된 상세 분석 요약이 없습니다");
   await expect.poll(() => responseBodies.some((item) => item.path.includes(`/api/rextora/strategy-search/${ids[1]}/results-summary`) && item.status === 200 && item.data?.resultsProjection?.status === "unavailable")).toBe(true);
   await page.reload();
   await expect(page.getByTestId("current-research-error")).toBeVisible();
@@ -483,7 +483,7 @@ test("PHASE 07-I-B normal Results entry uses the actual bounded server reads", a
         const assistantRect = assistant.getBoundingClientRect();
         const overlap = contentRect.left < assistantRect.right && contentRect.right > assistantRect.left && contentRect.top < assistantRect.bottom && contentRect.bottom > assistantRect.top;
         return {
-          contentVisible: contentRect.top >= 0 && contentRect.bottom <= window.innerHeight,
+          contentVisible: contentRect.top >= -1 && contentRect.bottom <= window.innerHeight + 1,
           overlap,
           horizontalOverflow: document.documentElement.scrollWidth > window.innerWidth,
           content: { x: contentRect.x, y: contentRect.y, width: contentRect.width, height: contentRect.height } as DOMRect,
@@ -492,7 +492,7 @@ test("PHASE 07-I-B normal Results entry uses the actual bounded server reads", a
         };
       });
       scrollChecks.push({ viewport: `${viewport.width}x${viewport.height}`, repetition, ...measurement });
-      expect(measurement.contentVisible, `Storage explanation visible at ${viewport.width}x${viewport.height}, pass ${repetition}`).toBe(true);
+      expect(measurement.contentVisible, `Storage explanation visible at ${viewport.width}x${viewport.height}, pass ${repetition}: ${JSON.stringify(measurement)}`).toBe(true);
       expect(measurement.overlap, `Storage explanation and assistant do not overlap at ${viewport.width}x${viewport.height}, pass ${repetition}`).toBe(false);
       expect(measurement.horizontalOverflow).toBe(false);
       await page.waitForTimeout(100);

@@ -1,0 +1,3346 @@
+{
+  "schemaVersion": 1,
+  "policyStatus": "ESTABLISHED",
+  "updatedAt": "2026-12-27",
+  "note": "Every .spec.ts file under tests/e2e/ must appear exactly once. Core isolated release specs run deterministically via scripts/browser-test-groups.mjs release-isolated. Production-only and deployment-only specs remain pending operational acceptance and are never executed by isolated CI.",
+  "specs": [
+    {
+      "path": "tests/e2e/accessibilityGapAcceptance.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "accessibilityGapAcceptance",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/agent-active-search-cancellation.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "agent-active-search-cancellation",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/agent-approval-emergency-disable.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "agent-approval-emergency-disable",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 1
+    },
+    {
+      "path": "tests/e2e/agent-approved-research.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "agent-approved-research",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/agent-atr-risk-exits-objective.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "agent-atr-risk-exits-objective",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/agent-backtest-cost-parity.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "agent-backtest-cost-parity",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/agent-backtest-session-recovery.spec.ts",
+      "classification": "REQUIRED_ISOLATED_RELEASE",
+      "executionMode": "isolated_default",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_next_start_3100",
+      "requiredFixtures": [
+        "isolated_disposable_e2e_data_root"
+      ],
+      "requiredProviders": "none_deterministic_local_only",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "agent-backtest-session-recovery",
+      "mandatoryReleaseObligation": true,
+      "rationale": "Core isolated release/safety/STEP-15 acceptance spec verified against genuine production build.",
+      "staticTestCount": 2,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/agent-backtest-tool-execution.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "agent-backtest-tool-execution",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/agent-candidate-multiwindow-paper-selection.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "agent-candidate-multiwindow-paper-selection",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 2,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/agent-candidate-paper-owner-isolation.spec.ts",
+      "classification": "REQUIRED_ISOLATED_RELEASE",
+      "executionMode": "isolated_default",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_next_start_3100",
+      "requiredFixtures": [
+        "isolated_disposable_e2e_data_root"
+      ],
+      "requiredProviders": "none_deterministic_local_only",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "agent-candidate-paper-owner-isolation",
+      "mandatoryReleaseObligation": true,
+      "rationale": "Core isolated release/safety/STEP-15 acceptance spec verified against genuine production build.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/agent-candidate-review-disposition.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "agent-candidate-review-disposition",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/agent-candidate-review-followup-cancel.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "agent-candidate-review-followup-cancel",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/agent-completed-search-followup.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "agent-completed-search-followup",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 2,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/agent-conversation-history.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "agent-conversation-history",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 2,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/agent-desktop-accessibility.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "agent-desktop-accessibility",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/agent-duplicate-research-report.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "agent-duplicate-research-report",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/agent-eth-hourly-objective-research.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "agent-eth-hourly-objective-research",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/agent-full-safe-objective-research.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "agent-full-safe-objective-research",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/agent-gemini-fixture-research.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "environment_blocked",
+      "config": "playwright.gemini-fixture.config.ts",
+      "requiredEnvironment": "isolated_gemini_fixture_config",
+      "requiredFixtures": [
+        "gemini-provider-fixture.cjs"
+      ],
+      "requiredProviders": "local_provider_fixture_plus_public_binance_klines_blocked_by_isolation_guard",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "AI Desk deterministic Gemini fixture flow",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Authored in 5dd9edf prior to 2f830f7 externalSideEffectGuard.ts fail-closed isolation (which blocks ai_provider whenever REXTORA_DATA_DIR is set) and also requires external binance_historical candle capture; provider fail-closed, structured planning, and approval gating are covered by Vitest npm run test:release and the 18 isolated release browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 1
+    },
+    {
+      "path": "tests/e2e/agent-lifecycle-event-feed.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "agent-lifecycle-event-feed",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/agent-mobile-research-evidence.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "agent-mobile-research-evidence",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/agent-mobile-safety.spec.ts",
+      "classification": "REQUIRED_ISOLATED_RELEASE",
+      "executionMode": "isolated_default",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_next_start_3100",
+      "requiredFixtures": [
+        "isolated_disposable_e2e_data_root"
+      ],
+      "requiredProviders": "none_deterministic_local_only",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "agent-mobile-safety",
+      "mandatoryReleaseObligation": true,
+      "rationale": "Core isolated release/safety/STEP-15 acceptance spec verified against genuine production build.",
+      "staticTestCount": 2,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/agent-multifamily-hypothesis-report.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "agent-multifamily-hypothesis-report",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/agent-objective-candidate-backtest-chain.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "agent-objective-candidate-backtest-chain",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/agent-objective-to-plan.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "agent-objective-to-plan",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 17,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/agent-openai-fixture-research.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "environment_blocked",
+      "config": "playwright.provider-fixture.config.ts",
+      "requiredEnvironment": "isolated_openai_fixture_config",
+      "requiredFixtures": [
+        "openai-provider-fixture.cjs"
+      ],
+      "requiredProviders": "local_provider_fixture_plus_public_binance_klines_blocked_by_isolation_guard",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "AI Desk deterministic OpenAI fixture flow",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Authored in 5dd9edf prior to 2f830f7 externalSideEffectGuard.ts fail-closed isolation (which blocks ai_provider whenever REXTORA_DATA_DIR is set) and also requires external binance_historical candle capture; provider fail-closed, structured planning, and approval gating are covered by Vitest npm run test:release and the 18 isolated release browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 1
+    },
+    {
+      "path": "tests/e2e/agent-paper-approval-flow.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "agent-paper-approval-flow",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/agent-promoted-candidate-handoff.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "agent-promoted-candidate-handoff",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/agent-provider-budget-settings-handoff.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "agent-provider-budget-settings-handoff",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/agent-provider-canary.spec.ts",
+      "classification": "REQUIRED_PRODUCTION_ACCEPTANCE",
+      "executionMode": "pending_operational_acceptance",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "authorized_production_or_live_readonly",
+      "requiredFixtures": [
+        "authorized_operator_session"
+      ],
+      "requiredProviders": "authorized_live_ai_provider",
+      "safetyRestrictions": "DO_NOT_RUN_IN_ISOLATED_CI; REQUIRES_EXPLICIT_CEO_OPERATIONAL_APPROVAL",
+      "workflow": "agent-provider-canary",
+      "mandatoryReleaseObligation": true,
+      "rationale": "Production/live-provider/exchange operational acceptance spec; must remain pending until separately authorized.",
+      "staticTestCount": 3,
+      "staticSkipCount": 3
+    },
+    {
+      "path": "tests/e2e/agent-provider-fallback-transparency.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "agent-provider-fallback-transparency",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/agent-provider-objective-research.spec.ts",
+      "classification": "REQUIRED_PRODUCTION_ACCEPTANCE",
+      "executionMode": "pending_operational_acceptance",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "authorized_production_or_live_readonly",
+      "requiredFixtures": [
+        "authorized_operator_session"
+      ],
+      "requiredProviders": "authorized_live_ai_provider",
+      "safetyRestrictions": "DO_NOT_RUN_IN_ISOLATED_CI; REQUIRES_EXPLICIT_CEO_OPERATIONAL_APPROVAL",
+      "workflow": "agent-provider-objective-research",
+      "mandatoryReleaseObligation": true,
+      "rationale": "Production/live-provider/exchange operational acceptance spec; must remain pending until separately authorized.",
+      "staticTestCount": 1,
+      "staticSkipCount": 1
+    },
+    {
+      "path": "tests/e2e/agent-provider-plan-bounded.spec.ts",
+      "classification": "REQUIRED_PRODUCTION_ACCEPTANCE",
+      "executionMode": "pending_operational_acceptance",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "authorized_production_or_live_readonly",
+      "requiredFixtures": [
+        "authorized_operator_session"
+      ],
+      "requiredProviders": "authorized_live_ai_provider",
+      "safetyRestrictions": "DO_NOT_RUN_IN_ISOLATED_CI; REQUIRES_EXPLICIT_CEO_OPERATIONAL_APPROVAL",
+      "workflow": "agent-provider-plan-bounded",
+      "mandatoryReleaseObligation": true,
+      "rationale": "Production/live-provider/exchange operational acceptance spec; must remain pending until separately authorized.",
+      "staticTestCount": 1,
+      "staticSkipCount": 1
+    },
+    {
+      "path": "tests/e2e/agent-provider-spend-cap-settings.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "agent-provider-spend-cap-settings",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 2,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/agent-provider-spend-summary.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "agent-provider-spend-summary",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 2,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/agent-real-candidate-comparison.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "environment_blocked",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "public_market_klines_and_extended_timeout",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "public_binance_klines_readonly",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "agent-real-candidate-comparison",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Real-market/multi-minute phase verification requiring public Binance klines; core isolated handoff/provenance/isolation covered by REQUIRED_ISOLATED_RELEASE specs and Vitest group-core.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/agent-real-candidate-rejection-followup.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "environment_blocked",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "public_market_klines_and_extended_timeout",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "public_binance_klines_readonly",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "agent-real-candidate-rejection-followup",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Real-market/multi-minute phase verification requiring public Binance klines; core isolated handoff/provenance/isolation covered by REQUIRED_ISOLATED_RELEASE specs and Vitest group-core.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/agent-real-candidate-rejection.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "environment_blocked",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "public_market_klines_and_extended_timeout",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "public_binance_klines_readonly",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "agent-real-candidate-rejection",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Real-market/multi-minute phase verification requiring public Binance klines; core isolated handoff/provenance/isolation covered by REQUIRED_ISOLATED_RELEASE specs and Vitest group-core.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/agent-real-search-followup-chain.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "environment_blocked",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "public_market_klines_and_extended_timeout",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "public_binance_klines_readonly",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "agent-real-search-followup-chain",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Real-market/multi-minute phase verification requiring public Binance klines; core isolated handoff/provenance/isolation covered by REQUIRED_ISOLATED_RELEASE specs and Vitest group-core.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/agent-research-3m-objective-reload.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "agent-research-3m-objective-reload",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/agent-research-evidence.spec.ts",
+      "classification": "REQUIRED_ISOLATED_RELEASE",
+      "executionMode": "isolated_default",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_next_start_3100",
+      "requiredFixtures": [
+        "isolated_disposable_e2e_data_root"
+      ],
+      "requiredProviders": "none_deterministic_local_only",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "agent-research-evidence",
+      "mandatoryReleaseObligation": true,
+      "rationale": "Core isolated release/safety/STEP-15 acceptance spec verified against genuine production build.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/agent-research-provider-usage-attribution.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "agent-research-provider-usage-attribution",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/agent-research-report-post-restart.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "agent-research-report-post-restart",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/agent-resume-plan-request.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "agent-resume-plan-request",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/agent-session-hydration-recovery.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "agent-session-hydration-recovery",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 8,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/agent-session-switch-fresh-timeline.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "agent-session-switch-fresh-timeline",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/agent-sol-five-minute-objective-research.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "agent-sol-five-minute-objective-research",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 2,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/agent-supply-demand-objective.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "agent-supply-demand-objective",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/agent-support-resistance-objective.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "agent-support-resistance-objective",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/agent-three-minute-objective-research.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "agent-three-minute-objective-research",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/agent-turn-retry-in-place.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "agent-turn-retry-in-place",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/agent-workspace-activity.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "agent-workspace-activity",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/ai-demo-report-evidence-boundary.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "ai-demo-report-evidence-boundary",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/ai-desk-axe-accessibility.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "ai-desk-axe-accessibility",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/ai-desk-persistent-history.spec.ts",
+      "classification": "REQUIRED_ISOLATED_RELEASE",
+      "executionMode": "isolated_default",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_next_start_3100",
+      "requiredFixtures": [
+        "isolated_disposable_e2e_data_root"
+      ],
+      "requiredProviders": "none_deterministic_local_only",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "ai-desk-persistent-history",
+      "mandatoryReleaseObligation": true,
+      "rationale": "Core isolated release/safety/STEP-15 acceptance spec verified against genuine production build.",
+      "staticTestCount": 2,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/ai-desk-primary-cross-surface.spec.ts",
+      "classification": "REQUIRED_ISOLATED_RELEASE",
+      "executionMode": "isolated_default",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_next_start_3100",
+      "requiredFixtures": [
+        "isolated_disposable_e2e_data_root"
+      ],
+      "requiredProviders": "none_deterministic_local_only",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "ai-desk-primary-cross-surface",
+      "mandatoryReleaseObligation": true,
+      "rationale": "Core isolated release/safety/STEP-15 acceptance spec verified against genuine production build.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/ai-desk-reduced-motion.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "ai-desk-reduced-motion",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 2,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/backtest-accessibility.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "backtest-accessibility",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/backtest-agent-context-hydration.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "backtest-agent-context-hydration",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/backtest-external-worker.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "environment_blocked",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_external_worker_mode",
+      "requiredFixtures": [
+        "REXTORA_E2E_EXTERNAL_BACKTEST_WORKER=1"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "backtest-external-worker",
+      "mandatoryReleaseObligation": false,
+      "rationale": "External backtest worker phase test; core reconnect/cancel invariants covered by REQUIRED_ISOLATED_RELEASE backtest-job-reconnect.spec.ts and unit group-core worker tests.",
+      "staticTestCount": 1,
+      "staticSkipCount": 1
+    },
+    {
+      "path": "tests/e2e/backtest-job-reconnect.spec.ts",
+      "classification": "REQUIRED_ISOLATED_RELEASE",
+      "executionMode": "isolated_default",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_next_start_3100",
+      "requiredFixtures": [
+        "isolated_disposable_e2e_data_root"
+      ],
+      "requiredProviders": "none_deterministic_local_only",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "backtest-job-reconnect",
+      "mandatoryReleaseObligation": true,
+      "rationale": "Core isolated release/safety/STEP-15 acceptance spec verified against genuine production build.",
+      "staticTestCount": 2,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/backtest-persisted-trade-detail.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "backtest-persisted-trade-detail",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/backtest-responsive-audit.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "backtest-responsive-audit",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 2,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/backtest-worker-restart.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "backtest-worker-restart",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 1
+    },
+    {
+      "path": "tests/e2e/condition-builder-backtest-handoff.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "environment_blocked",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "public_market_klines_and_extended_timeout",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "public_binance_klines_readonly",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "condition-builder-backtest-handoff",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Real-market/multi-minute phase verification requiring public Binance klines; core isolated handoff/provenance/isolation covered by REQUIRED_ISOLATED_RELEASE specs and Vitest group-core.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/condition-builder-paper-approval.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "condition-builder-paper-approval",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/core-routes-accessibility.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "core-routes-accessibility",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/dashboard-data-provenance.spec.ts",
+      "classification": "REQUIRED_ISOLATED_RELEASE",
+      "executionMode": "isolated_default",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_next_start_3100",
+      "requiredFixtures": [
+        "isolated_disposable_e2e_data_root"
+      ],
+      "requiredProviders": "none_deterministic_local_only",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "dashboard-data-provenance",
+      "mandatoryReleaseObligation": true,
+      "rationale": "Core isolated release/safety/STEP-15 acceptance spec verified against genuine production build.",
+      "staticTestCount": 3,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/data-root-isolation.spec.ts",
+      "classification": "REQUIRED_ISOLATED_RELEASE",
+      "executionMode": "isolated_default",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_next_start_3100",
+      "requiredFixtures": [
+        "isolated_disposable_e2e_data_root"
+      ],
+      "requiredProviders": "none_deterministic_local_only",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "data-root-isolation",
+      "mandatoryReleaseObligation": true,
+      "rationale": "Core isolated release/safety/STEP-15 acceptance spec verified against genuine production build.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/event-sequence-backtest-provenance.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "event-sequence-backtest-provenance",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/first-run-demo-evidence-boundary.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "first-run-demo-evidence-boundary",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/first-run-unavailable-evidence.spec.ts",
+      "classification": "REQUIRED_ISOLATED_RELEASE",
+      "executionMode": "isolated_default",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_next_start_3100",
+      "requiredFixtures": [
+        "isolated_disposable_e2e_data_root"
+      ],
+      "requiredProviders": "none_deterministic_local_only",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "first-run-unavailable-evidence",
+      "mandatoryReleaseObligation": true,
+      "rationale": "Core isolated release/safety/STEP-15 acceptance spec verified against genuine production build.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/guided-visual-audit.spec.ts",
+      "classification": "DIAGNOSTIC_ONLY",
+      "executionMode": "manual_diagnostic",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_dev_or_visual_review",
+      "requiredFixtures": [],
+      "requiredProviders": "none",
+      "safetyRestrictions": "NO_PROD_DATA",
+      "workflow": "Visual audit / benchmark / probe / diagnostic capture",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Explicit visual-capture, screenshot, benchmark, or diagnostic probe spec; not a release gate.",
+      "staticTestCount": 3,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/held-out-candidate-set-ai-flow.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "held-out-candidate-set-ai-flow",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 2,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/held-out-validation-execution.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "environment_blocked",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "public_market_klines_and_extended_timeout",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "public_binance_klines_readonly",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "held-out-validation-execution",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Real-market/multi-minute phase verification requiring public Binance klines; core isolated handoff/provenance/isolation covered by REQUIRED_ISOLATED_RELEASE specs and Vitest group-core.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/held-out-validation-process-recovery.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "environment_blocked",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "public_market_klines_and_extended_timeout",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "public_binance_klines_readonly",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "held-out-validation-process-recovery",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Real-market/multi-minute phase verification requiring public Binance klines; core isolated handoff/provenance/isolation covered by REQUIRED_ISOLATED_RELEASE specs and Vitest group-core.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/lifecycle-navigation-keyboard.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "lifecycle-navigation-keyboard",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/live-candidate-only-registration.spec.ts",
+      "classification": "REQUIRED_PRODUCTION_ACCEPTANCE",
+      "executionMode": "pending_operational_acceptance",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "authorized_production_or_live_readonly",
+      "requiredFixtures": [
+        "authorized_operator_session"
+      ],
+      "requiredProviders": "readonly_exchange_or_prod_runtime",
+      "safetyRestrictions": "DO_NOT_RUN_IN_ISOLATED_CI; REQUIRES_EXPLICIT_CEO_OPERATIONAL_APPROVAL",
+      "workflow": "live-candidate-only-registration",
+      "mandatoryReleaseObligation": true,
+      "rationale": "Production/live-provider/exchange operational acceptance spec; must remain pending until separately authorized.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/mobile-drawn-candle-sequence-save-reload.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "mobile-drawn-candle-sequence-save-reload",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/mobile-shell-menu-keyboard.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "mobile-shell-menu-keyboard",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/mobile-shell-route-change.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "mobile-shell-route-change",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/mobile-visual-zone-real-market-backtest.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "environment_blocked",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "public_market_klines_and_extended_timeout",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "public_binance_klines_readonly",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "mobile-visual-zone-real-market-backtest",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Real-market/multi-minute phase verification requiring public Binance klines; core isolated handoff/provenance/isolation covered by REQUIRED_ISOLATED_RELEASE specs and Vitest group-core.",
+      "staticTestCount": 2,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/modal-keyboard-containment.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "modal-keyboard-containment",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/paper-agent-event-association.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "paper-agent-event-association",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/paper-approval-execution-safety.spec.ts",
+      "classification": "REQUIRED_ISOLATED_RELEASE",
+      "executionMode": "isolated_default",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_next_start_3100",
+      "requiredFixtures": [
+        "isolated_disposable_e2e_data_root"
+      ],
+      "requiredProviders": "none_deterministic_local_only",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "paper-approval-execution-safety",
+      "mandatoryReleaseObligation": true,
+      "rationale": "Core isolated release/safety/STEP-15 acceptance spec verified against genuine production build.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/paper-approval-receipt-process-recovery.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "paper-approval-receipt-process-recovery",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/paper-backtest-baseline.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "paper-backtest-baseline",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/paper-direct-operator-event-feed.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "paper-direct-operator-event-feed",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/paper-market-data-warning.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "paper-market-data-warning",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/paper-monitoring-lifecycle-acceptance.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "paper-monitoring-lifecycle-acceptance",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/paper-process-recovery.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "paper-process-recovery",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/paper-realized-drawdown.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "paper-realized-drawdown",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 3,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/paper-refresh-order.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "paper-refresh-order",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/paper-runtime-monitoring-scan-persistence.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "paper-runtime-monitoring-scan-persistence",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/paper-scan-block-visibility.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "paper-scan-block-visibility",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/real-candidate-approved-backtest.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "environment_blocked",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "public_market_klines_and_extended_timeout",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "public_binance_klines_readonly",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "real-candidate-approved-backtest",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Real-market/multi-minute phase verification requiring public Binance klines; core isolated handoff/provenance/isolation covered by REQUIRED_ISOLATED_RELEASE specs and Vitest group-core.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/real-candidate-backtest-probe.spec.ts",
+      "classification": "DIAGNOSTIC_ONLY",
+      "executionMode": "manual_diagnostic",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_dev_or_visual_review",
+      "requiredFixtures": [],
+      "requiredProviders": "none",
+      "safetyRestrictions": "NO_PROD_DATA",
+      "workflow": "Visual audit / benchmark / probe / diagnostic capture",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Explicit visual-capture, screenshot, benchmark, or diagnostic probe spec; not a release gate.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/real-heldout-candidate-set.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "environment_blocked",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "public_market_klines_and_extended_timeout",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "public_binance_klines_readonly",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "real-heldout-candidate-set",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Real-market/multi-minute phase verification requiring public Binance klines; core isolated handoff/provenance/isolation covered by REQUIRED_ISOLATED_RELEASE specs and Vitest group-core.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/real-pattern-search-execution.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "environment_blocked",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "public_market_klines_and_extended_timeout",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "public_binance_klines_readonly",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "real-pattern-search-execution",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Real-market/multi-minute phase verification requiring public Binance klines; core isolated handoff/provenance/isolation covered by REQUIRED_ISOLATED_RELEASE specs and Vitest group-core.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/real-research-balanced-batch.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "environment_blocked",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "public_market_klines_and_extended_timeout",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "public_binance_klines_readonly",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "real-research-balanced-batch",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Real-market/multi-minute phase verification requiring public Binance klines; core isolated handoff/provenance/isolation covered by REQUIRED_ISOLATED_RELEASE specs and Vitest group-core.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/real-research-cancellation.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "environment_blocked",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "public_market_klines_and_extended_timeout",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "public_binance_klines_readonly",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "real-research-cancellation",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Real-market/multi-minute phase verification requiring public Binance klines; core isolated handoff/provenance/isolation covered by REQUIRED_ISOLATED_RELEASE specs and Vitest group-core.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/real-research-execution.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "environment_blocked",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "public_market_klines_and_extended_timeout",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "public_binance_klines_readonly",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "real-research-execution",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Real-market/multi-minute phase verification requiring public Binance klines; core isolated handoff/provenance/isolation covered by REQUIRED_ISOLATED_RELEASE specs and Vitest group-core.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/real-research-heldout-gate.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "environment_blocked",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "public_market_klines_and_extended_timeout",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "public_binance_klines_readonly",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "real-research-heldout-gate",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Real-market/multi-minute phase verification requiring public Binance klines; core isolated handoff/provenance/isolation covered by REQUIRED_ISOLATED_RELEASE specs and Vitest group-core.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/reduced-motion-accessibility.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "reduced-motion-accessibility",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/release/deployment-matrix.spec.ts",
+      "classification": "REQUIRED_DEPLOYMENT_ACCEPTANCE",
+      "executionMode": "pending_deployment_acceptance",
+      "config": "playwright.deployment-prod.config.mjs",
+      "requiredEnvironment": "staging_or_deployed_target",
+      "requiredFixtures": [
+        "deployed_base_url"
+      ],
+      "requiredProviders": "configured_deployment_env",
+      "safetyRestrictions": "DO_NOT_RUN_AGAINST_PRODUCTION_UNAUTHORZED",
+      "workflow": "release/deployment-matrix",
+      "mandatoryReleaseObligation": true,
+      "rationale": "Deployment matrix/settings acceptance spec targeting a deployed instance.",
+      "staticTestCount": 3,
+      "staticSkipCount": 1
+    },
+    {
+      "path": "tests/e2e/release/dev-timeout-diagnostic.spec.ts",
+      "classification": "DIAGNOSTIC_ONLY",
+      "executionMode": "manual_diagnostic",
+      "config": "playwright.dev-timeout-diagnostic.config.mjs",
+      "requiredEnvironment": "isolated_dev_or_visual_review",
+      "requiredFixtures": [],
+      "requiredProviders": "none",
+      "safetyRestrictions": "NO_PROD_DATA",
+      "workflow": "Visual audit / benchmark / probe / diagnostic capture",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Explicit visual-capture, screenshot, benchmark, or diagnostic probe spec; not a release gate.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/release/model-switch-390.spec.ts",
+      "classification": "REQUIRED_DEPLOYMENT_ACCEPTANCE",
+      "executionMode": "pending_deployment_acceptance",
+      "config": "playwright.deployment-prod.config.mjs",
+      "requiredEnvironment": "staging_or_deployed_target",
+      "requiredFixtures": [
+        "deployed_base_url"
+      ],
+      "requiredProviders": "configured_deployment_env",
+      "safetyRestrictions": "DO_NOT_RUN_AGAINST_PRODUCTION_UNAUTHORZED",
+      "workflow": "release/model-switch-390",
+      "mandatoryReleaseObligation": true,
+      "rationale": "Deployment matrix/settings acceptance spec targeting a deployed instance.",
+      "staticTestCount": 1,
+      "staticSkipCount": 1
+    },
+    {
+      "path": "tests/e2e/release/model-switching.spec.ts",
+      "classification": "REQUIRED_DEPLOYMENT_ACCEPTANCE",
+      "executionMode": "pending_deployment_acceptance",
+      "config": "playwright.deployment-prod.config.mjs",
+      "requiredEnvironment": "staging_or_deployed_target",
+      "requiredFixtures": [
+        "deployed_base_url"
+      ],
+      "requiredProviders": "configured_deployment_env",
+      "safetyRestrictions": "DO_NOT_RUN_AGAINST_PRODUCTION_UNAUTHORZED",
+      "workflow": "release/model-switching",
+      "mandatoryReleaseObligation": true,
+      "rationale": "Deployment matrix/settings acceptance spec targeting a deployed instance.",
+      "staticTestCount": 1,
+      "staticSkipCount": 1
+    },
+    {
+      "path": "tests/e2e/release/production-matrix.spec.ts",
+      "classification": "REQUIRED_PRODUCTION_ACCEPTANCE",
+      "executionMode": "pending_operational_acceptance",
+      "config": "playwright.release.config.mjs",
+      "requiredEnvironment": "authorized_production_or_live_readonly",
+      "requiredFixtures": [
+        "authorized_operator_session"
+      ],
+      "requiredProviders": "readonly_exchange_or_prod_runtime",
+      "safetyRestrictions": "DO_NOT_RUN_IN_ISOLATED_CI; REQUIRES_EXPLICIT_CEO_OPERATIONAL_APPROVAL",
+      "workflow": "release/production-matrix",
+      "mandatoryReleaseObligation": true,
+      "rationale": "Production/live-provider/exchange operational acceptance spec; must remain pending until separately authorized.",
+      "staticTestCount": 1,
+      "staticSkipCount": 1
+    },
+    {
+      "path": "tests/e2e/release/settings-browser.spec.ts",
+      "classification": "REQUIRED_DEPLOYMENT_ACCEPTANCE",
+      "executionMode": "pending_deployment_acceptance",
+      "config": "playwright.deployment-prod.config.mjs",
+      "requiredEnvironment": "staging_or_deployed_target",
+      "requiredFixtures": [
+        "deployed_base_url"
+      ],
+      "requiredProviders": "configured_deployment_env",
+      "safetyRestrictions": "DO_NOT_RUN_AGAINST_PRODUCTION_UNAUTHORZED",
+      "workflow": "release/settings-browser",
+      "mandatoryReleaseObligation": true,
+      "rationale": "Deployment matrix/settings acceptance spec targeting a deployed instance.",
+      "staticTestCount": 2,
+      "staticSkipCount": 1
+    },
+    {
+      "path": "tests/e2e/research-cscv-real-execution.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "environment_blocked",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "public_market_klines_and_extended_timeout",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "public_binance_klines_readonly",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "research-cscv-real-execution",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Real-market/multi-minute phase verification requiring public Binance klines; core isolated handoff/provenance/isolation covered by REQUIRED_ISOLATED_RELEASE specs and Vitest group-core.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/research-robustness-evidence.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "research-robustness-evidence",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/research-user-isolation.spec.ts",
+      "classification": "REQUIRED_ISOLATED_RELEASE",
+      "executionMode": "isolated_default",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_next_start_3100",
+      "requiredFixtures": [
+        "isolated_disposable_e2e_data_root"
+      ],
+      "requiredProviders": "none_deterministic_local_only",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "research-user-isolation",
+      "mandatoryReleaseObligation": true,
+      "rationale": "Core isolated release/safety/STEP-15 acceptance spec verified against genuine production build.",
+      "staticTestCount": 2,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/results-multi-market-evidence.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "results-multi-market-evidence",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/results-phase05c.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "results-phase05c",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/results-phase06b.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "results-phase06b",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/results-phase06c.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "results-phase06c",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 2,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/results-phase07a.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "results-phase07a",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/results-phase07b-presentation.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "results-phase07b-presentation",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/results-phase07b.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "results-phase07b",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/results-phase07c-regression.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "results-phase07c-regression",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 4,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/results-phase07i-safe-read.spec.ts",
+      "classification": "REQUIRED_ISOLATED_RELEASE",
+      "executionMode": "isolated_default",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_next_start_3100",
+      "requiredFixtures": [
+        "PHASE07I_EVIDENCE_DIR"
+      ],
+      "requiredProviders": "none_deterministic_local_only",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "results-phase07i-safe-read",
+      "mandatoryReleaseObligation": true,
+      "rationale": "Core isolated release/safety/STEP-15 acceptance spec verified against genuine production build.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/results-phase07ib-backend.spec.ts",
+      "classification": "REQUIRED_ISOLATED_RELEASE",
+      "executionMode": "isolated_dedicated",
+      "config": "tests/e2e/phase07ib.config.ts",
+      "requiredEnvironment": "isolated_phase07ib_config",
+      "requiredFixtures": [
+        "REXTORA_PHASE07IB_DATA_ROOT",
+        "REXTORA_PHASE07IB_EVIDENCE_DIR",
+        "REXTORA_PHASE07IB_TELEMETRY_FILE"
+      ],
+      "requiredProviders": "deterministic_local_fixture_only",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "Results bounded projection read & mobile scroll safety",
+      "mandatoryReleaseObligation": true,
+      "rationale": "Mandatory bounded server-read and safe-projection verification executed via dedicated tests/e2e/phase07ib.config.ts.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/results-to-compare-persisted-evidence.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "results-to-compare-persisted-evidence",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/results-v6-integration.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "results-v6-integration",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/rextora-shell-styles.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "rextora-shell-styles",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 2,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/rextora-smoke.spec.ts",
+      "classification": "REQUIRED_ISOLATED_RELEASE",
+      "executionMode": "isolated_default",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_next_start_3100",
+      "requiredFixtures": [
+        "isolated_disposable_e2e_data_root"
+      ],
+      "requiredProviders": "none_deterministic_local_only",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "rextora-smoke",
+      "mandatoryReleaseObligation": true,
+      "rationale": "Core isolated release/safety/STEP-15 acceptance spec verified against genuine production build.",
+      "staticTestCount": 17,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/scalp-arena-live.spec.ts",
+      "classification": "REQUIRED_PRODUCTION_ACCEPTANCE",
+      "executionMode": "pending_operational_acceptance",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "authorized_production_or_live_readonly",
+      "requiredFixtures": [
+        "authorized_operator_session"
+      ],
+      "requiredProviders": "readonly_exchange_or_prod_runtime",
+      "safetyRestrictions": "DO_NOT_RUN_IN_ISOLATED_CI; REQUIRES_EXPLICIT_CEO_OPERATIONAL_APPROVAL",
+      "workflow": "scalp-arena-live",
+      "mandatoryReleaseObligation": true,
+      "rationale": "Production/live-provider/exchange operational acceptance spec; must remain pending until separately authorized.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/scalp-arena-step12-socket.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "scalp-arena-step12-socket",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/scalp-arena-step21d-visual.spec.ts",
+      "classification": "DIAGNOSTIC_ONLY",
+      "executionMode": "manual_diagnostic",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_dev_or_visual_review",
+      "requiredFixtures": [],
+      "requiredProviders": "none",
+      "safetyRestrictions": "NO_PROD_DATA",
+      "workflow": "Visual audit / benchmark / probe / diagnostic capture",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Explicit visual-capture, screenshot, benchmark, or diagnostic probe spec; not a release gate.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/scalp-arena-step21e-visual.spec.ts",
+      "classification": "DIAGNOSTIC_ONLY",
+      "executionMode": "manual_diagnostic",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_dev_or_visual_review",
+      "requiredFixtures": [],
+      "requiredProviders": "none",
+      "safetyRestrictions": "NO_PROD_DATA",
+      "workflow": "Visual audit / benchmark / probe / diagnostic capture",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Explicit visual-capture, screenshot, benchmark, or diagnostic probe spec; not a release gate.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/scalp-arena-step22a-isolation.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "scalp-arena-step22a-isolation",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/scalp-arena-step22b-acceptance.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "scalp-arena-step22b-acceptance",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 3,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/scalp-arena-step24.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "scalp-arena-step24",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 3,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/scalp-arena-step26.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "scalp-arena-step26",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 3,
+      "staticSkipCount": 3
+    },
+    {
+      "path": "tests/e2e/scalp-arena-step27.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "scalp-arena-step27",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 5,
+      "staticSkipCount": 5
+    },
+    {
+      "path": "tests/e2e/scalp-arena-step27a.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "scalp-arena-step27a",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/scalp-arena-step28afinal.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "scalp-arena-step28afinal",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/scalp-arena-step31-responsive.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "scalp-arena-step31-responsive",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 2,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/scalp-arena-step32d-focused.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "scalp-arena-step32d-focused",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/scalp-arena-step33a-session-control.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "scalp-arena-step33a-session-control",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/scalp-arena-step33d-viewport-acceptance.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "scalp-arena-step33d-viewport-acceptance",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/scalp-arena-step33e-settings.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "scalp-arena-step33e-settings",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/scalp-arena-step33i-leverage-readiness.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "scalp-arena-step33i-leverage-readiness",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/scalp-arena-step33j-readonly-live.spec.ts",
+      "classification": "REQUIRED_PRODUCTION_ACCEPTANCE",
+      "executionMode": "pending_operational_acceptance",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "authorized_production_or_live_readonly",
+      "requiredFixtures": [
+        "authorized_operator_session"
+      ],
+      "requiredProviders": "readonly_exchange_or_prod_runtime",
+      "safetyRestrictions": "DO_NOT_RUN_IN_ISOLATED_CI; REQUIRES_EXPLICIT_CEO_OPERATIONAL_APPROVAL",
+      "workflow": "scalp-arena-step33j-readonly-live",
+      "mandatoryReleaseObligation": true,
+      "rationale": "Production/live-provider/exchange operational acceptance spec; must remain pending until separately authorized.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/scalp-arena-step33l-readiness.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "scalp-arena-step33l-readiness",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/scalp-arena-step34d2-order-feasibility.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "scalp-arena-step34d2-order-feasibility",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/scalp-arena-step34f-recovery.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "scalp-arena-step34f-recovery",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/scalp-arena-step4-fix-visual.spec.ts",
+      "classification": "DIAGNOSTIC_ONLY",
+      "executionMode": "manual_diagnostic",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_dev_or_visual_review",
+      "requiredFixtures": [],
+      "requiredProviders": "none",
+      "safetyRestrictions": "NO_PROD_DATA",
+      "workflow": "Visual audit / benchmark / probe / diagnostic capture",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Explicit visual-capture, screenshot, benchmark, or diagnostic probe spec; not a release gate.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/scalp-arena-step4-visual.spec.ts",
+      "classification": "DIAGNOSTIC_ONLY",
+      "executionMode": "manual_diagnostic",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_dev_or_visual_review",
+      "requiredFixtures": [],
+      "requiredProviders": "none",
+      "safetyRestrictions": "NO_PROD_DATA",
+      "workflow": "Visual audit / benchmark / probe / diagnostic capture",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Explicit visual-capture, screenshot, benchmark, or diagnostic probe spec; not a release gate.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/scalp-arena-step5-visual.spec.ts",
+      "classification": "DIAGNOSTIC_ONLY",
+      "executionMode": "manual_diagnostic",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_dev_or_visual_review",
+      "requiredFixtures": [],
+      "requiredProviders": "none",
+      "safetyRestrictions": "NO_PROD_DATA",
+      "workflow": "Visual audit / benchmark / probe / diagnostic capture",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Explicit visual-capture, screenshot, benchmark, or diagnostic probe spec; not a release gate.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/scalp-arena-step6-visual.spec.ts",
+      "classification": "DIAGNOSTIC_ONLY",
+      "executionMode": "manual_diagnostic",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_dev_or_visual_review",
+      "requiredFixtures": [],
+      "requiredProviders": "none",
+      "safetyRestrictions": "NO_PROD_DATA",
+      "workflow": "Visual audit / benchmark / probe / diagnostic capture",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Explicit visual-capture, screenshot, benchmark, or diagnostic probe spec; not a release gate.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/scalp-arena-step7-visual.spec.ts",
+      "classification": "DIAGNOSTIC_ONLY",
+      "executionMode": "manual_diagnostic",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_dev_or_visual_review",
+      "requiredFixtures": [],
+      "requiredProviders": "none",
+      "safetyRestrictions": "NO_PROD_DATA",
+      "workflow": "Visual audit / benchmark / probe / diagnostic capture",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Explicit visual-capture, screenshot, benchmark, or diagnostic probe spec; not a release gate.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/scalp-arena-step8-effects.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "scalp-arena-step8-effects",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 6,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/scalp-arena-step8-visual.spec.ts",
+      "classification": "DIAGNOSTIC_ONLY",
+      "executionMode": "manual_diagnostic",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_dev_or_visual_review",
+      "requiredFixtures": [],
+      "requiredProviders": "none",
+      "safetyRestrictions": "NO_PROD_DATA",
+      "workflow": "Visual audit / benchmark / probe / diagnostic capture",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Explicit visual-capture, screenshot, benchmark, or diagnostic probe spec; not a release gate.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/scalp-arena-step9-check.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "scalp-arena-step9-check",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/scalp-arena-v2-visual.spec.ts",
+      "classification": "DIAGNOSTIC_ONLY",
+      "executionMode": "manual_diagnostic",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_dev_or_visual_review",
+      "requiredFixtures": [],
+      "requiredProviders": "none",
+      "safetyRestrictions": "NO_PROD_DATA",
+      "workflow": "Visual audit / benchmark / probe / diagnostic capture",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Explicit visual-capture, screenshot, benchmark, or diagnostic probe spec; not a release gate.",
+      "staticTestCount": 2,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/scalp-arena.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "scalp-arena",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/settings-live-authorization.spec.ts",
+      "classification": "REQUIRED_ISOLATED_RELEASE",
+      "executionMode": "isolated_default",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_next_start_3100",
+      "requiredFixtures": [
+        "isolated_disposable_e2e_data_root"
+      ],
+      "requiredProviders": "none_deterministic_local_only",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "settings-live-authorization",
+      "mandatoryReleaseObligation": true,
+      "rationale": "Core isolated release/safety/STEP-15 acceptance spec verified against genuine production build.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/step02d-paper-ownership-and-data-states.spec.ts",
+      "classification": "REQUIRED_ISOLATED_RELEASE",
+      "executionMode": "isolated_default",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_next_start_3100",
+      "requiredFixtures": [
+        "isolated_disposable_e2e_data_root"
+      ],
+      "requiredProviders": "none_deterministic_local_only",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "step02d-paper-ownership-and-data-states",
+      "mandatoryReleaseObligation": true,
+      "rationale": "Core isolated release/safety/STEP-15 acceptance spec verified against genuine production build.",
+      "staticTestCount": 4,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/step15-candidate-provenance.spec.ts",
+      "classification": "REQUIRED_ISOLATED_RELEASE",
+      "executionMode": "isolated_default",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_next_start_3100",
+      "requiredFixtures": [
+        "isolated_disposable_e2e_data_root"
+      ],
+      "requiredProviders": "none_deterministic_local_only",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "step15-candidate-provenance",
+      "mandatoryReleaseObligation": true,
+      "rationale": "Core isolated release/safety/STEP-15 acceptance spec verified against genuine production build.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/strategy-builder-accessibility.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "strategy-builder-accessibility",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/strategy-builder-active-live-readonly.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "strategy-builder-active-live-readonly",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/strategy-builder-bos-close-wick.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "strategy-builder-bos-close-wick",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 2,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/strategy-builder-candle-sequence.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "strategy-builder-candle-sequence",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 4,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/strategy-builder-disabled-condition-backtest.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "strategy-builder-disabled-condition-backtest",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/strategy-builder-drawn-level-backtest.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "strategy-builder-drawn-level-backtest",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 5,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/strategy-builder-event-sequence-risk.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "strategy-builder-event-sequence-risk",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/strategy-builder-fvg-backtest.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "strategy-builder-fvg-backtest",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 3,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/strategy-builder-fvg-event-sequence-invalidation.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "strategy-builder-fvg-event-sequence-invalidation",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/strategy-builder-legacy-filter-values.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "strategy-builder-legacy-filter-values",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/strategy-builder-nested-and-forward-compat.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "strategy-builder-nested-and-forward-compat",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 16,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/strategy-builder-ob-fvg-controls.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "strategy-builder-ob-fvg-controls",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/strategy-builder-supply-demand-kind.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "strategy-builder-supply-demand-kind",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/strategy-builder-support-zone-confirmation.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "strategy-builder-support-zone-confirmation",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/strategy-search-compare-runtime.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "strategy-search-compare-runtime",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/strategy-search-flow.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "strategy-search-flow",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 18,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/strategy-search-h02.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "strategy-search-h02",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 6,
+      "staticSkipCount": 5
+    },
+    {
+      "path": "tests/e2e/strategy-search-h03.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "strategy-search-h03",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 3,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/strategy-search-h04.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "strategy-search-h04",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 2,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/strategy-search-h05.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "strategy-search-h05",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 3,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/strategy-search-live-qa-shots.spec.ts",
+      "classification": "DIAGNOSTIC_ONLY",
+      "executionMode": "manual_diagnostic",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_dev_or_visual_review",
+      "requiredFixtures": [],
+      "requiredProviders": "none",
+      "safetyRestrictions": "NO_PROD_DATA",
+      "workflow": "Visual audit / benchmark / probe / diagnostic capture",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Explicit visual-capture, screenshot, benchmark, or diagnostic probe spec; not a release gate.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/strategy-search-multi-family-budget.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "strategy-search-multi-family-budget",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/strategy-search-ranking-objective.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "strategy-search-ranking-objective",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/strategy-source-follow-up-lineage.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "strategy-source-follow-up-lineage",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/v2-integration-visual-acceptance.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "v2-integration-visual-acceptance",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 5,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/v2-menu-cycle.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "v2-menu-cycle",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 3,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/v2-navigation-benchmark.spec.ts",
+      "classification": "DIAGNOSTIC_ONLY",
+      "executionMode": "manual_diagnostic",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_dev_or_visual_review",
+      "requiredFixtures": [],
+      "requiredProviders": "none",
+      "safetyRestrictions": "NO_PROD_DATA",
+      "workflow": "Visual audit / benchmark / probe / diagnostic capture",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Explicit visual-capture, screenshot, benchmark, or diagnostic probe spec; not a release gate.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/visual-order-block-real-market-backtest.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "environment_blocked",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "public_market_klines_and_extended_timeout",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "public_binance_klines_readonly",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "visual-order-block-real-market-backtest",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Real-market/multi-minute phase verification requiring public Binance klines; core isolated handoff/provenance/isolation covered by REQUIRED_ISOLATED_RELEASE specs and Vitest group-core.",
+      "staticTestCount": 2,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/visual-pattern-real-market-backtest.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "environment_blocked",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "public_market_klines_and_extended_timeout",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "public_binance_klines_readonly",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "visual-pattern-real-market-backtest",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Real-market/multi-minute phase verification requiring public Binance klines; core isolated handoff/provenance/isolation covered by REQUIRED_ISOLATED_RELEASE specs and Vitest group-core.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/visual-zone-real-market-backtest.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "environment_blocked",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "public_market_klines_and_extended_timeout",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "public_binance_klines_readonly",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "visual-zone-real-market-backtest",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Real-market/multi-minute phase verification requiring public Binance klines; core isolated handoff/provenance/isolation covered by REQUIRED_ISOLATED_RELEASE specs and Vitest group-core.",
+      "staticTestCount": 2,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/walk-forward-bounded-real-research.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "environment_blocked",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "public_market_klines_and_extended_timeout",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "public_binance_klines_readonly",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "walk-forward-bounded-real-research",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Real-market/multi-minute phase verification requiring public Binance klines; core isolated handoff/provenance/isolation covered by REQUIRED_ISOLATED_RELEASE specs and Vitest group-core.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/walk-forward-launch-config.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "walk-forward-launch-config",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/walk-forward-positive-candidate.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "walk-forward-positive-candidate",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/walk-forward-process-recovery.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "walk-forward-process-recovery",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/walk-forward-real-execution.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "environment_blocked",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "public_market_klines_and_extended_timeout",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "public_binance_klines_readonly",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "walk-forward-real-execution",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Real-market/multi-minute phase verification requiring public Binance klines; core isolated handoff/provenance/isolation covered by REQUIRED_ISOLATED_RELEASE specs and Vitest group-core.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/workspace-live-terminal.spec.ts",
+      "classification": "HISTORICAL_NON_RELEASE",
+      "executionMode": "not_run_historical",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_historical_phase",
+      "requiredFixtures": [
+        "phase_specific_fixture"
+      ],
+      "requiredProviders": "none_deterministic_local",
+      "safetyRestrictions": "NO_PROD_DATA, NO_LIVE_ORDERS, NO_PAID_AI_CALLS",
+      "workflow": "workspace-live-terminal",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Historical phase/feature-slice browser spec superseded or independently covered at unit/contract level by Vitest npm run test:release (793 required files) plus the 18 REQUIRED_ISOLATED_RELEASE browser specs.",
+      "staticTestCount": 5,
+      "staticSkipCount": 0
+    },
+    {
+      "path": "tests/e2e/year-scale-research-evidence-probe.spec.ts",
+      "classification": "DIAGNOSTIC_ONLY",
+      "executionMode": "manual_diagnostic",
+      "config": "playwright.config.ts",
+      "requiredEnvironment": "isolated_dev_or_visual_review",
+      "requiredFixtures": [],
+      "requiredProviders": "none",
+      "safetyRestrictions": "NO_PROD_DATA",
+      "workflow": "Visual audit / benchmark / probe / diagnostic capture",
+      "mandatoryReleaseObligation": false,
+      "rationale": "Explicit visual-capture, screenshot, benchmark, or diagnostic probe spec; not a release gate.",
+      "staticTestCount": 1,
+      "staticSkipCount": 0
+    }
+  ]
+}

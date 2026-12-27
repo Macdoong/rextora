@@ -19,6 +19,8 @@
     "verify:rextora": "node scripts/verify-rextora.mjs",
     "perf:audit": "node scripts/perf-audit.mjs",
     "test:e2e": "playwright test",
+    "test:e2e:inventory": "node scripts/browser-test-groups.mjs inventory",
+    "test:e2e:release-isolated": "node scripts/browser-test-groups.mjs release-isolated",
     "auth:bootstrap": "node scripts/rextora-auth-bootstrap.mjs",
     "check:prelive": "npm run lint && npm run build && npm run verify:rextora"
   },

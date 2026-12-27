@@ -57,8 +57,9 @@ describe("first-run product guide", () => {
 
     render(<FirstRunOnboarding />);
     expect(await screen.findByTestId("first-run-onboarding")).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "AI와 첫 연구" })).toBeTruthy();
     expect(screen.getByText("어떤 일부터 해볼까요?")).toBeTruthy();
-    for (const name of ["AI와 첫 연구", "직접 규칙 설계", "거래 화면 체험"]) {
+    for (const name of ["직접 규칙 설계", "거래 화면 체험"]) {
       expect(screen.getByRole("button", { name })).toBeTruthy();
     }
 

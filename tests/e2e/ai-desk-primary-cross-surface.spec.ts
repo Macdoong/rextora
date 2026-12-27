@@ -53,15 +53,14 @@ test("AI Desk conversation stays shared across Research and Results navigation",
   expect(await page.evaluate(() => localStorage.getItem("rextora.agent.v2.sessionId")))
     .toBe(sessionId);
 
+  // Strategy Search V5 hides the global floating launcher (strategy-search-v5.css:85);
+  // verify the shared session restores via the global launcher on /results.
+  await page.getByTestId("shell-lifecycle-nav-strategy").click();
+  await expect(page).toHaveURL(/\/results/);
   await page.getByTestId("global-agent-fab").click();
   const drawer = page.getByTestId("global-agent-drawer");
   const restoredDesk = drawer.getByTestId("dashboard-agent-workspace");
   await expect(restoredDesk).toHaveAttribute("data-agent-session-hydrated", "true");
-  await expect(restoredDesk.locator('[data-testid="agent-message-turn"]').last())
-    .toContainText(query);
-
-  await page.getByTestId("shell-lifecycle-nav-strategy").click();
-  await expect(page).toHaveURL(/\/results/);
   await expect(restoredDesk.locator('[data-testid="agent-message-turn"]').last())
     .toContainText(query);
 

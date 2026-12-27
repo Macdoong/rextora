@@ -118,7 +118,7 @@ test("event-sequence Paper approval stays bound to its plan and never calls the 
 
   const openPersistedStatus = async (target: Page) => {
     await target.goto(`${origin}/dashboard`);
-    await target.getByTestId("global-agent-fab").click();
+    await target.getByRole("button", { name: "AI 트레이딩 직원", exact: true }).click();
     const drawer = target.getByTestId("global-agent-drawer");
     await drawer.getByTestId("agent-details-toggle").click();
     const feed = drawer.getByTestId("agent-lifecycle-event-feed");
@@ -185,7 +185,7 @@ test("event-sequence Paper approval stays bound to its plan and never calls the 
     });
 
     await page.goto(`${origin}/dashboard`);
-    await page.getByTestId("global-agent-fab").click();
+    await page.getByRole("button", { name: "AI 트레이딩 직원", exact: true }).click();
     const drawer = page.getByTestId("global-agent-drawer");
     const prepareQuery = "현재 선택한 전략으로 모의매매 계획 준비해";
     await drawer.getByTestId("agent-input-textarea").fill(prepareQuery);
@@ -311,7 +311,13 @@ test("event-sequence Paper approval stays bound to its plan and never calls the 
     expect(replay.ok(), await replay.text()).toBe(true);
     const replayBody = await replay.json() as { data?: { session?: PaperSessionBody } };
     expect(replayBody.data?.session?.id).toBe(paperSessionId);
-    expect(replayBody.data?.session?.version).toBe(startedBody.data?.session?.version);
+    expect(replayBody.data?.session?.status).toBe("active");
+    expect(replayBody.data?.session?.exchangeCalled).toBe(false);
+    // The async executor can persist its initial runtime scan tick immediately
+    // after activation, advancing version without creating a second session.
+    expect(replayBody.data?.session?.version ?? 0).toBeGreaterThanOrEqual(
+      startedBody.data?.session?.version ?? 0,
+    );
     const duplicate = await page.request.post(`${origin}/api/rextora/paper/session/${paperSessionId}`, {
       data: { action: "approve", strategyId: strategy.id, idempotencyKey: "r19-second-approval", agentSessionId },
       headers: { Origin: origin },

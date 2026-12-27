@@ -122,8 +122,9 @@ test("AI Desk finds a saved research conversation in an older paginated history 
     await expect.poll(async () => {
       if (await openConversation.count()) return "found";
       if (await researchHistory.getByTestId("agent-research-history-conversation-not-found").count()) return "finished";
-      return await findOlder.isEnabled() ? "ready" : "loading";
-    }).not.toBe("loading");
+      if (!(await findOlder.count())) return "loading";
+      return (await findOlder.isEnabled({ timeout: 1_000 }).catch(() => false)) ? "ready" : "loading";
+    }, { timeout: 30_000 }).not.toBe("loading");
     if (await openConversation.count()) break;
     await findOlder.click();
     searchClicks += 1;

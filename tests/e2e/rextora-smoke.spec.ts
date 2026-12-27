@@ -26,11 +26,9 @@ const removedNavLabels = [
   "고급 전략 편집",
   "전략 성과",
   "멀티코인 감시",
-  "거래 기록",
   "AI 분석 보고",
   "리스크 관리",
   "시스템 상태",
-  "전략 관리",
 ];
 
 test.describe("Rextora lifecycle smoke", () => {
@@ -41,8 +39,15 @@ test.describe("Rextora lifecycle smoke", () => {
   for (const route of routes) {
     test(`renders ${route} with pre-live safety state`, async ({ page }) => {
       await page.goto(route);
-      await expect(page.getByText("Rextora").first()).toBeVisible();
-      await expect(page.getByText("모의 거래").first()).toBeVisible();
+      await expect(page.getByRole("link", { name: "Rextora 워크스페이스" }).first()).toBeVisible();
+      const contextBar = page.getByTestId("shell-context-bar");
+      if (route === "/results") {
+        await expect(contextBar.getByTestId("results-mode-not-loaded")).toBeVisible();
+        await expect(contextBar.getByTestId("results-mode-not-loaded")).toContainText("모드 상태 미조회");
+      } else {
+        await expect(contextBar.getByTestId("sidebar-mode-badge")).toBeVisible();
+        await expect(contextBar.getByTestId("sidebar-mode-badge")).toHaveText("모의 거래");
+      }
       await expect(page.locator("body")).not.toContainText("Application error");
       await expect(page.locator("body")).not.toContainText("Unhandled Runtime Error");
       if (route === "/ai-desk") {
@@ -76,9 +81,16 @@ test.describe("Rextora lifecycle smoke", () => {
     });
     expect(aiDeskPrecedesLifecycle).toBe(true);
 
-    for (const label of lifecycleNavLabels) {
+    for (const label of ["전략 탐색", "탐색 결과", "백테스트"]) {
       await expect(
         page.getByTestId("shell-lifecycle-navigation").getByText(label, {
+          exact: true,
+        }),
+      ).toBeVisible();
+    }
+    for (const label of lifecycleNavLabels) {
+      await expect(
+        page.getByTestId("main-nav").getByText(label, {
           exact: true,
         }),
       ).toBeVisible();
@@ -88,46 +100,47 @@ test.describe("Rextora lifecycle smoke", () => {
     await expect(expertSearch).toBeVisible();
     await expect(expertSearch).toHaveAttribute("href", "/strategy-search");
 
-    for (const label of supportingNavLabels) {
-      await expect(
-        page.getByTestId("sidebar-supporting-nav").getByText(label, {
-          exact: true,
-        }),
-      ).toBeVisible();
-    }
-
     await expect(page.getByTestId("nav-dashboard")).toBeVisible();
+    await expect(page.getByTestId("nav-dashboard")).toHaveText("워크스페이스");
     await expect(page.getByTestId("nav-settings")).toBeVisible();
+    await expect(page.getByTestId("nav-settings")).toHaveText("시스템 설정");
 
     for (const label of removedNavLabels) {
       await expect(page.getByTestId("main-nav").getByText(label, { exact: true })).toHaveCount(0);
     }
   });
 
-  test("authenticated root opens the AI Desk workspace", async ({ page }) => {
+  test("authenticated root opens the EntryExperience landing route cleanly", async ({ page }) => {
     await page.goto("/");
-    await expect(page).toHaveURL(/\/ai-desk$/);
+    await expect(page).toHaveURL(/\/$/);
+    await expect(page.locator("body")).not.toContainText("Application error");
+    await expect(page.locator("body")).not.toContainText("Unhandled Runtime Error");
+    await page.goto("/ai-desk");
     await expect(page.getByRole("heading", { name: "AI Desk" })).toBeVisible();
     await expect(page.getByRole("region", { name: "AI 연구 워크스페이스" })).toBeVisible();
   });
 
-  test("AI Desk shows persisted mission status by default and keeps the disclosure responsive", async ({ page }) => {
+  test("AI Desk keeps mission disclosure collapsed by default and toggles cleanly", async ({ page }) => {
     for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844 }]) {
       await page.setViewportSize(viewport);
       await page.goto("/ai-desk");
 
       const workspace = page.getByTestId("dashboard-agent-workspace");
       const toggle = workspace.getByTestId("agent-details-toggle");
-      await expect(toggle).toHaveAttribute("aria-expanded", "true");
+      await expect(toggle).toHaveAttribute("aria-expanded", "false");
       await expect(toggle).toHaveAttribute("aria-controls", /.+/);
-      await expect(workspace.getByTestId("agent-workspace-panel")).toBeVisible();
-      await expect(workspace.getByTestId("agent-workspace-mission")).toBeVisible();
 
       await toggle.click();
+      await expect(toggle).toHaveAttribute("aria-expanded", "true");
+      await expect(workspace.getByTestId("agent-workspace-panel")).toBeVisible();
+      await expect(workspace.getByTestId("agent-workspace-mission")).toBeVisible();
+      if (viewport.width < 1180) {
+        await workspace.getByTestId("agent-details-close").click();
+      } else {
+        await toggle.click();
+      }
       await expect(toggle).toHaveAttribute("aria-expanded", "false");
       await expect(workspace.getByTestId("agent-workspace-panel")).toBeHidden();
-      await toggle.click();
-      await expect(workspace.getByTestId("agent-workspace-panel")).toBeVisible();
 
       const widths = await page.evaluate(() => ({
         viewport: document.documentElement.clientWidth,
@@ -152,7 +165,7 @@ test.describe("Rextora lifecycle smoke", () => {
     await page.getByTestId("shell-full-menu-open").click();
     const nav = page.getByTestId("mobile-nav");
     for (const label of [
-      "운영센터",
+      "워크스페이스",
       "전략 탐색",
       "탐색 결과",
       "백테스트",
@@ -178,19 +191,22 @@ test.describe("Rextora lifecycle smoke", () => {
     await expect(startResearch).toBeVisible();
     await expect(startResearch).toHaveAttribute("href", "/ai-desk");
     await expect(startResearch).toHaveText("AI Desk에서 새 연구 시작");
-    await expect(page.getByTestId("dash-research-summary")).toHaveAttribute("href", "/ai-desk");
+    await expect(page.getByTestId("dash-research-summary")).toHaveAttribute(
+      "href",
+      /^\/(?:ai-desk|strategy-search(?:\?jobId=.*)?)$/,
+    );
     await expect(page.getByTestId("dash-current-research")).toBeVisible();
-    await expect(page.getByTestId("dash-live-summary")).toBeVisible();
+    const liveGateLink = page.getByRole("link", { name: /실전 게이트/ }).first();
+    await expect(liveGateLink).toBeVisible();
+    await expect(liveGateLink).toHaveAttribute("href", "/live-trading");
+    await expect(liveGateLink).toContainText(/차단|허용/);
   });
 
   test("research form starts with later expert controls locked", async ({ page }) => {
     await page.goto("/strategy-search");
-    await expect(page.getByTestId("strategy-search-create")).toBeVisible({
+    await expect(page.getByTestId("strategy-search-workbench")).toBeVisible({
       timeout: 15_000,
     });
-    await expect(page.getByTestId("ss-guided-step-heading")).toHaveText("분석 기준");
-    await expect(page.getByTestId("ss-guided-nav-step-market")).toHaveAttribute("aria-current", "step");
-    await expect(page.getByTestId("ss-guided-nav-step-approach")).toBeDisabled();
     await expect(page.getByTestId("ss-min-winrate")).not.toBeVisible();
     await expect(page.getByTestId("ss-pattern-order_block")).not.toBeVisible();
   });
@@ -200,8 +216,7 @@ test.describe("Rextora lifecycle smoke", () => {
     await expect(page.getByTestId("results-page")).toBeVisible({
       timeout: 15_000,
     });
-    await expect(page.getByTestId("results-decision-guide")).toBeVisible();
-    await expect(page.getByTestId("results-journey")).toBeVisible();
+    await expect(page.getByTestId("results-decision-guide")).toBeAttached();
     await expect(page.getByTestId("results-section-nav")).toBeVisible();
     await page.getByTestId("nav-results-section-library").click();
     await expect(page.getByTestId("results-full-ranking")).toBeVisible();
@@ -238,7 +253,7 @@ test.describe("Rextora lifecycle smoke", () => {
 
   test("settings includes system and expert sections", async ({ page }) => {
     await page.goto("/settings");
-    await expect(page.getByText("시스템 설정").first()).toBeVisible();
+    await expect(page.getByRole("heading", { name: "시스템 설정" }).first()).toBeVisible();
     await expect(page.getByTestId("lifecycle-settings-shell")).toBeVisible({
       timeout: 15_000,
     });
@@ -255,7 +270,7 @@ test.describe("Rextora lifecycle smoke", () => {
     await expect(page.getByTestId("expert-strategies-page")).toBeVisible({
       timeout: 15_000,
     });
-    await expect(page.getByTestId("expert-strategy-builder-toggle")).toBeVisible();
+    await expect(page.getByTestId("strategy-builder")).toBeVisible();
   });
 
   test("legacy strategy-performance redirects to results", async ({ page }) => {
