@@ -50,7 +50,8 @@ describe("primary AI Desk route", () => {
 
   it("reuses the shared Agent session and existing workspace panel", () => {
     const page = fs.readFileSync(path.join(process.cwd(), "app/ai-desk/page.tsx"), "utf8");
-    expect(page).toContain('<AgentPanel variant="workspace" shared />');
+    expect(page).toContain("initialResearchJobId={jobId}");
+    expect(page).toContain("searchParams");
     expect(page).toContain("최종 결정은 사용자에게 있습니다");
     expect(page).not.toMatch(/demo|mock|sample performance|가상 수익/i);
   });

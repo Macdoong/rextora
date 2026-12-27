@@ -42,6 +42,12 @@ import { selectResultsReviewFrontier } from "@/src/lib/rextora/results/resultsRe
 import { evaluateLiveCandidateRegistration } from "@/src/lib/rextora/results/liveCandidateEligibility";
 import { isTestStrategyRecord } from "@/src/lib/rextora/strategy/strategyTestFilter";
 import {
+  assetCountForLoadState,
+  aggregateResearchProjectionCounts,
+  formatAssetCount,
+  type AssetCountSource,
+} from "@/src/lib/rextora/researchAssetsAggregation";
+import {
   filterBulkArchiveCandidates,
   filterBulkDeleteCandidates,
   selectFailedJobIds,
@@ -1758,6 +1764,24 @@ export function ResultsWorkbench({
   }, [jobs, historySearch, historySort]);
 
   const storagePresentation = storageAggregatePresentation(storageSummary);
+  const projectionAssetCounts = aggregateResearchProjectionCounts(jobsLoadState === "error" ? null : [], false);
+  const strategyAssetCount: AssetCountSource = libraryLoadState === "loaded" || libraryLoadState === "true_empty"
+    ? { state: "available", value: strategies.length, detail: researchSnapshotStale ? "이전 저장 snapshot의 전략 목록" : "저장된 전략 목록" }
+    : libraryLoadState === "error"
+      ? { state: "unavailable", detail: "저장된 전략 목록 조회 실패" }
+      : { state: "uncounted", detail: "전략 목록 조회 중" };
+  const researchAssetRows: Array<{ id: string; label: string; source: AssetCountSource }> = [
+    { id: "jobs", label: "Research jobs", source: assetCountForLoadState(storageSummary?.totalJobs, storagePhase, "저장된 연구 기록 집계") },
+    { id: "evaluated", label: "Evaluated candidates", source: projectionAssetCounts.evaluated },
+    { id: "basic-passed", label: "Gate-passed candidates", source: projectionAssetCounts.basicPassed },
+    { id: "recommendable", label: "Recommendable candidates", source: projectionAssetCounts.recommendable },
+    { id: "strategies", label: "Registered strategies", source: boundedReadPath
+      ? { state: "uncounted", detail: "읽기 전용 페이지 결과는 전체 전략 수가 아닙니다." }
+      : strategyAssetCount },
+    { id: "backtests", label: "Saved backtests", source: { state: "uncounted", detail: "현재 조회 API는 전역 백테스트 총계를 제공하지 않습니다." } },
+    { id: "archived", label: "Archived research jobs", source: assetCountForLoadState(storageSummary?.archivedJobs, storagePhase, "저장된 보관 연구 기록 집계") },
+    { id: "archives", label: "Archived artifacts", source: { state: "uncounted", detail: "storage-summary는 보관 작업 수만 제공하며 개별 산출물 보관 상태는 집계하지 않습니다." } },
+  ];
   const archivedCountPresentation = authorizedArchivedResearchCount({
     requestedView: historyView,
     loadedView: archivedQueryState === "ready" ? "archived" : null,
@@ -2327,6 +2351,19 @@ export function ResultsWorkbench({
                 );
               })}
             </div>
+            <section className="rx-surface" data-testid="research-asset-counts">
+              <h3>연구 자산 집계 상태</h3>
+              <p className="v3-res-maintenance-note">전체 합계는 완전한 canonical projection 또는 저장소 집계가 확인된 항목만 표시합니다.</p>
+              <div className="rx-profile">
+                {researchAssetRows.map(({ id, label, source }) => (
+                  <div key={id} data-testid={`research-asset-${id}`} data-state={source.state}>
+                    <small>{label}</small>
+                    <strong>{formatAssetCount(source)}</strong>
+                    <small>{source.detail}</small>
+                  </div>
+                ))}
+              </div>
+            </section>
             {storagePresentation.partialSubtotalLabel && <p className="v3-res-maintenance-note" data-testid="storage-partial-subtotal">
               {storagePresentation.partialSubtotalLabel}
             </p>}

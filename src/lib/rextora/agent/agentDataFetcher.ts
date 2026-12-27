@@ -20,6 +20,7 @@ import {
   canReadStrategySearchResource,
 } from "../auth/searchResourceAccess";
 import { PAPER_READY_EVIDENCE_VALUE } from "./lifecycleStage";
+import { formatStoredPercentage } from "@/src/lib/rextora/percentageDisplay";
 
 export type AgentDataViewer = { userId: string; role: RextoraRole };
 
@@ -336,17 +337,15 @@ function validationCheckLabel(value: "passed" | "failed" | "partial" | "not_run"
 }
 
 function ratePct(value: number): string {
-  return Number.isFinite(value) ? `${(value * 100).toFixed(4)}%` : "미기록";
+  return formatStoredPercentage(value, "ratio", 4) ?? "미기록";
 }
 
 function pct(value: number | null | undefined, digits = 2): string | null {
-  if (value == null || !Number.isFinite(value)) return null;
-  return `${(Math.abs(value) <= 1 ? value * 100 : value).toFixed(digits)}%`;
+  return formatStoredPercentage(value, "ratio", digits);
 }
 
 function mddPct(value: number | null | undefined): string | null {
-  if (value == null || !Number.isFinite(value)) return null;
-  return `${(Math.abs(value) * 100).toFixed(2)}%`;
+  return formatStoredPercentage(value, "ratio");
 }
 
 function normalizeSymbolNeedle(symbol: string): string {
@@ -812,7 +811,7 @@ function pushSymbolMetrics(
   if (mdd) facts.push(fact(`${labelPrefix} MDD`, mdd, "backtest_store"));
   if (r.winRate != null) {
     facts.push(
-      fact(`${labelPrefix} 승률`, `${(r.winRate * 100).toFixed(1)}%`, "backtest_store"),
+      fact(`${labelPrefix} 승률`, formatStoredPercentage(r.winRate, "ratio", 1)!, "backtest_store"),
     );
   }
   if (r.profitFactor != null) {
@@ -1044,7 +1043,7 @@ export async function fetchBacktestFacts(
         facts.push(
           fact(
             "총 수익률",
-            `${(r.totalReturn * 100).toFixed(2)}%`,
+            formatStoredPercentage(r.totalReturn, "ratio")!,
             "backtest_store",
           ),
         );
@@ -1059,7 +1058,7 @@ export async function fetchBacktestFacts(
       }
       if (r.winRate != null) {
         facts.push(
-          fact("승률", `${(r.winRate * 100).toFixed(1)}%`, "backtest_store"),
+          fact("승률", formatStoredPercentage(r.winRate, "ratio", 1)!, "backtest_store"),
         );
       }
       if (r.profitFactor != null) {
@@ -1083,7 +1082,7 @@ export async function fetchBacktestFacts(
         facts.push(
           fact(
             "초기 자본 대비 비용",
-            `${(costs.totalCostPctOfInitialCapital * 100).toFixed(2)}%`,
+            formatStoredPercentage(costs.totalCostPctOfInitialCapital, "ratio")!,
             "backtest_store",
           ),
         );
@@ -1167,8 +1166,8 @@ export async function fetchRiskFacts(
       const avgMdd = mdds.reduce((sum, v) => sum + v, 0) / mdds.length;
       const maxMdd = Math.max(...mdds.map((v) => Math.abs(v)));
       facts.push(
-        fact("평균 MDD", `${(Math.abs(avgMdd) * 100).toFixed(1)}%`, "backtest_store"),
-        fact("최대 MDD", `${(maxMdd * 100).toFixed(1)}%`, "backtest_store"),
+        fact("평균 MDD", formatStoredPercentage(Math.abs(avgMdd), "ratio", 1)!, "backtest_store"),
+        fact("최대 MDD", formatStoredPercentage(maxMdd, "ratio", 1)!, "backtest_store"),
       );
     }
     if (profitFactors.length > 0) {
@@ -1177,12 +1176,12 @@ export async function fetchRiskFacts(
     }
     if (winRates.length > 0) {
       const avg = winRates.reduce((sum, v) => sum + v, 0) / winRates.length;
-      facts.push(fact("평균 승률", `${(avg * 100).toFixed(1)}%`, "backtest_store"));
+      facts.push(fact("평균 승률", formatStoredPercentage(avg, "ratio", 1)!, "backtest_store"));
     }
     if (returns.length > 0) {
       const avg = returns.reduce((sum, v) => sum + v, 0) / returns.length;
       facts.push(
-        fact("평균 수익률", `${(avg * 100).toFixed(2)}%`, "backtest_store"),
+        fact("평균 수익률", formatStoredPercentage(avg, "ratio")!, "backtest_store"),
       );
     }
 

@@ -24,6 +24,7 @@ import { ResearchCandidateReviewAction, ResearchCandidateReviewProvider } from "
 import { providerTokenTotalPresentation } from "../providerUsagePresentation";
 import { SEARCHABLE_PATTERN_SPACE_OPTIONS } from "@/components/rextora/strategySearch/formDefaults";
 import { buildResearchCandidateEvidenceHref } from "@/components/rextora/results/resultsJobUrl";
+import { formatStoredPercentage } from "@/src/lib/rextora/percentageDisplay";
 
 function ResearchCandidateEvidenceLink({ href, rank }: { href: string | null; rank: number }) {
   if (!href) return null;
@@ -309,9 +310,7 @@ function AgentBacktestResultCard({
 }
 
 function reportPercent(value: number | null): string {
-  return typeof value === "number" && Number.isFinite(value)
-    ? `${(value * 100).toFixed(2)}%`
-    : "확인 불가";
+  return formatStoredPercentage(value, "ratio") ?? "확인 불가";
 }
 
 function parameterSensitivityEvidenceLabel(
@@ -902,13 +901,13 @@ function ResearchReportSummary({
                   </div>
                   <div className="rounded bg-slate-950/50 p-2">
                     <dt className="text-slate-400">실현 최대 낙폭</dt>
-                    <dd className="mt-1 text-slate-200">{report.paperFollowUpEvidence.paperMetrics.realizedMaxDrawdownPct == null ? "확인 불가" : `${report.paperFollowUpEvidence.paperMetrics.realizedMaxDrawdownPct.toFixed(2)}%`}</dd>
+                    <dd className="mt-1 text-slate-200">{formatStoredPercentage(report.paperFollowUpEvidence.paperMetrics.realizedMaxDrawdownPct, "percent") ?? "확인 불가"}</dd>
                   </div>
                 </dl>
                 <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-700/60 pt-2 text-[11px]">
                   <p className="text-slate-400">
                     연결 백테스트 기준: {report.paperFollowUpEvidence.backtestBaseline.status === "verified"
-                      ? `${report.paperFollowUpEvidence.backtestBaseline.metrics.tradeCount == null ? "거래 수 확인 불가" : `거래 ${report.paperFollowUpEvidence.backtestBaseline.metrics.tradeCount.toLocaleString()}회`} · MDD ${report.paperFollowUpEvidence.backtestBaseline.metrics.mdd == null ? "확인 불가" : `${(Math.abs(report.paperFollowUpEvidence.backtestBaseline.metrics.mdd) * 100).toFixed(2)}%`}`
+                      ? `${report.paperFollowUpEvidence.backtestBaseline.metrics.tradeCount == null ? "거래 수 확인 불가" : `거래 ${report.paperFollowUpEvidence.backtestBaseline.metrics.tradeCount.toLocaleString()}회`} · MDD ${formatStoredPercentage(report.paperFollowUpEvidence.backtestBaseline.metrics.mdd, "ratio") ?? "확인 불가"}`
                       : report.paperFollowUpEvidence.backtestBaseline.status === "not_linked"
                         ? "연결된 백테스트가 없습니다."
                         : "검증된 백테스트 기준을 확인할 수 없습니다."}
@@ -960,11 +959,11 @@ function ResearchReportSummary({
                 <dl className="grid grid-cols-2 gap-2 text-[11px] @lg/agent-report:grid-cols-3">
                   <div className="rounded bg-slate-950/50 p-2">
                     <dt className="text-slate-400">총수익률</dt>
-                    <dd className="mt-1 text-slate-200">{(report.backtestFollowUpEvidence.metrics.totalReturn * 100).toFixed(2)}%</dd>
+                    <dd className="mt-1 text-slate-200">{formatStoredPercentage(report.backtestFollowUpEvidence.metrics.totalReturn, "ratio")}</dd>
                   </div>
                   <div className="rounded bg-slate-950/50 p-2">
                     <dt className="text-slate-400">최대 낙폭</dt>
-                    <dd className="mt-1 text-slate-200">{(Math.abs(report.backtestFollowUpEvidence.metrics.mdd) * 100).toFixed(2)}%</dd>
+                    <dd className="mt-1 text-slate-200">{formatStoredPercentage(report.backtestFollowUpEvidence.metrics.mdd, "ratio")}</dd>
                   </div>
                   <div className="rounded bg-slate-950/50 p-2">
                     <dt className="text-slate-400">거래 수</dt>
@@ -972,7 +971,7 @@ function ResearchReportSummary({
                   </div>
                   <div className="rounded bg-slate-950/50 p-2">
                     <dt className="text-slate-400">승률</dt>
-                    <dd className="mt-1 text-slate-200">{(report.backtestFollowUpEvidence.metrics.winRate * 100).toFixed(1)}%</dd>
+                    <dd className="mt-1 text-slate-200">{formatStoredPercentage(report.backtestFollowUpEvidence.metrics.winRate, "ratio", 1)}</dd>
                   </div>
                   <div className="rounded bg-slate-950/50 p-2">
                     <dt className="text-slate-400">수익계수</dt>

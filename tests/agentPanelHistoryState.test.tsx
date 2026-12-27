@@ -5,6 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 const mocks = vi.hoisted(() => ({
   fetchAgentSessions: vi.fn(),
   listStrategySearchJobs: vi.fn(),
+  getStrategySearchJob: vi.fn(),
   session: {
     turns: [],
     isThinking: false,
@@ -38,6 +39,7 @@ vi.mock("../components/rextora/agent/agentSessionSync", () => ({
 }));
 vi.mock("../components/rextora/strategySearch/apiClient", () => ({
   listStrategySearchJobs: mocks.listStrategySearchJobs,
+  getStrategySearchJob: mocks.getStrategySearchJob,
 }));
 vi.mock("../components/rextora/agent/AgentSessionProvider", () => ({
   useSharedAgentSession: () => mocks.session,
@@ -74,6 +76,7 @@ beforeEach(() => {
   });
   mocks.listStrategySearchJobs.mockReset();
   mocks.listStrategySearchJobs.mockResolvedValue([]);
+  mocks.getStrategySearchJob.mockReset();
   mocks.session.sessionHydrated = true;
   mocks.session.sessionHydrationError = false;
   mocks.session.sessionRecoveryRequired = false;
@@ -86,6 +89,40 @@ beforeEach(() => {
 });
 
 describe("AI Desk saved conversation history states", () => {
+  it("opens the exact owner-authorized research job when linked from a saved report", async () => {
+    const jobId = "search_682251f1-5eba-189f-ea7c-39e3516d48f5";
+    mocks.listStrategySearchJobs.mockResolvedValue([]);
+    mocks.getStrategySearchJob.mockResolvedValue({
+      id: jobId,
+      status: "completed",
+      createdAt: "2026-10-22T00:00:00.000Z",
+      updatedAt: "2026-10-22T00:00:00.000Z",
+      symbols: ["BTCUSDT"],
+      timeframe: "15m",
+      searchName: "저장 연구",
+    });
+
+    render(<AgentPanel variant="workspace" shared initialResearchJobId={jobId} />);
+
+    const report = await screen.findByTestId("mock-selected-research-activity");
+    expect(report.textContent).toBe(jobId);
+    expect(mocks.getStrategySearchJob).toHaveBeenCalledWith(jobId);
+    expect(screen.getByTestId("agent-research-history-selected")).toBeTruthy();
+    expect(screen.getByTestId("agent-research-history-item").getAttribute("data-job-id")).toBe(jobId);
+  });
+
+  it("does not turn an owner lookup denial into an empty research store", async () => {
+    const jobId = "search_682251f1-5eba-189f-ea7c-39e3516d48f5";
+    mocks.listStrategySearchJobs.mockResolvedValue([]);
+    mocks.getStrategySearchJob.mockRejectedValue(new Error("JOB_NOT_FOUND"));
+
+    render(<AgentPanel variant="workspace" shared initialResearchJobId={jobId} />);
+
+    expect(await screen.findByTestId("agent-research-job-lookup-unavailable")).toBeTruthy();
+    expect(screen.queryByTestId("agent-research-history-empty")).toBeNull();
+    expect(screen.queryByTestId("mock-selected-research-activity")).toBeNull();
+  });
+
   it("paginates saved research jobs and deduplicates overlap between pages", async () => {
     const firstPage = Array.from({ length: 20 }, (_, index) => ({
       id: `search_page_${index}`,

@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import { spawnSync } from "node:child_process";
+import { runTypeScriptChildSync } from "./helpers/runTypeScriptChild";
 import {
   StorageIsolationError,
   assertIsolatedPathSafe,
@@ -130,16 +130,13 @@ describe("PHASE 10-E Data Isolation Acceptance (ISO-01..ISO-13)", () => {
       const s = createStrategy({ ownerUserId: "u_child", name: "Child ISO-08", strategyType: "safe_params", timeframe: "15m" });
       console.log(JSON.stringify({ id: s.id }));
     `;
-    const r = spawnSync("npx", ["--no-install", "tsx", "-e", script], {
+    const r = runTypeScriptChildSync(script, {
       cwd: process.cwd(),
       env: {
-        PATH: process.env.PATH,
-        HOME: process.env.HOME,
         NODE_ENV: "production",
         REXTORA_ISOLATED_RUNTIME: "1",
         REXTORA_DATA_DIR: tmpRoot,
       },
-      encoding: "utf8",
     });
     expect(r.status).toBe(0);
     const parsed = JSON.parse(r.stdout.trim());
@@ -151,18 +148,36 @@ describe("PHASE 10-E Data Isolation Acceptance (ISO-01..ISO-13)", () => {
       import { assertIsolatedStorageConfig } from "./src/lib/rextora/storage/isolationGuard";
       assertIsolatedStorageConfig();
     `;
-    const r = spawnSync("npx", ["--no-install", "tsx", "-e", script], {
+    const r = runTypeScriptChildSync(script, {
       cwd: process.cwd(),
       env: {
-        PATH: process.env.PATH,
-        HOME: process.env.HOME,
         NODE_ENV: "production",
         REXTORA_ISOLATED_RUNTIME: "1",
       },
-      encoding: "utf8",
     });
     expect(r.status).not.toBe(0);
     expect(r.stderr).toContain("ISOLATION_DATA_DIR_MISSING");
+  });
+
+  it("executes TypeScript child imports without npm or PATH-based resolution", () => {
+    const script = `
+      import { assertIsolatedStorageConfig } from "./src/lib/rextora/storage/isolationGuard";
+      assertIsolatedStorageConfig();
+      console.log("LOCAL_TYPESCRIPT_CHILD_OK");
+    `;
+    const r = runTypeScriptChildSync(script, {
+      cwd: process.cwd(),
+      env: {
+        PATH: "",
+        NODE_ENV: "production",
+        REXTORA_ISOLATED_RUNTIME: "1",
+        REXTORA_DATA_DIR: tmpRoot,
+      },
+    });
+
+    expect(r.error).toBeUndefined();
+    expect(r.status).toBe(0);
+    expect(r.stdout.trim()).toBe("LOCAL_TYPESCRIPT_CHILD_OK");
   });
 
   it("ISO-10: derived backtests/paper-sessions/strategy-search/strategies roots all stay inside isolated REXTORA_DATA_DIR", () => {

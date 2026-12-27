@@ -212,7 +212,7 @@ export default function AiReportsPage() {
             탐색 결과 열기
           </Link>
           <Link
-            href="/ai-desk"
+            href={selectedJobId ? `/ai-desk?jobId=${encodeURIComponent(selectedJobId)}` : "/ai-desk"}
             className="inline-flex min-h-9 items-center rounded-lg bg-emerald-400/90 px-3 text-sm font-medium text-slate-950 hover:bg-emerald-300"
           >
             AI Desk 질문하기

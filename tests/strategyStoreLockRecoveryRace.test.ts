@@ -247,9 +247,10 @@ if (
       expect(recoveredIndex.strategies?.some((row) => row.id === afterCrash.id)).toBe(true);
 
       const legacyHolder = launch("legacy_holder");
-      const newWriter = launch("new_writer");
-      workers.push(legacyHolder, newWriter);
+      workers.push(legacyHolder);
       await waitForParentMarker("legacy_lock_published", workers);
+      const newWriter = launch("new_writer");
+      workers.push(newWriter);
       await new Promise((resolve) => setTimeout(resolve, 350));
       expect(fs.existsSync(path.join(barrier, "new_writer_after_legacy_lock.json"))).toBe(false);
       fs.writeFileSync(path.join(barrier, "release_legacy_lock"), "1");

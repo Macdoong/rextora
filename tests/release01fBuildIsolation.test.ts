@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { runTypeScriptChildSync } from "./helpers/runTypeScriptChild";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -65,12 +65,9 @@ describe("RELEASE-01-F production build isolation and canonical REXTORA_DATA_DIR
         console.log(JSON.stringify({ blocked: true, msg: err instanceof Error ? err.message : String(err) }));
       }
     `;
-    const res = spawnSync("npx", ["--no-install", "tsx", "-e", script], {
+    const res = runTypeScriptChildSync(script, {
       cwd: process.cwd(),
-      encoding: "utf8",
       env: {
-        PATH: process.env.PATH,
-        HOME: process.env.HOME,
         NODE_ENV: "production",
         REXTORA_ISOLATED_RUNTIME: "1",
         REXTORA_DATA_DIR: prodRoot,
@@ -102,12 +99,9 @@ describe("RELEASE-01-F production build isolation and canonical REXTORA_DATA_DIR
         binanceTestnet: env.BINANCE_TESTNET,
       }));
     `;
-    const res = spawnSync("npx", ["--no-install", "tsx", "-e", script], {
+    const res = runTypeScriptChildSync(script, {
       cwd: process.cwd(),
-      encoding: "utf8",
       env: {
-        PATH: process.env.PATH,
-        HOME: process.env.HOME,
         NODE_ENV: "production",
         REXTORA_DATA_DIR: prodRoot,
         REXTORA_BLOCK_EXTERNAL_SIDE_EFFECTS: "1",
@@ -143,12 +137,9 @@ describe("RELEASE-01-F production build isolation and canonical REXTORA_DATA_DIR
         }
         console.log(JSON.stringify({ isolated: isExplicitIsolatedRuntime(), blocked }));
       `;
-      const res = spawnSync("npx", ["--no-install", "tsx", "-e", script], {
+      const res = runTypeScriptChildSync(script, {
         cwd: process.cwd(),
-        encoding: "utf8",
         env: {
-          PATH: process.env.PATH,
-          HOME: process.env.HOME,
           NODE_ENV: "production",
           REXTORA_DATA_DIR: altDir,
         },

@@ -27,7 +27,7 @@ import {
 } from "./AgentCoreOrb";
 import { fetchAgentSessions, type AgentConversationSummary } from "./agentSessionSync";
 import { duplicateResearchReportTurnIds } from "@/src/lib/rextora/agent/researchReportPresentation";
-import { listStrategySearchJobs } from "@/components/rextora/strategySearch/apiClient";
+import { getStrategySearchJob, listStrategySearchJobs } from "@/components/rextora/strategySearch/apiClient";
 import { historyStatusLabelKo } from "@/components/rextora/strategySearch/formatters";
 import { displayJobSearchTitle } from "@/components/rextora/strategySearch/jobDisplayName";
 import type { StrategySearchJobSummary } from "@/components/rextora/strategySearch/types";
@@ -49,24 +49,26 @@ export type AgentPanelVariant =
 interface AgentPanelProps {
   variant?: AgentPanelVariant;
   shared?: boolean;
+  initialResearchJobId?: string | null;
 }
 
 export function AgentPanel({
   variant = "embedded",
   shared = false,
+  initialResearchJobId = null,
 }: AgentPanelProps) {
-  if (shared) return <AgentPanelShared variant={variant} />;
-  return <AgentPanelLocal variant={variant} />;
+  if (shared) return <AgentPanelShared variant={variant} initialResearchJobId={initialResearchJobId} />;
+  return <AgentPanelLocal variant={variant} initialResearchJobId={initialResearchJobId} />;
 }
 
-function AgentPanelShared({ variant }: { variant: AgentPanelVariant }) {
+function AgentPanelShared({ variant, initialResearchJobId }: { variant: AgentPanelVariant; initialResearchJobId: string | null }) {
   const session = useSharedAgentSession();
-  return <AgentPanelInner variant={variant} session={session} />;
+  return <AgentPanelInner variant={variant} session={session} initialResearchJobId={initialResearchJobId} />;
 }
 
-function AgentPanelLocal({ variant }: { variant: AgentPanelVariant }) {
+function AgentPanelLocal({ variant, initialResearchJobId }: { variant: AgentPanelVariant; initialResearchJobId: string | null }) {
   const session = useAgentSession();
-  return <AgentPanelInner variant={variant} session={session} />;
+  return <AgentPanelInner variant={variant} session={session} initialResearchJobId={initialResearchJobId} />;
 }
 
 function isCompactVariant(variant: AgentPanelVariant): boolean {
@@ -80,9 +82,11 @@ function isExpandedVariant(variant: AgentPanelVariant): boolean {
 function AgentPanelInner({
   variant,
   session,
+  initialResearchJobId,
 }: {
   variant: AgentPanelVariant;
   session: UseAgentSessionResult;
+  initialResearchJobId: string | null;
 }) {
   const {
     turns,
@@ -159,6 +163,7 @@ function AgentPanelInner({
   const [researchJobsHasMore, setResearchJobsHasMore] = useState(false);
   const [researchJobsMoreLoading, setResearchJobsMoreLoading] = useState(false);
   const [researchJobsMoreError, setResearchJobsMoreError] = useState(false);
+  const [requestedResearchJobState, setRequestedResearchJobState] = useState<"idle" | "loading" | "ready" | "unavailable">("idle");
   const researchJobsMoreRequestRef = useRef(false);
   const [selectedResearchJobId, setSelectedResearchJobId] = useState<string | null>(null);
   const visibleResearchJobs = useMemo(
@@ -244,7 +249,14 @@ function AgentPanelInner({
     void listStrategySearchJobs({ limit: 20 })
       .then((jobs) => {
         if (active) {
-          setResearchJobs(jobs);
+          setResearchJobs((current) => {
+            const requested = initialResearchJobId
+              ? current.find((job) => job.id === initialResearchJobId)
+              : undefined;
+            return requested && !jobs.some((job) => job.id === requested.id)
+              ? [requested, ...jobs]
+              : jobs;
+          });
           setResearchJobsHasMore(jobs.length === 20);
         }
       })
@@ -255,13 +267,47 @@ function AgentPanelInner({
         if (active) setResearchJobsLoaded(true);
       });
     return () => { active = false; };
-  }, [historyOpen, researchJobsLoaded, sessionHydrated, variant]);
+  }, [historyOpen, initialResearchJobId, researchJobsLoaded, sessionHydrated, variant]);
+  useEffect(() => {
+    const jobId = initialResearchJobId?.trim();
+    if (variant !== "workspace" || !sessionHydrated || !jobId) return;
+    let active = true;
+    queueMicrotask(() => {
+      if (!active) return;
+      setHistoryOpen(true);
+      setRequestedResearchJobState("loading");
+      void getStrategySearchJob(jobId)
+        .then((job) => {
+          if (!active) return;
+          if (job.id !== jobId || isDemoJobId(job.id) || isDemoSearchName(job.searchName)) {
+            setRequestedResearchJobState("unavailable");
+            return;
+          }
+          setResearchJobs((current) => current.some((item) => item.id === jobId)
+            ? current
+            : [job, ...current]);
+          setSelectedResearchJobId(jobId);
+          setRequestedResearchJobState("ready");
+        })
+        .catch(() => {
+          if (active) setRequestedResearchJobState("unavailable");
+        });
+    });
+    return () => { active = false; };
+  }, [initialResearchJobId, sessionHydrated, variant]);
   const refreshResearchJobs = async () => {
     if (researchJobsMoreRequestRef.current) return;
     setResearchJobsError(false);
     try {
       const jobs = await listStrategySearchJobs({ limit: 20 });
-      setResearchJobs(jobs);
+      setResearchJobs((current) => {
+        const requested = initialResearchJobId
+          ? current.find((job) => job.id === initialResearchJobId)
+          : undefined;
+        return requested && !jobs.some((job) => job.id === requested.id)
+          ? [requested, ...jobs]
+          : jobs;
+      });
       setResearchJobsHasMore(jobs.length === 20);
       setResearchJobsMoreError(false);
       setSelectedResearchJobId((current) => current && jobs.some((job) =>
@@ -610,7 +656,7 @@ function AgentPanelInner({
             <p role="status" className="rextora-agent-conversation-history-empty" data-testid="agent-research-history-loading">
               저장된 탐색을 확인하는 중입니다.
             </p>
-          ) : researchJobsError ? (
+          ) : researchJobsError && !visibleResearchJobs.length ? (
             <div className="rextora-agent-conversation-history-error" role="alert">
               <p>탐색 기록을 불러오지 못했습니다. 연결 또는 조회 권한을 확인하세요.</p>
               <button type="button" onClick={() => void refreshResearchJobs()} data-testid="agent-research-history-retry">
@@ -619,6 +665,21 @@ function AgentPanelInner({
             </div>
           ) : visibleResearchJobs.length ? (
             <>
+              {researchJobsError ? (
+                <p className="rextora-agent-conversation-history-error" role="status">
+                  최근 탐색 목록을 새로고치지 못했습니다. 확인된 저장 작업은 계속 표시합니다.
+                </p>
+              ) : null}
+              {requestedResearchJobState === "loading" ? (
+                <p role="status" className="rextora-agent-conversation-history-empty" data-testid="agent-research-job-lookup-loading">
+                  요청한 저장 연구 작업의 소유자 조회를 확인하는 중입니다.
+                </p>
+              ) : null}
+              {requestedResearchJobState === "unavailable" ? (
+                <p role="status" className="rextora-agent-conversation-history-empty" data-testid="agent-research-job-lookup-unavailable">
+                  요청한 연구 작업을 찾을 수 없거나 현재 계정에서 조회할 수 없습니다.
+                </p>
+              ) : null}
               <p className="rextora-agent-conversation-history-empty">최근 탐색 {visibleResearchJobs.length}개 · 저장된 실제 작업</p>
               {visibleResearchJobs.map((job) => {
                 const evaluated = job.evaluatedCount ?? job.statistics?.evaluated ?? null;
@@ -711,9 +772,19 @@ function AgentPanelInner({
               ) : null}
             </>
           ) : (
-            <p className="rextora-agent-conversation-history-empty" data-testid="agent-research-history-empty">
-              저장된 탐색 작업이 없습니다.
-            </p>
+            requestedResearchJobState === "loading" ? (
+              <p role="status" className="rextora-agent-conversation-history-empty" data-testid="agent-research-job-lookup-loading">
+                요청한 저장 연구 작업의 소유자 조회를 확인하는 중입니다.
+              </p>
+            ) : requestedResearchJobState === "unavailable" ? (
+              <p role="status" className="rextora-agent-conversation-history-empty" data-testid="agent-research-job-lookup-unavailable">
+                요청한 연구 작업을 찾을 수 없거나 현재 계정에서 조회할 수 없습니다.
+              </p>
+            ) : (
+              <p className="rextora-agent-conversation-history-empty" data-testid="agent-research-history-empty">
+                저장된 탐색 작업이 없습니다.
+              </p>
+            )
           )}
         </section>
       ) : null}

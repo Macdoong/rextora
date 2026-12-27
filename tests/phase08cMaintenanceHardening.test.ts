@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import { spawn } from "node:child_process";
+import { runTypeScriptChild } from "./helpers/runTypeScriptChild";
 import {
   admitAndTrackExecution,
   checkNewExecutionAdmission,
@@ -16,17 +16,9 @@ import {
 } from "../src/lib/rextora/runtimeMaintenanceGate";
 
 function runChild(script: string, env: Record<string, string>): Promise<{ code: number; stdout: string; stderr: string }> {
-  return new Promise((resolve) => {
-    const child = spawn(
-      process.platform === "win32" ? "npx.cmd" : "npx",
-      ["--no-install", "tsx", "-e", script],
-      { cwd: process.cwd(), env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"] },
-    );
-    let stdout = "";
-    let stderr = "";
-    child.stdout.on("data", (d) => { stdout += d.toString(); });
-    child.stderr.on("data", (d) => { stderr += d.toString(); });
-    child.on("close", (code) => resolve({ code: code ?? -1, stdout, stderr }));
+  return runTypeScriptChild(script, {
+    cwd: process.cwd(),
+    env: { ...process.env, ...env },
   });
 }
 
@@ -138,11 +130,10 @@ describe("PHASE 08-C D7-D10 Maintenance Hardening (14 scenarios)", () => {
   });
 
   it("S08 (D9): concurrent cross-process lease registration + drain inspection stays lock-synchronized", async () => {
-    const { pathToFileURL } = await import("node:url");
-    const gateUrl = pathToFileURL(path.resolve(process.cwd(), "src/lib/rextora/runtimeMaintenanceGate.ts")).href;
+    const gatePath = path.resolve(process.cwd(), "src/lib/rextora/runtimeMaintenanceGate.ts");
     setMaintenanceGate({ active: false, reason: "open-for-s08", rootDir: tmpRoot });
     const childScript = `
-      import { admitAndTrackExecution, getCrossProcessDrainStatus } from ${JSON.stringify(gateUrl)};
+      import { admitAndTrackExecution, getCrossProcessDrainStatus } from ${JSON.stringify(gatePath)};
       const root = process.env.RX_ROOT;
       const h = admitAndTrackExecution("child-proc", "concurrent-work", { rootDir: root });
       if (!h.allowed) { console.log("BLOCKED"); process.exit(2); }

@@ -151,7 +151,7 @@ describe("Agent research report conversation persistence", () => {
     const backtestEvidence = screen.getByTestId("agent-research-backtest-follow-up-evidence");
     expect(backtestEvidence.textContent).toContain("기준 백테스트 근거");
     expect(backtestEvidence.textContent).toContain("총수익률12.50%");
-    expect(backtestEvidence.textContent).toContain("최대 낙폭8.00%");
+    expect(backtestEvidence.textContent).toContain("최대 낙폭-8.00%");
     expect(backtestEvidence.textContent).toContain("거래 수24");
     expect(screen.getByTestId("agent-research-backtest-source-link").getAttribute("href"))
       .toBe("/backtest?runId=bt_saved_basis_123456");
