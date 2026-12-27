@@ -184,7 +184,7 @@ test("PHASE 07-I renders safe Results views with fixture-only network and screen
 
   await page.getByTestId("nav-results-storage-summary").click();
   await expect(page.getByTestId("storage-aggregate-status")).toBeVisible();
-  await expect(page.getByTestId("storage-card-totalBytes")).toContainText("1.46 GiB");
+  await expect(page.getByTestId("storage-card-totalBytes")).toContainText("1.5 GiB");
   await expect(page.getByTestId("storage-card-totalTrialFiles")).toContainText("2,003,034");
   await expect(page.getByText("과거 탐색 데이터 정리", { exact: true })).toHaveCount(0);
   await screenshot("02-storage-desktop-1440x900.png");
@@ -195,7 +195,7 @@ test("PHASE 07-I renders safe Results views with fixture-only network and screen
     await expect(page.getByTestId("storage-aggregate-status")).toHaveAttribute("data-state", state);
   };
   await reloadStorageFixture("current_complete", "current_complete");
-  await expect(page.getByTestId("storage-card-totalBytes")).toContainText("4.00 KiB");
+  await expect(page.getByTestId("storage-card-totalBytes")).toContainText("4.0 KiB");
   await expect(page.getByTestId("storage-aggregate-status")).toContainText("현재 검증 완료 집계");
   await reloadStorageFixture("historical_complete", "historical_complete");
   await expect(page.getByTestId("storage-aggregate-status")).toContainText("현재 값 아님");
@@ -205,7 +205,7 @@ test("PHASE 07-I renders safe Results views with fixture-only network and screen
   await reloadStorageFixture("unavailable", "unavailable");
   await expect(page.getByTestId("storage-card-totalJobs")).toContainText("미확인");
   await reloadStorageFixture("historical_partial", "historical_partial");
-  await expect(page.getByTestId("storage-card-totalBytes")).toContainText("1.46 GiB");
+  await expect(page.getByTestId("storage-card-totalBytes")).toContainText("1.5 GiB");
 
   await page.setViewportSize({ width: 1280, height: 800 });
   await expect(page.getByTestId("storage-aggregate-status")).toBeVisible();

@@ -2427,9 +2427,13 @@ export function ResultsWorkbench({
       </div>
 
       <div className="v3-res-pane" hidden={resultsTab !== "summary" && resultsTab !== "explorer"}>
-      {boundedReadPath && !selectedJob ? (
+      {readOnlyVerification || (boundedReadPath && !selectedJob) ? (
         <Card title="탐색 결과" data-testid="read-only-results-list">
-          <p className="v3-res-maintenance-note">현재 제한 페이지의 기록을 선택하면 저장된 상세 분석 요약만 조회합니다. 전체 결과 인덱스와 원본 평가 파일은 자동 조회하지 않습니다.</p>
+          <p className="v3-res-maintenance-note">
+            {readOnlyVerification
+              ? "읽기 전용 확인 경로에서는 제한된 목록·저장 상태만 조회합니다. 상세 분석 요약 집계나 복구·수정은 실행하지 않습니다."
+              : "현재 제한 페이지의 기록을 선택하면 저장된 상세 분석 요약만 조회합니다. 전체 결과 인덱스와 원본 평가 파일은 자동 조회하지 않습니다."}
+          </p>
         </Card>
       ) : loading && jobs.length === 0 && selectedJobId == null ? (
         <Card title="이번 탐색 요약" data-testid="current-research-parent-loading">

@@ -98,7 +98,7 @@ test("AI Desk restores an owner-scoped completed Backtest after browser reload",
     localStorage.setItem("rextora.agent.v2.sessionId", id);
   }, clientSessionId);
   await page.goto("/dashboard");
-  await page.getByTestId("global-agent-fab").click();
+  await page.getByRole("button", { name: "AI 트레이딩 직원", exact: true }).click();
   const panel = page.getByTestId("global-agent-drawer").getByTestId("dashboard-agent-workspace");
   await expect(panel).toHaveAttribute("data-agent-session-hydrated", "true");
   await panel.getByTestId("agent-details-toggle").click();
@@ -117,7 +117,7 @@ test("AI Desk restores an owner-scoped completed Backtest after browser reload",
     .toMatchObject({ id: backtest.id, status: "completed" });
 
   await page.reload();
-  await page.getByTestId("global-agent-fab").click();
+  await page.getByRole("button", { name: "AI 트레이딩 직원", exact: true }).click();
   const reloadedPanel = page.getByTestId("global-agent-drawer").getByTestId("dashboard-agent-workspace");
   await reloadedPanel.getByTestId("agent-details-toggle").click();
   await expect(reloadedPanel.getByTestId("agent-workspace-panel").getByTestId("agent-task-summary"))
@@ -174,6 +174,7 @@ test("AI Desk recovers missing Search step receipts from the completed owner-sco
   await page.goto("/ai-desk");
   const panel = page.getByTestId("dashboard-agent-workspace");
   await expect(panel).toHaveAttribute("data-agent-session-hydrated", "true");
+  await panel.getByTestId("agent-details-toggle").click();
   const workspace = panel.getByTestId("agent-workspace-panel");
   await expect(workspace.getByTestId("agent-task-summary"))
     .toContainText("완료된 결과를 분석할 준비가 됐습니다.");
@@ -220,6 +221,8 @@ test("AI Desk recovers missing Search step receipts from the completed owner-sco
 
   await page.reload();
   const reloadedPanel = page.getByTestId("dashboard-agent-workspace");
+  await expect(reloadedPanel).toHaveAttribute("data-agent-session-hydrated", "true");
+  await reloadedPanel.getByTestId("agent-details-toggle").click();
   await expect(reloadedPanel.getByTestId("agent-workspace-panel").getByTestId("agent-task-summary"))
     .toContainText("완료된 결과를 분석할 준비가 됐습니다.");
   await expect(reloadedPanel.getByTestId("agent-research-report-summary"))

@@ -59,7 +59,7 @@ test("Agent evidence disclosure shows a persisted isolated research objective an
   expect(persistedJobBody.data?.ownerUserId).toBe(ownerUserId);
 
   await page.goto(`/dashboard?jobId=${encodeURIComponent(job.id)}`);
-  await page.getByTestId("global-agent-fab").click();
+  await page.getByRole("button", { name: "AI 트레이딩 직원", exact: true }).click();
   const drawer = page.getByTestId("global-agent-drawer");
   const input = drawer.getByTestId("agent-input-textarea");
   await expect(input).toBeVisible();
