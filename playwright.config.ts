@@ -9,6 +9,7 @@ const configuredDataRoot = process.env.REXTORA_E2E_DATA_ROOT?.trim();
 const configuredOutputRoot = process.env.REXTORA_E2E_OUTPUT_ROOT?.trim();
 const externalBacktestWorkerMode = process.env.REXTORA_E2E_EXTERNAL_BACKTEST_WORKER === "1";
 const transportTraceEnabled = process.env.REXTORA_E2E_TRANSPORT_TRACE === "1";
+const configuredChromiumPath = process.env.REXTORA_E2E_CHROMIUM_PATH?.trim();
 const baseNodeOptions = process.env.NODE_OPTIONS;
 process.env.NODE_OPTIONS = [
   baseNodeOptions,
@@ -113,7 +114,10 @@ export default defineConfig({
   use: {
     baseURL: "http://127.0.0.1:3100",
     trace: "on-first-retry",
-    viewport: { width: 1440, height: 1000 }
+    viewport: { width: 1440, height: 1000 },
+    ...(configuredChromiumPath
+      ? { launchOptions: { executablePath: configuredChromiumPath, args: ["--no-sandbox"] } }
+      : {}),
   },
   webServer: externalBacktestWorkerMode
     ? [appWebServer, backtestWorkerWebServer]

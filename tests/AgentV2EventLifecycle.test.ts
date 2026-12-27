@@ -11,6 +11,7 @@ import {
   applyAgentEvent,
   createAgentEvent,
   recordOperatorPaperLifecycleEvent,
+  recordToolStartLifecycle,
   reconcileAuthoritativeLifecycle,
   recordToolResultLifecycle,
   recoverLifecycleFromEvents,
@@ -237,6 +238,7 @@ describe("Agent V2 persisted event lifecycle", () => {
         taskId: null,
         source: "engine_store",
         payload: { progress },
+        at: new Date(Date.UTC(2024, 0, 1, 0, 0, 0, progress)).toISOString(),
       });
       appendedIds.push(event.eventId);
       expect(appendAgentEvent(event).appended).toBe(true);
@@ -249,6 +251,46 @@ describe("Agent V2 persisted event lifecycle", () => {
     );
     expect(appendAgentEvent(replayed[0]!).appended).toBe(false);
     expect(readAgentEvents(sessionId)).toHaveLength(125);
+  });
+
+  it("deduplicates an identical persisted event identity", () => {
+    const event = createAgentEvent({
+      type: "search.progress",
+      sessionId,
+      entityId: "search_same_identity",
+      taskId: null,
+      source: "engine_store",
+      payload: { progress: 10 },
+      at: "2024-01-01T00:00:00.000Z",
+    });
+
+    expect(appendAgentEvent(event).appended).toBe(true);
+    expect(appendAgentEvent(event).appended).toBe(false);
+    expect(readAgentEvents(sessionId)).toEqual([event]);
+  });
+
+  it("keeps distinct approved Backtest lifecycle events created in the same millisecond", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2024-01-01T00:00:00.000Z"));
+
+    recordToolStartLifecycle({
+      sessionId,
+      toolId: "backtest.run",
+      approvalId: "approval_same_millisecond_a",
+      idempotencyKey: null,
+    });
+    recordToolStartLifecycle({
+      sessionId,
+      toolId: "backtest.run",
+      approvalId: "approval_same_millisecond_b",
+      idempotencyKey: null,
+    });
+
+    const events = readAgentEvents(sessionId).filter((event) => event.type === "backtest.started");
+    expect(events).toHaveLength(2);
+    expect(events[0]?.at).toBe("2024-01-01T00:00:00.000Z");
+    expect(events[1]?.at).toBe("2024-01-01T00:00:00.000Z");
+    expect(events[0]?.eventId).not.toBe(events[1]?.eventId);
   });
 
   async function createLinkedSearchTask() {
