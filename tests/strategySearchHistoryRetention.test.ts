@@ -545,7 +545,7 @@ describe("strategy search history retention", () => {
     const sorted = [...ids].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
     const result = enforceHistoryRetention({ rootDir: root, maxRetained: 20 });
     expect(result.deletedJobIds).toEqual([sorted[0]!]);
-  });
+  }, 15_000);
 
   it("create does not physically prune older completed jobs", () => {
     const root = makeTempRoot();

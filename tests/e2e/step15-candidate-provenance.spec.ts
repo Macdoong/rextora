@@ -1,8 +1,7 @@
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
-import { createUser, getUserByUsername } from "../../src/lib/rextora/auth/userStore";
-import { loginAsE2eCeo, E2E_CEO_USERNAME } from "./e2eAuth";
+import { createUser } from "../../src/lib/rextora/auth/userStore";
 import {
   createStrategySearchJobApi,
   markSearchJobCompleted,
@@ -51,8 +50,15 @@ test("AI Candidates renders an owner-scoped canonical fixture and truthful aggre
     }
   });
 
-  await loginAsE2eCeo(page);
-  const owner = getUserByUsername(E2E_CEO_USERNAME);
+  const ownerUsername = `step15_owner_${randomUUID().replaceAll("-", "").slice(0, 12)}`;
+  const ownerPassword = `isolated-${randomUUID().slice(0, 12)}-pass`;
+  const owner = await createUser({ username: ownerUsername, displayName: "Step 15 isolated owner", role: "ceo", password: ownerPassword });
+  const ownerLoginOrigin = "http://127.0.0.1:3100";
+  const ownerLogin = await page.request.post(`${ownerLoginOrigin}/api/rextora/auth/login`, {
+    data: { username: ownerUsername, password: ownerPassword },
+    headers: { Origin: ownerLoginOrigin },
+  });
+  expect(ownerLogin.ok()).toBe(true);
   expect(owner).toBeTruthy();
   const searchRoot = path.join(dataRoot, "strategy-search");
   const createBody = operatorFormToCreateBody(createDefaultOperatorFormState());
