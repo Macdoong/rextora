@@ -16,6 +16,7 @@ import { createSession } from "../src/lib/rextora/auth/sessionStore";
 import { createUser } from "../src/lib/rextora/auth/userStore";
 import { createStrategy, ensureStrategyStore } from "../src/lib/rextora/strategy/strategyStore";
 import { invalidateJsonStoreCache } from "../src/lib/rextora/storage/jsonStore";
+import { getBacktestExecutionJob } from "../src/lib/rextora/backtest/backtestExecutionJobStore";
 
 let root = "";
 let priorEnv: Record<string, string | undefined> = {};
@@ -75,6 +76,24 @@ function request(pathname: string, cookie: string, body?: unknown): Request {
 }
 
 describe("durable Backtest job API", () => {
+  it("persists exact millisecond bounds without running the worker", async () => {
+    ensureStrategyStore();
+    const owner = await actor("exact_bounds_owner");
+    const stranger = await actor("exact_bounds_other");
+    const strategy = createStrategy({ name: "exact bounds fixture", timeframe: "15m", ownerUserId: owner.user.userId });
+    const fromOpenTime = Date.UTC(2025, 0, 1, 0, 0, 0, 123);
+    const toOpenTime = Date.UTC(2025, 0, 3, 23, 59, 59, 456);
+    const body = { strategyId: strategy.id, symbols: ["BTCUSDT"], timeframe: "15m", fromOpenTime, toOpenTime,
+      save: true, asyncJob: true, idempotencyKey: "exact-bounds-fixture" };
+    const denied = await POST(request("/api/rextora/backtest/run", stranger.cookie, body));
+    expect(denied.status).toBe(404);
+    const response = await POST(request("/api/rextora/backtest/run", owner.cookie, body));
+    expect(response.status).toBe(202);
+    const { data } = await response.json() as { data: { id: string } };
+    expect(getBacktestExecutionJob(data.id, owner.user.userId)?.config).toMatchObject({ fromOpenTime, toOpenTime });
+    expect(getBacktestExecutionJob(data.id, stranger.user.userId)).toBeNull();
+    expect(mocks.run).toHaveBeenCalledTimes(1);
+  });
   it("requires Backtest permission and forwards cancellation only for the authenticated owner", async () => {
     ensureStrategyStore();
     const owner = await actor("async_backtest_cancel_owner");

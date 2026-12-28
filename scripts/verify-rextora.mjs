@@ -123,7 +123,8 @@ assert(envExample.includes("REXTORA_LIVE_APPROVED=false"), ".env.example must ke
 assert(envExample.includes("read-only only") && envExample.includes("Real order execution"), ".env.example read-only Binance comments missing.");
 assert(safety.includes("evaluateLiveSafetyGate") || safety.includes("getLiveBlockReasons"), "LIVE gate delegation missing.");
 assert(liveGate.includes("evaluateLiveSafetyGate"), "liveSafetyGate missing.");
-assert(binanceReadOnly.includes("getFuturesAccountBalanceReadOnly") && binanceReadOnly.includes("/fapi/v2/balance"), "Binance read-only helpers missing.");
+assert(binanceReadOnly.includes("getFuturesAccountBalanceReadOnly") &&
+  /signedGet<BinanceFuturesBalance\[\]>\("\/fapi\/v3\/balance"\)/.test(binanceReadOnly), "Binance read-only helpers missing.");
 
 // 11-20 Config & security
 assert(envModule.includes("REXTORA_MAX_DAILY_LOSS_PCT"), "env.ts risk vars missing.");
@@ -184,7 +185,9 @@ assert(
 );
 assert(learningLogger.includes("entryReason") && learningLogger.includes("exitReason"), "Learning logger missing.");
 assert(!/newOrder|createOrder|futuresOrder|order\/test/.test(allSource), "Ungated order code detected outside trade service.");
-assert(!binanceReadOnly.includes("/fapi/v1/order"), "Binance read-only must exclude order endpoints.");
+// GET /order and /algoOrder are read-only status queries, not order submission.
+assert(!/\b(?:signedPost|signedDelete|signedPut|createOrder|cancelOrder|fetch)\s*(?:\(|<)/.test(binanceReadOnly) &&
+  /signedGet<BinanceOrderResponse>\("\/fapi\/v1\/order"/.test(binanceReadOnly), "Binance read-only must use GET for order status and exclude mutations.");
 assert(!/AKIA[0-9A-Z]{16}|xox[baprs]-[0-9A-Za-z-]+|[0-9]{8,10}:[A-Za-z0-9_-]{30,}/.test(allProjectText), "Hardcoded secrets detected.");
 
 // 46-57 Performance & safety gates
@@ -503,7 +506,8 @@ assert(read("app/api/rextora/learning/route.ts").includes("getOperatorLearningLo
 assert(exists("tests/dataFilters.test.ts"), "dataFilters tests missing.");
 assert(read("tests/learningLogger.test.ts").includes("getUserFacingLearningLogs"), "learningLogger tests must cover user-facing filtering.");
 assert(
-  learningLogPage.includes("거래 / 분석 (레거시)") &&
+  learningLogPage.includes("학습 기록") && learningLogPage.includes('href="/trades"') &&
+    learningLogPage.includes("LearningLogPanel") && learningLogPanel.includes("학습 기록 보기") &&
     exists("tests/learningLogger.test.ts") &&
     e2e.includes("/results"),
   "Legacy learning-log implementation, domain tests, or current results-route smoke coverage missing.",

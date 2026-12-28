@@ -13,6 +13,22 @@ afterEach(() => {
 });
 
 describe("stored AI research candidates", () => {
+  it("keeps valid candidates when another job's summary fails and the page has a continuation", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("readOnlyPage=1")) return response({ ok: true, data: {
+        jobs: [{ id: "good", status: "completed", symbols: ["BTCUSDT"], timeframe: "15m" },
+          { id: "unavailable", status: "completed", symbols: ["ETHUSDT"], timeframe: "15m" }], nextCursor: "next",
+      } });
+      if (url.includes("unavailable")) throw new Error("isolated network failure");
+      return response({ ok: true, data: { jobId: "good", resultsProjection: { status: "complete" }, top10: [{
+        candidateId: "candidate-good", sourceResearchJobId: "good", readableName: "유효 후보", symbol: "BTCUSDT", timeframe: "15m",
+      }] } });
+    }));
+    render(<AiCandidatesPage />);
+    expect((await screen.findByTestId("ai-research-candidates")).textContent).toContain("유효 후보");
+    expect(screen.getByRole("status").textContent).toContain("완전하지 않을 수 있습니다");
+  });
   it("renders canonical candidates from owner-authenticated result projections", async () => {
     const jobId = "search_682251f1-5eba-189f-ea7c-39e3516d48f5";
     const candidate = {
