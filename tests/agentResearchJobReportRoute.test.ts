@@ -31,6 +31,7 @@ vi.mock("../src/lib/rextora/agent/v2/tasks/taskStore", () => ({
 }));
 
 import { GET, POST } from "../app/api/rextora/strategy-search/[jobId]/research-report/route";
+import { SavedResearchUnavailableError } from "../src/lib/rextora/strategySearch/savedResearchEvidence";
 
 afterEach(() => {
   vi.clearAllMocks();
@@ -41,6 +42,16 @@ afterEach(() => {
 });
 
 describe("GET saved AI Desk research report", () => {
+  it("returns 503 for unavailable saved evidence after owner authorization", async () => {
+    mocks.requireAccess.mockReturnValue({ ok: true, user: { userId: "owner-1", role: "member" } });
+    mocks.handleSummary.mockRejectedValueOnce(new SavedResearchUnavailableError());
+    const response = await GET(new Request("https://rextora.test/api"), { params: Promise.resolve({ jobId: "job-1" }) });
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ ok: false, data: null, code: "saved_research_unavailable" });
+    expect(mocks.getJob).not.toHaveBeenCalled();
+    expect(mocks.appendReportTurn).not.toHaveBeenCalled();
+  });
+
   it("requires job read access and returns only the customer projection", async () => {
     mocks.requireAccess.mockReturnValue({ ok: true, user: { userId: "owner-1", role: "member" } });
     mocks.createContext.mockImplementation((value) => value);

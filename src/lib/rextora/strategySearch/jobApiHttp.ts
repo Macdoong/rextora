@@ -6,6 +6,7 @@ import { NextResponse } from "next/server";
 import { buildApiMeta, type RextoraApiResponse } from "../apiResponse";
 import { StrategySearchApiError } from "./jobApiService";
 import { JobDataEvidenceIntegrityError } from "./jobDataEvidence";
+import { SavedResearchUnavailableError } from "./savedResearchEvidence";
 
 export function strategySearchJson<T>(
   data: T,
@@ -32,6 +33,15 @@ export function strategySearchError(
 ): NextResponse<
   RextoraApiResponse<null> & { code: string; details?: string[] }
 > {
+  if (err instanceof SavedResearchUnavailableError) {
+    return NextResponse.json({
+      ok: false,
+      data: null,
+      meta: buildApiMeta({ source: "rextora-strategy-search", cached: false, durationMs }),
+      error: err.message,
+      code: err.code,
+    }, { status: err.httpStatus });
+  }
   const mappedError = err instanceof JobDataEvidenceIntegrityError
     ? new StrategySearchApiError(
         "INVALID_STATE",
