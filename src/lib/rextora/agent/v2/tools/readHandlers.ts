@@ -104,6 +104,7 @@ import {
 import { evidenceFromLinkedBacktests } from "../research/researchEvidence";
 import { exportVerifiedMemory, searchVerifiedMemory } from "../memory";
 import { assertAgentSearchJobAccess } from "./searchResourceAccess";
+import { readSavedResearchSummary } from "../../../strategySearch/savedResearchEvidence";
 import {
   canReadOwnedResource,
   canReadStoredStrategy,
@@ -966,7 +967,7 @@ export async function handleResearchSummary(
   const jobId = typeof input.jobId === "string" ? input.jobId : null;
   if (jobId) {
     const job = assertAgentSearchJobAccess(jobId, ctx, "read");
-    const summary = buildResearchResultsSummary(jobId);
+    const summary = readSavedResearchSummary(jobId);
     const plan = getSearchPlan(jobId);
     const trials = listSearchTrials(jobId);
     const executionProfile = getJobExecutionProfile(jobId);

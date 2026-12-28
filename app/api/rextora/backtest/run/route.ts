@@ -41,7 +41,7 @@ import {
 } from "@/src/lib/rextora/data/historicalCandleLoader";
 import { BACKTEST_DATA_COVERAGE_INSUFFICIENT } from "@/src/lib/rextora/backtest/backtestDataCoverage";
 import { probeAvailableCandleDateRange } from "@/src/lib/rextora/backtest/availableCandleRange";
-import { resolveEffectiveEndFromOpenTime } from "@/src/lib/rextora/backtest/backtestDateRange";
+import { isValidBacktestTimestamp, resolveEffectiveEndFromOpenTime } from "@/src/lib/rextora/backtest/backtestDateRange";
 import { resolveChartEvidence } from "@/src/lib/rextora/backtest/chartEvidenceStore";
 import {
   configuredBacktestSymbols,
@@ -392,6 +392,10 @@ export async function POST(request: Request) {
       );
     }
     const nowMs = Date.now();
+    if ((body.fromOpenTime != null && !isValidBacktestTimestamp(body.fromOpenTime)) ||
+        (body.toOpenTime != null && !isValidBacktestTimestamp(body.toOpenTime))) {
+      return NextResponse.json({ ok: false, error: "기간이 올바르지 않습니다.", code: "INVALID_DATE_RANGE" }, { status: 400 });
+    }
     let effectiveToOpenTime = body.toOpenTime;
     if (body.toOpenTime != null) {
       const end = resolveEffectiveEndFromOpenTime(body.toOpenTime, nowMs);

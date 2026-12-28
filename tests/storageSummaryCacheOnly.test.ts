@@ -5,6 +5,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { readStorageSummaryCacheOnly } from "../src/lib/rextora/strategySearch/storageSummaryCache";
 import { buildStorageSummary, storageSummaryComputeStarts, takeTrialFileStatCount } from "../src/lib/rextora/strategySearch/storageSummary";
 import { GET as storageGet } from "../app/api/rextora/strategy-search/storage-summary/route";
+import { readArchivedResearchInventory } from "../src/lib/rextora/strategySearch/jobArchive";
+import { createStrategySearchJobId } from "../src/lib/rextora/strategySearch/searchId";
 
 const roots: string[] = [];
 function root() {
@@ -21,6 +23,24 @@ afterEach(() => {
 });
 
 describe("cache-only storage reads", () => {
+  it("retains valid archive sidecars while marking malformed and linked records incomplete", async () => {
+    const dir = root();
+    const jobs = path.join(dir, "jobs");
+    fs.mkdirSync(jobs);
+    const id = createStrategySearchJobId();
+    const record = { jobId: id, archivedAt: "2026-01-01T00:00:00.000Z", reason: "test", previousStatus: "completed" };
+    fs.writeFileSync(path.join(jobs, `${id}.archive.json`), JSON.stringify(record));
+    fs.writeFileSync(path.join(jobs, `${createStrategySearchJobId()}.archive.json`), "{");
+    fs.writeFileSync(path.join(jobs, `${createStrategySearchJobId()}.archive.json`), "{}");
+    const target = path.join(dir, "outside.json");
+    fs.writeFileSync(target, "{}");
+    fs.symlinkSync(target, path.join(jobs, `${createStrategySearchJobId()}.archive.json`));
+    expect(readArchivedResearchInventory({ rootDir: dir })).toEqual({ records: [record], complete: false });
+    const summary = await buildStorageSummary({ rootDir: dir, fillInBackground: false });
+    expect(summary.activeJobs).toBeNull();
+    expect(summary.archivedJobs).toBeNull();
+    expect(summary.totalBytes).toBeNull();
+  });
   it("requires authentication before attempting the cache read", async () => {
     const response = await storageGet(new Request("http://localhost/api/rextora/strategy-search/storage-summary"));
     expect(response.status).toBe(401);

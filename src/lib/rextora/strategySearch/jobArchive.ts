@@ -14,6 +14,7 @@ import {
 import { writeDeletionAuditOnce } from "./deletionSafety";
 import { withResearchReferenceGraphLock } from "./researchReferenceLock";
 import { strategySearchRoot } from "../storage/runtimePaths";
+import { assertStrategySearchJobId, isValidStrategySearchJobId } from "./searchId";
 
 export interface JobArchiveRecord {
   jobId: string;
@@ -22,6 +23,11 @@ export interface JobArchiveRecord {
   previousStatus: string;
   restoredAt?: string | null;
 }
+
+const ARCHIVABLE_JOB_STATUSES = new Set([
+  "queued", "running", "interrupted", "pause_requested", "paused",
+  "cancel_requested", "cancelling", "cancelled", "completed", "failed",
+]);
 
 function defaultRoot(): string {
   return strategySearchRoot();
@@ -81,6 +87,7 @@ export function getJobArchiveRecordReadOnly(
   jobId: string,
   options?: StrategySearchStoreOptions,
 ): JobArchiveRecord | null {
+  assertStrategySearchJobId(jobId);
   const filePath = archivePath(resolveRoot(options), jobId);
   let fd: number | undefined;
   try {
@@ -101,8 +108,13 @@ export function getJobArchiveRecordReadOnly(
       !value || typeof value !== "object" || Array.isArray(value) ||
       (value as JobArchiveRecord).jobId !== jobId ||
       typeof (value as JobArchiveRecord).archivedAt !== "string" ||
+      !Number.isFinite(Date.parse((value as JobArchiveRecord).archivedAt)) ||
       typeof (value as JobArchiveRecord).reason !== "string" ||
-      typeof (value as JobArchiveRecord).previousStatus !== "string"
+      typeof (value as JobArchiveRecord).previousStatus !== "string" ||
+      !ARCHIVABLE_JOB_STATUSES.has((value as JobArchiveRecord).previousStatus) ||
+      ((value as JobArchiveRecord).restoredAt != null &&
+        (typeof (value as JobArchiveRecord).restoredAt !== "string" ||
+          !Number.isFinite(Date.parse((value as JobArchiveRecord).restoredAt!))))
     ) throw new Error(`archive record is invalid: ${jobId}`);
     return value as JobArchiveRecord;
   } catch (error) {
@@ -220,25 +232,39 @@ export function restoreArchivedResearchJob(
   });
 }
 
-export function listArchivedResearchJobs(
+/** A corrupt sidecar must not erase valid records or imply a complete inventory. */
+export function readArchivedResearchInventory(
   options?: StrategySearchStoreOptions,
-): JobArchiveRecord[] {
+): { records: JobArchiveRecord[]; complete: boolean } {
   const root = resolveRoot(options);
   const jobsDir = path.join(root, "jobs");
-  if (!fs.existsSync(jobsDir)) return [];
   const out: JobArchiveRecord[] = [];
-  for (const name of fs.readdirSync(jobsDir)) {
+  let names: string[];
+  try {
+    const stat = fs.lstatSync(jobsDir);
+    if (!stat.isDirectory() || stat.isSymbolicLink()) return { records: [], complete: false };
+    names = fs.readdirSync(jobsDir);
+  } catch (error) {
+    return { records: [], complete: (error as NodeJS.ErrnoException).code === "ENOENT" };
+  }
+  let complete = true;
+  for (const name of names) {
     if (!name.endsWith(".archive.json")) continue;
+    const jobId = name.slice(0, -".archive.json".length);
+    if (!isValidStrategySearchJobId(jobId)) { complete = false; continue; }
     try {
-      const rec = JSON.parse(
-        fs.readFileSync(path.join(jobsDir, name), "utf8"),
-      ) as JobArchiveRecord;
+      const rec = getJobArchiveRecordReadOnly(jobId, options);
+      if (!rec) { complete = false; continue; }
       if (!rec.restoredAt) out.push(rec);
     } catch {
-      /* skip */
+      complete = false;
     }
   }
-  return out.sort((a, b) => b.archivedAt.localeCompare(a.archivedAt));
+  return { records: out.sort((a, b) => b.archivedAt.localeCompare(a.archivedAt)), complete };
+}
+
+export function listArchivedResearchJobs(options?: StrategySearchStoreOptions): JobArchiveRecord[] {
+  return readArchivedResearchInventory(options).records;
 }
 
 /** Active (non-archived) jobs for UI history lists. */

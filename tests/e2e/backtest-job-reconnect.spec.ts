@@ -10,6 +10,49 @@ async function ensureSetupDisclosureOpen(page: Page) {
   await expect(page.getByTestId("backtest-from")).toBeVisible();
 }
 
+test("Exact UTC handoff bounds reach the intercepted request without executing a backtest", async ({ page }) => {
+  const root = process.env.REXTORA_E2E_DATA_ROOT;
+  if (!root || root.includes(`${process.cwd()}/data/rextora`)) throw new Error("isolated E2E root required");
+  const origin = "http://127.0.0.1:3100";
+  const login = await page.request.post(`${origin}/api/rextora/auth/login`, {
+    data: { username: E2E_CEO_USERNAME, password: E2E_CEO_PASSWORD }, headers: { Origin: origin },
+  });
+  expect(login.ok()).toBe(true);
+  const name = "[E2E] exact UTC request fixture";
+  const definition = defaultDefinition({ strategyId: "pending", strategyName: name, timeframe: "15m" });
+  const created = await page.request.post(`${origin}/api/rextora/strategies`, {
+    data: { action: "create", name, strategyType: "condition_builder", timeframe: "15m", definition }, headers: { Origin: origin },
+  });
+  expect(created.ok()).toBe(true);
+  const strategy = (await created.json() as { data: { id: string } }).data;
+  const posts: Array<Record<string, unknown>> = [];
+  await page.route("**/api/rextora/backtest/run**", async (route) => {
+    if (route.request().method() === "POST") {
+      posts.push(route.request().postDataJSON() as Record<string, unknown>);
+      await route.fulfill({ status: 400, json: { ok: false, code: "INTERCEPTED", error: "test interception only" } });
+    } else if (new URL(route.request().url()).searchParams.has("dataRange")) {
+      await route.fulfill({ status: 200, json: { ok: true, data: {
+        fromOpenTime: 1787788800000, toOpenTime: 1798227899999,
+        fromDate: "2026-08-27", toDate: "2026-12-25", symbol: "BTCUSDT", timeframe: "15m",
+      } } });
+    } else await route.continue();
+  });
+  await page.route("**/api/rextora/charts/candles?*", (route) => route.fulfill({ status: 200, json: { ok: true, data: { candles: [] } } }));
+  let expectedPosts = 0;
+  for (const [from, to] of [[1792972800000, 1798227899999], [1787788800000, 1792972799000]]) {
+    await page.goto(`/backtest?strategyId=${encodeURIComponent(strategy.id)}&symbol=BTCUSDT&fromOpenTime=${from}&toOpenTime=${to}`);
+    await expect(page.getByTestId("backtest-strategy-context")).toContainText(name);
+    const disclosure = page.getByTestId("backtest-setup-disclosure");
+    if ((await disclosure.getAttribute("open")) === null) await disclosure.locator(":scope > summary").click();
+    await expect(page.getByTestId("backtest-exact-from")).toHaveValue(new Date(from!).toISOString());
+    await page.getByTestId("backtest-run").click();
+    expectedPosts += 1;
+    await expect.poll(() => posts.length).toBe(expectedPosts);
+    expect(posts.at(-1)).toMatchObject({ fromOpenTime: from, toOpenTime: to, strategyId: strategy.id });
+  }
+  expect(posts).toHaveLength(2);
+});
+
 test("Backtest workbench reconnects to the same owner-bound job after reload", async ({ page }) => {
   test.setTimeout(60_000);
   const dataRoot = process.env.REXTORA_E2E_DATA_ROOT;

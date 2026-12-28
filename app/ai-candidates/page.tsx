@@ -67,6 +67,7 @@ async function loadResearchCandidates(signal: AbortSignal): Promise<CandidateLoa
 
   const jobs = jobsPayload.data.jobs;
   const summaries = await Promise.all(jobs.map(async (job) => {
+    try {
     const response = await fetch(
       `/api/rextora/strategy-search/${encodeURIComponent(job.id)}/results-summary`,
       { cache: "no-store", credentials: "same-origin", signal },
@@ -76,6 +77,10 @@ async function loadResearchCandidates(signal: AbortSignal): Promise<CandidateLoa
       return { job, projection: null, failed: true };
     }
     return { job, projection: payload.data, failed: false };
+    } catch (error) {
+      if (signal.aborted) throw error;
+      return { job, projection: null, failed: true };
+    }
   }));
 
   const candidates: ResearchCandidateRow[] = [];
@@ -191,7 +196,7 @@ export default function AiCandidatesPage() {
         <section className="overflow-x-auto rounded-xl border border-slate-800 bg-slate-950/50" data-testid="ai-research-candidates">
           {incomplete ? (
             <p role="status" className="border-b border-amber-500/20 px-4 py-3 text-sm text-amber-200">
-              일부 저장 결과를 확인할 수 없어 표시된 후보 목록이 완전하지 않을 수 있습니다.
+              일부 저장 결과를 확인하지 못했거나 조회 범위(최근 40개 작업)를 초과하여 목록이 완전하지 않을 수 있습니다.
             </p>
           ) : null}
           <table className="w-full min-w-[1040px] text-left text-sm">

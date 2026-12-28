@@ -24,6 +24,7 @@ import {
   type StrategySearchTrial,
 } from "../src/lib/rextora/strategySearch";
 import { StrategySearchPersistenceError } from "../src/lib/rextora/strategySearch/jobStore";
+import { readOwnedResearchJob, readSavedResearchSummary, SavedResearchUnavailableError } from "../src/lib/rextora/strategySearch/savedResearchEvidence";
 
 const tempRoots: string[] = [];
 
@@ -96,6 +97,15 @@ function sampleTrial(
 }
 
 describe("strategySearch jobStore", () => {
+  it("keeps selected saved research owner-scoped and rejects missing evidence", () => {
+    const store = { rootDir: makeTempRoot() };
+    const job = createSearchJob(sampleConfig(), { ...store, ownerUserId: "owner-a" });
+    expect(readOwnedResearchJob(job.id, { userId: "owner-a", role: "operator" }, store)?.id).toBe(job.id);
+    expect(readOwnedResearchJob(job.id, { userId: "owner-b", role: "admin" }, store)).toBeNull();
+    expect(readOwnedResearchJob("../other", { userId: "owner-a", role: "operator" }, store)).toBeNull();
+    updateSearchCheckpoint(job.id, { ...job.checkpoint, completedIterations: 1 }, store);
+    expect(() => readSavedResearchSummary(job.id, store)).toThrow(SavedResearchUnavailableError);
+  });
   it("creates a job with search_<uuid> id and persists/reloads", () => {
     const root = makeTempRoot();
     const job = createSearchJob(sampleConfig(), { rootDir: root });

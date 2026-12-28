@@ -3,6 +3,8 @@ import {
   BACKTEST_PERIOD_PRESETS,
   computeDayPresetRange,
   isFutureCalendarDate,
+  parseBacktestUtcTimestamp,
+  validateExactBacktestRange,
   resolveEffectiveEndFromOpenTime,
   resolveEffectiveEndOpenTime,
   defaultBacktestOpenTimeRange,
@@ -11,6 +13,24 @@ import {
 } from "../src/lib/rextora/backtest/backtestDateRange";
 import { resolveTimeframe } from "../src/lib/rextora/data/timeframes";
 import { calculateBacktestDataCoverage } from "../src/lib/rextora/backtest/backtestDataCoverage";
+
+it.each([
+  [1792972800000, 1798227899999, 5839],
+  [1787788800000, 1792972799000, 5760],
+])("preserves exact UTC bounds %i..%i", (from, to, count) => {
+  const start = parseBacktestUtcTimestamp(new Date(from).toISOString());
+  const end = parseBacktestUtcTimestamp(new Date(to).toISOString());
+  expect(validateExactBacktestRange(start, end, 1800000000000)).toEqual({ ok: true, fromOpenTime: from, toOpenTime: to });
+  const interval = 900000;
+  expect(Math.floor((to - Math.ceil(from / interval) * interval) / interval) + 1).toBe(count);
+});
+
+it("rejects invalid exact UTC bounds without calendar normalization", () => {
+  expect(parseBacktestUtcTimestamp("2026-02-30T00:00:00.000Z")).toBeNull();
+  expect(parseBacktestUtcTimestamp("2026-01-01T00:00:00")).toBeNull();
+  expect(validateExactBacktestRange(2, 1).ok).toBe(false);
+  expect(validateExactBacktestRange(NaN, 10).ok).toBe(false);
+});
 
 describe("backtest date range / today validation", () => {
   const noonToday = Date.parse(`${todayCalendarUtc()}T12:00:00.000Z`);

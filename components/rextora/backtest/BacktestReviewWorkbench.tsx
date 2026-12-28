@@ -33,7 +33,10 @@ import {
 import {
   BACKTEST_PERIOD_PRESETS,
   computeDayPresetRange,
+  isValidBacktestTimestamp,
+  parseBacktestUtcTimestamp,
   toDateInput,
+  validateExactBacktestRange,
   validateBacktestCalendarRange,
 } from "@/src/lib/rextora/backtest/backtestDateRange";
 import { COVERAGE_BLOCKER_TITLE_KO } from "@/src/lib/rextora/backtest/backtestDataCoverage";
@@ -311,6 +314,14 @@ function subscribeNoop() {
   return () => undefined;
 }
 
+function utcInputFromTimestamp(value: unknown): string {
+  return isValidBacktestTimestamp(value) ? new Date(value).toISOString() : "";
+}
+
+function utcInputFromQuery(value: string | null): string {
+  return value && /^\d+$/.test(value) ? utcInputFromTimestamp(Number(value)) : "";
+}
+
 /** Stable snapshot cache — useSyncExternalStore requires referential stability. */
 let persistedViewCacheRaw: string | null | undefined;
 let persistedViewCacheValue: PersistedBacktestViewState | null = null;
@@ -421,6 +432,13 @@ export function BacktestReviewWorkbench() {
     () => sessionBoot?.fromDate || defaultFrom,
   );
   const [toDate, setToDate] = useState(() => sessionBoot?.toDate || defaultTo);
+  const [exactRange, setExactRange] = useState<{ from: string; to: string } | null>(() => {
+    const from = searchParams.get("fromOpenTime");
+    const to = searchParams.get("toOpenTime");
+    return from !== null || to !== null
+      ? { from: utcInputFromQuery(from), to: utcInputFromQuery(to) }
+      : null;
+  });
   const [loading, setLoading] = useState(false);
   /** Run-card feedback (validation / loading / success / error). */
   const [runFeedback, setRunFeedback] = useState("");
@@ -877,6 +895,7 @@ export function BacktestReviewWorkbench() {
   }
 
   async function applyPeriodPreset(days: number | null) {
+    setExactRange(null);
     const tf =
       strategy?.timeframe && strategy.timeframe !== "unknown"
         ? strategy.timeframe
@@ -993,6 +1012,11 @@ export function BacktestReviewWorkbench() {
     }
     if (run.config.toOpenTime) {
       setToDate(toDateInput(new Date(run.config.toOpenTime)));
+    }
+    if (isValidBacktestTimestamp(run.config.fromOpenTime) && isValidBacktestTimestamp(run.config.toOpenTime)) {
+      setExactRange({ from: utcInputFromTimestamp(run.config.fromOpenTime), to: utcInputFromTimestamp(run.config.toOpenTime) });
+    } else {
+      setExactRange(null);
     }
     setRunFeedback(
       `저장된 백테스트를 불러왔습니다 · ${runSymbol} · ${run.report.fromDate ?? "?"} → ${run.report.toDate ?? "?"}`,
@@ -1318,12 +1342,9 @@ export function BacktestReviewWorkbench() {
       symbolDataRange?.symbol === symbol && symbolDataRange.timeframe === timeframe
         ? symbolDataRange.toOpenTime
         : undefined;
-    const validated = validateBacktestCalendarRange(
-      fromDate,
-      toDate,
-      Date.now(),
-      latestCandleOpenTime,
-    );
+    const validated = exactRange
+      ? validateExactBacktestRange(parseBacktestUtcTimestamp(exactRange.from), parseBacktestUtcTimestamp(exactRange.to))
+      : validateBacktestCalendarRange(fromDate, toDate, Date.now(), latestCandleOpenTime);
     if (!validated.ok) {
       setRunFeedback("백테스트 실행에 실패했습니다.");
       setRunStatus("error");
@@ -2180,7 +2201,18 @@ export function BacktestReviewWorkbench() {
                 : "전략 로직은 유지하고 선택한 시장 데이터로 새 백테스트를 실행합니다."}
             </p>
           </div>
+          {exactRange ? <>
           <label className="text-sm text-slate-300">
+            시작 UTC (밀리초)
+            <input className="mt-1 rextora-input" value={exactRange.from}
+              onChange={(e) => setExactRange({ ...exactRange, from: e.target.value })} data-testid="backtest-exact-from" />
+          </label>
+          <label className="text-sm text-slate-300">
+            종료 UTC (밀리초)
+            <input className="mt-1 rextora-input" value={exactRange.to}
+              onChange={(e) => setExactRange({ ...exactRange, to: e.target.value })} data-testid="backtest-exact-to" />
+          </label>
+          </> : <><label className="text-sm text-slate-300">
             시작일
             <input
               type="date"
@@ -2200,10 +2232,17 @@ export function BacktestReviewWorkbench() {
               data-testid="backtest-to"
             />
           </label>
+          </>}
           <div data-testid="backtest-cost-assumptions">
             <Metric label="비용 프로필" value={resolvedCostProfile} />
           </div>
         </div>
+        <label className="mt-2 flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={exactRange !== null} onChange={(e) => setExactRange(e.target.checked
+            ? { from: `${fromDate}T00:00:00.000Z`, to: `${toDate}T23:59:59.999Z` } : null)} />
+          UTC 시간 직접 입력
+        </label>
+        {exactRange && <p className="mt-1 break-all text-xs" data-testid="backtest-exact-review">기간 (UTC): {exactRange.from} ~ {exactRange.to}</p>}
 
         <div
           className="mt-3 flex flex-wrap gap-2"

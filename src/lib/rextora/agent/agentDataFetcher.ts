@@ -485,9 +485,12 @@ export async function fetchSearchStatusFacts(
       }
       facts.push(fact("최근 작업 ID", latestJob.id, "strategy_search_jobs"));
     }
-    const requestedJob = requestedJobId
-      ? jobs.find((job) => job.id === requestedJobId)
-      : null;
+    let requestedJob = requestedJobId ? jobs.find((job) => job.id === requestedJobId) : null;
+    if (requestedJobId && !requestedJob) {
+      const { readOwnedResearchJob } = await import("@/src/lib/rextora/strategySearch/savedResearchEvidence");
+      const stored = readOwnedResearchJob(requestedJobId, viewer);
+      if (stored) requestedJob = { ...jobs[0], id: stored.id, status: stored.status, symbols: stored.config.symbols };
+    }
     if (requestedJob) {
       const requestedSymbols = [...new Set(
         (requestedJob.symbols ?? []).filter(
@@ -533,26 +536,27 @@ async function fetchResearchBrainFacts(
 ): Promise<FactItem[]> {
   try {
     if (!viewer?.userId) return [];
-    const { listStrategySearchJobsApi, getStrategySearchJobApi } = await import("@/src/lib/rextora/strategySearch/jobApiService");
-    const { buildResearchResultsSummary } = await import("@/src/lib/rextora/strategySearch/researchResultsSummary");
+    const { listStrategySearchJobsApi } = await import("@/src/lib/rextora/strategySearch/jobApiService");
+    const { readOwnedResearchJob, readSavedResearchSummary } = await import("@/src/lib/rextora/strategySearch/savedResearchEvidence");
     const {
       analyzeResearchGaps,
       evidenceFromResearchSummary,
       recommendNextResearch,
     } = await import("@/src/lib/rextora/agent/v2/research");
     const jobs = listStrategySearchJobsApi({ limit: 20, viewerUserId: viewer.userId, viewerRole: viewer.role });
-    const selected = jobs.find((item) => item.id === context?.jobId)
-      ?? jobs.find((item) => item.status === "completed")
-      ?? jobs[0];
+    const selected = context?.jobId
+      ? readOwnedResearchJob(context.jobId, viewer)
+      : jobs.find((item) => item.status === "completed") ?? jobs[0];
+    if (context?.jobId && !selected) return [fact("연구 분석", "선택한 저장 연구를 확인할 수 없습니다.", "strategy_search_jobs")];
     if (!selected) return [fact("연구 분석", "분석할 저장 탐색이 없습니다.", "strategy_search_jobs")];
-    const job = getStrategySearchJobApi(selected.id);
+    const job = selected;
     const statusFact = fact(
       "선택 탐색 실행 상태",
       context?.jobId === job.id ? researchJobStatusLabel(job.status) : "확인 불가",
       "strategy_search_jobs",
     );
     try {
-      const summary = buildResearchResultsSummary(job.id);
+      const summary = readSavedResearchSummary(job.id);
       const evidence = evidenceFromResearchSummary(summary, job.finishedAt);
       const gaps = analyzeResearchGaps(evidence);
       const recommendation = recommendNextResearch(evidence, {

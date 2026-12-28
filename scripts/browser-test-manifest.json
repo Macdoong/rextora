@@ -1038,7 +1038,7 @@
       "workflow": "backtest-job-reconnect",
       "mandatoryReleaseObligation": true,
       "rationale": "Core isolated release/safety/STEP-15 acceptance spec verified against genuine production build.",
-      "staticTestCount": 2,
+      "staticTestCount": 3,
       "staticSkipCount": 0
     },
     {

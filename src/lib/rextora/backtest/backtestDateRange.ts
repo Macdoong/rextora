@@ -6,6 +6,24 @@
 
 import { resolveTimeframe } from "../data/timeframes";
 
+export function isValidBacktestTimestamp(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0 && value <= 8_640_000_000_000_000;
+}
+
+/** Exact UTC text, not a local-time datetime or a calendar-day expansion. */
+export function parseBacktestUtcTimestamp(value: string): number | null {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)) return null;
+  const ms = Date.parse(value);
+  return isValidBacktestTimestamp(ms) && new Date(ms).toISOString() === value ? ms : null;
+}
+
+export function validateExactBacktestRange(from: unknown, to: unknown, nowMs = Date.now()) {
+  if (!isValidBacktestTimestamp(from) || !isValidBacktestTimestamp(to) || from >= to || to > nowMs) {
+    return { ok: false as const, code: "INVALID_DATE_RANGE", error: "올바른 UTC 시작·종료 시각을 입력하세요. 종료는 현재 이후일 수 없습니다." };
+  }
+  return { ok: true as const, fromOpenTime: from, toOpenTime: to };
+}
+
 export type BacktestDayPreset = {
   id: string;
   label: string;

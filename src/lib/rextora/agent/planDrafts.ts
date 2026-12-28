@@ -30,7 +30,7 @@ import {
   DEFAULT_SLIPPAGE_RATE,
   DEFAULT_SPREAD_RATE,
 } from "../backtest/costAssumptions";
-import { resolveTimeframe } from "../data/timeframes";
+import { isValidBacktestTimestamp } from "../backtest/backtestDateRange";
 import {
   LIFECYCLE_LABEL_KO,
   LIFECYCLE_NEXT_MILESTONE_KO,
@@ -454,13 +454,12 @@ export function buildBacktestPlanDraft(input: {
   const defaultRange = defaultBacktestOpenTimeRange(timeframe);
   const fromOpenTime = input.fromOpenTime ?? defaultRange.fromOpenTime;
   const toOpenTime = input.toOpenTime ?? defaultRange.toOpenTime;
-  const intervalMs = resolveTimeframe(timeframe).intervalMs;
   const periodValid =
-    Number.isFinite(fromOpenTime) &&
-    Number.isFinite(toOpenTime) &&
-    fromOpenTime < toOpenTime &&
-    fromOpenTime % intervalMs === 0 &&
-    toOpenTime % intervalMs === 0;
+    isValidBacktestTimestamp(fromOpenTime) &&
+    isValidBacktestTimestamp(toOpenTime) && fromOpenTime < toOpenTime;
+  const periodLabel = periodValid
+    ? `${new Date(fromOpenTime).toISOString()} ~ ${new Date(toOpenTime).toISOString()}`
+    : "올바르지 않은 기간";
   const strategyLabel = input.strategyLabel?.trim() || "선택 전략";
   const strategyId = input.strategyId?.trim() || null;
   const executionConfig = {
@@ -484,6 +483,7 @@ export function buildBacktestPlanDraft(input: {
   const routeParams = new URLSearchParams({
     symbol,
     ...(strategyId ? { strategyId } : {}),
+    ...(periodValid ? { fromOpenTime: String(fromOpenTime), toOpenTime: String(toOpenTime) } : {}),
   });
   const href = `/backtest?${routeParams.toString()}`;
 
@@ -512,7 +512,7 @@ export function buildBacktestPlanDraft(input: {
           { labelKo: "시장 범위", value: `${symbol} · ${timeframe}` },
           {
             labelKo: "백테스트 기간 (UTC)",
-            value: `${new Date(fromOpenTime).toISOString()} ~ ${new Date(toOpenTime).toISOString()}`,
+            value: periodLabel,
           },
           { labelKo: "초기 잔고", value: `${DEFAULT_BACKTEST_BALANCE.toLocaleString("en-US")} USDT` },
           {
@@ -537,7 +537,7 @@ export function buildBacktestPlanDraft(input: {
       {
         key: "period",
         labelKo: "기간 (UTC)",
-        value: `${new Date(fromOpenTime).toISOString()} ~ ${new Date(toOpenTime).toISOString()}`,
+        value: periodLabel,
       },
       {
         key: "balance",
@@ -567,13 +567,13 @@ export function buildBacktestPlanDraft(input: {
           : "전략 선택 필요",
       },
     ],
-    estimatedScopeKo: `${symbol} · ${timeframe} · ${new Date(fromOpenTime).toISOString()} ~ ${new Date(toOpenTime).toISOString()}`,
+    estimatedScopeKo: `${symbol} · ${timeframe} · ${periodLabel}`,
     executionStarted: false,
     requiresApproval: true,
     validationOk: Boolean(strategyId) && periodValid,
     validationIssues: [
       ...(!strategyId ? ["strategyId가 필요합니다"] : []),
-      ...(!periodValid ? ["백테스트 기간이 시간봉 경계에 맞지 않거나 올바르지 않습니다"] : []),
+      ...(!periodValid ? ["백테스트 기간이 올바르지 않습니다"] : []),
     ],
     proposedAction,
     reviewRoute: href,

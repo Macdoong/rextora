@@ -36,8 +36,9 @@ function validSnapshot(value: unknown): value is StorageSummarySnapshot {
   if (!value || typeof value !== "object") return false;
   const { capturedAt, summary: s } = value as Partial<StorageSummarySnapshot>;
   return typeof capturedAt === "string" && Number.isFinite(Date.parse(capturedAt)) &&
-    !!s && count(s.totalJobs) && count(s.activeJobs) && count(s.archivedJobs) &&
-    s.activeJobs + s.archivedJobs === s.totalJobs &&
+    !!s && count(s.totalJobs) &&
+    ((count(s.activeJobs) && count(s.archivedJobs) && s.activeJobs + s.archivedJobs === s.totalJobs) ||
+      (s.inventoryComplete === false && s.activeJobs === null && s.archivedJobs === null)) &&
     (s.totalTrialFiles === null || count(s.totalTrialFiles)) &&
     (s.top10Files === null || count(s.top10Files)) &&
     (s.totalBytes === null || count(s.totalBytes)) &&

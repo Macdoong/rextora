@@ -926,7 +926,7 @@ function toCard(
 export function buildResearchResultsSummary(
   jobId: string,
   options?: StrategySearchStoreOptions,
-  buildOptions?: { persistTop10?: boolean },
+  buildOptions?: { persistTop10?: boolean; requireSavedEvidence?: boolean },
 ): ResearchResultsSummary {
   const job = getSearchJob(jobId, options);
   if (!job) {
@@ -939,6 +939,9 @@ export function buildResearchResultsSummary(
   const symbol = job.config.symbols[0] ?? "BTCUSDT";
   const timeframe = job.config.timeframe;
   const trials = listSearchTrials(jobId, options);
+  if (buildOptions?.requireSavedEvidence && trials.length < job.checkpoint.completedIterations) {
+    throw new Error("saved_research_unavailable");
+  }
   const cscvEvidence = evaluatePersistedSearchCscv({
     job,
     plan,

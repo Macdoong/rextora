@@ -10,14 +10,14 @@ import fs from "node:fs";
 import path from "node:path";
 import { listSearchJobs, type StrategySearchStoreOptions } from "./jobStore";
 import { getRawTrialRetentionPolicy } from "./rawTrialRetention";
-import { listArchivedResearchJobs } from "./jobArchive";
+import { readArchivedResearchInventory } from "./jobArchive";
 import { strategySearchRoot } from "../storage/runtimePaths";
 import type { StorageSummarySnapshot } from "./storageSummaryCache";
 
 export interface StorageSummary {
   totalJobs: number;
-  activeJobs: number;
-  archivedJobs: number;
+  activeJobs: number | null;
+  archivedJobs: number | null;
   /** Null when the trial inventory is not complete. Never a guessed count. */
   totalTrialFiles: number | null;
   /** Null when the jobs directory was not read. */
@@ -370,9 +370,12 @@ async function computeStorageSummary(
   const root = resolveRoot(options);
   const jobsStarted = Date.now();
   const jobs = listSearchJobs(options);
-  const archived = listArchivedResearchJobs(options);
+  const archiveInventory = readArchivedResearchInventory(options);
+  const archived = archiveInventory.records;
   const jobsMs = Date.now() - jobsStarted;
   const archivedIds = new Set(archived.map((row) => row.jobId));
+  const jobIds = new Set(jobs.map((job) => job.id));
+  const archiveComplete = archiveInventory.complete && [...archivedIds].every((id) => jobIds.has(id));
   const trialStarted = Date.now();
   const trials = await trialTotals(root, deadline);
   const trialMs = Date.now() - trialStarted;
@@ -405,15 +408,15 @@ async function computeStorageSummary(
   }
   const summary: StorageSummary = {
     totalJobs: jobs.length,
-    activeJobs: jobs.filter((job) => !archivedIds.has(job.id)).length,
-    archivedJobs: archived.length,
+    activeJobs: archiveComplete ? jobs.filter((job) => !archivedIds.has(job.id)).length : null,
+    archivedJobs: archiveComplete ? archived.length : null,
     totalTrialFiles: trials.complete ? trials.files : null,
     top10Files: jobArtifacts.top10Files,
     totalBytes:
-      trials.complete && jobArtifacts.complete && jobArtifacts.bytes != null
+      archiveComplete && trials.complete && jobArtifacts.complete && jobArtifacts.bytes != null
         ? trials.bytes + jobArtifacts.bytes
         : null,
-    inventoryComplete: trials.complete,
+    inventoryComplete: archiveComplete && trials.complete,
     rawTrialRetentionPolicy: getRawTrialRetentionPolicy(options),
   };
   // Only an explicitly requested maintenance build may refresh this snapshot.
