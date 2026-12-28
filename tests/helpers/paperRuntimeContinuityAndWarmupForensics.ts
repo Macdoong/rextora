@@ -106,6 +106,34 @@ export function productionRecordHashes(cwd = process.cwd()) {
   };
 }
 
+/**
+ * A protected, synthetic record set for isolation assertions. Never reads the
+ * checkout's data directory (which may contain an operator's real records).
+ */
+export function createProtectedPaperRecordFixture() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "rextora-protected-records-"));
+  const files = [
+    `data/strategies/${RETIRED_SAFE_FILE_NAME}`,
+    "data/rextora/strategy-search/index.json",
+    "data/rextora/backtests/index.json",
+    "data/rextora/strategies/index.json",
+    "data/rextora/positions.json",
+    "data/rextora/account-fixture.json",
+    "data/rextora/paper-sessions/index.json",
+    "data/rextora/paper-sessions/paper_bf028ba7-b04f-4f25-84ed-5a45eec5d2a8.json",
+    "data/rextora/paper-sessions/paper_e1dab933-f951-4e07-acbe-c09c2d993b09.json",
+  ];
+  for (const file of files) {
+    const target = path.join(root, file);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, JSON.stringify({ isolatedFixture: file }));
+  }
+  return {
+    read: () => productionRecordHashes(root),
+    cleanup: () => fs.rmSync(root, { recursive: true, force: true }),
+  };
+}
+
 export function parseAccountModuleInitializer() {
   const src = source("src/lib/rextora/accountStateStore.ts");
   const balance = src.match(/balanceUsdt:\s*10_254\.32/);

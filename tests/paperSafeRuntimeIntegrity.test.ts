@@ -38,7 +38,7 @@ vi.mock("../src/lib/rextora/paperExecutionEngine", async (importOriginal) => {
   };
 });
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
 import { getConfig } from "../src/lib/rextora/config";
@@ -94,13 +94,15 @@ import {
   isolateA834,
   openCanonical,
   prepareIsolatedActiveSession,
-  productionRecordHashes,
+  createProtectedPaperRecordFixture,
   tpBar,
   nowAfter,
 } from "./helpers/paperRuntimeContinuityAndWarmupForensics";
 
 const scannedSymbols: string[] = [];
-const hashesBefore = productionRecordHashes();
+const protectedFixture = createProtectedPaperRecordFixture();
+const hashesBefore = protectedFixture.read();
+afterAll(() => protectedFixture.cleanup());
 const cleanups: Array<() => void> = [];
 
 afterEach(() => {
@@ -109,7 +111,7 @@ afterEach(() => {
   resetSafePaperCandleRuntimeForTests();
   clearEmergencyStop();
   resetAccountStateForTests();
-  expect(productionRecordHashes()).toEqual(hashesBefore);
+  expect(protectedFixture.read()).toEqual(hashesBefore);
   expect(getRuntimeState().mode).not.toBe("LIVE");
   expect(getRuntimeState().running).toBe(false);
 });
@@ -550,7 +552,7 @@ describe("SAFETY", () => {
     isolate();
     const safePath = path.join(process.cwd(), "data/strategies/SAFE_v44_i4060.json");
     expect(fs.existsSync(safePath)).toBe(false);
-    expect(productionRecordHashes().safeSha256).toBe(hashesBefore.safeSha256);
+    expect(protectedFixture.read().safeSha256).toBe(hashesBefore.safeSha256);
     expect(getRuntimeState().mode).not.toBe("LIVE");
     expect(buildUnifiedTradeResult).toBeTypeOf("function");
   });

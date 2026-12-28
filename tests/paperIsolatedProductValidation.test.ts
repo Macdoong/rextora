@@ -19,7 +19,7 @@ vi.mock("../src/lib/rextora/report/aiTradeReport", async (importOriginal) => {
   };
 });
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import {
   getAccountState,
 } from "../src/lib/rextora/accountStateStore";
@@ -41,19 +41,21 @@ import {
   PATTERN_BASE_BALANCE_PCT,
   PROCESS_START_BALANCE_USDT,
   prepareIsolatedActiveSession,
-  productionRecordHashes,
+  createProtectedPaperRecordFixture,
   readSessionFromDisk,
   simulateProcessRestartBoundary,
   snapshotEsContinuity,
   tpBar,
 } from "./helpers/paperRuntimeContinuityAndWarmupForensics";
 
-const hashesBefore = productionRecordHashes();
+const protectedFixture = createProtectedPaperRecordFixture();
+const hashesBefore = protectedFixture.read();
+afterAll(() => protectedFixture.cleanup());
 const cleanups: Array<() => void> = [];
 
 afterEach(() => {
   while (cleanups.length) cleanups.pop()?.();
-  expect(productionRecordHashes()).toEqual(hashesBefore);
+  expect(protectedFixture.read()).toEqual(hashesBefore);
 });
 
 function isolate() {

@@ -2,7 +2,7 @@
  * Event-Sequence Paper finalized-candle selection + same-bar dedupe.
  * Isolated temp stores only. Does not start production Paper or Live.
  */
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
 import type { OhlcvCandle } from "../src/lib/rextora/data/ohlcvTypes";
@@ -86,10 +86,12 @@ import {
 import { createStrategy } from "../src/lib/rextora/strategy/strategyStore";
 import {
   isolateA834,
-  productionRecordHashes,
+  createProtectedPaperRecordFixture,
 } from "./helpers/paperRuntimeContinuityAndWarmupForensics";
 
-const hashesBefore = productionRecordHashes();
+const protectedFixture = createProtectedPaperRecordFixture();
+const hashesBefore = protectedFixture.read();
+afterAll(() => protectedFixture.cleanup());
 const cleanups: Array<() => void> = [];
 
 afterEach(() => {
@@ -97,7 +99,7 @@ afterEach(() => {
   resetSafePaperCandleRuntimeForTests();
   loadOhlcvMock.mockReset();
   evaluateEsMock.mockReset();
-  expect(productionRecordHashes()).toEqual(hashesBefore);
+  expect(protectedFixture.read()).toEqual(hashesBefore);
 });
 
 function isolate() {
