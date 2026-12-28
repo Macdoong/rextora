@@ -8,6 +8,8 @@ import { buildResearchWorkspaceSummary } from "../src/lib/rextora/agent/research
 import { handleResultsPromote, handleSearchCreate, handleSearchPause, handleSearchStart } from "../src/lib/rextora/agent/v2/tools/execHandlers";
 import { handleResearchCompareJobs, handleSearchList, handleSearchStatus } from "../src/lib/rextora/agent/v2/tools/readHandlers";
 import type { ToolContext } from "../src/lib/rextora/agent/v2/tools/toolContext";
+import { assertAgentSearchJobAccess } from "../src/lib/rextora/agent/v2/tools/searchResourceAccess";
+import * as searchApi from "../src/lib/rextora/strategySearch/jobApiService";
 import {
   getStrategySearchJobApi,
   setStrategySearchApiStoreOptionsForTests,
@@ -67,6 +69,14 @@ describe("Agent Strategy Search tools enforce resource ownership", () => {
     const result = await handleSearchCreate({ createBody: draft.createBody }, context);
     return { ...result, label } as { jobId: string; status: string; label: string };
   }
+
+  it("uses read-only storage access for an owner-scoped research read", async () => {
+    const job = await createOwnedJob(ownerA, "A");
+    const read = vi.spyOn(searchApi, "getStrategySearchJobApi");
+    expect(assertAgentSearchJobAccess(job.jobId, ownerA, "read").id).toBe(job.jobId);
+    expect(read).toHaveBeenCalledWith(job.jobId, { readOnly: true });
+    expect(() => assertAgentSearchJobAccess(job.jobId, ownerB, "read")).toThrow("SEARCH_JOB_ACCESS_DENIED");
+  });
 
   it("stores the authenticated creator as owner and filters list results by actor", async () => {
     const a = await createOwnedJob(ownerA, "A");

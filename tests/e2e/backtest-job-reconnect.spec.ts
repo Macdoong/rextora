@@ -1,5 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { defaultDefinition } from "../../src/lib/rextora/strategy/definition/validator";
+import { resolveCanonicalBacktestConfig, type StoredStrategyWithCanonicalProfile } from "../../src/lib/rextora/backtest/canonicalBacktestConfig";
+import { DEFAULT_FEE_RATE, DEFAULT_SLIPPAGE_RATE } from "../../src/lib/rextora/backtest/costAssumptions";
 import { E2E_CEO_PASSWORD, E2E_CEO_USERNAME } from "./e2eAuth";
 
 async function ensureSetupDisclosureOpen(page: Page) {
@@ -24,7 +26,15 @@ test("Exact UTC handoff bounds reach the intercepted request without executing a
     data: { action: "create", name, strategyType: "condition_builder", timeframe: "15m", definition }, headers: { Origin: origin },
   });
   expect(created.ok()).toBe(true);
-  const strategy = (await created.json() as { data: { id: string } }).data;
+  const strategy = (await created.json() as { data: StoredStrategyWithCanonicalProfile }).data;
+  const canonical = resolveCanonicalBacktestConfig({
+    strategy, symbol: "BTCUSDT", fromDate: "2026-01-01", toDate: "2026-01-02",
+    feeRate: DEFAULT_FEE_RATE, slippageRate: DEFAULT_SLIPPAGE_RATE,
+    canonicalProfile: strategy.canonicalBacktestProfile ?? null,
+  });
+  expect(canonical.ok).toBe(true);
+  if (!canonical.ok) throw new Error("Fixture canonical configuration unavailable");
+  const config = canonical.config;
   const posts: Array<Record<string, unknown>> = [];
   await page.route("**/api/rextora/backtest/run**", async (route) => {
     if (route.request().method() === "POST") {
@@ -48,7 +58,15 @@ test("Exact UTC handoff bounds reach the intercepted request without executing a
     await page.getByTestId("backtest-run").click();
     expectedPosts += 1;
     await expect.poll(() => posts.length).toBe(expectedPosts);
-    expect(posts.at(-1)).toMatchObject({ fromOpenTime: from, toOpenTime: to, strategyId: strategy.id });
+    expect(posts.at(-1)).toMatchObject({
+      fromOpenTime: from, toOpenTime: to, strategyId: strategy.id, strategyHash: config.strategyHash,
+      symbols: ["BTCUSDT"], timeframe: config.timeframe, balance: config.balance,
+      feeRate: config.feeRate, slippageRate: config.slippageRate, applySpread: config.applySpread,
+      spreadRate: config.spreadRate, applyFunding: config.applyFunding, fundingRate: config.fundingRate,
+      costGuardK: config.costGuardK, costStressMultipliers: config.costStressMultipliers,
+      save: true, asyncJob: true,
+      ...(config.baseBalPct === undefined ? {} : { baseBalPct: config.baseBalPct }),
+    });
   }
   expect(posts).toHaveLength(2);
 });

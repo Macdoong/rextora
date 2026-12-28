@@ -36,6 +36,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@/src/lib/rextora/strategySearch/jobApiService", () => ({
+  resolveStrategySearchApiStoreOptions: (options: unknown) => options,
   getStrategySearchBestApi: vi.fn(),
   getStrategySearchJobApi: vi.fn(),
   listStrategySearchJobsApi: vi.fn(),
@@ -137,7 +138,7 @@ describe("Agent research.summary report integration", () => {
     vi.clearAllMocks();
     mocks.assertAccess.mockReturnValue(job);
     mocks.buildSummary.mockReturnValue(summary);
-    mocks.getSearchJob.mockReturnValue(null);
+    mocks.getSearchJob.mockReturnValue(job);
     mocks.getSearchTrial.mockReturnValue(null);
     mocks.getPlan.mockReturnValue(null);
     mocks.listTrials.mockReturnValue([]);
@@ -1046,7 +1047,7 @@ describe("Agent research.summary report integration", () => {
 
     await handleResearchSummary({ jobId: job.id }, actor);
 
-    expect(mocks.getSearchTrial).toHaveBeenCalledWith(job.id, trial.iteration);
+    expect(mocks.getSearchTrial).toHaveBeenCalledWith(job.id, trial.iteration, { readOnly: true });
     expect(mocks.projectWalkForwardEvidence).toHaveBeenCalledWith(expect.objectContaining({
       verifiedHoldoutEvidenceRefs: new Set([holdoutEvidenceRef]),
     }));

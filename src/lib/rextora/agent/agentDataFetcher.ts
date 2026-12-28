@@ -547,7 +547,10 @@ async function fetchResearchBrainFacts(
     const selected = context?.jobId
       ? readOwnedResearchJob(context.jobId, viewer)
       : jobs.find((item) => item.status === "completed") ?? jobs[0];
-    if (context?.jobId && !selected) return [fact("연구 분석", "선택한 저장 연구를 확인할 수 없습니다.", "strategy_search_jobs")];
+    if (context?.jobId && !selected) return [
+      fact("선택 탐색 실행 상태", "확인 불가", "strategy_search_jobs"),
+      fact("연구 분석", "선택한 저장 연구를 확인할 수 없습니다.", "strategy_search_jobs"),
+    ];
     if (!selected) return [fact("연구 분석", "분석할 저장 탐색이 없습니다.", "strategy_search_jobs")];
     const job = selected;
     const statusFact = fact(

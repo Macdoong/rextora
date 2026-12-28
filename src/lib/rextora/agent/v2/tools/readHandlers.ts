@@ -796,7 +796,7 @@ function verifyWalkForwardHoldoutEvidenceRefs(input: {
 
       // The access-check API intentionally returns a compact detail projection.
       // Verify provenance against the full persisted Search job configuration.
-      const childJob = getSearchJob(expectedSearchJobId);
+      const childJob = getSearchJob(expectedSearchJobId, { readOnly: true });
       if (
         !childJob || childJob.id !== expectedSearchJobId ||
         childJob.ownerUserId !== input.ownerUserId || childJob.status !== "completed" ||
@@ -842,7 +842,7 @@ function verifyWalkForwardHoldoutEvidenceRefs(input: {
       ) continue;
 
       const candidate = artifact.candidate;
-      const trial = getSearchTrial(expectedSearchJobId, candidate.iteration);
+      const trial = getSearchTrial(expectedSearchJobId, candidate.iteration, { readOnly: true });
       if (
         !trial || trial.jobId !== expectedSearchJobId || !trial.passed ||
         trial.candidateId !== candidate.candidateId ||
@@ -969,7 +969,7 @@ export async function handleResearchSummary(
     const job = assertAgentSearchJobAccess(jobId, ctx, "read");
     const summary = readSavedResearchSummary(jobId);
     const plan = getSearchPlan(jobId);
-    const trials = listSearchTrials(jobId);
+    const trials = listSearchTrials(jobId, { readOnly: true });
     const executionProfile = getJobExecutionProfile(jobId);
     const dataEvidenceAttempts = listJobDataEvidenceAttempts(jobId);
     let heldOutArtifact = null;
@@ -1012,7 +1012,7 @@ export async function handleResearchSummary(
       jobId,
       jobOwnerUserId: job.ownerUserId ?? null,
       searchFinishedAt: job.finishedAt,
-      job: getSearchJob(jobId),
+      job: getSearchJob(jobId, { readOnly: true }),
       executionProfile,
       dataEvidenceAttempts,
       artifact: heldOutArtifact,
@@ -1070,13 +1070,13 @@ export async function handleResearchSummary(
           ? jobId
           : walkForwardChildJobId(walkForwardProtocol.protocolId, foldIndex);
         if (fold.searchJobId !== expectedSearchJobId) continue;
-        const childJob = getSearchJob(fold.searchJobId);
+        const childJob = getSearchJob(fold.searchJobId, { readOnly: true });
         if (
           !childJob || childJob.id !== fold.searchJobId ||
           childJob.ownerUserId !== walkForwardOwnerId ||
           childJob.status !== "completed"
         ) continue;
-        const childTrials = listSearchTrials(childJob.id);
+        const childTrials = listSearchTrials(childJob.id, { readOnly: true });
         const summary = summarizeWalkForwardSearchGateTrials({
           jobId: childJob.id,
           expectedTrialCount: childJob.checkpoint.completedIterations,

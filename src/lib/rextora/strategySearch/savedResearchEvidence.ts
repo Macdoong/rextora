@@ -2,11 +2,12 @@ import { canReadStrategySearchResource, type ResourceActor } from "../auth/searc
 import { getSearchJob, type StrategySearchStoreOptions } from "./jobStore";
 import { isValidStrategySearchJobId } from "./searchId";
 import { buildResearchResultsSummary } from "./researchResultsSummary";
+import { resolveStrategySearchApiStoreOptions } from "./jobApiService";
 
 /** A selected job must never be replaced by a different job's evidence. */
 export function readOwnedResearchJob(jobId: string, viewer: ResourceActor, options?: StrategySearchStoreOptions) {
   if (!isValidStrategySearchJobId(jobId) || !viewer.userId) return null;
-  const job = getSearchJob(jobId, { ...options, readOnly: true });
+  const job = getSearchJob(jobId, { ...resolveStrategySearchApiStoreOptions(options), readOnly: true });
   return job && canReadStrategySearchResource(viewer, job) ? job : null;
 }
 
@@ -21,7 +22,7 @@ export class SavedResearchUnavailableError extends Error {
 
 /** Read-only: do not regenerate or persist projections while answering a question. */
 export function readSavedResearchSummary(jobId: string, options?: StrategySearchStoreOptions) {
-  const store = { ...options, readOnly: true };
+  const store = { ...resolveStrategySearchApiStoreOptions(options), readOnly: true };
   const job = getSearchJob(jobId, store);
   if (!job) throw new SavedResearchUnavailableError();
   try {

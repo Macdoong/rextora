@@ -14,6 +14,7 @@ const { listJobs, getSearchJob, getStoredJob, listTrials, listSavedBacktests, ge
 }));
 
 vi.mock("../src/lib/rextora/strategySearch/jobApiService", () => ({
+  resolveStrategySearchApiStoreOptions: (options: unknown) => options,
   listStrategySearchJobsApi: listJobs,
   getStrategySearchJobApi: getSearchJob,
 }));

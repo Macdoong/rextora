@@ -8,7 +8,7 @@ export function assertAgentSearchJobAccess(
   mode: "read" | "write",
 ) {
   if (!context.userId) throw new Error("AGENT_ACTOR_REQUIRED");
-  const job = getStrategySearchJobApi(jobId);
+  const job = getStrategySearchJobApi(jobId, mode === "read" ? { readOnly: true } : undefined);
   const actor = { userId: context.userId, role: context.userRole ?? undefined };
   const allowed = mode === "read"
     ? canReadStrategySearchResource(actor, job)
