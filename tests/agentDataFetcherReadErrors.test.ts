@@ -225,6 +225,7 @@ describe("agent data-fetcher read error reporting", () => {
     listTrials.mockReturnValue([]);
     const facts = await fetchSearchFailureFacts({ jobId: id }, { userId: "owner", role: "operator" });
     expect(getSearchJob).toHaveBeenCalledWith(id, { readOnly: true });
+    expect(listTrials).toHaveBeenCalledWith(id, { readOnly: true });
     expect(facts).toContainEqual(expect.objectContaining({ labelKo: "탐색 작업 ID", value: id }));
   });
 

@@ -661,7 +661,7 @@ export async function fetchSearchFailureFacts(
     }
 
     try {
-      const trials = listSearchTrials(job.id);
+      const trials = listSearchTrials(job.id, { readOnly: true });
       const rejected = trials.filter((t) => !t.passed).length;
       const passed = trials.filter((t) => t.passed).length;
       facts.push(fact("평가된 후보 수", `${trials.length}개`, "strategy_search_jobs"));
