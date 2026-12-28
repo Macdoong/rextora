@@ -599,12 +599,17 @@ export async function fetchSearchFailureFacts(
     const { listStrategySearchJobsApi, getStrategySearchJobApi } = await import("@/src/lib/rextora/strategySearch/jobApiService");
     const { listSearchTrials } = await import("@/src/lib/rextora/strategySearch/jobStore");
     const visible = listStrategySearchJobsApi({ limit: 20, viewerUserId: viewer.userId, viewerRole: viewer.role });
-    const selected = (context?.jobId ? visible.find((job) => job.id === context.jobId) : null)
-      ?? visible.find((job) => job.status === "failed")
-      ?? visible.find((job) => job.status === "cancelled")
-      ?? visible[0]
-      ?? null;
-    const job = selected ? getStrategySearchJobApi(selected.id) : null;
+    let selectedId: string | null;
+    if (context?.jobId) {
+      const { readOwnedResearchJob } = await import("@/src/lib/rextora/strategySearch/savedResearchEvidence");
+      const selected = visible.find((job) => job.id === context.jobId) ?? readOwnedResearchJob(context.jobId, viewer);
+      if (!selected) return [fact("실패 탐색 작업", "선택한 저장 연구를 확인할 수 없습니다.", "strategy_search_jobs")];
+      selectedId = selected.id;
+    } else {
+      selectedId = (visible.find((job) => job.status === "failed")
+        ?? visible.find((job) => job.status === "cancelled") ?? visible[0])?.id ?? null;
+    }
+    const job = selectedId ? getStrategySearchJobApi(selectedId, { readOnly: true }) : null;
 
     if (!job) {
       return [

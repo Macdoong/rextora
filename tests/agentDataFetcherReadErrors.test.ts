@@ -3,9 +3,10 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { listJobs, getSearchJob, listTrials, listSavedBacktests, getSavedBacktest, useMockBacktestStore } = vi.hoisted(() => ({
+const { listJobs, getSearchJob, getStoredJob, listTrials, listSavedBacktests, getSavedBacktest, useMockBacktestStore } = vi.hoisted(() => ({
   listJobs: vi.fn(),
   getSearchJob: vi.fn(),
+  getStoredJob: vi.fn(),
   listTrials: vi.fn(),
   listSavedBacktests: vi.fn(),
   getSavedBacktest: vi.fn(),
@@ -18,6 +19,7 @@ vi.mock("../src/lib/rextora/strategySearch/jobApiService", () => ({
 }));
 
 vi.mock("../src/lib/rextora/strategySearch/jobStore", () => ({
+  getSearchJob: getStoredJob,
   listSearchTrials: listTrials,
 }));
 
@@ -56,6 +58,7 @@ describe("agent data-fetcher read error reporting", () => {
   beforeEach(() => {
     listJobs.mockReset();
     getSearchJob.mockReset();
+    getStoredJob.mockReset().mockReturnValue(null);
     listTrials.mockReset();
     listSavedBacktests.mockReset().mockReturnValue([]);
     getSavedBacktest.mockReset().mockReturnValue(null);
@@ -202,6 +205,27 @@ describe("agent data-fetcher read error reporting", () => {
       labelKo: "최근 작업 심볼",
       value: "BTCUSDT",
     }));
+  });
+
+  it("does not substitute another job for an unavailable selected job", async () => {
+    const id = "search_00000000-0000-4000-8000-000000000001";
+    listJobs.mockReturnValue([{ id: "other-job", status: "failed" }]);
+    getStoredJob.mockReturnValue({ id, ownerUserId: "another-owner" });
+    const facts = await fetchSearchFailureFacts({ jobId: id }, { userId: "owner", role: "operator" });
+    expect(facts).toContainEqual(expect.objectContaining({ labelKo: "실패 탐색 작업", value: "선택한 저장 연구를 확인할 수 없습니다." }));
+    expect(getSearchJob).not.toHaveBeenCalled();
+    expect(listTrials).not.toHaveBeenCalled();
+  });
+
+  it("reads an owned selected job outside the recent list without recovery", async () => {
+    const id = "search_00000000-0000-4000-8000-000000000002";
+    listJobs.mockReturnValue([{ id: "other-job", status: "failed" }]);
+    getStoredJob.mockReturnValue({ id, ownerUserId: "owner" });
+    getSearchJob.mockReturnValue({ id, status: "failed", config: { symbols: [] } });
+    listTrials.mockReturnValue([]);
+    const facts = await fetchSearchFailureFacts({ jobId: id }, { userId: "owner", role: "operator" });
+    expect(getSearchJob).toHaveBeenCalledWith(id, { readOnly: true });
+    expect(facts).toContainEqual(expect.objectContaining({ labelKo: "탐색 작업 ID", value: id }));
   });
 
   it("keeps the full multi-market scope in AI Desk failure facts", async () => {
