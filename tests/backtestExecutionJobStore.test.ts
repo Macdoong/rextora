@@ -105,12 +105,12 @@ describe("durable owner-scoped Backtest execution jobs", () => {
   it("bounds each owner's queued Backtest admission while preserving idempotent retries", () => {
     process.env.REXTORA_BACKTEST_MAX_PENDING_PER_OWNER = "2";
     const first = create("queue-cap-1");
-    const second = create("queue-cap-2");
+    const second = create("queue-cap-2", { ...baseConfig(), balance: 11_000 });
 
     expect(first.created).toBe(true);
     expect(second.created).toBe(true);
     expect(create("queue-cap-1").created).toBe(false);
-    expect(() => create("queue-cap-3")).toThrowError(
+    expect(() => create("queue-cap-3", { ...baseConfig(), balance: 12_000 })).toThrowError(
       expect.objectContaining({ code: "OWNER_PENDING_LIMIT" }),
     );
 
@@ -229,7 +229,7 @@ describe("durable owner-scoped Backtest execution jobs", () => {
 
   it("bounds owner concurrency and records process-loss interruption before retry", () => {
     const first = create("concurrency-first").job;
-    const second = create("concurrency-second").job;
+    const second = create("concurrency-second", { ...baseConfig(), balance: 11_000 }).job;
     claimBacktestExecutionJob(first.id, first.ownerUserId);
     expect(() => claimBacktestExecutionJob(second.id, second.ownerUserId)).toThrowError(
       expect.objectContaining({ code: "OWNER_CONCURRENCY_LIMIT" }),
@@ -247,7 +247,7 @@ describe("durable owner-scoped Backtest execution jobs", () => {
     "keeps the owner concurrency slot occupied while the first job is %s",
     (activePhase) => {
       const first = create(`active-phase-${activePhase}-first`).job;
-      const second = create(`active-phase-${activePhase}-second`).job;
+      const second = create(`active-phase-${activePhase}-second`, { ...baseConfig(), balance: 11_000 }).job;
       claimBacktestExecutionJob(first.id, first.ownerUserId);
 
       if (activePhase === "cancel_requested") {

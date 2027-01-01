@@ -3,6 +3,7 @@ import path from "node:path";
 import { NextResponse } from "next/server";
 import { requireAdminReadOnly } from "@/src/lib/rextora/auth/requireUser";
 import {
+  classifyRuntimeStateFreshness,
   deriveBacktestRuntimeObservability,
   readRuntimeObservations,
 } from "@/src/lib/rextora/runtimeObservability";
@@ -100,7 +101,13 @@ export function GET(request: Request): NextResponse {
       assessment,
       restartAuthorization: "NOT_PROVIDED",
       snapshotConsistency: "BEST_EFFORT_NON_ATOMIC",
-      stateFreshness: { observedAt, runtimeHeartbeatAgeMs, ownerUpdateTimes: "Only runtime-state heartbeat age is available; other owners provide point-in-time flags and counts." },
+      stateFreshness: { observedAt, runtimeHeartbeatAgeMs,
+        runtimeState: classifyRuntimeStateFreshness({
+          running: typeof runtimeStateRecord?.values?.running === "boolean" ? runtimeStateRecord.values.running : null,
+          lastStateUpdateAt: typeof lastHeartbeatAt === "string" ? lastHeartbeatAt : null,
+          observedAtMs: Date.parse(observedAt),
+        }),
+        ownerUpdateTimes: "lastHeartbeat is updated on state changes and scheduled heartbeats while running; it does not establish worker health. Other owners are point-in-time observations." },
       backtestRuntime,
       arenaLivePersistedSessionState: "UNKNOWN_NOT_READ",
       scope: "Synchronous, process-local observations only; not an atomic cross-process snapshot.",

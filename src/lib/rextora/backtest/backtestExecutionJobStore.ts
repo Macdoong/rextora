@@ -156,6 +156,12 @@ function normalizeConfig(config: BacktestConfig): BacktestConfig {
   return { ...config, symbols, costStressMultipliers: [...config.costStressMultipliers] };
 }
 
+// Compare the durable JSON representation: optional undefined properties are
+// omitted on disk, so comparing the pre-write object would miss duplicates.
+function persistedConfigIdentity(config: BacktestConfig): string {
+  return stableJson(JSON.parse(JSON.stringify(normalizeConfig(config))));
+}
+
 export function createBacktestExecutionJob(input: {
   ownerUserId: string;
   idempotencyKey: string;
@@ -208,8 +214,17 @@ export function createBacktestExecutionJob(input: {
     let ownerPendingCount = 0;
     for (const name of fs.readdirSync(jobsDir(root)).filter((entry) => /^btx_[a-z0-9]+_[a-f0-9]{12}\.json$/.test(entry))) {
       const existing = readJobFile(root, name.slice(0, -5));
-      if (existing?.ownerUserId === ownerUserId && OWNER_PENDING_STATES.has(existing.status)) {
-        ownerPendingCount += 1;
+      if (existing?.ownerUserId !== ownerUserId || !OWNER_PENDING_STATES.has(existing.status)) continue;
+      ownerPendingCount += 1;
+      // The same-key replay above takes precedence. A new key must not create
+      // a second unresolved execution of the same frozen inputs. This check is
+      // under the existing cross-process store transaction, not a new lock.
+      if (existing.strategyHash === input.strategyHash &&
+          persistedConfigIdentity(existing.config) === persistedConfigIdentity(config)) {
+        throw new BacktestExecutionJobError(
+          "UNRESOLVED_MATCHING_BACKTEST",
+          "An unresolved Backtest already has the same frozen inputs",
+        );
       }
     }
     const pendingLimit = maxPendingJobsPerOwner();

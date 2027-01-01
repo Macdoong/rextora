@@ -41,7 +41,7 @@ afterEach(() => {
   fs.rmSync(root, { recursive: true, force: true });
 });
 
-function enqueue(key: string) {
+function enqueue(key: string, offset = 0) {
   const strategy = getStrategyById(strategyId)!;
   return createBacktestExecutionJob({
     ownerUserId,
@@ -51,8 +51,8 @@ function enqueue(key: string) {
       strategyId,
       symbols: ["BTCUSDT"],
       timeframe: "15m",
-      fromOpenTime,
-      toOpenTime: fromOpenTime + 249 * 15 * 60_000,
+      fromOpenTime: fromOpenTime + offset * 900_000,
+      toOpenTime: fromOpenTime + (249 + offset) * 15 * 60_000,
       balance: 10_000,
       feeRate: 0.0004,
       slippageRate: 0.0002,
@@ -83,7 +83,7 @@ describe("dedicated Backtest worker queue tick", () => {
   it("bounds claims per tick and uses oldest-first persisted ordering", async () => {
     const first = enqueue("worker-tick-first");
     await new Promise((resolve) => setTimeout(resolve, 2));
-    const second = enqueue("worker-tick-second");
+    const second = enqueue("worker-tick-second", 1);
     const executed: string[] = [];
 
     const result = await runBacktestExecutionJobWorkerTick({
@@ -102,7 +102,7 @@ describe("dedicated Backtest worker queue tick", () => {
   it("does not let a provably live job crowd the bounded queued-work scan", async () => {
     const active = enqueue("worker-tick-live-first");
     claimBacktestExecutionJob(active.id, ownerUserId);
-    const queued = enqueue("worker-tick-queued-next");
+    const queued = enqueue("worker-tick-queued-next", 1);
     const executed: string[] = [];
 
     const result = await runBacktestExecutionJobWorkerTick({

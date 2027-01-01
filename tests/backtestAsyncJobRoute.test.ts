@@ -202,7 +202,12 @@ describe("durable Backtest job API", () => {
     expect(duplicate.status).toBe(202);
     expect((await duplicate.json()).data.created).toBe(false);
 
-    const rejected = await POST(request("/api/rextora/backtest/run", owner.cookie, requestBody("queue-slot-2")));
+    const matching = await POST(request("/api/rextora/backtest/run", owner.cookie, requestBody("queue-slot-2")));
+    expect(matching.status).toBe(409);
+    expect(await matching.json()).toMatchObject({ ok: false, code: "UNRESOLVED_MATCHING_BACKTEST" });
+    const rejected = await POST(request("/api/rextora/backtest/run", owner.cookie, {
+      ...requestBody("queue-slot-3"), fromOpenTime: Date.UTC(2026, 0, 1, 0, 15),
+    }));
     expect(rejected.status).toBe(429);
     expect(await rejected.json()).toMatchObject({ ok: false, code: "OWNER_PENDING_LIMIT" });
     expect(mocks.run).not.toHaveBeenCalled();

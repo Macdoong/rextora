@@ -578,7 +578,7 @@ export async function POST(request: Request) {
         const code = error instanceof Error && "code" in error ? String(error.code) : "BACKTEST_JOB_CREATE_FAILED";
         return NextResponse.json(
           { ok: false, error: error instanceof Error ? error.message : "백테스트 작업을 만들지 못했습니다.", code },
-          { status: code === "IDEMPOTENCY_CONFLICT" ? 409 : code === "OWNER_PENDING_LIMIT" ? 429 : 400 },
+          { status: code === "IDEMPOTENCY_CONFLICT" || code === "UNRESOLVED_MATCHING_BACKTEST" ? 409 : code === "OWNER_PENDING_LIMIT" ? 429 : 400 },
         );
       } finally {
         queueAdmitted.finish();

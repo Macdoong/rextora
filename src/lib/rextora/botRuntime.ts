@@ -51,7 +51,7 @@ import { isEmergencyActive } from "./emergencyControls";
 import { getExecutablePaperSession } from "./paper/paperSessionStore";
 import { reserveLiveStartMutation } from "./live/liveStartMutationGuard";
 import type { EngineResult, TradingMode } from "./types";
-import { registerRuntimeObservationReader } from "./runtimeObservability";
+import { registerRuntimeObservationReader, RUNTIME_HEARTBEAT_INTERVAL_MS } from "./runtimeObservability";
 import { admitAndTrackExecution, checkNewExecutionAdmission } from "./runtimeMaintenanceGate";
 import { claimBusinessExecutionIdentity } from "./runtimeBusinessDedup";
 
@@ -275,7 +275,7 @@ async function runLiveScanLoop(): Promise<void> {
 }
 
 function startHeartbeat(): void {
-  scheduleInterval(HEARTBEAT_TASK_ID, 30_000, () => {
+  scheduleInterval(HEARTBEAT_TASK_ID, RUNTIME_HEARTBEAT_INTERVAL_MS, () => {
     if (getRuntimeState().running) {
       setRuntimeState({ lastHeartbeat: new Date().toISOString() });
     }

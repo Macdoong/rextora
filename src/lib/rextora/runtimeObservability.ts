@@ -1,4 +1,19 @@
 /** Process-local read-only observers. Missing state is UNKNOWN, never idle. */
+export const RUNTIME_HEARTBEAT_INTERVAL_MS = 30_000;
+
+/** lastHeartbeat is also updated by state changes; it is not a worker heartbeat. */
+export function classifyRuntimeStateFreshness(input: {
+  running: boolean | null; lastStateUpdateAt: string | null; observedAtMs: number;
+}) {
+  const timestamp = input.lastStateUpdateAt ? Date.parse(input.lastStateUpdateAt) : NaN;
+  const ageMs = Number.isFinite(timestamp) && timestamp <= input.observedAtMs ? input.observedAtMs - timestamp : null;
+  const status = input.running === null || ageMs === null ? "UNKNOWN" as const
+    : !input.running ? "NOT_EXPECTED_WHEN_STOPPED" as const
+      : ageMs > 2 * RUNTIME_HEARTBEAT_INTERVAL_MS ? "STALE_STATE_UPDATE" as const : "RECENT_STATE_UPDATE" as const;
+  return { status, ageMs, lastStateUpdateAt: input.lastStateUpdateAt, heartbeatIntervalMs: RUNTIME_HEARTBEAT_INTERVAL_MS,
+    scope: "PROCESS_LOCAL_STATE_UPDATE_NOT_WORKER_HEALTH" as const };
+}
+
 export const RUNTIME_OBSERVATION_OWNERS = [
   "runtime-state",
   "bot-runtime",

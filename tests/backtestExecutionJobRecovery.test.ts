@@ -24,7 +24,7 @@ afterEach(() => {
   fs.rmSync(root, { recursive: true, force: true });
 });
 
-function createJob(idempotencyKey: string) {
+function createJob(idempotencyKey: string, offset = 0) {
   return createBacktestExecutionJob({
     ownerUserId: "recovery-owner",
     idempotencyKey,
@@ -33,8 +33,8 @@ function createJob(idempotencyKey: string) {
       strategyId: "strategy-recovery-fixture",
       symbols: ["BTCUSDT"],
       timeframe: "15m",
-      fromOpenTime: Date.UTC(2026, 0, 1),
-      toOpenTime: Date.UTC(2026, 0, 2),
+      fromOpenTime: Date.UTC(2026, 0, 1) + offset * 900_000,
+      toOpenTime: Date.UTC(2026, 0, 2) + offset * 900_000,
       balance: 10_000,
       feeRate: 0.0004,
       slippageRate: 0.0002,
@@ -53,7 +53,7 @@ describe("Backtest startup job recovery", () => {
   it("resumes oldest persisted work within the configured per-boot cap", async () => {
     const first = createJob("startup-first");
     await new Promise((resolve) => setTimeout(resolve, 2));
-    const second = createJob("startup-second");
+    const second = createJob("startup-second", 1);
     const execute = vi.fn(async () => ({ job: first, run: {} as never, recovered: false }));
 
     const result = await recoverBacktestExecutionJobsAtStartup({ maxResumes: 1, execute });
@@ -65,7 +65,7 @@ describe("Backtest startup job recovery", () => {
 
   it("does not steal an active worker and records unreadable job files without stopping the sweep", async () => {
     const active = createJob("startup-active");
-    const queued = createJob("startup-queued");
+    const queued = createJob("startup-queued", 1);
     claimBacktestExecutionJob(active.id, active.ownerUserId);
     const invalidPath = path.join(root, "execution-jobs", "btx_invalid_000000000000.json");
     fs.writeFileSync(invalidPath, "not-json");
