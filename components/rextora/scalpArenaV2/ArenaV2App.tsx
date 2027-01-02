@@ -29,13 +29,14 @@ import { ArenaV2SecondaryViews, type ArenaV2Page } from "./ArenaV2SecondaryViews
 import { ArenaV2Settings } from "./ArenaV2Settings";
 import { ArenaV2SymbolManager } from "./ArenaV2SymbolManager";
 import { ArenaPracticeSelection } from "./ArenaPracticeControls";
+import { ArenaSavedStrategyPicker, type ArenaSavedSelection } from "./ArenaSavedStrategyPicker";
 import { ARENA_MAX_WATCH } from "@/src/lib/rextora/scalpArena/constants";
 import { arenaClockTime } from "@/components/rextora/scalpArena/arenaDisplay";
 import { closeReasonLabel } from "@/components/rextora/scalpArena/arenaLabels";
 import { arenaIsolationId } from "@/src/lib/rextora/scalpArena/requestScope";
 import { assessArenaMarketFreshness } from "@/src/lib/rextora/scalpArena/marketFreshness";
 
-type Payload = { view: ArenaView | null; grade: ArenaGrade | null; fixturesEnabled?: boolean; settings?: ArenaSettingsRecord };
+type Payload = { view: ArenaView | null; grade: ArenaGrade | null; fixturesEnabled?: boolean; savedStrategyAvailable?: boolean; settings?: ArenaSettingsRecord };
 export type ArenaHistoryItem = ArenaView & { grade: ArenaGrade };
 export type ArenaV2Cue = ({ id: number } & ArenaVisualCue) | null;
 
@@ -111,18 +112,20 @@ function useTouchChartSpace(active: boolean) {
     let frame = 0;
     const size = () => {
       frame = 0;
-      if (!active) {
-        arena.removeAttribute("data-presentation");
-        arena.style.removeProperty("--arena-plot-area-height");
-        arena.style.removeProperty("--arena-viewport-height");
-        return;
-      }
       const visual = window.visualViewport;
       const width = Math.min(arena.clientWidth || window.innerWidth, visual?.width ?? window.innerWidth);
       const height = visual?.height ?? window.innerHeight;
       const presentation = arenaPresentationForViewport(width, height);
       if (arena.dataset.presentation !== presentation) arena.dataset.presentation = presentation;
       arena.style.setProperty("--arena-viewport-height", `${Math.round(height)}px`);
+      // The header and navigation remain responsive on journal, settings and
+      // session pages too. Only the trading workspace needs plot measurements.
+      if (!active) {
+        arena.style.removeProperty("--arena-plot-area-height");
+        arena.style.removeProperty("--arena-nav");
+        arena.style.removeProperty("--arena-dock");
+        return;
+      }
       const plot = arena.querySelector<HTMLElement>(".arena-plot");
       const dock = arena.querySelector<HTMLElement>(".v2-primary-actions");
       const nav = arena.querySelector<HTMLElement>(".arena-v2-mobile-nav");
@@ -196,6 +199,8 @@ export function ArenaV2App() {
     return () => { if (timer != null) window.clearTimeout(timer); };
   }, []);
   const [scenarioDraft, setScenarioDraft] = useState<ArenaSyntheticScenario | null>(null);
+  const [savedMode, setSavedMode] = useState(false);
+  const [savedSelection, setSavedSelection] = useState<ArenaSavedSelection | null>(null);
   const [payload, setPayload] = useState<Payload | null>(null);
   const [page, setPage] = useState<ArenaV2Page>("trade");
   const [settingsTab, setSettingsTab] = useState<"trading" | "environment">("trading");
@@ -529,15 +534,21 @@ export function ArenaV2App() {
   const draft = newPracticeContext(mode, gameplayDraft[mode] ?? (mode === "live_paper" ? savedGameplay : undefined) ?? session?.practice?.gameplayMode,
     scenarioDraft ?? session?.practice?.syntheticScenario ?? undefined);
   const practiceLocked = busy || (mode === "virtual" && (session?.status === "running" || lockedModeSwitch));
+  const savedChoiceRequired = mode === "virtual" && savedMode && (!payload?.savedStrategyAvailable || !savedSelection);
   const practiceSelection = <section aria-label="다음 세션 구성">
     <p>다음 세션 · {mode === "live_paper" ? "모의매매 · 바이낸스 실제 시세 · 모의 자금" : "모의매매 · 가상 시세"}</p>
-    <ArenaPracticeSelection source={mode}
+    {mode === "virtual" && internalLabMode && payload?.savedStrategyAvailable && session?.status !== "running" ? <ArenaSavedStrategyPicker
+      isolation={isolationId()} saved={savedMode} selection={savedSelection} locked={practiceLocked}
+      onMode={setSavedMode} onSelection={setSavedSelection} /> : null}
+    {session?.status === "running" && session.savedStrategy ? <p role="status">실행 중인 저장 전략 · {session.savedStrategy.name} · {session.savedStrategy.symbol} · {session.savedStrategy.paramsHash}</p> : null}
+    {!(mode === "virtual" && savedMode && session?.status !== "running") ? <ArenaPracticeSelection source={mode}
     gameplay={practiceLocked && session ? session.practice?.gameplayMode ?? "legacy" : draft.gameplayMode}
     scenario={practiceLocked && session ? session.practice?.syntheticScenario ?? "legacy" : draft.syntheticScenario ?? "legacy"}
     locked={practiceLocked}
     lockReason={lockedModeSwitch ? "열린 포지션이 있어 변경할 수 없습니다. 청산 후 세션을 종료하세요."
       : session?.status === "running" ? "새 세션을 시작할 때 변경할 수 있습니다." : undefined}
-    onGameplay={(value) => { setGameplayError(undefined); setGameplayDraft((old) => ({ ...old, [mode]: value })); }} onScenario={setScenarioDraft} />
+    onGameplay={(value) => { setGameplayError(undefined); setGameplayDraft((old) => ({ ...old, [mode]: value })); }} onScenario={setScenarioDraft} /> :
+      <p>저장 전략의 확정 1분 봉 신호와 기존 가상 위험 한도를 사용합니다. 시장 시나리오는 복합 시장입니다.</p>}
     {mode === "live_paper" ? <>
       <button className="v2-button" type="button" disabled={busy || gameplayDraft.live_paper === undefined || gameplayDraft.live_paper === savedGameplay} onClick={() => {
         try {
@@ -551,8 +562,11 @@ export function ArenaV2App() {
   </section>;
 
   const startPractice = async () => {
-    if (await act({ action: "start", gameplayMode: draft.gameplayMode,
-      ...(draft.syntheticScenario ? { syntheticScenario: draft.syntheticScenario } : {}) })) setPage("trade");
+    if (savedChoiceRequired) return;
+    const useSaved = mode === "virtual" && internalLabMode && payload?.savedStrategyAvailable && savedMode && savedSelection;
+    if (await act({ action: "start", gameplayMode: useSaved ? "condition_based" : draft.gameplayMode,
+      ...(useSaved ? { savedStrategy: savedSelection, syntheticScenario: "mixed" }
+        : draft.syntheticScenario ? { syntheticScenario: draft.syntheticScenario } : {}) })) setPage("trade");
   };
 
   const changeMode = (next: ArenaMode) => {
@@ -631,9 +645,10 @@ export function ArenaV2App() {
         sessionState={!session ? "다음 세션" : session.status === "ended" ? "종료된 세션" : "현재 세션"}
         sessionActionLabel={session?.status === "running" ? "세션 종료" : "세션 시작"}
         sessionActionPending={busy}
-        sessionActionDisabled={busy || (session?.status !== "running" && mode === "virtual" && !internalLabMode)}
+        sessionActionDisabled={busy || (session?.status !== "running" && (mode === "virtual" && !internalLabMode || savedChoiceRequired))}
         onSessionAction={() => session?.status === "running" ? setEndConfirm(true) : void startPractice()}
-        gameplayLabel={session ? session.practice ? ARENA_GAMEPLAY_LABELS[session.practice.gameplayMode] : "기존 조건 기반" : ARENA_GAMEPLAY_LABELS[draft.gameplayMode]}
+        gameplayLabel={session?.status === "running" && session.savedStrategy || !session && mode === "virtual" && savedMode ? "저장 전략 자동 매매"
+          : session ? session.practice ? ARENA_GAMEPLAY_LABELS[session.practice.gameplayMode] : "기존 조건 기반" : ARENA_GAMEPLAY_LABELS[draft.gameplayMode]}
         canSwitchMode={internalLabMode && !lockedModeSwitch && !busy && payload?.view?.session.status !== "running"} onMode={changeMode} onOpenSettings={() => { setSettingsTab("trading"); selectPage("settings"); }} onOpenLiveAccount={() => setLiveAccountOpen(true)} presentationPreference={presentationPreference} menuOpen={mobileMoreOpen} onOpenMenu={() => setMobileMoreOpen(true)} />
       <main className="arena-v2-main">
         {legacyTransitionRequired && mode === "live_paper" ? (
@@ -661,8 +676,9 @@ export function ArenaV2App() {
             <div className="arena-v2-welcome-art"><ArenaArtwork name="brand" className="v2-welcome-crystal" /></div>
             <div className="arena-v2-welcome-copy">
               <p className="arena-v2-eyebrow">REXTORA ARENA</p>
-              <h1>{mode === "virtual" ? "기존 가상 세션" : "Paper Trading 준비"}</h1>
-              <p>{mode === "virtual" ? "기존 합성 세션과 기록을 원래 시세 경로에 그대로 보존합니다. 신규 합성 세션은 일반 사용자 화면에서 시작할 수 없습니다." : "Binance USDⓈ-M 공개 선물 시세를 읽기 전용으로 사용합니다. Paper 잔고는 모의 잔고이며 Binance 계좌 잔액이 아니고, 거래소 주문은 전송하지 않습니다."}</p>
+              <h1>{mode === "virtual" ? internalLabMode ? "격리 가상 세션" : "기존 가상 세션" : "Paper Trading 준비"}</h1>
+              <p>{mode === "virtual" ? internalLabMode ? "합성 시세와 가상 자금만 사용합니다. 저장 전략은 확정된 1분 봉으로 자동 판단하며 실제 주문은 전송하지 않습니다."
+                : "기존 합성 세션과 기록을 원래 시세 경로에 그대로 보존합니다. 신규 합성 세션은 일반 사용자 화면에서 시작할 수 없습니다." : "Binance USDⓈ-M 공개 선물 시세를 읽기 전용으로 사용합니다. Paper 잔고는 모의 잔고이며 Binance 계좌 잔액이 아니고, 거래소 주문은 전송하지 않습니다."}</p>
               {loadError ? <p className="arena-v2-error" role="alert">{loadError}</p> : null}
               {internalLabMode ? <div className="arena-v2-mode-picker" role="group" aria-label="내부 시험 시세 유형">
                 <button type="button" aria-pressed={mode === "virtual"} onClick={() => changeMode("virtual")}>{ARENA_SOURCE_LABELS.virtual}</button>
@@ -672,8 +688,8 @@ export function ArenaV2App() {
                 <button type="button" aria-pressed={liveAccountOpen} data-testid="arena-live-mode" onClick={() => setLiveAccountOpen(true)}>Live Trading · 실계좌 확인 및 별도 승인</button>
               </div>}
               {mode !== "virtual" || internalLabMode ? practiceSelection : null}
-              <button className="v2-button v2-button-primary v2-start-button" type="button" disabled={busy || (mode === "virtual" && !internalLabMode)} onClick={() => void startPractice()}>
-                {busy ? "세션을 여는 중…" : mode === "virtual" ? "격리 내부 시험만 허용" : "Paper Trading 시작"}
+              <button className="v2-button v2-button-primary v2-start-button" type="button" disabled={busy || savedChoiceRequired || (mode === "virtual" && !internalLabMode)} onClick={() => void startPractice()}>
+                {busy ? "세션을 여는 중…" : mode === "virtual" ? savedMode ? "저장 전략 가상 세션 시작" : "격리 가상 세션 시작" : "Paper Trading 시작"}
               </button>
               {message ? <p role="status">{message}</p> : null}
               <span className="arena-v2-safe-caption">이 화면은 실험용이며 수익성이 검증되지 않았습니다.</span>
@@ -699,6 +715,9 @@ export function ArenaV2App() {
                 <button type="button" className="v2-icon-button" aria-label="현재 화면 새로고침" onClick={() => void refresh()}>↻</button>
               </div>
             </section>
+            {page === "trade" && session.status === "running" && session.savedStrategy ? (
+              <p className="v2-saved-strategy-identity" role="status">실행 중인 저장 전략 · {session.savedStrategy.name} · {session.savedStrategy.symbol} · {session.savedStrategy.paramsHash}</p>
+            ) : null}
             {view?.fundingWarning ? <p className="v2-funding-data-warning" role="status" data-testid="arena-funding-data-warning">펀딩 데이터 제한 · {view.fundingWarning}</p> : null}
             <section className="arena-v2-watchlist" aria-label="감시 종목" data-testid="arena-v2-watchlist">
               <div className="v2-watch-caption"><span>시장 감시</span><small>{session.symbols.length}개 종목</small></div>

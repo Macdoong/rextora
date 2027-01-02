@@ -296,6 +296,14 @@ describe("explorer pagination / filter / sort", () => {
     expect(matchesExplorerSearch(rows[0]!, "없는이름")).toBe(false);
   });
 
+  it("finds the rendered customer title even when stored names are compressed", () => {
+    const card = makeCard({ iteration: 0, paramsHash: "abc123", readableName: "BTCUSDT 15m",
+      displayAlias: "BTCUSDT 15m", strategyFamily: "ema_trend" });
+    expect(matchesExplorerSearch(card, "EMA 추세 · BTCUSDT · 15m")).toBe(true);
+    expect(matchesExplorerSearch(card, "ema_trend")).toBe(true);
+    expect(matchesExplorerSearch(card, "없는이름")).toBe(false);
+  });
+
   it("only returns current-page rows", () => {
     const page1 = filterSortPaginate(rows, {
       search: "",

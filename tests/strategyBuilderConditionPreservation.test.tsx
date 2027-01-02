@@ -155,7 +155,7 @@ function mockBuilderApi(strategyId: string, previewSource: "binance" | "syntheti
       return { json: async () => ({ ok: true, data: saved }) } as Response;
     }
     if (url.includes("catalog=safe_params")) {
-      return { json: async () => ({ ok: true, data: [] }) } as Response;
+      return { ok: true, json: async () => ({ ok: true, data: [] }) } as Response;
     }
     if (url.includes("/preview?")) {
       return {
@@ -178,7 +178,7 @@ function mockBuilderApi(strategyId: string, previewSource: "binance" | "syntheti
     const strategies = listStrategies().filter(
       (strategy) => strategy.id === strategyId || strategy.id.startsWith("demo_strategy_condition_"),
     ).map((strategy) => ({ ...strategy, strategyRevision: computeStrategyRevision(strategy) }));
-    return { json: async () => ({ ok: true, data: strategies }) } as Response;
+    return { ok: true, json: async () => ({ ok: true, data: strategies }) } as Response;
   });
   vi.stubGlobal("fetch", fetchMock);
   return fetchMock;
@@ -262,6 +262,7 @@ describe("Strategy Builder condition preservation", () => {
         return { json: async () => ({ ok: true, data: { ...strategy, strategyRevision: revision } }) } as Response;
       }
       return {
+        ok: true,
         json: async () => ({ ok: true, data: [{ ...strategy, strategyRevision: revision }] }),
       } as Response;
     });
@@ -294,6 +295,7 @@ describe("Strategy Builder condition preservation", () => {
         return { json: async () => ({ ok: true, data: { ...created, strategyRevision: createdRevision } }) } as Response;
       }
       return {
+        ok: true,
         json: async () => ({
           ok: true,
           data: [
@@ -594,7 +596,7 @@ describe("Strategy Builder condition preservation", () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.includes("catalog=safe_params")) {
-        return { json: async () => ({ ok: true, data: [] }) } as Response;
+        return { ok: true, json: async () => ({ ok: true, data: [] }) } as Response;
       }
       // The editor independently preloads the selected strategy's chart.
       if (url.startsWith("/api/rextora/strategies/preview?")) {
@@ -603,7 +605,7 @@ describe("Strategy Builder condition preservation", () => {
       strategyListCalls += 1;
       if (strategyListCalls === 2) return staleList;
       const strategies = listStrategies().filter((item) => item.id.startsWith("demo_strategy_condition_"));
-      return { json: async () => ({ ok: true, data: strategies }) } as Response;
+      return { ok: true, json: async () => ({ ok: true, data: strategies }) } as Response;
     });
     vi.stubGlobal("fetch", fetchMock);
     render(<StrategyBuilderPanel />);
@@ -618,6 +620,7 @@ describe("Strategy Builder condition preservation", () => {
     expect(screen.getByLabelText("최대 윗꼬리 비율")).not.toBeNull();
 
     resolveStaleList({
+      ok: true,
       json: async () => ({
         ok: true,
         data: listStrategies().filter((item) => item.id.startsWith("demo_strategy_condition_")),

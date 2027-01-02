@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { executePaperMarketOrder } from "../src/lib/rextora/scalpArena/paperExecution";
-import { cancelPendingArenaPaperOrder, closeArena, createArenaSession, endArena, enterArena, tickArena, viewArena } from "../src/lib/rextora/scalpArena/sessionEngine";
+import { cancelPendingArenaPaperOrder, closeArena, configureArena, createArenaSession, endArena, enterArena, tickArena, viewArena } from "../src/lib/rextora/scalpArena/sessionEngine";
 import { readArenaSession, writeArenaSession } from "../src/lib/rextora/scalpArena/store";
 import type { SymbolMarket } from "../src/lib/rextora/scalpArena/types";
 
@@ -261,6 +261,27 @@ describe("STEP 28-B observed-book paper execution", () => {
     expect(session.actionResults["delayed-entry"]).toMatchObject({ ok: true });
     expect(session.actionResults["delayed-entry"]).not.toHaveProperty("pending", true);
     expect(session.cash).toBeCloseTo(before - session.positions[0]!.margin - session.positions[0]!.entryFee);
+  });
+
+  it.each([
+    { patch: { entriesPaused: true }, reason: "신규 진입이 일시 중지" },
+    { patch: { maxLeverage: 1 }, reason: "레버리지가 허용 한도" },
+  ])("rechecks current risk at the delayed fill: $reason", ({ patch, reason }) => {
+    const session = paperSession();
+    session.paperExecutionLatencyMs = 500;
+    tickArena(session, now, [market()], null);
+    const cash = session.cash;
+    expect(enterArena(session, { side: "long", actionId: "pending-risk", now }))
+      .toMatchObject({ ok: true, pending: true });
+    expect(configureArena(session, { risk: patch }).ok).toBe(true);
+    tickArena(session, now + 500, [market({ receivedAt: now + 500 })], null);
+    expect(session.positions).toHaveLength(0);
+    expect(session.closed).toHaveLength(0);
+    expect(session.cash).toBe(cash);
+    expect(session.pendingPaperOrders).toHaveLength(0);
+    expect(session.paperOrders?.[0]).toMatchObject({ status: "REJECTED", executedQuantity: 0 });
+    expect(session.actionResults["pending-risk"]).toMatchObject({ ok: false, message: expect.stringContaining(reason) });
+    expect(session.riskBreaches).toBe(1);
   });
 
   it("persists pending Paper orders across a reload and cancels them idempotently without an exchange action", () => {

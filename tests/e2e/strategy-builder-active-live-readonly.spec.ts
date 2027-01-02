@@ -18,10 +18,11 @@ test("an already-active Live strategy is read-only in Strategy Builder", async (
   });
   expect(login.ok(), await login.text()).toBe(true);
 
+  const name = `[E2E] active-target read-only ${Date.now()}`;
   const create = await page.request.post(`${origin}/api/rextora/strategies`, {
     data: {
       action: "create",
-      name: `[E2E] active-target read-only ${Date.now()}`,
+      name,
       strategyType: "condition_builder",
       timeframe: "15m",
     },
@@ -75,6 +76,12 @@ test("an already-active Live strategy is read-only in Strategy Builder", async (
   await expect(builder.getByLabel("전략 이름")).toBeDisabled();
   await expect(builder.getByTestId("strategy-save")).toHaveCount(0);
   await expect(builder.getByTestId("strategy-copy")).toBeEnabled();
+  await builder.getByRole("button", { name: "고급 설정", exact: true }).click();
+  await builder.getByText("추가 작업", { exact: true }).click();
+  await builder.getByRole("checkbox", { name, exact: true }).check();
+  await builder.getByRole("button", { name: "선택 전략 비교" }).click();
+  await expect(builder.getByText("전략 비교 (저장된 백테스트 기준)", { exact: true })).toBeVisible();
+  await expect(builder.getByTestId("strategy-delete")).toHaveCount(0);
   expect(forbiddenRequests).toEqual([]);
 
   const after = await page.request.get(

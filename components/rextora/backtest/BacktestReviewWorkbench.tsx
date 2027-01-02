@@ -17,6 +17,7 @@ import { SAMPLE_MIN_TRADES } from "@/src/lib/rextora/backtest/statusThresholds";
 import { BacktestAnalysisView } from "@/components/rextora/charts/BacktestAnalysisView";
 import { BacktestStrategyManageDrawer } from "@/components/rextora/backtest/BacktestStrategyManageDrawer";
 import { BacktestConfigReviewPanel } from "@/components/rextora/backtest/BacktestConfigReviewPanel";
+import { BacktestJobHistory } from "@/components/rextora/backtest/BacktestJobHistory";
 import type { OhlcvCandle } from "@/src/lib/rextora/data/ohlcvTypes";
 import {
   displayParamsHashLabel,
@@ -1824,6 +1825,7 @@ export function BacktestReviewWorkbench() {
 
   return (
     <div className={`${styles.workbench} v3-bt-workbench space-y-4`} data-testid="backtest-review-workbench">
+      <BacktestJobHistory key={userId ?? "anonymous"} />
       {(searchParams.get("demo") === "1" ||
         (strategy && isDemoStrategyRecord(strategy)) ||
         (selectedRun && isDemoBacktestRecord(selectedRun))) ? (

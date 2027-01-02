@@ -1,3 +1,6 @@
+import fs from "node:fs";
+import path from "node:path";
+import { rextoraDataRoot } from "./runtimePaths";
 import {
   invalidateJsonStoreCache,
   readJsonStore,
@@ -13,6 +16,18 @@ const POSITIONS_FILE = "positions.json";
 
 export function loadTradeLogs(fallback: LearningLogItem[] = []): LearningLogItem[] {
   return readJsonStore(TRADES_FILE, fallback);
+}
+
+/** Read-only operator snapshot; never caches a fallback or substitutes seed records. */
+export function readTradeLogsSnapshot(): { available: boolean; records: LearningLogItem[] } {
+  try {
+    const value: unknown = JSON.parse(fs.readFileSync(path.join(rextoraDataRoot(), TRADES_FILE), "utf8"));
+    return Array.isArray(value)
+      ? { available: true, records: value as LearningLogItem[] }
+      : { available: false, records: [] };
+  } catch (error) {
+    return { available: (error as NodeJS.ErrnoException).code === "ENOENT", records: [] };
+  }
 }
 
 export function saveTradeLogs(logs: LearningLogItem[]): LearningLogItem[] {

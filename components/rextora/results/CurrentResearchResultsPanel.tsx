@@ -23,7 +23,7 @@ import { ResultsPerformanceChart } from "@/components/rextora/results/ResultsPer
 import { IsolatedDetailedAnalysis } from "@/components/rextora/results/IsolatedDetailedAnalysis";
 import { ResultsMetricValue } from "./ResultsMetricValue";
 import { V6FinancialStats, V6QualificationFlow, V6EmptyAnalysis, v6Return, v6Drawdown } from "./ResultsV6Presentation";
-import { customerCandidateName, customerCardTitle, customerEvidenceLines, customerMddLabel, customerRecommendationStatus, dedupeCustomerParts } from "@/components/rextora/results/resultsCustomerCopy";
+import { customerCandidateName, customerEvidenceLines, customerMddLabel, customerRecommendationStatus, dedupeCustomerParts } from "@/components/rextora/results/resultsCustomerCopy";
 import { historyStatusLabelKo } from "@/components/rextora/strategySearch/formatters";
 import type { StrategySearchJobStatus } from "@/components/rextora/strategySearch/types";
 import { ResultsIcon } from "@/components/rextora/results/resultsIcons";
@@ -34,6 +34,7 @@ import {
 import {
   EXPLORER_PAGE_SIZES,
   decisionShortlist,
+  explorerCardTitle as aliasOf,
   filterSortPaginate,
   strategyRowKey,
   type ExplorerFilterId,
@@ -100,17 +101,6 @@ function MiniSeries({ values }: { values: number[] | null | undefined }) {
   );
 }
 
-function aliasOf(card: ResearchResultCard): string {
-  return customerCardTitle({
-    readableName: card.readableName,
-    displayAlias: card.displayAlias,
-    strategyFamily: card.strategyFamily,
-    pattern: card.patternStack,
-    symbol: card.symbols?.length ? card.symbols.join(", ") : card.symbol,
-    timeframe: card.timeframe,
-    role: card.roles?.[0],
-  });
-}
 
 function registrationDisplayLabel(
   card: ResearchResultCard,

@@ -1,4 +1,7 @@
 import { describe, expect, it, beforeEach, vi, afterEach } from "vitest";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import {
   appendLearningEntry,
   buildCandidateLogDedupeKey,
@@ -36,6 +39,30 @@ describe("learningLogger semantics", () => {
   afterEach(() => {
     vi.unstubAllEnvs();
     vi.useRealTimers();
+  });
+
+  it("does not present seed trades or rates in the operator view when storage is empty", () => {
+    resetTradeLogsForTests([]);
+    const view = getLearningLogViewModel();
+    expect(view.logs).toEqual([]);
+    expect(view.coinRates).toEqual([]);
+    expect(view.signalRates).toEqual([]);
+  });
+
+  it("reports corrupt operator storage as unavailable without rewriting it", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "rextora-step28c-learning-"));
+    try {
+      vi.stubEnv("REXTORA_DATA_DIR", root);
+      const file = path.join(root, "trades.json");
+      fs.writeFileSync(file, "{invalid");
+      const view = getLearningLogViewModel();
+      expect(view.recordsAvailable).toBe(false);
+      expect(view.logs).toEqual([]);
+      expect(fs.readFileSync(file, "utf8")).toBe("{invalid");
+    } finally {
+      vi.unstubAllEnvs();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("logs candidate snapshots as pending, not success", () => {

@@ -3,7 +3,7 @@
  * Does not change stored values, units, or risk engine logic.
  */
 
-import type { RiskSettings } from "@/src/lib/rextora/types";
+import type { RiskSettings, RiskStatus } from "@/src/lib/rextora/types";
 
 export const SETTINGS_RISK_FIELD_KEYS = [
   "dailyLossLimitPct",
@@ -17,6 +17,21 @@ export const SETTINGS_RISK_FIELD_KEYS = [
 ] as const;
 
 export type SettingsRiskFieldKey = (typeof SETTINGS_RISK_FIELD_KEYS)[number];
+
+// The settings shell renders before its authenticated bootstrap completes.
+// Never mount an editable risk form with a missing or partial snapshot.
+export function isSettingsRiskSnapshot(value: unknown): value is RiskStatus {
+  if (!value || typeof value !== "object") return false;
+  const risk = value as Partial<RiskStatus>;
+  return Boolean(
+    risk.settings && typeof risk.settings === "object" &&
+    SETTINGS_RISK_FIELD_KEYS.every((key) => Number.isFinite(risk.settings?.[key])) &&
+    [risk.dailyLossPct, risk.totalLossPct, risk.consecutiveLosses, risk.dailyTrades,
+      risk.openPositions, risk.currentLeverage].every(Number.isFinite) &&
+    typeof risk.riskState === "string" && typeof risk.riskSettingsConfirmed === "boolean" &&
+    typeof risk.serviceState === "string"
+  );
+}
 
 export const SETTINGS_RISK_TECHNICAL_KEYS = SETTINGS_RISK_FIELD_KEYS;
 

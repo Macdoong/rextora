@@ -35,6 +35,15 @@
 .workbench :global(.bt-op-kpi[data-testid=backtest-kpi-grid]) {padding:8px 12px}
 .workbench :global(.bt-op-kpi .bt-op-kpi-grid) {display:flex;gap:8px;margin:0;overflow:auto}
 .workbench :global(.bt-op-kpi .bt-op-kpi-grid > div) {flex:1 0 124px;padding:8px}
+@media (max-width: 767px) {
+  .workbench :global(.bt-op-kpi .bt-op-kpi-grid) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    overflow: visible;
+  }
+  .workbench :global(.bt-op-kpi .bt-op-kpi-grid > div) {min-width:0}
+  .workbench :global(.bt-op-kpi .bt-op-kpi-grid > div:first-child) {grid-column:1 / -1 !important}
+}
 .workbench :global(.bt-op-kpi .bt-op-section-head:not(:has(.bt-op-stale-note))) {position:absolute;clip-path:inset(50%);height:1px;width:1px;overflow:hidden}
 .workbench :global(#bt-run > .v3-bt-run-actions) {flex:1 1 240px}
 .workbench :global(#bt-run > details:not([open])) {width:auto}

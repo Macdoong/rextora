@@ -1,5 +1,5 @@
 import { apiErrorResponse, apiJsonResponse } from "@/src/lib/rextora/apiResponse";
-import { getOperatorLearningLogs, getCoinWinRates, getSignalWinRates, getLearningLogsSummary } from "@/src/lib/rextora/learningLogger";
+import { getLearningLogViewModel, getOperatorLearningLogs } from "@/src/lib/rextora/learningLogger";
 import { denyUnlessAuthenticated } from "@/src/lib/rextora/auth/requireUser";
 
 export async function GET(request: Request) {
@@ -12,14 +12,16 @@ export async function GET(request: Request) {
   const offset = Math.max(0, Number(searchParams.get("offset") ?? 0));
 
   try {
-    const allLogs = getOperatorLearningLogs();
+    const view = getLearningLogViewModel();
+    if (!view.recordsAvailable) return apiErrorResponse("저장된 학습 기록을 확인할 수 없습니다.", Date.now() - start, 503);
+    const allLogs = getOperatorLearningLogs(undefined, view.logs);
     const logs = allLogs.slice(offset, offset + limit);
     return apiJsonResponse(
       {
         logs,
-        summary: getLearningLogsSummary(),
-        coinWinRates: getCoinWinRates(),
-        signalWinRates: getSignalWinRates(),
+        summary: { total: allLogs.length, recentCount: Math.min(allLogs.length, 5), lastUpdated: allLogs[0]?.time ?? null },
+        coinWinRates: view.coinRates,
+        signalWinRates: view.signalRates,
         pagination: { limit, offset, total: allLogs.length, hasMore: offset + limit < allLogs.length }
       },
       {

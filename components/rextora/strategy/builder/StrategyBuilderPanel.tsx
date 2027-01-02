@@ -34,14 +34,12 @@ import {
 } from "@/src/lib/rextora/strategy/definition/types";
 import {
   CandlestickChart,
-  EquityCurveChart,
   ScatterChart,
 } from "@/components/rextora/charts";
 import type {
   CandlePoint,
   LevelLine,
   TradeMarker,
-  ChartSeries,
   ScatterPoint,
   TimeBoundLineSegment,
   ZoneRect,
@@ -723,6 +721,8 @@ export function StrategyBuilderPanel() {
   const [selectedId, setSelectedId] = useState("");
   const [step, setStep] = useState(0);
   const [strategyQuery, setStrategyQuery] = useState("");
+  const [listLoadState, setListLoadState] = useState<"loading" | "ready" | "error">("loading");
+  const [strategyPage, setStrategyPage] = useState(0);
   const stepRail = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const rail = stepRail.current;
@@ -740,6 +740,8 @@ export function StrategyBuilderPanel() {
       [item.name, item.id, item.timeframe].join(" ").toLowerCase().includes(query),
     );
   }, [strategies, strategyQuery]);
+  const strategyPageCount = Math.max(1, Math.ceil(visibleStrategies.length / 30));
+  const currentStrategyPage = Math.min(strategyPage, strategyPageCount - 1);
   const [message, setMessage] = useState("");
   const [dirty, setDirty] = useState(false);
   const selectedIdRef = useRef(selectedId);
@@ -836,7 +838,31 @@ export function StrategyBuilderPanel() {
   const [compare, setCompare] = useState<{
     rows: Array<Record<string, unknown>>;
     scatter: ScatterPoint[];
+    comparisonStatus?: "compatible" | "incompatible" | "unknown";
   } | null>(null);
+  const [compareIds, setCompareIds] = useState<string[]>([]);
+  const [compareBusy, setCompareBusy] = useState(false);
+  const compareRequest = useRef(0);
+  const compareStorageKey = user?.userId ? `rextora.strategy-comparison:${user.userId}` : null;
+  useEffect(() => {
+    compareRequest.current += 1;
+    const timer = setTimeout(() => {
+      setCompare(null);
+      setCompareIds([]);
+      setCompareBusy(false);
+      if (!compareStorageKey) return;
+      try {
+        const raw = sessionStorage.getItem(compareStorageKey);
+        if (!raw) return;
+        const snapshot = JSON.parse(raw) as { ids?: unknown; result?: typeof compare };
+        if (Array.isArray(snapshot.ids) && snapshot.ids.length <= 5 && snapshot.ids.every((id) => typeof id === "string")) {
+          setCompareIds(snapshot.ids);
+          if (snapshot.result && Array.isArray(snapshot.result.rows) && Array.isArray(snapshot.result.scatter)) setCompare(snapshot.result);
+        }
+      } catch { /* Storage may be unavailable or contain an obsolete snapshot. */ }
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [compareStorageKey]);
   const [advanced, setAdvanced] = useState(false);
   const [saving, setSaving] = useState(false);
   const [creatingStrategy, setCreatingStrategy] = useState(false);
@@ -918,13 +944,24 @@ export function StrategyBuilderPanel() {
   const load = useCallback(async () => {
     const requestId = ++loadRequestIdRef.current;
     const requestedSelectedId = selectedIdRef.current;
-    const [sRes, cRes] = await Promise.all([
-      fetch("/api/rextora/strategies"),
-      fetch("/api/rextora/strategies?catalog=safe_params"),
-    ]);
-    const sJson = await sRes.json();
-    const cJson = await cRes.json();
+    setListLoadState("loading");
+    let sJson: { ok?: boolean; data?: StoredStrategy[] };
+    let cJson: { ok?: boolean; data?: typeof catalog };
+    try {
+      const [sRes, cRes] = await Promise.all([
+        fetch("/api/rextora/strategies"),
+        fetch("/api/rextora/strategies?catalog=safe_params"),
+      ]);
+      [sJson, cJson] = await Promise.all([sRes.json(), cRes.json()]);
+      if (!sRes.ok || !cRes.ok || !sJson.ok || !cJson.ok || !Array.isArray(sJson.data) || !Array.isArray(cJson.data)) {
+        throw new Error("저장 전략 또는 파라미터 목록을 불러오지 못했습니다.");
+      }
+    } catch {
+      if (requestId === loadRequestIdRef.current) setListLoadState("error");
+      return;
+    }
     if (requestId !== loadRequestIdRef.current) return;
+    setListLoadState("ready");
     const list = (sJson.data ?? []) as StoredStrategy[];
     setStrategies(list);
     setCatalog(cJson.data ?? []);
@@ -1477,14 +1514,33 @@ export function StrategyBuilderPanel() {
   }
 
   async function runCompare() {
-    const ids = [selectedId].filter(Boolean);
-    const res = await fetch("/api/rextora/strategies/compare", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ids }),
-    });
-    const json = await res.json();
-    if (json.ok) setCompare(json.data);
+    const ids = compareIds.length ? compareIds : [selectedId].filter(Boolean);
+    if (!ids.length || compareBusy) return;
+    const request = ++compareRequest.current;
+    setCompareBusy(true);
+    try {
+      const res = await fetch("/api/rextora/strategies/compare", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids }),
+      });
+      const json = await res.json();
+      if (request !== compareRequest.current) return;
+      if (!res.ok || !json.ok || !Array.isArray(json.data?.rows)) throw new Error(json.error || "전략 비교 결과를 불러오지 못했습니다.");
+      setCompare(json.data);
+      setCompareIds(ids);
+      setMessage("");
+      if (compareStorageKey) {
+        try { sessionStorage.setItem(compareStorageKey, JSON.stringify({ ids, result: json.data })); } catch { /* optional session snapshot */ }
+      }
+    } catch (error) {
+      if (request === compareRequest.current) {
+        setCompare(null);
+        setMessage(error instanceof Error ? error.message : "전략 비교 결과를 불러오지 못했습니다.");
+      }
+    } finally {
+      if (request === compareRequest.current) setCompareBusy(false);
+    }
   }
 
   const filteredLevels = useMemo(() => {
@@ -1630,7 +1686,7 @@ export function StrategyBuilderPanel() {
         {step === 0 && (
           <>
             <Button
-              tone="success"
+              variant="primary"
               data-testid="strategy-create"
               disabled={creatingStrategy}
               onClick={() => void createNewStrategy()}
@@ -1755,12 +1811,13 @@ export function StrategyBuilderPanel() {
             </div>
           </div>
         )}
-        {advanced && !isReadOnly && (
+        {advanced && (
           <details className="w-full rounded-lg border border-slate-700 p-2 text-sm text-slate-300">
             <summary className="cursor-pointer text-slate-200">
               추가 작업
             </summary>
             <div className="mt-2 flex flex-wrap gap-2">
+              {!isReadOnly && <>
               <Button
                 onClick={() => {
                   if (editParams && selected) {
@@ -1783,7 +1840,22 @@ export function StrategyBuilderPanel() {
               >
                 복사본 삭제
               </Button>
-              <Button onClick={() => void runCompare()}>비교</Button>
+              </>}
+              <fieldset className="w-full space-y-2" disabled={compareBusy}>
+                <legend>비교할 저장 전략 (최대 5개)</legend>
+                {strategies.map((strategy) => (
+                  <label key={strategy.id} className="mr-3 inline-flex items-center gap-1">
+                    <input type="checkbox" checked={compareIds.includes(strategy.id)}
+                      disabled={!compareIds.includes(strategy.id) && compareIds.length >= 5}
+                      onChange={(event) => {
+                        setCompareIds((current) => event.target.checked ? [...current, strategy.id] : current.filter((id) => id !== strategy.id));
+                        setCompare(null);
+                      }} />
+                    {strategy.name}
+                  </label>
+                ))}
+              </fieldset>
+              <Button disabled={compareBusy || (!compareIds.length && !selectedId)} onClick={() => void runCompare()}>{compareBusy ? "비교 중…" : "선택 전략 비교"}</Button>
             </div>
           </details>
         )}
@@ -2351,8 +2423,11 @@ export function StrategyBuilderPanel() {
               aria-label="저장 전략 검색"
               placeholder="전략명 · ID · 시간 단위 검색"
               value={strategyQuery}
-              onChange={(event) => setStrategyQuery(event.target.value)}
+              onChange={(event) => { setStrategyQuery(event.target.value); setStrategyPage(0); }}
             />
+            {listLoadState === "loading" && <p role="status">저장 전략을 불러오는 중입니다.</p>}
+            {listLoadState === "error" && <p role="alert">저장 전략을 확인하지 못했습니다. 기존 목록이 있으면 그대로 표시합니다. <button type="button" className="underline" onClick={() => void load()}>다시 시도</button></p>}
+            {listLoadState === "ready" && visibleStrategies.length === 0 && <p role="status">{strategyQuery.trim() ? "검색 조건에 맞는 전략이 없습니다." : "저장된 전략이 없습니다."}</p>}
             {strategyQuery.trim() && (
               <div className="mb-2 flex items-center justify-between text-sm text-slate-300">
                 <span role="status">검색 결과 {visibleStrategies.length}개</span>
@@ -2360,7 +2435,7 @@ export function StrategyBuilderPanel() {
               </div>
             )}
             <div className="max-h-[520px] space-y-2 overflow-y-auto">
-              {visibleStrategies.map((s) => (
+              {visibleStrategies.slice(currentStrategyPage * 30, (currentStrategyPage + 1) * 30).map((s) => (
                 <button
                   key={s.id}
                   type="button"
@@ -2410,6 +2485,11 @@ export function StrategyBuilderPanel() {
                 </button>
               ))}
             </div>
+            {strategyPageCount > 1 && <nav aria-label="전략 목록 페이지" className="mt-2 flex items-center gap-3">
+              <button type="button" disabled={currentStrategyPage === 0} onClick={() => setStrategyPage(currentStrategyPage - 1)}>이전</button>
+              <span>{currentStrategyPage + 1} / {strategyPageCount}</span>
+              <button type="button" disabled={currentStrategyPage + 1 >= strategyPageCount} onClick={() => setStrategyPage(currentStrategyPage + 1)}>다음</button>
+            </nav>}
           </Card>
         )}
 
@@ -2777,9 +2857,30 @@ export function StrategyBuilderPanel() {
           {compare && (
             <Card title="전략 비교 (저장된 백테스트 기준)">
               <p className="mb-2 text-xs text-slate-400">
-                표시 수익률은 각 전략에 저장된 최근 백테스트 결과 기준이며, 탐색 평가 기간·종목·수수료 조건과 다를 수 있습니다.
+                저장된 최근 백테스트 결과 기준으로 최근 50건 범위의 현재 전략 버전을 비교합니다. 비교 결과는 이 브라우저 세션의 조회 시점 스냅샷이며 다시 조회할 수 있습니다.
               </p>
-              <div className="overflow-x-auto">
+              {compare.comparisonStatus !== "compatible" && <p role="note" className="mb-2 text-sm text-amber-200">
+                {compare.comparisonStatus === "incompatible" ? "기간·시장 데이터 또는 비용 조건이 달라 동등 비교할 수 없습니다." : "비교 조건의 일치 여부를 확인할 수 없습니다. 개별 지표만 표시합니다."}
+              </p>}
+              <Button disabled={compareBusy} onClick={() => void runCompare()}>비교 결과 다시 조회</Button>
+              <div className={styles.comparison}>
+              <div className={styles.comparisonCards}>
+                {compare.rows.map((r) => {
+                  const percent = (value: unknown, digits = 2) => typeof value === "number" && Number.isFinite(value) ? `${(value * 100).toFixed(digits)}%` : "데이터 없음";
+                  const amount = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? String(value) : "데이터 없음";
+                  const metrics = [
+                    ["순수익", percent(r.netReturn)], ["최대낙폭", percent(r.mdd)], ["승률", percent(r.winRate, 1)],
+                    ["손익비", amount(r.profitFactor)], ["거래수", amount(r.tradeCount)], ["평균거래", percent(r.averageTrade)],
+                    ["수수료", amount(r.fee)], ["펀딩", amount(r.funding)], ["슬리피지", amount(r.slippage)],
+                  ];
+                  return <article key={String(r.id)} className={styles.comparisonCard}>
+                    <strong className="break-words">{String(r.name)}</strong>
+                    {typeof r.missingLabel === "string" && <p className="text-xs text-slate-400">{r.missingLabel}</p>}
+                    <dl className={styles.comparisonMetrics}>{metrics.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+                  </article>;
+                })}
+              </div>
+              <div className={styles.comparisonTable}>
                 <table className="w-full min-w-[900px] text-left text-sm">
                   <thead className="text-slate-400">
                     <tr>
@@ -2848,26 +2949,14 @@ export function StrategyBuilderPanel() {
                   </tbody>
                 </table>
               </div>
+              </div>
               <div className="mt-4 grid gap-4 lg:grid-cols-2">
-                <ScatterChart
+                {compare.comparisonStatus === "compatible" && compare.scatter.length > 0 && <ScatterChart
                   title="위험 대비 수익"
                   points={compare.scatter}
                   height={200}
-                />
-                {compare.rows[0]?.equitySeries ? (
-                  <EquityCurveChart
-                    title="에쿼티"
-                    series={
-                      compare.rows
-                        .map((r) => r.equitySeries)
-                        .filter(Boolean) as ChartSeries[]
-                    }
-                    height={200}
-                    area={false}
-                  />
-                ) : (
-                  <p className="text-sm text-slate-400">에쿼티 데이터 없음</p>
-                )}
+                />}
+                <p className="text-sm text-slate-400">이 요약에는 자산 시계열이 포함되지 않습니다.</p>
               </div>
             </Card>
           )}

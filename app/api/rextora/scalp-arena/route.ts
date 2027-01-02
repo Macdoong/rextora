@@ -23,6 +23,10 @@ import { startArenaSupervisor } from "@/src/lib/rextora/scalpArena/supervisor";
 import { admitAndTrackExecution, trackMaintenanceSafeWork } from "@/src/lib/rextora/runtimeMaintenanceGate";
 import { arenaSessionEndBlockReason } from "@/src/lib/rextora/scalpArena/sessionEndGuard";
 import { arenaConfigurationFromSession, mergeArenaTradeConfiguration, validateArenaTradeConfiguration } from "@/src/lib/rextora/scalpArena/arenaSettings";
+import { arenaSavedParameterDetails, arenaSavedStrategyEligibility, bindArenaSavedStrategy, savedArenaStrategyEnabled } from "@/src/lib/rextora/scalpArena/savedStrategy";
+import { getStrategyById, listStrategies } from "@/src/lib/rextora/strategy/strategyStore";
+import type { StoredStrategyV1 } from "@/src/lib/rextora/strategy/definition/bridge";
+import { descriptionHasLibraryArchive } from "@/src/lib/rextora/strategy/libraryArchive";
 import {
   archiveArenaSession,
   readArenaHistory,
@@ -103,6 +107,19 @@ export async function GET(request: Request) {
   const url = new URL(request.url);
   const mode = modeOf(url.searchParams.get("mode"));
   const ownerUserId = arenaRequestOwner(auth.user.userId, url.searchParams.get("isolation"));
+  const savedStrategyAvailable = mode === "virtual" && savedArenaStrategyEnabled()
+    && canStartArenaSyntheticSession(fixturesEnabled(), url.searchParams.get("isolation"));
+  if (url.searchParams.get("savedStrategyOptions") === "1") {
+    if (!savedStrategyAvailable) return apiErrorResponse("격리 가상 실행에서만 저장 전략을 조회할 수 있습니다.", Date.now() - started, 403);
+    const options = (listStrategies() as StoredStrategyV1[]).filter((s) => s.ownerUserId === auth.user.userId && !descriptionHasLibraryArchive(s.description)).map((s) => {
+      const eligibility = arenaSavedStrategyEligibility(s, auth.user.userId);
+      return { id: s.id, name: s.displayName || s.displayAlias || s.name, paramsHash: s.paramsHash,
+        version: s.version ?? null, timeframe: s.timeframe, compatible: eligibility.ok,
+        symbols: eligibility.ok ? eligibility.symbols : [], reason: eligibility.ok ? null : eligibility.reason,
+        ...(eligibility.ok ? { parameters: arenaSavedParameterDetails(s.params) } : {}) };
+    });
+    return apiJsonResponse({ options }, { source: "scalp-arena", cached: false, durationMs: Date.now() - started });
+  }
   const history = url.searchParams.get("history");
   if (history === "1" || history === "all") {
     const modes: ArenaMode[] = history === "all" ? ["virtual", "live_paper"] : [mode];
@@ -120,6 +137,7 @@ export async function GET(request: Request) {
       grade: session ? gradeArena(session, Date.now()) : null,
       settings: readArenaSettings(ownerUserId),
       fixturesEnabled: fixturesEnabled(),
+      savedStrategyAvailable,
     },
     { source: "scalp-arena", cached: false, durationMs: Date.now() - started },
   );
@@ -171,10 +189,26 @@ export async function POST(request: Request) {
     gameplayMode?: unknown;
     syntheticScenario?: unknown;
     sessionId?: string;
+    savedStrategy?: { id: string; paramsHash: string; symbol: string };
   } | null;
   if (!body?.action) return apiErrorResponse("요청이 없습니다.", Date.now() - started, 400);
   const mode = modeOf(body.mode);
   const gameplay = body.gameplayMode;
+  let savedStrategy: ReturnType<typeof bindArenaSavedStrategy> | undefined;
+  if (body.savedStrategy !== undefined) {
+    if (body.action !== "start" || mode !== "virtual" || !savedArenaStrategyEnabled()
+      || !canStartArenaSyntheticSession(fixturesEnabled(), body.isolation)) {
+      return apiErrorResponse("저장 전략은 격리 가상 새 세션에서만 사용할 수 있습니다.", Date.now() - started, 403);
+    }
+    const selection = body.savedStrategy;
+    if (!selection || typeof selection.id !== "string" || !/^[a-zA-Z0-9_-]{1,120}$/.test(selection.id)
+      || typeof selection.paramsHash !== "string" || typeof selection.symbol !== "string"
+      || gameplay !== undefined && gameplay !== "condition_based") {
+      return apiErrorResponse("저장 전략 선택이 올바르지 않습니다.", Date.now() - started, 400);
+    }
+    try { savedStrategy = bindArenaSavedStrategy(getStrategyById(selection.id), auth.user.userId, selection); }
+    catch { return apiErrorResponse("저장 전략을 사용할 수 없거나 선택 버전이 변경되었습니다.", Date.now() - started, 400); }
+  }
   const scenario = body.syntheticScenario;
   if (gameplay !== undefined && !validGameplay(gameplay) ||
     scenario !== undefined && (!validScenario(scenario) || mode !== "virtual")) {
@@ -220,6 +254,11 @@ export async function POST(request: Request) {
       let message: string | undefined;
       if (body.action === "start") {
         if (session && (session.status === "running" || session.positions.length > 0)) {
+          if ((session.savedStrategy?.id ?? null) !== (savedStrategy?.id ?? null)
+            || (session.savedStrategy?.paramsHash ?? null) !== (savedStrategy?.paramsHash ?? null)
+            || (session.savedStrategy?.symbol ?? null) !== (savedStrategy?.symbol ?? null)) {
+            return { settingsInvalid: ["진행 중인 세션의 실행 전략은 변경할 수 없습니다. 먼저 세션을 종료하세요."] };
+          }
           return { view: viewArena(session, now), grade: gradeArena(session, now), message: "진행 중인 세션을 유지했습니다." };
         }
         if (session?.status === "ended" && session.positions.length === 0) {
@@ -271,7 +310,9 @@ export async function POST(request: Request) {
           return { syntheticStartBlocked: true as const };
         }
         const savedConfiguration = readArenaSettings(ownerUserId).defaults[mode];
-        session = createArenaSession({ ownerUserId, mode, now, symbols: body.symbols, practice: newPracticeContext(mode, gameplay, scenario), configuration: savedConfiguration });
+        const symbols = savedStrategy ? [savedStrategy.symbol] : body.symbols;
+        session = createArenaSession({ ownerUserId, mode, now, symbols, savedStrategy,
+          practice: newPracticeContext(mode, savedStrategy ? "condition_based" : gameplay, scenario), configuration: savedConfiguration });
         if (mode === "live_paper") {
           const paperFeeAssumption = await readPaperFeeAssumption(session.selectedSymbol, now);
           if (paperFeeAssumption) session.fee = paperFeeAssumption;
@@ -319,7 +360,7 @@ export async function POST(request: Request) {
         const explanation = await explainArena(session, body.kind ?? "시장");
         session.lastExplanation = explanation.text;
       } else if (body.action === "protect" && body.positionId) {
-        updateProtection(session, { ...body, positionId: body.positionId });
+        result = updateProtection(session, { ...body, positionId: body.positionId });
       } else if (body.action === "configure") {
         if (body.startingBalance !== undefined) {
           result = { ok: false, message: "시작 가상 잔액은 새 세션 기본값에서만 변경할 수 있습니다. 기존 세션 기록은 수정하지 않습니다." };

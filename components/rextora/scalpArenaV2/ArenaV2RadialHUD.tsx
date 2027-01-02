@@ -271,7 +271,9 @@ export function ArenaV2RadialHUD({
         </ul>
         <p className="v2-signal-caveat">표시된 값은 관측 입력·조건 결과입니다. 점수는 승률이 아니며, 점수 기준 충족만으로 진입 조건 또는 수익을 보장하지 않습니다.</p>
       </details>
-      <p className="v2-unvalidated-note">{UNVALIDATED_SIGNAL_NOTE}</p>
+      <p className="v2-unvalidated-note">{view.session.savedStrategy
+        ? "관측 점수는 승률이나 수익 추천이 아닙니다. 자동 진입은 별도의 저장 전략 확정 봉 신호로만 판단합니다."
+        : UNVALIDATED_SIGNAL_NOTE}</p>
     </section>
   );
 }

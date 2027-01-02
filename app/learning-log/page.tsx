@@ -10,7 +10,8 @@ export default function LearningLogPage() {
       <header className="studio-row"><h1>학습 기록</h1>
         <nav className="studio-actions"><Link href="/trades">거래 기록</Link><Link href="/ai-reports">AI 분석 보고</Link></nav>
       </header>
-      <LearningLogPanel
+        <LearningLogPanel
+          recordsAvailable={view.recordsAvailable}
         logs={view.logs}
         showDebugCandidates={view.showDebugCandidates}
         coinRates={view.coinRates}

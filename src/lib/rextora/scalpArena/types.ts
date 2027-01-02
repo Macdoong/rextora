@@ -1,3 +1,5 @@
+import type { ArenaSavedStrategy } from "./savedStrategy";
+
 export type ArenaMode = "virtual" | "live_paper";
 export type ArenaGameplayMode = "free_manual" | "condition_based";
 export type ArenaSyntheticScenario = "mixed" | "uptrend" | "downtrend" | "range" | "expansion" | "reversal";
@@ -280,6 +282,8 @@ export interface ArenaPosition {
   fundingHistoryIncomplete?: boolean;
   worstPrice?: number;
   status: "open";
+  savedStrategy?: { id: string; paramsHash: string; version: string | null; strategyHash: string | null; candleTime: number };
+  savedTrailingDistance?: number;
 }
 
 export interface ClosedTrade {
@@ -309,6 +313,7 @@ export interface ClosedTrade {
   practice?: ArenaPracticeContext;
   favorableExcursionBps?: number | null;
   adverseExcursionBps?: number | null;
+  savedStrategy?: ArenaPosition["savedStrategy"];
 }
 
 export interface RiskLimits {
@@ -364,6 +369,9 @@ export interface ArenaSession {
   id: string;
   ownerUserId: string;
   mode: ArenaMode;
+  /** Immutable opt-in snapshot; absent for all existing Arena sessions. */
+  savedStrategy?: ArenaSavedStrategy;
+  savedLastEntryCandleTime?: number;
   /** New sessions use the 200ms deterministic synthetic event path; absent means legacy v1. */
   syntheticMarketVersion?: 1 | 2;
   practice?: ArenaPracticeContext;

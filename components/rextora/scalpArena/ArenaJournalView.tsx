@@ -107,7 +107,7 @@ export function ArenaJournalView({
                       {closeReasonLabel(trade.reason)}
                     </button>
                   </td>
-                  <td data-testid="arena-journal-practice">{arenaPracticeLabel(view.session.mode, trade.practice)}</td>
+                  <td data-testid="arena-journal-practice">{trade.savedStrategy ? `저장 전략 · ${trade.savedStrategy.id} · ${trade.savedStrategy.paramsHash}` : arenaPracticeLabel(view.session.mode, trade.practice)}</td>
                 </tr>
               );
             })}
@@ -138,6 +138,7 @@ function TradeDetail({ trade, candles }: { trade: ClosedTrade; candles: CandleBa
   return (
     <article data-testid="scalp-trade-detail">
       <h3>{trade.symbol} {trade.side === "long" ? "롱" : "숏"} · {closeReasonLabel(trade.reason)}</h3>
+      {trade.savedStrategy ? <p>격리 저장 전략 · {trade.savedStrategy.id} · 버전 {trade.savedStrategy.version ?? "미기록"} · 설정 {trade.savedStrategy.paramsHash}</p> : null}
       <p>진입 {arenaDateTime(trade.openedAt)} · 청산 {arenaDateTime(trade.closedAt)}</p>
       <p>보유 {duration(holdMs(trade))}</p>
       <p>진입가 {textOrMissing(trade.entryPrice, 4)} · 청산가 {textOrMissing(trade.exitPrice, 4)}</p>

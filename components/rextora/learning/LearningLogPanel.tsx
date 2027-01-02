@@ -49,6 +49,7 @@ const DEBUG_CANDIDATE_TAB = {
 };
 
 type Props = {
+  recordsAvailable?: boolean;
   logs: LearningLogItem[];
   showDebugCandidates: boolean;
   coinRates: Array<{ symbol: string; winRate: number; trades: number }>;
@@ -69,7 +70,7 @@ function modeLabelOf(log: LearningLogItem): string {
   return log.serviceState === "live-ready" ? "실전 거래" : "모의 거래";
 }
 
-export function LearningLogPanel({ logs, showDebugCandidates, coinRates, signalRates }: Props) {
+export function LearningLogPanel({ logs, recordsAvailable = true, showDebugCandidates, coinRates, signalRates }: Props) {
   const tabs = showDebugCandidates ? [...BASE_TABS, DEBUG_CANDIDATE_TAB] : BASE_TABS;
   const [tab, setTab] = useState<LearningLogTab>("trade");
   const activeTab = tabs.find((item) => item.id === tab) ?? tabs[0];
@@ -104,6 +105,7 @@ export function LearningLogPanel({ logs, showDebugCandidates, coinRates, signalR
 
   return (
     <>
+      {!recordsAvailable && <p role="alert">저장된 학습 기록을 확인할 수 없습니다. 빈 기록으로 판단하지 마세요.</p>}
       <Card title="학습 기록 보기" data-testid="learning-log-tabs-card">
         <div className="mb-4 flex flex-wrap gap-2" data-testid="learning-log-tabs">
           {tabs.map((item) => (

@@ -6,6 +6,29 @@
   color: var(--v3-text-primary, #eef2f6);
 }
 
+.comparison { container: comparison / inline-size; }
+.comparisonCards { display: grid; gap: 10px; margin-block: 12px; }
+.comparisonTable { display: none; }
+.comparisonCard {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--builder-border);
+  border-radius: 10px;
+}
+.comparisonMetrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(120px, 100%), 1fr));
+  gap: 8px 12px;
+  margin-top: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.comparisonMetrics dt { color: var(--v3-text-secondary, #a5b1bf); font-size: 12px; }
+.comparisonMetrics dd { overflow-wrap: anywhere; }
+@container comparison (min-width: 900px) {
+  .comparisonCards { display: none; }
+  .comparisonTable { display: block; overflow-x: auto; }
+}
+
 .root :global(.rextora-card) {
   min-width: 0;
   border-color: var(--builder-border);

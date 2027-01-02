@@ -9,6 +9,7 @@ import { AiProviderSettingsPanel } from "@/components/rextora/settings/AiProvide
 import { RiskPanelEditable } from "@/components/rextora/RiskPanelEditable";
 import { V3Card } from "@/components/rextora/v3/V3Card";
 import { displayLabel } from "@/src/lib/rextora/displayLabels";
+import { isSettingsRiskSnapshot } from "@/src/lib/rextora/settings/settingsRiskPresentation";
 import {
   settingsCredentialConnectionLabel,
   settingsCredentialPresenceLabel,
@@ -329,7 +330,13 @@ export function LifecycleSettingsShell(props: {
               한도는 6회이며 실거래 기본 한도는 3회입니다. 실거래 한도를 느슨하게
               바꾸지 않습니다.
             </p>
-            <RiskPanelEditable initialRisk={props.risk as never} />
+            {isSettingsRiskSnapshot(props.risk) ? (
+              <RiskPanelEditable initialRisk={props.risk} />
+            ) : (
+              <p className="v3-st-note" role="status">
+                {loadingBootstrap ? "위험 설정을 불러오는 중입니다." : "위험 설정을 확인할 수 없어 편집할 수 없습니다."}
+              </p>
+            )}
           </V3Card>
         </div>
       ),

@@ -3,6 +3,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   SETTINGS_RISK_FIELD_KEYS,
+  isSettingsRiskSnapshot,
   SETTINGS_RISK_FIELD_UNITS,
   SETTINGS_RISK_GROUPS,
   settingsRiskConfiguredFacts,
@@ -12,6 +13,16 @@ import {
 } from "../src/lib/rextora/settings/settingsRiskPresentation";
 
 describe("Settings Risk presentation", () => {
+  it("keeps the editor unavailable until a complete risk snapshot is received", () => {
+    expect(isSettingsRiskSnapshot(null)).toBe(false);
+    expect(isSettingsRiskSnapshot({ settings: {} })).toBe(false);
+    const settings = Object.fromEntries(SETTINGS_RISK_FIELD_KEYS.map((key) => [key, 1]));
+    const risk = { settings, dailyLossPct: 0, totalLossPct: 0, consecutiveLosses: 0,
+      dailyTrades: 0, openPositions: 0, currentLeverage: 1, riskState: "정상",
+      riskSettingsConfirmed: false, serviceState: "정상" };
+    expect(isSettingsRiskSnapshot(risk)).toBe(true);
+    expect(isSettingsRiskSnapshot({ ...risk, dailyTrades: NaN })).toBe(false);
+  });
   it("uses Korean-first labels for mounted risk fields only", () => {
     expect(settingsRiskFieldLabel("dailyLossLimitPct")).toBe("일일 손실 한도");
     expect(settingsRiskFieldLabel("totalLossLimitPct")).toBe("전체 손실 한도");

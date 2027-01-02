@@ -44,6 +44,8 @@ import type {
 } from "./types";
 import { estimatePaperIsolatedLiquidation, executePaperMarketOrder, type PaperExecutionResult, type PaperLiquidationEstimate } from "./paperExecution";
 import { arenaSyntheticGeneration, buildScenarioMarkets, buildVirtualMarkets } from "./virtualMarket";
+import { evaluateArenaSavedStrategy, savedArenaStrategyEnabled, validArenaSavedBinding, type ArenaSavedStrategy } from "./savedStrategy";
+import { updateTrailingStop } from "../risk/safeV44RiskEngine";
 
 function quoteFrom(market: SymbolMarket | undefined, now: number, feeRate: number): WatchQuote {
   if (!market) {
@@ -175,7 +177,13 @@ export function createArenaSession(input: {
   practice?: ArenaPracticeContext;
   paperFeeAssumption?: ArenaSession["fee"];
   configuration?: ArenaTradeConfiguration;
+  savedStrategy?: ArenaSavedStrategy;
 }): ArenaSession {
+  if (input.savedStrategy && (input.mode !== "virtual" || !savedArenaStrategyEnabled()
+    || !validArenaSavedBinding(input.savedStrategy)
+    || !input.ownerUserId.startsWith(`${input.savedStrategy.ownerUserId}__`))) {
+    throw new Error("격리 가상 세션의 저장 전략 바인딩을 확인할 수 없습니다.");
+  }
   const configuration = input.configuration ?? defaultArenaTradeConfiguration();
   const configurationIssues = validateArenaTradeConfiguration(configuration, input.mode);
   if (configurationIssues.length) throw new Error(`ARENA_SESSION_CONFIGURATION_INVALID: ${configurationIssues.join(" ")}`);
@@ -186,6 +194,7 @@ export function createArenaSession(input: {
     id: `arena_${input.mode}_${input.now.toString(36)}`,
     ownerUserId: input.ownerUserId,
     mode: input.mode,
+    ...(input.savedStrategy ? { savedStrategy: structuredClone(input.savedStrategy) } : {}),
     ...(input.mode === "virtual" ? { syntheticMarketVersion: 2 as const } : {}),
     ...(input.mode === "live_paper" ? { paperExecutionVersion: 2 as const, paperLiquidationVersion: 1 as const, paperLeverageBrackets: {}, paperFundingEvents: [], fundingDataWarning: null, paperExecutionLatencyMs: configuration.paperExecutionLatencyMs, pendingPaperOrders: [], paperMarketHistory: {} } : {}),
     ...(input.practice ? { practice: { ...input.practice } } : {}),
@@ -592,7 +601,14 @@ function processPendingPaperOrders(session: ArenaSession, now: number): void {
     const tpPrice = targetPrice(entryPrice, order.positionSide ?? exposureSide, settings.leverage, settings.tpReturnPct, settings.tpBasis, 1);
     const stopLoss = Math.abs(Math.min(0, pricePnl(order.positionSide ?? exposureSide, entryPrice, slPrice, notional))) + entryFee + tradeFee(notional, session.fee.rate);
     const usedMargin = session.positions.reduce((sum, position) => sum + position.margin, 0);
-    const rejection = margin > session.risk.maxMarginUsdt
+    // Re-check the current risk gates at modeled fill time. The order's own
+    // reservation must not count as a second pending entry.
+    const currentBlock = entryBlocked(session, {
+      excludePendingOrderId: order.id,
+      orderMargin: margin,
+      leverage: settings.leverage,
+    });
+    const rejection = currentBlock?.message ?? (margin > session.risk.maxMarginUsdt
       ? "모델 체결 가격 기준 증거금이 현재 허용 한도를 넘어서 체결을 반영하지 않았습니다."
       : usedMargin + margin > session.risk.maxExposureUsdt
         ? "모델 체결 가격 기준 노출이 현재 한도를 넘어 체결을 반영하지 않았습니다."
@@ -600,8 +616,9 @@ function processPendingPaperOrders(session: ArenaSession, now: number): void {
           ? "모델 체결 시점 가상 잔액이 부족해 체결을 반영하지 않았습니다."
           : stopLoss > session.risk.maxLossPerTradeUsdt
             ? "모델 체결 가격 기준 손절 위험이 거래당 허용 손실을 넘어 체결을 반영하지 않았습니다."
-            : null;
+            : null);
     if (rejection) {
+      if (currentBlock?.riskBreach) session.riskBreaches += 1;
       const rejected = rejectPaperOrder(recordedOrder, rejection);
       replacePaperOrder(session, rejected);
       session.pendingPaperOrders = session.pendingPaperOrders.filter((item) => item.id !== order.id);
@@ -725,6 +742,7 @@ function closePosition(
     ...(exitExecution ? { exitExecution } : {}),
     entryObservation: position.entryObservation,
     ...(position.practice ? { practice: { ...position.practice } } : {}),
+    ...(position.savedStrategy ? { savedStrategy: { ...position.savedStrategy } } : {}),
     favorableExcursionBps: excursionBps(position.side, position.entryPrice, position.bestPrice),
     adverseExcursionBps: excursionBps(position.side, position.entryPrice, position.worstPrice),
   };
@@ -854,12 +872,21 @@ function autoManage(session: ArenaSession, now: number): void {
       position.bestPrice = Math.min(position.bestPrice, market.ask);
       position.worstPrice = Math.max(position.worstPrice ?? market.ask, market.ask);
     }
-    if (!position.breakevenArmed && favorable >= position.breakevenTriggerPct) {
+    if (position.savedStrategy) {
+      const distance = position.savedTrailingDistance ?? 0;
+      const candle = market.candles.filter((c) => c.time + 60_000 <= now).at(-1);
+      // A candle completed before entry must not tighten a new position's stop.
+      if (distance > 0 && candle && candle.time + 60_000 > position.openedAt) {
+        const next = updateTrailingStop(position.side === "long" ? "LONG" : "SHORT", candle.close, position.slPrice, distance);
+        if (next !== position.slPrice) position.trailArmed = position.trailActivationArmed = true;
+        position.slPrice = next;
+      }
+    } else if (!position.breakevenArmed && favorable >= position.breakevenTriggerPct) {
       position.breakevenArmed = true;
       position.slPrice = position.entryPrice;
     }
     const trailGap = position.trailGapPct;
-    if (trailGap != null && trailGap > 0) {
+    if (!position.savedStrategy && trailGap != null && trailGap > 0) {
       const activation = position.trailActivationPct;
       const profitReady = activation <= 0 ? favorable > 0 : favorable >= activation;
       if (!position.trailActivationArmed && profitReady) {
@@ -937,19 +964,26 @@ function remember(session: ArenaSession, actionId: string, result: ActionResult,
 type EntryBlock = { category: "session" | "account" | "position" | "technical" | "observation"; message: string; riskBreach?: boolean };
 const deny = (category: EntryBlock["category"], message: string, riskBreach = false) => ({ category, message, riskBreach });
 
-function entryBlocked(session: ArenaSession): EntryBlock | null {
+function entryBlocked(session: ArenaSession, fill?: {
+  excludePendingOrderId: string;
+  orderMargin: number;
+  leverage: number;
+}): EntryBlock | null {
   if (session.status !== "running") return deny("session", "끝난 세션에는 진입할 수 없습니다.", true);
   if (session.risk.entriesPaused) return deny("session", "신규 진입이 일시 중지되어 있습니다.", true);
   const realized = session.closed.reduce((sum, trade) => sum + trade.netPnl, 0);
   if (realized <= -session.risk.dailyLossLimitUsdt) return deny("account", "하루 손실 한도에 도달해 신규 진입을 막았습니다.", true);
   if (session.maxDrawdownPct >= session.risk.maxDrawdownPct) return deny("account", "최대 낙폭 한도에 도달해 신규 진입을 막았습니다.", true);
-  const pendingEntries = (session.pendingPaperOrders ?? []).filter((order) => order.action === "entry");
+  const pendingEntries = (session.pendingPaperOrders ?? []).filter((order) =>
+    order.action === "entry" && order.id !== fill?.excludePendingOrderId);
   if (session.positions.length + pendingEntries.length >= session.risk.maxPositions) return deny("position", "동시 보유·대기 진입 한도에 도달했습니다.", true);
   const used = session.positions.reduce((sum, position) => sum + position.margin, 0)
     + pendingEntries.reduce((sum, order) => sum + (order.entrySettings?.orderMargin ?? 0), 0);
-  if (used + session.orderMargin > session.risk.maxExposureUsdt) return deny("account", "가상 자금 노출 한도를 넘습니다.", true);
-  if (session.orderMargin > session.risk.maxMarginUsdt) return deny("account", "주문 금액이 허용 한도보다 큽니다.", true);
-  if (session.leverage > session.risk.maxLeverage) return deny("account", "레버리지가 허용 한도보다 큽니다.", true);
+  const orderMargin = fill?.orderMargin ?? session.orderMargin;
+  const leverage = fill?.leverage ?? session.leverage;
+  if (used + orderMargin > session.risk.maxExposureUsdt) return deny("account", "가상 자금 노출 한도를 넘습니다.", true);
+  if (orderMargin > session.risk.maxMarginUsdt) return deny("account", "주문 금액이 허용 한도보다 큽니다.", true);
+  if (leverage > session.risk.maxLeverage) return deny("account", "레버리지가 허용 한도보다 큽니다.", true);
   return null;
 }
 
@@ -1020,6 +1054,23 @@ export function tickArena(
   }
   processPendingPaperOrders(session, now);
   autoManage(session, now);
+  if (session.savedStrategy && session.mode === "virtual" && savedArenaStrategyEnabled()
+    && validArenaSavedBinding(session.savedStrategy)) {
+    const market = session.markets[session.savedStrategy.symbol];
+    if (market && !session.positions.some((p) => p.symbol === market.symbol)) {
+      const plan = evaluateArenaSavedStrategy({ binding: session.savedStrategy, market, now,
+        balance: session.savedStrategy.params.mark_to_market ? equityOf(session, now)
+          : session.cash + session.positions.reduce((sum, p) => sum + p.margin, 0),
+        drawdown: session.peakEquity > 0 ? (equityOf(session, now) - session.peakEquity) / session.peakEquity : 0,
+        feeRate: session.fee.rate, lastEntryCandleTime: session.savedLastEntryCandleTime });
+      if (plan) {
+        const result = enterArena(session, { side: plan.side, symbol: market.symbol, now,
+          actionId: `saved:${session.savedStrategy.id}:${market.symbol}:${plan.candleTime}`, fromSavedStrategy: true });
+        if (result.ok) session.savedLastEntryCandleTime = plan.candleTime;
+        else session.lastExplanation = result.message;
+      }
+    }
+  }
   rememberEquity(session, now);
   session.lastTickMs = Date.now() - started;
   return session;
@@ -1027,9 +1078,11 @@ export function tickArena(
 
 export function assessArenaEntry(
   session: ArenaSession,
-  input: { side: Side; now: number; symbol?: string },
+  input: { side: Side; now: number; symbol?: string; fromSavedStrategy?: boolean },
 ) {
-  const blocked = entryBlocked(session);
+  if (session.savedStrategy && !input.fromSavedStrategy) return { ok: false as const,
+    ...deny("observation", "저장 전략의 확정 봉 신호로만 자동 진입합니다.") };
+  const blocked = session.savedStrategy ? null : entryBlocked(session);
   if (blocked) return { ok: false as const, ...blocked };
   const symbol = (input.symbol ?? session.selectedSymbol).toUpperCase();
   const market = session.markets[symbol];
@@ -1039,7 +1092,20 @@ export function assessArenaEntry(
   const spread = (market.ask - market.bid) / ((market.ask + market.bid) / 2) * 10_000;
   if (spread >= 12) return block(deny("technical", "호가 간격이 넓어 진입할 수 없습니다."));
   const judgment = judgeSymbol(market, input.now, session.fee.rate);
-  if (!isManualPractice(session) && judgment.direction !== input.side) {
+  const binding = session.savedStrategy;
+  if (binding && (session.mode !== "virtual" || !savedArenaStrategyEnabled() || !validArenaSavedBinding(binding)
+    || !session.ownerUserId.startsWith(`${binding.ownerUserId}__`) || symbol !== binding.symbol)) {
+    return block(deny("session", "격리 저장 전략 설정을 확인할 수 없습니다."));
+  }
+  const savedPlan = binding ? evaluateArenaSavedStrategy({ binding, market, now: input.now,
+    balance: binding.params.mark_to_market ? equityOf(session, input.now)
+      : session.cash + session.positions.reduce((sum, p) => sum + p.margin, 0),
+    drawdown: session.peakEquity > 0 ? (equityOf(session, input.now) - session.peakEquity) / session.peakEquity : 0,
+    feeRate: session.fee.rate, lastEntryCandleTime: session.savedLastEntryCandleTime }) : null;
+  if (binding && (!savedPlan || savedPlan.side !== input.side)) {
+    return block(deny("observation", "저장 전략의 확정 봉 진입 신호가 없습니다."));
+  }
+  if (!binding && !isManualPractice(session) && judgment.direction !== input.side) {
     return block(deny("observation", "버튼을 누르는 사이 조건이 사라졌습니다. 진입하지 않았습니다."));
   }
   if (session.positions.some((position) => position.symbol === symbol)
@@ -1047,25 +1113,34 @@ export function assessArenaEntry(
     return block(deny("position", "같은 종목을 중복으로 보유하지 않습니다."));
   }
   const entryPrice = entryFill(input.side, market.bid, market.ask);
-  const notional = roundMoney(session.orderMargin * session.leverage);
+  const margin = savedPlan?.risk.marginAmount ?? session.orderMargin;
+  const leverage = savedPlan?.risk.leverage ?? session.leverage;
+  if (savedPlan) {
+    const riskBlock = entryBlocked(session, { excludePendingOrderId: "", orderMargin: margin, leverage });
+    if (riskBlock) return block(riskBlock);
+  }
+  const notional = savedPlan?.risk.positionNotional ?? roundMoney(margin * leverage);
   const entryFee = tradeFee(notional, session.fee.rate);
   const reservedPendingMargin = (session.pendingPaperOrders ?? []).filter((order) => order.action === "entry").reduce((sum, order) => sum + (order.entrySettings?.orderMargin ?? 0), 0);
-  if (session.cash < reservedPendingMargin + session.orderMargin + entryFee) {
+  if (session.cash < reservedPendingMargin + margin + entryFee) {
     return block(deny("account", "사용할 수 있는 가상 잔액이 부족합니다."));
   }
-  const slPrice = targetPrice(entryPrice, input.side, session.leverage, session.slReturnPct, session.slBasis, -1);
-  const tpPrice = targetPrice(entryPrice, input.side, session.leverage, session.tpReturnPct, session.tpBasis, 1);
+  const slPrice = savedPlan?.risk.stopLossPrice ?? targetPrice(entryPrice, input.side, leverage, session.slReturnPct, session.slBasis, -1);
+  const tpPrice = savedPlan?.risk.takeProfitPrice ?? targetPrice(entryPrice, input.side, leverage, session.tpReturnPct, session.tpBasis, 1);
   const stopLoss = Math.abs(Math.min(0, pricePnl(input.side, entryPrice, slPrice, notional))) + entryFee;
   if (stopLoss > session.risk.maxLossPerTradeUsdt) {
     return block(deny("account", "손절 시 예상 손실이 거래당 허용 손실보다 큽니다.", true));
   }
-  return { ok: true as const, symbol, market, judgment, entryPrice, notional, entryFee, slPrice, tpPrice };
+  return { ok: true as const, symbol, market, judgment, entryPrice, notional, entryFee, slPrice, tpPrice, margin, leverage, savedPlan };
 }
 
 export function enterArena(
   session: ArenaSession,
-  input: { side: Side; actionId: string; now: number; symbol?: string },
+  input: { side: Side; actionId: string; now: number; symbol?: string; fromSavedStrategy?: boolean },
 ): ActionResult {
+  if (session.savedStrategy && !input.fromSavedStrategy || input.fromSavedStrategy && !session.savedStrategy) {
+    return { ok: false, message: "저장 전략 세션은 전략 신호로만 진입할 수 있습니다." };
+  }
   const prior = replay(session, input.actionId);
   if (prior) return prior;
   const assessment = assessArenaEntry(session, input);
@@ -1127,7 +1202,7 @@ export function enterArena(
   let entryPrice = assessment.entryPrice;
   let notional = assessment.notional;
   let entryFee = assessment.entryFee;
-  let margin = session.orderMargin;
+  let margin = assessment.margin;
   let quantity = notional / entryPrice;
   let slPrice = assessment.slPrice;
   let tpPrice = assessment.tpPrice;
@@ -1182,17 +1257,17 @@ export function enterArena(
     side: input.side,
     entryPrice,
     margin,
-    leverage: session.leverage,
+    leverage: assessment.leverage,
     notional,
     quantity,
     entryFee,
     openedAt: input.now,
     tpPrice,
     slPrice,
-    tpReturnPct: session.tpReturnPct,
-    slReturnPct: session.slReturnPct,
-    tpBasis: session.tpBasis,
-    slBasis: session.slBasis,
+    tpReturnPct: assessment.savedPlan ? Math.abs(tpPrice / entryPrice - 1) * 100 : session.tpReturnPct,
+    slReturnPct: assessment.savedPlan ? Math.abs(slPrice / entryPrice - 1) * 100 : session.slReturnPct,
+    tpBasis: assessment.savedPlan ? "price" : session.tpBasis,
+    slBasis: assessment.savedPlan ? "price" : session.slBasis,
     breakevenArmed: false,
     trailArmed: false,
     trailActivationArmed: false,
@@ -1201,9 +1276,13 @@ export function enterArena(
     trailActivationPct: session.trailActivationPct,
     initialSlPrice: slPrice,
     bestPrice: input.side === "long" ? market.bid : market.ask,
-    maxHoldMs: session.maxHoldMs,
-    entryReasons: isManualPractice(session) ? ["사용자가 직접 방향을 선택한 모의 진입입니다."] : judgment.reasonsMet,
-    entryObservation: observationFromJudgment(judgment),
+    maxHoldMs: assessment.savedPlan && session.savedStrategy ? session.savedStrategy.params.max_hold_bars * 60_000 : session.maxHoldMs,
+    entryReasons: assessment.savedPlan ? [assessment.savedPlan.reason] : isManualPractice(session) ? ["사용자가 직접 방향을 선택한 모의 진입입니다."] : judgment.reasonsMet,
+    ...(assessment.savedPlan && session.savedStrategy ? {
+      savedStrategy: { id: session.savedStrategy.id, paramsHash: session.savedStrategy.paramsHash,
+        version: session.savedStrategy.version, strategyHash: session.savedStrategy.strategyHash, candleTime: assessment.savedPlan.candleTime },
+      savedTrailingDistance: assessment.savedPlan.risk.trailingStopDistance,
+    } : { entryObservation: observationFromJudgment(judgment) }),
     ...(session.practice ? { practice: { ...session.practice } } : {}),
     ...(entryExecution ? { entryExecution } : {}),
     ...(session.paperExecutionVersion === 2 ? { fundingAccrued: 0, appliedFundingSettlementIds: [] } : {}),
@@ -1321,6 +1400,7 @@ export function updateProtection(
 ): ActionResult {
   const position = session.positions.find((item) => item.id === input.positionId);
   if (!position) return { ok: false, message: "포지션을 찾지 못했습니다." };
+  if (position.savedStrategy) return { ok: false, message: "저장 전략 포지션의 보호 설정은 실행 스냅샷으로 고정됩니다. 포지션 청산은 가능합니다." };
   if (input.tpBasis) position.tpBasis = input.tpBasis;
   if (input.slBasis) position.slBasis = input.slBasis;
   if (input.tpReturnPct != null && input.tpReturnPct > 0) {

@@ -4,6 +4,7 @@
  */
 
 import type { ResearchResultCardView } from "@/components/rextora/strategySearch/types";
+import { customerCardTitle } from "./resultsCustomerCopy";
 
 export type ExplorerSortKey =
   | "score"
@@ -45,6 +46,19 @@ export function strategyRowKey(c: ResearchResultCardView): string {
   return `trial:${c.sourceResearchJobId}:${c.paramsHash}:${c.iteration}`;
 }
 
+/** The same customer-visible title is used for rendering and searching. */
+export function explorerCardTitle(c: ResearchResultCardView): string {
+  return customerCardTitle({
+    readableName: c.readableName,
+    displayAlias: c.displayAlias,
+    strategyFamily: c.strategyFamily,
+    pattern: c.patternStack,
+    symbol: c.symbols?.length ? c.symbols.join(", ") : c.symbol,
+    timeframe: c.timeframe,
+    role: c.roles?.[0],
+  });
+}
+
 export function matchesExplorerSearch(
   card: ResearchResultCardView,
   query: string,
@@ -57,6 +71,7 @@ export function matchesExplorerSearch(
   const shortHash = hash.slice(0, 12);
   const id = (card.registeredStrategyId ?? "").toLowerCase();
   return (
+    explorerCardTitle(card).toLowerCase().includes(q) ||
     alias.includes(q) ||
     card.readableName.toLowerCase().includes(q) ||
     family.includes(q) ||

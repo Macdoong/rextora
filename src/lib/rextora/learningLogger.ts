@@ -1,5 +1,5 @@
 import { learningLogsSeed } from "./seedData";
-import { loadTradeLogs, saveTradeLogs } from "./storage/tradeStore";
+import { loadTradeLogs, readTradeLogsSnapshot, saveTradeLogs } from "./storage/tradeStore";
 import { displaySignalReason } from "./displayLabels";
 import { filterUserFacingRecords, isTestOnlySymbol, showDebugCandidatesInUi, showTestDataInUi } from "./dataFilters";
 import {
@@ -96,23 +96,31 @@ export function shouldDisplayOperatorLog(log: LearningLogItem): boolean {
   return isLearningTradeLog(log) || isLearningReflectionLog(log) || isLearningSystemLog(log);
 }
 
-export function getOperatorLearningLogs(limit?: number): LearningLogItem[] {
-  const logs = getLearningLogs().filter(shouldDisplayOperatorLog);
+export function getOperatorLearningLogs(limit?: number, source?: readonly LearningLogItem[]): LearningLogItem[] {
+  const logs = (source ?? getLearningLogs()).filter(shouldDisplayOperatorLog);
   if (typeof limit === "number" && limit > 0) return logs.slice(0, limit);
   return logs;
 }
 
 export function getLearningLogViewModel(limit?: number): {
   logs: LearningLogItem[];
+  recordsAvailable: boolean;
   showDebugCandidates: boolean;
   coinRates: Array<{ symbol: string; winRate: number; trades: number }>;
   signalRates: Array<{ signalType: SignalType; winRate: number; trades: number }>;
 } {
+  // A read-only operator view must never turn absent/empty storage into seed trades.
+  const snapshot = readTradeLogsSnapshot();
+  const stored = snapshot.records;
+  const logs = getOperatorLearningLogs(limit, stored);
   return {
-    logs: getOperatorLearningLogs(limit),
+    logs,
+    recordsAvailable: snapshot.available,
     showDebugCandidates: showDebugCandidatesInUi(),
-    coinRates: getCoinWinRates(),
-    signalRates: getSignalWinRates()
+    coinRates: aggregateWinRates(stored, (log) => log.symbol)
+      .map(({ key, winRate, trades }) => ({ symbol: key, winRate, trades })),
+    signalRates: aggregateWinRates(stored, (log) => log.signalType)
+      .map(({ key, winRate, trades }) => ({ signalType: key as SignalType, winRate, trades }))
   };
 }
 

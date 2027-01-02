@@ -78,6 +78,7 @@ export function ArenaAnalyticsView({
       <header>
         <h2>성과 분석</h2>
         <p>이 세션에 기록된 청산만 사용합니다. 과거 곡선을 만들어 넣지 않습니다.</p>
+        {session.savedStrategy ? <p>격리 저장 전략 성과 · {session.savedStrategy.name} · {session.savedStrategy.paramsHash} · 가상 거래</p> : null}
       </header>
       <div className="arena-stat-grid">
         <Stat label="가상 계좌 평가액" value={money(stats.equity)} />

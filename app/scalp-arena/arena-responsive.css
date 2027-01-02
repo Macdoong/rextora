@@ -8,6 +8,8 @@
   --arena-dock: 64px;
   --arena-viewport-height: 100dvh;
 }
+.arena-v2-root:not([data-page="trade"]),
+.arena-v2-root[data-v2-ready="false"] { --arena-dock: 0px; }
 .arena-v2-root :is(.v2-current-price strong, .v2-account-primary>strong, .v2-account-metric>strong, .v2-journal-card) { font-variant-numeric: tabular-nums; }
 .arena-v2-root :is(.v2-chart-panel, .v2-instrument-panel, .v2-order-panel, .v2-mobile-position-summary, .arena-v2-account, .arena-v2-watchlist) { min-width: 0; }
 .arena-v2-root .v2-mobile-score-trend-compact { display: none; }
@@ -26,6 +28,8 @@
 .arena-v2-root .v2-chart-interval-control select { min-height: 44px; }
 .arena-v2-root .arena-journal { min-width: 0; }
 .arena-v2-root .arena-table-wrap { max-width: 100%; overflow-x: auto; }
+.arena-v2-root .v2-journal-cards,
+.arena-v2-root .v2-journal-filter-toggle { display: none; }
 .arena-v2-root.has-motion .v2-gauge-pointer,
 .arena-v2-root.has-motion .v2-gauge-pointer-halo { transition: cx 190ms ease-out, cy 190ms ease-out; }
 .arena-v2-root .v2-gauge-svg-threshold-value { fill: #f4efff; font: 700 10px/1 system-ui, sans-serif; paint-order: stroke; stroke: #111827; stroke-width: 2.5px; stroke-linejoin: round; }
@@ -903,23 +907,22 @@
   .arena-v2-root:not([data-presentation]) .arena-v2-main { padding-inline: max(10px,env(safe-area-inset-left)) max(10px,env(safe-area-inset-right)); }
   .arena-v2-root:not([data-presentation]) .arena-v2-mobile-nav { position: fixed; z-index: 35; inset: auto 0 0; display: grid; grid-template-columns: repeat(4,minmax(48px,1fr)); min-height: calc(var(--arena-nav) + var(--arena-safe)); padding: 2px max(5px,env(safe-area-inset-right)) var(--arena-safe) max(5px,env(safe-area-inset-left)); background: #0c1420; border-top: 1px solid #303e50; }
   .arena-v2-root:not([data-presentation]) .arena-v2-mobile-nav button { display: grid; grid-template-rows: 20px auto; justify-items: center; gap: 3px; min-height: 48px; font-size: 13px; }
-  .arena-v2-root:not([data-presentation]) .v2-journal-cards { display: grid; gap: 8px; min-width: 0; }
-  .arena-v2-root:not([data-presentation]) .arena-table-wrap { max-width: 100%; overflow-x: auto; }
 }
 @media (max-width: 720px) {
   .arena-v2-root:not([data-presentation]) { padding-bottom: calc(60px + env(safe-area-inset-bottom,0px)); }
   .arena-v2-root:not([data-presentation]) .v2-page-heading { gap: 6px; padding: 6px 2px; }
   .arena-v2-root:not([data-presentation]) .v2-page-heading p { font-size: 13px; }
-  .arena-v2-root:not([data-presentation]) .v2-journal-filter-toggle { display: flex; width: 100%; min-height: 48px; justify-content: space-between; }
-  .arena-v2-root:not([data-presentation]) .v2-journal-filter-panel[data-expanded="false"] { display: none; }
+  .arena-v2-root .v2-journal-filter-toggle { display: flex; width: 100%; min-height: 48px; justify-content: space-between; }
+  .arena-v2-root .v2-journal-filter-panel[data-expanded="false"] { display: none; }
   .arena-v2-root:not([data-presentation]) :is(.v2-journal-filter-panel,.v2-practice-scope,.arena-filters,.arena-journal,.arena-analytics,.v2-session-row) { min-width: 0; max-width: 100%; }
   .arena-v2-root:not([data-presentation]) .arena-filters { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 7px; }
   .arena-v2-root:not([data-presentation]) .arena-filters :is(label,select) { min-width: 0; width: 100%; max-width: 100%; }
   .arena-v2-root:not([data-presentation]) .arena-filters select { min-height: 48px; font-size: 14px; }
   .arena-v2-root:not([data-presentation]) .v2-practice-scope .arena-filters:has(select[aria-label="표시 세션"]) { grid-template-columns: minmax(0,1fr); }
-  .arena-v2-root:not([data-presentation]) .arena-journal :is(.arena-table-wrap,.v2-desktop-trade-detail) { display: none; }
-  .arena-v2-root:not([data-presentation]) .v2-journal-card { min-width: 0; overflow-wrap: anywhere; padding: 11px; border-radius: 11px; border: 1px solid #34465c; background: linear-gradient(140deg,#172638,#112031); color: #e8f0fc; }
-  .arena-v2-root:not([data-presentation]) .v2-journal-card header { display: flex; justify-content: space-between; gap: 5px 10px; flex-wrap: wrap; margin-bottom: 2px; }
+  .arena-v2-root .arena-journal :is(.arena-table-wrap,.v2-desktop-trade-detail) { display: none; }
+  .arena-v2-root .v2-journal-cards { display: grid; gap: 8px; min-width: 0; }
+  .arena-v2-root .v2-journal-card { min-width: 0; overflow-wrap: anywhere; padding: 11px; border-radius: 11px; border: 1px solid #34465c; background: linear-gradient(140deg,#172638,#112031); color: #e8f0fc; }
+  .arena-v2-root .v2-journal-card header { display: flex; justify-content: space-between; gap: 5px 10px; flex-wrap: wrap; margin-bottom: 2px; }
   .arena-v2-root:not([data-presentation]) :is(.v2-more-sheet,.v2-symbol-manager,.arena-v2-dialog) { max-height: calc(100dvh - 16px - env(safe-area-inset-bottom,0px)); overflow-y: auto; }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -1000,4 +1003,11 @@
   .arena-v2-root[data-v2-ready="false"] .arena-v2-header .arena-v2-brand { width:max-content; justify-self:center; }
   .arena-v2-root[data-v2-ready="false"] .arena-v2-header .arena-v2-header-actions { grid-area: 2 / 1; min-width: 0; flex-wrap: wrap; justify-content:center; }
   .arena-v2-root[data-v2-ready="false"] .arena-v2-header .v2-mode-chip small { display: none; }
+}
+.v2-saved-strategy-identity {
+  margin: 0.25rem 0;
+  color: #c4b5fd;
+  font-size: 0.75rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
 }
