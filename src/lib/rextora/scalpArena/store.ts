@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { randomUUID } from "node:crypto";
 import { rextoraDataRoot } from "../storage/runtimePaths";
 import { withCrossProcessWriteLock } from "../storage/crossProcessWriteLock";
 import { ARENA_DEFAULT_TRAIL_ACTIVATION_PCT } from "./constants";
@@ -252,10 +253,54 @@ export function archiveArenaSession(session: ArenaSession): void {
 const processScope = globalThis as typeof globalThis & { __rextoraArenaWriteChains?: Map<string, Promise<unknown>> };
 const chains = processScope.__rextoraArenaWriteChains ??= new Map<string, Promise<unknown>>();
 
+// The process-local chain alone cannot serialize a second Next process. A short
+// synchronous admission lock protects this lease, including across awaits in
+// the session transaction. Never steal an unidentifiable or live owner's lease.
+async function withArenaSessionLease<T>(ownerUserId: string, work: () => Promise<T>): Promise<T> {
+  const root = rootFor(ownerUserId);
+  const lease = path.join(root, ".arena-session-lease.json");
+  const token = randomUUID();
+  const gate = <R>(fn: () => R) => withCrossProcessWriteLock({
+    root, id: "arena-session-admission", errorPrefix: "ARENA_SESSION_ADMISSION", work: fn,
+  });
+  const deadline = Date.now() + 15_000;
+  for (;;) {
+    const acquired = gate(() => {
+      if (fs.existsSync(lease)) {
+        if (!fs.lstatSync(lease).isFile()) throw new Error("ARENA_SESSION_LEASE_INVALID");
+        const prior = JSON.parse(fs.readFileSync(lease, "utf8")) as { pid?: number; token?: string };
+        if (!Number.isSafeInteger(prior.pid) || prior.pid! <= 0 || typeof prior.token !== "string") {
+          throw new Error("ARENA_SESSION_LEASE_INVALID");
+        }
+        try { process.kill(prior.pid!, 0); return false; }
+        catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "ESRCH") return false;
+        }
+        fs.unlinkSync(lease); // Only a proven dead process can be displaced.
+      }
+      const fd = fs.openSync(lease, "wx", 0o600);
+      try { fs.writeFileSync(fd, JSON.stringify({ pid: process.pid, token })); fs.fsyncSync(fd); }
+      finally { fs.closeSync(fd); }
+      return true;
+    });
+    if (acquired) break;
+    if (Date.now() >= deadline) throw new Error("ARENA_SESSION_LEASE_TIMEOUT");
+    await new Promise<void>((resolve) => setTimeout(resolve, 30));
+  }
+  try { return await work(); }
+  finally {
+    gate(() => {
+      const current = JSON.parse(fs.readFileSync(lease, "utf8")) as { token?: string };
+      if (current.token !== token) throw new Error("ARENA_SESSION_LEASE_LOST");
+      fs.unlinkSync(lease);
+    });
+  }
+}
+
 export function withArenaUserLock<T>(ownerUserId: string, work: () => Promise<T>): Promise<T> {
   const key = rootFor(ownerUserId);
   const previous = chains.get(key) ?? Promise.resolve();
-  const run = previous.then(work, work);
+  const run = previous.then(() => withArenaSessionLease(ownerUserId, work), () => withArenaSessionLease(ownerUserId, work));
   const fence = run.then(() => undefined, () => undefined);
   chains.set(key, fence);
   void fence.then(() => { if (chains.get(key) === fence) chains.delete(key); });

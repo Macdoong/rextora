@@ -10,8 +10,8 @@ export interface LiveMarketResult {
   oldestEventAgeMs: number | null;
 }
 
-export async function fetchLiveMarkets(symbols: string[]): Promise<LiveMarketResult> {
-  const live = await readArenaLiveMarkets(symbols);
+export async function fetchLiveMarkets(symbols: string[], virtualClaimId?: string): Promise<LiveMarketResult> {
+  const live = await readArenaLiveMarkets(symbols, virtualClaimId ? { virtualClaimId } : undefined);
   return {
     markets: live.markets,
     error: live.error,

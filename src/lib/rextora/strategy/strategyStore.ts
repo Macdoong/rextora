@@ -1081,6 +1081,50 @@ export function getStrategyById(id: string): StoredStrategyV1 | undefined {
   return listStrategies().find((s) => s.id === id) as StoredStrategyV1 | undefined;
 }
 
+/** A missing index is empty only when the existing store itself is empty. */
+export function isEmptyStrategyStoreReadOnly(): boolean {
+  const root = ROOT();
+  try {
+    if (strategyRuntimeIo.hasPath(INDEX()) || !fs.lstatSync(root).isDirectory()) return false;
+    const dir = fs.opendirSync(root);
+    try { return dir.readSync() === null; } finally { dir.closeSync(); }
+  } catch { return false; }
+}
+
+/** Bounded, read-only lookup for execution binding; never repairs the store. */
+export function getStrategyByIdReadOnly(id: string): StoredStrategyV1 | undefined {
+  assertSafeStrategyId(id);
+  if (isRetiredSafeId(id) || isRetiredSafeFileName(`${id}.json`)) return undefined;
+  let cursor: string | null = null;
+  let found = false;
+  for (let page = 0; page < 50; page++) {
+    const rows: { entries: Array<{ value: StrategyIndexFile["strategies"][number] }>; nextCursor: string | null } = readOnlyJsonArrayPage<StrategyIndexFile["strategies"][number]>({
+      filePath: INDEX(), arrayKey: "strategies", cursor, maxItems: 40, expectedVersion: 1,
+    });
+    if (rows.entries.some(({ value }) => value?.id === id)) { found = true; break; }
+    cursor = rows.nextCursor;
+    if (!cursor) return undefined;
+  }
+  if (!found) throw new StrategyValidationError("전략 인덱스 조회 한도를 초과했습니다.");
+  const fd = fs.openSync(strategyFilePath(id), fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+  try {
+    const before = fs.fstatSync(fd);
+    if (!before.isFile() || before.size > 1024 * 1024) throw new StrategyValidationError("전략 파일 크기가 올바르지 않습니다.");
+    const bytes = Buffer.alloc(before.size);
+    let offset = 0;
+    while (offset < bytes.length) {
+      const count = fs.readSync(fd, bytes, offset, bytes.length - offset, null);
+      if (count <= 0) throw new StrategyValidationError("전략 파일이 변경되었습니다.");
+      offset += count;
+    }
+    const after = fs.fstatSync(fd);
+    if (after.size !== before.size || after.mtimeMs !== before.mtimeMs) throw new StrategyValidationError("전략 파일이 변경되었습니다.");
+    const record = JSON.parse(bytes.toString("utf8")) as StoredStrategyV1;
+    if (!record || record.id !== id) throw new StrategyValidationError("전략 ID가 일치하지 않습니다.");
+    return hydrateStrategyIdentity(record);
+  } finally { fs.closeSync(fd); }
+}
+
 export function getPaperActiveStrategy(): StoredStrategy | null {
   const list = listStrategies();
   const active = list.filter((s) => s.paperActive && !isRetiredSafeId(s.id));

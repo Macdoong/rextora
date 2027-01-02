@@ -207,6 +207,7 @@ let listed = new Set<string>();
 let wanted: string[] = [];
 let productionWantedSymbols = new Set<string>();
 const researchFeedClaims = new Map<number, Set<string>>();
+const virtualFeedClaims = new Map<string, { symbols: Set<string>; touchedAt: number }>();
 let nextResearchClaimId = 0;
 let productionClaims = 0;
 let researchClaims = 0;
@@ -1245,7 +1246,25 @@ function sharedClaimedSymbols(): string[] {
   return [...new Set([
     ...productionWantedSymbols,
     ...[...researchFeedClaims.values()].flatMap((claim) => [...claim]),
+    ...[...virtualFeedClaims.values()].flatMap((claim) => [...claim.symbols]),
   ])].sort();
+}
+
+/** A virtual session owns a public-feed claim, not an exchange account. */
+export function releaseArenaVirtualFeed(claimId: string): void {
+  if (virtualFeedClaims.delete(claimId)) reconcileSharedMarketSubscriptions();
+}
+
+export function pruneArenaVirtualFeeds(active: ReadonlySet<string>, now: number): void {
+  let changed = false;
+  for (const [id, claim] of virtualFeedClaims) {
+    // A start may be fetching its first quote before the session is persisted.
+    if (!active.has(id) && now - claim.touchedAt > 60_000) {
+      virtualFeedClaims.delete(id);
+      changed = true;
+    }
+  }
+  if (changed) reconcileSharedMarketSubscriptions();
 }
 
 function reconcileSharedMarketSubscriptions(): void {
@@ -1600,7 +1619,7 @@ export function snapshotArenaMarketResearch(symbolInput: string, now = Date.now(
 
 export async function readArenaLiveMarkets(
   symbols: string[],
-  options?: { claimProduction?: boolean },
+  options?: { claimProduction?: boolean; virtualClaimId?: string },
 ): Promise<LiveFeedResult> {
   const started = Date.now();
   try {
@@ -1616,7 +1635,10 @@ export async function readArenaLiveMarkets(
   }
   const tradable = symbols.filter((symbol) => listed.has(symbol));
   const missing = symbols.filter((symbol) => !listed.has(symbol));
-  if (options?.claimProduction === false) {
+  if (options?.virtualClaimId) {
+    virtualFeedClaims.set(options.virtualClaimId, { symbols: new Set(tradable), touchedAt: Date.now() });
+    reconcileSharedMarketSubscriptions();
+  } else if (options?.claimProduction === false) {
     if (productionClaims === 0) startSharedSockets([...new Set([...sharedClaimedSymbols(), ...tradable])]);
   } else {
     ensureArenaMarketSockets(tradable);
@@ -1730,6 +1752,7 @@ export function __resetArenaMarketHubForTests(): void {
   wanted = [];
   productionWantedSymbols = new Set();
   researchFeedClaims.clear();
+  virtualFeedClaims.clear();
   nextResearchClaimId = 0;
   productionClaims = 0;
   researchClaims = 0;

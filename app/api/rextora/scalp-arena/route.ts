@@ -1,5 +1,6 @@
 import { apiErrorResponse, apiJsonResponse } from "@/src/lib/rextora/apiResponse";
-import { requireAuthenticatedUser } from "@/src/lib/rextora/auth/requireUser";
+import { requireAuthenticatedUser, requirePermission } from "@/src/lib/rextora/auth/requireUser";
+import { roleHasPermission } from "@/src/lib/rextora/auth/permissions";
 import { getFuturesAccountBalanceReadOnly, getFuturesCommissionRateReadOnly, getFuturesFeeBurnStatusReadOnly, getFuturesLeverageBracketsReadOnly, getSpotTickerPriceReadOnly } from "@/src/lib/rextora/binance/binanceReadOnlyService";
 import { explainArena } from "@/src/lib/rextora/scalpArena/arenaExplain";
 import { gradeArena } from "@/src/lib/rextora/scalpArena/grade";
@@ -18,13 +19,13 @@ import { arenaMarketHubDebug, dropArenaMarketSocketsForLab } from "@/src/lib/rex
 import { newPracticeContext, validGameplay, validScenario } from "@/src/lib/rextora/scalpArena/practice";
 import { buildPaperFeeAssumption } from "@/src/lib/rextora/scalpArena/paperFeeAssumption";
 import { arenaRequestOwner, canStartArenaSyntheticSession } from "@/src/lib/rextora/scalpArena/requestScope";
-import { syncArenaSession } from "@/src/lib/rextora/scalpArena/sync";
+import { releaseArenaSessionFeed, syncArenaSession } from "@/src/lib/rextora/scalpArena/sync";
 import { startArenaSupervisor } from "@/src/lib/rextora/scalpArena/supervisor";
 import { admitAndTrackExecution, trackMaintenanceSafeWork } from "@/src/lib/rextora/runtimeMaintenanceGate";
 import { arenaSessionEndBlockReason } from "@/src/lib/rextora/scalpArena/sessionEndGuard";
 import { arenaConfigurationFromSession, mergeArenaTradeConfiguration, validateArenaTradeConfiguration } from "@/src/lib/rextora/scalpArena/arenaSettings";
-import { arenaSavedParameterDetails, arenaSavedStrategyEligibility, bindArenaSavedStrategy, savedArenaStrategyEnabled } from "@/src/lib/rextora/scalpArena/savedStrategy";
-import { getStrategyById, listStrategies } from "@/src/lib/rextora/strategy/strategyStore";
+import { arenaSavedParameterDetails, arenaSavedStrategyEligibility, bindArenaSavedStrategy, bindProductionVirtualStrategy, productionVirtualStrategyEligibility, savedArenaStrategyEnabled } from "@/src/lib/rextora/scalpArena/savedStrategy";
+import { getStrategyById, getStrategyByIdReadOnly, isEmptyStrategyStoreReadOnly, listStrategies, listStrategiesReadOnlyPage } from "@/src/lib/rextora/strategy/strategyStore";
 import type { StoredStrategyV1 } from "@/src/lib/rextora/strategy/definition/bridge";
 import { descriptionHasLibraryArchive } from "@/src/lib/rextora/strategy/libraryArchive";
 import {
@@ -107,18 +108,31 @@ export async function GET(request: Request) {
   const url = new URL(request.url);
   const mode = modeOf(url.searchParams.get("mode"));
   const ownerUserId = arenaRequestOwner(auth.user.userId, url.searchParams.get("isolation"));
-  const savedStrategyAvailable = mode === "virtual" && savedArenaStrategyEnabled()
-    && canStartArenaSyntheticSession(fixturesEnabled(), url.searchParams.get("isolation"));
+  const isolation = url.searchParams.get("isolation");
+  const productionVirtualAvailable = !isolation && roleHasPermission(auth.user.role, "paper:operate");
+  const savedStrategyAvailable = mode === "virtual" && (productionVirtualAvailable || savedArenaStrategyEnabled()
+    && canStartArenaSyntheticSession(fixturesEnabled(), isolation));
   if (url.searchParams.get("savedStrategyOptions") === "1") {
     if (!savedStrategyAvailable) return apiErrorResponse("격리 가상 실행에서만 저장 전략을 조회할 수 있습니다.", Date.now() - started, 403);
-    const options = (listStrategies() as StoredStrategyV1[]).filter((s) => s.ownerUserId === auth.user.userId && !descriptionHasLibraryArchive(s.description)).map((s) => {
-      const eligibility = arenaSavedStrategyEligibility(s, auth.user.userId);
+    let records: StoredStrategyV1[];
+    let nextCursor: string | null = null;
+    try {
+      if (productionVirtualAvailable && !url.searchParams.get("cursor") && isEmptyStrategyStoreReadOnly()) {
+        records = [];
+      } else if (productionVirtualAvailable) {
+        const page = listStrategiesReadOnlyPage({ maxIndexRows: 20, cursor: url.searchParams.get("cursor") });
+        records = page.items;
+        nextCursor = page.nextCursor;
+      } else records = listStrategies() as StoredStrategyV1[];
+    } catch { return apiErrorResponse("저장 전략 목록을 읽기 전용으로 확인할 수 없습니다.", Date.now() - started, 503); }
+    const options = records.filter((s) => s.ownerUserId === auth.user.userId && !descriptionHasLibraryArchive(s.description)).map((s) => {
+      const eligibility = productionVirtualAvailable ? productionVirtualStrategyEligibility(s, auth.user.userId) : arenaSavedStrategyEligibility(s, auth.user.userId);
       return { id: s.id, name: s.displayName || s.displayAlias || s.name, paramsHash: s.paramsHash,
-        version: s.version ?? null, timeframe: s.timeframe, compatible: eligibility.ok,
+        version: s.version ?? null, strategyHash: s.strategyHash ?? null, timeframe: s.timeframe, compatible: eligibility.ok,
         symbols: eligibility.ok ? eligibility.symbols : [], reason: eligibility.ok ? null : eligibility.reason,
         ...(eligibility.ok ? { parameters: arenaSavedParameterDetails(s.params) } : {}) };
     });
-    return apiJsonResponse({ options }, { source: "scalp-arena", cached: false, durationMs: Date.now() - started });
+    return apiJsonResponse({ options, nextCursor }, { source: "scalp-arena", cached: false, durationMs: Date.now() - started });
   }
   const history = url.searchParams.get("history");
   if (history === "1" || history === "all") {
@@ -138,6 +152,7 @@ export async function GET(request: Request) {
       settings: readArenaSettings(ownerUserId),
       fixturesEnabled: fixturesEnabled(),
       savedStrategyAvailable,
+      productionVirtualAvailable,
     },
     { source: "scalp-arena", cached: false, durationMs: Date.now() - started },
   );
@@ -189,16 +204,21 @@ export async function POST(request: Request) {
     gameplayMode?: unknown;
     syntheticScenario?: unknown;
     sessionId?: string;
-    savedStrategy?: { id: string; paramsHash: string; symbol: string };
+    savedStrategy?: { id: string; paramsHash: string; symbol: string; strategyHash?: string; version?: string };
   } | null;
   if (!body?.action) return apiErrorResponse("요청이 없습니다.", Date.now() - started, 400);
   const mode = modeOf(body.mode);
   const gameplay = body.gameplayMode;
+  const productionVirtual = mode === "virtual" && !body.isolation;
+  if (productionVirtual) {
+    const permission = requirePermission(request, "paper:operate");
+    if (!permission.ok) return permission.response;
+  }
   let savedStrategy: ReturnType<typeof bindArenaSavedStrategy> | undefined;
   if (body.savedStrategy !== undefined) {
-    if (body.action !== "start" || mode !== "virtual" || !savedArenaStrategyEnabled()
-      || !canStartArenaSyntheticSession(fixturesEnabled(), body.isolation)) {
-      return apiErrorResponse("저장 전략은 격리 가상 새 세션에서만 사용할 수 있습니다.", Date.now() - started, 403);
+    if (body.action !== "start" || mode !== "virtual" || (!productionVirtual && (!savedArenaStrategyEnabled()
+      || !canStartArenaSyntheticSession(fixturesEnabled(), body.isolation)))) {
+      return apiErrorResponse("저장 전략은 허가된 가상 새 세션에서만 사용할 수 있습니다.", Date.now() - started, 403);
     }
     const selection = body.savedStrategy;
     if (!selection || typeof selection.id !== "string" || !/^[a-zA-Z0-9_-]{1,120}$/.test(selection.id)
@@ -206,10 +226,17 @@ export async function POST(request: Request) {
       || gameplay !== undefined && gameplay !== "condition_based") {
       return apiErrorResponse("저장 전략 선택이 올바르지 않습니다.", Date.now() - started, 400);
     }
-    try { savedStrategy = bindArenaSavedStrategy(getStrategyById(selection.id), auth.user.userId, selection); }
+    try {
+      savedStrategy = productionVirtual
+        ? bindProductionVirtualStrategy(getStrategyByIdReadOnly(selection.id), auth.user.userId, selection)
+        : bindArenaSavedStrategy(getStrategyById(selection.id), auth.user.userId, selection);
+    }
     catch { return apiErrorResponse("저장 전략을 사용할 수 없거나 선택 버전이 변경되었습니다.", Date.now() - started, 400); }
   }
   const scenario = body.syntheticScenario;
+  if (productionVirtual && (scenario !== undefined || body.fixture !== undefined || body.action === "fixture")) {
+    return apiErrorResponse("운영 가상 세션에는 시험 시세를 사용할 수 없습니다.", Date.now() - started, 403);
+  }
   if (gameplay !== undefined && !validGameplay(gameplay) ||
     scenario !== undefined && (!validScenario(scenario) || mode !== "virtual")) {
     return apiErrorResponse("지원하지 않는 모의매매 설정입니다.", Date.now() - started, 400);
@@ -306,13 +333,15 @@ export async function POST(request: Request) {
             };
           }
         }
-        if (mode === "virtual" && !canStartArenaSyntheticSession(fixturesEnabled(), body.isolation)) {
+        if (mode === "virtual" && !(productionVirtual && savedStrategy) && !canStartArenaSyntheticSession(fixturesEnabled(), body.isolation)) {
           return { syntheticStartBlocked: true as const };
         }
         const savedConfiguration = readArenaSettings(ownerUserId).defaults[mode];
         const symbols = savedStrategy ? [savedStrategy.symbol] : body.symbols;
+        const practice = newPracticeContext(mode, savedStrategy ? "condition_based" : gameplay, scenario);
+        if (productionVirtual && savedStrategy) practice.syntheticScenario = null;
         session = createArenaSession({ ownerUserId, mode, now, symbols, savedStrategy,
-          practice: newPracticeContext(mode, savedStrategy ? "condition_based" : gameplay, scenario), configuration: savedConfiguration });
+          productionVirtual: productionVirtual && !!savedStrategy, practice, configuration: savedConfiguration });
         if (mode === "live_paper") {
           const paperFeeAssumption = await readPaperFeeAssumption(session.selectedSymbol, now);
           if (paperFeeAssumption) session.fee = paperFeeAssumption;
@@ -408,6 +437,7 @@ export async function POST(request: Request) {
       }
       session.revision += 1;
       writeArenaSession(session);
+      if (session.status === "ended") releaseArenaSessionFeed(session);
       const responseTime = Date.now();
       return { view: viewArena(session, responseTime), grade: gradeArena(session, responseTime), feed, result, message };
     });

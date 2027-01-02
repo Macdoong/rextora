@@ -1,4 +1,5 @@
-import { syncArenaSession } from "./sync";
+import { arenaVirtualFeedId, releaseArenaSessionFeed, syncArenaSession } from "./sync";
+import { pruneArenaVirtualFeeds } from "./marketHub";
 import { archiveArenaSession, listRunningArenaSessions, readArenaSession, withArenaUserLock, writeArenaSession } from "./store";
 import { buildScenarioTradeEvent, ARENA_SYNTHETIC_EVENT_INTERVAL_MS } from "./virtualMarket";
 import type { ArenaSession } from "./types";
@@ -90,6 +91,7 @@ export async function runArenaMaintenanceOnce(now?: number): Promise<{ scanned: 
   const safeSweep = trackMaintenanceSafeWork("arena-supervisor", "existing-session-sweep");
   try {
   const sessions = listRunningArenaSessions();
+  pruneArenaVirtualFeeds(new Set(sessions.filter((s) => s.virtualMarketSource === "binance-public").map(arenaVirtualFeedId)), now ?? Date.now());
   const active = new Map(sessions.map((session) => [channelKey(session, ""), session]));
   const supervisor = processScope.__rextoraArenaSupervisor;
   if (supervisor) {
@@ -110,6 +112,7 @@ export async function runArenaMaintenanceOnce(now?: number): Promise<{ scanned: 
       if (!current || current.status !== "running" || current.id !== listed.id) return;
       const before = current.closed.length;
       await syncArenaSession(current, now ?? Date.now());
+      if (arenaSessionEnded(current)) releaseArenaSessionFeed(current);
       closed += Math.max(0, current.closed.length - before);
       current.revision += 1;
       if (arenaSessionEnded(current)) archiveArenaSession(current);

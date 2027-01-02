@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   ARENA_ASSUMED_TAKER_FEE,
   ARENA_DEFAULT_SYMBOLS,
@@ -44,7 +45,7 @@ import type {
 } from "./types";
 import { estimatePaperIsolatedLiquidation, executePaperMarketOrder, type PaperExecutionResult, type PaperLiquidationEstimate } from "./paperExecution";
 import { arenaSyntheticGeneration, buildScenarioMarkets, buildVirtualMarkets } from "./virtualMarket";
-import { evaluateArenaSavedStrategy, savedArenaStrategyEnabled, validArenaSavedBinding, type ArenaSavedStrategy } from "./savedStrategy";
+import { evaluateArenaSavedStrategy, savedArenaStrategyEnabled, validArenaSavedBinding, validArenaSavedExecution, validProductionVirtualBinding, type ArenaSavedStrategy } from "./savedStrategy";
 import { updateTrailingStop } from "../risk/safeV44RiskEngine";
 
 function quoteFrom(market: SymbolMarket | undefined, now: number, feeRate: number): WatchQuote {
@@ -178,8 +179,12 @@ export function createArenaSession(input: {
   paperFeeAssumption?: ArenaSession["fee"];
   configuration?: ArenaTradeConfiguration;
   savedStrategy?: ArenaSavedStrategy;
+  productionVirtual?: boolean;
 }): ArenaSession {
-  if (input.savedStrategy && (input.mode !== "virtual" || !savedArenaStrategyEnabled()
+  if (input.productionVirtual && !validProductionVirtualBinding({ ...input, virtualMarketSource: "binance-public", fixture: null })) {
+    throw new Error("운영 가상 전략의 소유권과 실행 범위를 확인할 수 없습니다.");
+  }
+  if (!input.productionVirtual && input.savedStrategy && (input.mode !== "virtual" || !savedArenaStrategyEnabled()
     || !validArenaSavedBinding(input.savedStrategy)
     || !input.ownerUserId.startsWith(`${input.savedStrategy.ownerUserId}__`))) {
     throw new Error("격리 가상 세션의 저장 전략 바인딩을 확인할 수 없습니다.");
@@ -191,11 +196,12 @@ export function createArenaSession(input: {
   const startingBalance = configuration.startingBalance;
   return {
     version: 1,
-    id: `arena_${input.mode}_${input.now.toString(36)}`,
+    id: `arena_${input.mode}_${input.now.toString(36)}${input.productionVirtual ? `_${randomUUID()}` : ""}`,
     ownerUserId: input.ownerUserId,
     mode: input.mode,
     ...(input.savedStrategy ? { savedStrategy: structuredClone(input.savedStrategy) } : {}),
-    ...(input.mode === "virtual" ? { syntheticMarketVersion: 2 as const } : {}),
+    ...(input.productionVirtual ? { virtualMarketSource: "binance-public" as const }
+      : input.mode === "virtual" ? { syntheticMarketVersion: 2 as const } : {}),
     ...(input.mode === "live_paper" ? { paperExecutionVersion: 2 as const, paperLiquidationVersion: 1 as const, paperLeverageBrackets: {}, paperFundingEvents: [], fundingDataWarning: null, paperExecutionLatencyMs: configuration.paperExecutionLatencyMs, pendingPaperOrders: [], paperMarketHistory: {} } : {}),
     ...(input.practice ? { practice: { ...input.practice } } : {}),
     status: "running",
@@ -244,7 +250,7 @@ export function createArenaSession(input: {
     virtualSeed: input.now % 1_000_000,
     equityCurve: [{ t: input.now, equity: startingBalance }],
     revision: 0,
-    notice: input.mode === "virtual"
+    notice: input.productionVirtual ? "Binance 공개 시세와 가상 자금만 사용합니다. 거래소 주문은 전송하지 않습니다." : input.mode === "virtual"
       ? "가상 시장입니다. 가격은 연습용이며 거래소 시세가 아닙니다. 정해진 매매 기회는 없습니다."
       : "실시간 시세의 모의매매입니다. 주문은 거래소로 나가지 않습니다.",
     nextPositionNumber: 1,
@@ -998,6 +1004,7 @@ function quoteProblem(market: SymbolMarket | undefined, now: number): string | n
 
 function incompatibleMarket(session: ArenaSession, market: SymbolMarket): boolean {
   if (session.mode === "live_paper") return market.source !== "binance-public";
+  if (session.virtualMarketSource !== undefined) return !validProductionVirtualBinding(session) || market.source !== "binance-public";
   // Fixture snapshots are produced only by isolated acceptance routes or direct engine tests.
   if (market.source === "fixture") return false;
   const scenario = session.practice?.syntheticScenario;
@@ -1021,7 +1028,7 @@ export function tickArena(
   if (session.status !== "running") return session;
   session.connectionError = connectionError;
   const nextMarkets = markets ?? (
-    session.mode === "virtual"
+    session.virtualMarketSource !== undefined ? null : session.mode === "virtual"
       ? session.fixture
         ? buildFixtureMarkets(session.fixture, session.symbols, now)
         : session.practice?.syntheticScenario
@@ -1038,7 +1045,7 @@ export function tickArena(
     applyMarkets(session, compatible, now);
     settlePaperFunding(session, now);
   }
-  else if (session.mode === "live_paper") {
+  else if (session.mode === "live_paper" || session.virtualMarketSource !== undefined) {
     session.markets = {};
     for (const symbol of session.symbols) {
       const quote = session.quotes[symbol];
@@ -1054,8 +1061,7 @@ export function tickArena(
   }
   processPendingPaperOrders(session, now);
   autoManage(session, now);
-  if (session.savedStrategy && session.mode === "virtual" && savedArenaStrategyEnabled()
-    && validArenaSavedBinding(session.savedStrategy)) {
+  if (session.savedStrategy && validArenaSavedExecution(session)) {
     const market = session.markets[session.savedStrategy.symbol];
     if (market && !session.positions.some((p) => p.symbol === market.symbol)) {
       const plan = evaluateArenaSavedStrategy({ binding: session.savedStrategy, market, now,
@@ -1093,8 +1099,7 @@ export function assessArenaEntry(
   if (spread >= 12) return block(deny("technical", "호가 간격이 넓어 진입할 수 없습니다."));
   const judgment = judgeSymbol(market, input.now, session.fee.rate);
   const binding = session.savedStrategy;
-  if (binding && (session.mode !== "virtual" || !savedArenaStrategyEnabled() || !validArenaSavedBinding(binding)
-    || !session.ownerUserId.startsWith(`${binding.ownerUserId}__`) || symbol !== binding.symbol)) {
+  if (binding && (!validArenaSavedExecution(session) || symbol !== binding.symbol)) {
     return block(deny("session", "격리 저장 전략 설정을 확인할 수 없습니다."));
   }
   const savedPlan = binding ? evaluateArenaSavedStrategy({ binding, market, now: input.now,

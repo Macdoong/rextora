@@ -10,7 +10,7 @@ import { getSafeParamCatalog } from "../strategy/definition/safeParamCatalog";
 import { storedToDefinition, type StoredStrategyV1 } from "../strategy/definition/bridge";
 import { validateCanonicalDefinition } from "../strategy/definition/validator";
 import { resolveStoredStrategyKind, type SafeV44Params } from "../strategy/strategyTypes";
-import type { SymbolMarket, Side } from "./types";
+import type { ArenaSession, SymbolMarket, Side } from "./types";
 import { assertIsolatedPathSafe } from "../storage/isolationGuard";
 
 export interface ArenaSavedStrategy {
@@ -117,6 +117,22 @@ export function bindArenaSavedStrategy(strategy: StoredStrategyV1 | undefined, o
     longEnabled: def.longEnabled, shortEnabled: def.shortEnabled };
 }
 
+export function bindProductionVirtualStrategy(strategy: StoredStrategyV1 | undefined, ownerUserId: string,
+  request: { id: string; paramsHash: string; symbol: string; strategyHash?: string; version?: string }): ArenaSavedStrategy {
+  if (!strategy || !strategy.version || !strategy.strategyHash || !/^[a-f0-9]{64}$/.test(strategy.strategyHash)
+    || request.strategyHash !== strategy.strategyHash || request.version !== strategy.version) {
+    throw new Error("전략 버전과 전체 해시를 확인할 수 없습니다.");
+  }
+  return bindArenaSavedStrategy(strategy, ownerUserId, request);
+}
+
+export function productionVirtualStrategyEligibility(strategy: StoredStrategyV1, ownerUserId: string): ReturnType<typeof arenaSavedStrategyEligibility> {
+  if (!strategy.version || !strategy.strategyHash || !/^[a-f0-9]{64}$/.test(strategy.strategyHash)) {
+    return { ok: false, reason: "전략 버전과 전체 해시가 필요합니다." };
+  }
+  return arenaSavedStrategyEligibility(strategy, ownerUserId);
+}
+
 export function validArenaSavedBinding(binding: ArenaSavedStrategy): boolean {
   return !!binding && binding.schemaVersion === 1 && binding.timeframe === "1m"
     && typeof binding.id === "string" && !!binding.id && typeof binding.ownerUserId === "string" && !!binding.ownerUserId
@@ -125,19 +141,44 @@ export function validArenaSavedBinding(binding: ArenaSavedStrategy): boolean {
     && typeof binding.longEnabled === "boolean" && typeof binding.shortEnabled === "boolean";
 }
 
+/** Production is a distinct public-price, virtual-funds capability, never a lab override. */
+export function validProductionVirtualBinding(session: Pick<ArenaSession, "mode" | "ownerUserId" | "savedStrategy" | "virtualMarketSource" | "fixture">): boolean {
+  const binding = session.savedStrategy;
+  return session.mode === "virtual" && session.virtualMarketSource === "binance-public" && !session.fixture
+    && !!binding && session.ownerUserId === binding.ownerUserId
+    && typeof binding.strategyHash === "string" && /^[a-f0-9]{64}$/.test(binding.strategyHash)
+    && !!binding.version && validArenaSavedBinding(binding);
+}
+
+export function validArenaSavedExecution(session: ArenaSession): boolean {
+  if (session.virtualMarketSource !== undefined) return validProductionVirtualBinding(session);
+  return session.mode === "virtual" && savedArenaStrategyEnabled() && !!session.savedStrategy
+    && validArenaSavedBinding(session.savedStrategy)
+    && session.ownerUserId.startsWith(`${session.savedStrategy.ownerUserId}__`);
+}
+
 export function evaluateArenaSavedStrategy(input: {
   binding: ArenaSavedStrategy; market: SymbolMarket; now: number; balance: number; drawdown: number;
   feeRate: number; lastEntryCandleTime?: number;
 }) {
   const { binding, market, now } = input;
   if (!validArenaSavedBinding(binding) || market.symbol !== binding.symbol
-    || (market.source !== "virtual" && market.source !== "fixture")) return null;
+    || (market.source !== "virtual" && market.source !== "fixture" && market.source !== "binance-public")) return null;
   // Only finalized, contiguous one-minute candles may drive decisions.
-  const candles = market.candles.filter((c) => c.time + 60_000 <= now);
+  // Match the existing 30-bar virtual contract, not the feed's longer buffer.
+  const history = market.source === "binance-public" ? market.candles.slice(-30) : market.candles;
+  const candles = history.filter((c) => c.time + 60_000 <= now);
+  if (market.source === "binance-public" && candles.length < 29) return null;
   if (candles.length <= binding.params.ema_slow || candles.length > 180 || candles.some((c, i) =>
     ![c.time, c.open, c.high, c.low, c.close, c.volume].every(Number.isFinite) || c.close <= 0 || c.volume < 0
     || (i > 0 && c.time - candles[i - 1]!.time !== 60_000))) return null;
   const last = candles.at(-1)!;
+  if (market.source === "binance-public" && (
+    last.time !== Math.floor(now / 60_000) * 60_000 - 60_000
+    || candles.some((c) => c.time % 60_000 !== 0 || c.open <= 0 || c.low <= 0
+      || c.high < Math.max(c.open, c.close) || c.low > Math.min(c.open, c.close))
+    || market.candles.some((c) => c.time > Math.floor(now / 60_000) * 60_000)
+  )) return null;
   const series = computeIndicators(candles.map((c) => ({ ...c, openTime: c.time })), binding.params);
   const lastEntryBarIndex = input.lastEntryCandleTime == null ? null
     : candles.length - 1 - Math.floor((last.time - input.lastEntryCandleTime) / 60_000);

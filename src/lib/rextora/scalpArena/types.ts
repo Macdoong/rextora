@@ -371,6 +371,8 @@ export interface ArenaSession {
   mode: ArenaMode;
   /** Immutable opt-in snapshot; absent for all existing Arena sessions. */
   savedStrategy?: ArenaSavedStrategy;
+  /** Only new, explicitly authorized virtual saved-strategy sessions use public prices. */
+  virtualMarketSource?: "binance-public";
   savedLastEntryCandleTime?: number;
   /** New sessions use the 200ms deterministic synthetic event path; absent means legacy v1. */
   syntheticMarketVersion?: 1 | 2;
